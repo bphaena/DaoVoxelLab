@@ -28,7 +28,7 @@ const VOXEL_PARS_VERTEX = /* glsl */ `
 attribute vec3 aData;
 varying vec3 vVoxPos;
 varying vec3 vVoxNormal;
-varying vec3 vVoxData;
+centroid varying vec3 vVoxData;
 `;
 
 const VOXEL_VERTEX = /* glsl */ `
@@ -40,7 +40,7 @@ vVoxData = aData;
 const VOXEL_PARS_FRAGMENT = /* glsl */ `
 varying vec3 vVoxPos;
 varying vec3 vVoxNormal;
-varying vec3 vVoxData;
+centroid varying vec3 vVoxData;
 uniform float uEmissive;
 uniform float uTime;
 uniform vec3 uSkyTint;
@@ -92,8 +92,10 @@ const VOXEL_COLOR_FRAGMENT = /* glsl */ `
   float voxEdge = min(min(voxUv.x, 1.0 - voxUv.x), min(voxUv.y, 1.0 - voxUv.y));
   float voxLine = (1.0 - smoothstep(0.0, 0.045 + voxDist * 0.0015, voxEdge)) * (1.0 - smoothstep(14.0, 52.0, voxDist));
   diffuseColor.rgb *= 1.0 - voxLine * uSeam * (0.05 + variance * 1.5);
-  // baked ambient occlusion
-  float voxAo = vVoxData.z;
+  // baked ambient occlusion. Clamped: under MSAA a face seen edge-on is shaded at a pixel
+  // centre outside the triangle, so the interpolated value overshoots 0..1 and the curve
+  // below would blow up into a white-hot pixel that bloom smears into a glint.
+  float voxAo = clamp(vVoxData.z, 0.0, 1.0);
   diffuseColor.rgb *= mix(0.36, 1.0, voxAo * voxAo * (3.0 - 2.0 * voxAo) * 0.6 + voxAo * 0.4);
 }
 `;
@@ -103,7 +105,7 @@ const VOXEL_EMISSIVE_FRAGMENT = /* glsl */ `
   // paper screens (weak emitters) turn into warm lit windows at night
   float voxPaper = smoothstep(0.2, 0.3, vVoxData.x) * (1.0 - smoothstep(0.9, 1.1, vVoxData.x));
   vec3 voxEmis = mix(vColor.rgb, vec3(1.0, 0.56, 0.2), voxPaper * uNight * 0.85);
-  totalEmissiveRadiance += voxEmis * vVoxData.x * uEmissive * (1.0 + voxPaper * uNight * 2.0);
+  totalEmissiveRadiance += voxEmis * max(vVoxData.x, 0.0) * uEmissive * (1.0 + voxPaper * uNight * 2.0);
 }
 `;
 
