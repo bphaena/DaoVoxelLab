@@ -54,7 +54,7 @@ void main() {
   float pulse = 0.8 + 0.2 * sin(uTime * 2.6 + vPhase * 2.0);
   vec3 glow = mix(uTintA, uTintB, uHammer);
   vec3 col = mix(vTint, glow, 0.35 + 0.45 * edge) * 0.82;
-  float a = (0.16 + 0.84 * edge) * uStrength * pulse * vFade;
+  float a = (0.3 + 0.7 * edge) * uStrength * pulse * vFade;
   if (a < 0.004) discard;
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
@@ -121,7 +121,7 @@ export class GhostVoxels {
     const u = this.material.uniforms;
     u.uTime.value = ctx.game.time;
     u.uHammer.value = this.hammer;
-    u.uStrength.value = 0.16 + 0.3 * this.hammer;
+    u.uStrength.value = 0.16 + 0.5 * this.hammer;
 
     this.timer -= dt;
     const revision = ctx.world.revision;

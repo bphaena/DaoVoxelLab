@@ -41,36 +41,61 @@ const SCENES = {
     const { ctx, THREE } = __dao;
     ctx.voxel.setNight(false);
     ctx.voxel.finishDayNightTransition?.();
-    ctx.voxel.debugCamera?.(null);
-    // High over the west side, gliding gently down toward the main pavilion with a slight bank.
-    const from = new THREE.Vector3(14, 44, 104), to = new THREE.Vector3(64, 22, 34);
-    const d = to.clone().sub(from).normalize();
-    ctx.player.teleport(from, Math.atan2(-d.x, -d.z), Math.asin(d.y));
+    // Sweep in over the plaza from the south-west in a gentle left-hand curve (so the ribbon trail
+    // bends), filmed from a three-quarter chase camera that shows the blade in profile.
+    const from = new THREE.Vector3(30, 26, 92);
+    let yaw = Math.atan2(-(70 - from.x), -(64 - from.z));
+    ctx.combat.selectSlot(2); // flying-sword slot: empty hands while riding
+    ctx.player.teleport(from, yaw, -0.04);
     ctx.player.toggleFlyingSword(true);
     ctx.input.press('KeyW');
     ctx.input.press('ShiftLeft');
-    __dao.advance(0.75);
-    ctx.input.press('KeyD');
-    __dao.advance(0.35);
+    __dao.advance(0.45);
+    // Bank hard right so the ribbon trail bends and the flat of the blade tips toward the camera.
+    for (let i = 0; i < 6; i++) {
+      yaw -= 0.17;
+      ctx.player.setLook(yaw, -0.04);
+      __dao.advance(0.1);
+    }
     const s = ctx.player.state;
-    return { mode: s.mode, flying: s.flying, boosting: s.flyBoosting, speed: s.velocity.length(), pos: s.position.toArray().map(Math.round) };
+    const fwd = new THREE.Vector3(-Math.sin(s.yaw), 0, -Math.cos(s.yaw));
+    const right = new THREE.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
+    const up = new THREE.Vector3(0, 1, 0);
+    const p = s.position.clone();
+    // Side-on chase camera; the rider sits in the right third, clear of the centre HUD.
+    const eye = p.clone().addScaledVector(right, 5.0).addScaledVector(fwd, -2.5).addScaledVector(up, 2.8);
+    const target = p.clone().addScaledVector(fwd, -3.0).addScaledVector(up, 0.2);
+    ctx.voxel.debugCamera?.(eye, target);
+    __dao.render();
+    return { mode: s.mode, flying: s.flying, boosting: s.flyBoosting, speed: s.velocity.length(), pos: p.toArray().map(Math.round) };
   },
   '4-grapple-and-rocket-crater': () => {
     const { ctx, THREE } = __dao;
     ctx.input.releaseAll();
+    ctx.voxel.debugCamera?.(null);
     ctx.player.toggleFlyingSword(false);
+    const world = ctx.world;
     const pav = ctx.voxel.prefabs.prefabs.find((p) => /jade cloud/i.test(p.name));
     const inPav = (h) => h && h.x >= pav.min.x - 1 && h.x <= pav.max.x + 1 && h.z >= pav.min.z - 1 && h.z <= pav.max.z + 1;
-    const t1 = new THREE.Vector3(pav.max.x - 6, pav.min.y + 4.5, pav.max.z);
-    const t2 = new THREE.Vector3(pav.max.x - 8.5, pav.min.y + 8, pav.max.z);
-    // Stand south-east of the pavilion (clear of the plaza arch) with open ground behind for the camera.
-    let stand = null;
-    for (const [x, z] of [[86, 53], [84, 55], [88, 51], [82, 57], [90, 50], [80, 58]]) {
-      const y = ctx.world.surfaceY(x, z);
-      const e = new THREE.Vector3(x + 0.5, y + 1.55, z + 0.5);
-      const d = t1.clone().sub(e);
-      const back = ctx.world.raycast(e.x, e.y, e.z, -d.x, 0.2, -d.z, 8);
-      if (y <= 10 && inPav(ctx.world.raycast(e.x, e.y, e.z, d.x, d.y, d.z, 60)) && !back) { stand = new THREE.Vector3(x + 0.5, y, z + 0.5); break; }
+    // Three overlapping blasts climbing the south-east corner: wall, upper wall, then the eave, so the
+    // crater bites a chunk out of the roof silhouette.
+    const t1 = new THREE.Vector3(pav.max.x - 5, pav.min.y + 4, pav.max.z);
+    const t2 = new THREE.Vector3(pav.max.x - 4, pav.min.y + 7.5, pav.max.z);
+    const t3 = new THREE.Vector3(pav.max.x - 5, pav.min.y + 11, pav.max.z - 1);
+    // No posts, walls or trees standing within r of (x, z) above ground level.
+    const clearAround = (x, z, r) => {
+      for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) for (let y = 9; y <= 16; y++)
+        if (world.isSolid(Math.floor(x + dx), y, Math.floor(z + dz))) return false;
+      return true;
+    };
+    // Stand on open plaza south-east of the pavilion, clear of the arch, lantern posts and the dojo wall.
+    let stand = null, best = 1e9;
+    for (let x = 74; x <= 84; x++) for (let z = 53; z <= 64; z++) {
+      if (world.surfaceY(x, z) !== 9 || !clearAround(x, z, 4) || !clearAround(x + 2, z + 4, 4)) continue;
+      const e = new THREE.Vector3(x + 0.5, 10.55, z + 0.5);
+      const ok = [t1, t2, t3].every((t) => inPav(world.raycast(e.x, e.y, e.z, t.x - e.x, t.y - e.y, t.z - e.z, 60)));
+      const score = Math.hypot(x - 82, z - 61);
+      if (ok && score < best) { best = score; stand = new THREE.Vector3(x + 0.5, 9, z + 0.5); }
     }
     if (!stand) return { error: 'no clear stand position' };
     const look = (target) => {
@@ -85,34 +110,38 @@ const SCENES = {
     __dao.advance(0.7);
     look(t2);
     ctx.combat.primaryFire();
-    __dao.advance(0.62); // second blast has just landed: debris in the air, flash already fading
-    const integrity = ctx.voxel.prefabs.integrity(pav.id);
-    // Swap to the grapple slot and latch the upper roof, above-left of the crater.
-    ctx.combat.selectSlot(1);
-    look(new THREE.Vector3((pav.min.x + pav.max.x) / 2, pav.max.y - 6, (pav.min.z + pav.max.z) / 2 + 2));
+    __dao.advance(0.7);
+    look(t3);
     ctx.combat.primaryFire();
-    __dao.advance(0.16);
+    __dao.advance(0.95); // last blast landed ~0.6 s ago: flash and dust thinning, debris still tumbling
+    const integrity = ctx.voxel.prefabs.integrity(pav.id);
+    // Swap to the grapple slot and latch the upper roof above the crater.
+    ctx.combat.selectSlot(1);
+    look(new THREE.Vector3(pav.max.x - 13, pav.min.y + 8.5, pav.max.z));
+    ctx.combat.primaryFire();
+    __dao.advance(0.14);
     const s = ctx.player.state;
-    return { stand: stand.toArray(), pavilion: pav.name, integrity, grapple: s.grappleActive, mode: s.mode, anchor: s.grappleAnchor.toArray().map(Math.round) };
+    return { stand: stand.toArray(), integrity, grapple: s.grappleActive, mode: s.mode, anchor: s.grappleAnchor.toArray().map(Math.round), hp: s.hp };
   },
   '5-hammer-repair-ghost-voxels': () => {
     const { ctx, THREE } = __dao;
     ctx.player.releaseGrapple();
     const pav = ctx.voxel.prefabs.prefabs.find((p) => /jade cloud/i.test(p.name));
-    const crater = new THREE.Vector3(pav.max.x - 7, pav.min.y + 6, pav.max.z);
-    const stand = new THREE.Vector3(pav.max.x - 1.5, 0, pav.max.z + 7.5);
+    const crater = new THREE.Vector3(pav.max.x - 4.5, pav.min.y + 7.5, pav.max.z);
+    const stand = new THREE.Vector3(pav.max.x - 2.5, 0, pav.max.z + 9);
     stand.y = ctx.world.surfaceY(stand.x, stand.z);
     ctx.player.teleport(stand, 0, 0);
+    ctx.player.heal(999);
     ctx.combat.selectSlot(4);
     const d = crater.clone().sub(ctx.player.state.eyePosition()).normalize();
     ctx.player.setLook(Math.atan2(-d.x, -d.z), Math.asin(d.y));
-    __dao.advance(1.6); // debris settles, ghost voxels refresh
+    __dao.advance(2.5); // debris settles, ghost voxels refresh
     const before = ctx.voxel.prefabs.integrity(pav.id);
     const ghostsBefore = ctx.voxel.debugStats?.().ghosts;
     ctx.combat.primaryFire();
-    __dao.advance(0.16);
+    __dao.advance(0.1);
     return {
-      stand: stand.toArray(), before, after: ctx.voxel.prefabs.integrity(pav.id),
+      stand: stand.toArray(), before, after: ctx.voxel.prefabs.integrity(pav.id), hp: ctx.player.state.hp,
       hammerInRange: ctx.game.crosshair.hammerInRange, banner: ctx.game.nearestDamagedPrefab,
       ghostsBefore, ghosts: ctx.voxel.debugStats?.().ghosts,
     };
@@ -120,23 +149,23 @@ const SCENES = {
   '6-fire-master-shield-tuner': () => {
     const { ctx, THREE } = __dao;
     ctx.combat.resetTown();
+    const L = ctx.voxel.landmarks;
+    ctx.player.teleport(L.spawn, L.spawnYaw, 0);
+    __dao.advance(2.6); // let the reset toast fade while out of the masters' range
     const fire = ctx.combat.masters.find((m) => m.kind === 'fire');
     const orb = ctx.combat.masters.find((m) => m.kind === 'orb');
-    const L = ctx.voxel.landmarks;
-    const stand = new THREE.Vector3(L.fireMasterSpot.x - 11, L.fireMasterSpot.y, L.fireMasterSpot.z - 2);
+    const stand = new THREE.Vector3(L.fireMasterSpot.x - 8, L.fireMasterSpot.y, L.fireMasterSpot.z + 4);
     stand.y = ctx.world.surfaceY(stand.x, stand.z);
     ctx.player.teleport(stand, 0, 0);
     ctx.combat.selectSlot(0);
     const d = fire.position.clone().sub(ctx.player.state.eyePosition()).normalize();
-    // Aim slightly left of the master so it sits between the avatar and the tuner drawer.
-    ctx.player.setLook(Math.atan2(-d.x, -d.z) + 0.1, Math.asin(d.y) + 0.04);
-    __dao.advance(2.4); // let the reset toast fade
-    ctx.player.heal(999);
+    // Aim left of the master so it sits right of the crosshair, between the avatar and the tuner drawer.
+    ctx.player.setLook(Math.atan2(-d.x, -d.z) + 0.24, Math.asin(d.y) + 0.02);
     orb.takeDamage?.(1e6); // pop the orb target so it does not drift through the shot
     fire.forceAttack();
-    __dao.advance(0.83); // 0.7 s telegraph + fireball a few units out
+    __dao.advance(0.79); // 0.7 s telegraph, fireball a couple of units out
     ctx.combat.setShield(true);
-    __dao.advance(0.04);
+    __dao.advance(0.05);
     ctx.hud.setTunerOpen(true);
     __dao.advance(0.03);
     const s = ctx.player.state;

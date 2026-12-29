@@ -8,6 +8,14 @@ No quests, no dialogue, no economy, no inventory — it exists to prove one thin
 
 Runs in any desktop browser with WebGL2. No engine install.
 
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Golden-hour town overview](docs/screenshots/1-golden-hour-overview.jpg) | ![Night, lantern-lit](docs/screenshots/2-night-lantern-overview.jpg) |
+| ![Flying Sword over the rooftops](docs/screenshots/3-flying-sword-rooftops.jpg) | ![Grapple tether and rocket crater](docs/screenshots/4-grapple-and-rocket-crater.jpg) |
+| ![Repair Hammer ghost voxels](docs/screenshots/5-hammer-repair-ghost-voxels.jpg) | ![Fire Master, Qi Shield and Feel Tuner](docs/screenshots/6-fire-master-shield-tuner.jpg) |
+
 ## Quick start
 
 ```bash
@@ -91,3 +99,10 @@ which is what makes ghost-voxel repair and one-key town reset possible.
 
 `window.__dao` exposes `{ ctx, THREE, paused, advance(seconds), render() }` in the browser console.
 Append `?shot=1` to the URL to hide the click-to-play overlay (used for automated screenshots).
+
+The six screenshots above are regenerated with headless Chromium (Playwright must be available to Node):
+
+```bash
+npm run dev                    # in one terminal
+node scripts/screenshots.cjs   # in another; writes docs/screenshots/*.jpg
+```

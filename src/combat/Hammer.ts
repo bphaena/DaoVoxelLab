@@ -5,22 +5,21 @@
  * a building reaches 100 % again. Hold LMB / R to keep swinging.
  */
 import * as THREE from 'three';
-import { lookDirection } from '../types';
 import type { CombatKit } from './kit';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
 
 const CADENCE = 0.32;
-const REACH = 7;
-const MAX_BURSTS = 12;
+/** How far along the aim ray the hammer can reach (generous: roof craters are repairable from the street). */
+const REACH = 12;
+const MAX_BURSTS = 18;
 const RANGE_CHECK_INTERVAL = 0.1;
 
 export class Hammer {
   cooldown = 0;
   private rangeTimer = 0;
+  private readonly toCam = new THREE.Vector3();
   private swingSide = 1;
   private readonly aim = new THREE.Vector3();
-  private readonly dir = new THREE.Vector3();
-  private readonly chest = new THREE.Vector3();
   private readonly v = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly avoid = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
@@ -34,33 +33,20 @@ export class Hammer {
 
   trySwing(): boolean {
     if (this.cooldown > 0) return false;
-    const { ctx, arcs, held, projectiles } = this.kit;
+    const { ctx, held, projectiles } = this.kit;
     const state = ctx.player.state;
     if (state.hp <= 0) return false;
     this.cooldown = CADENCE;
     const tuning = ctx.tuning;
 
-    // --- swing visual: the held hammer slams + a chunky gold swoosh in front of the player.
-    lookDirection(state.yaw, state.pitch, this.dir);
-    this.chest.set(state.position.x, state.position.y + 1.1, state.position.z);
+    // --- swing visual: the held hammer slams. No blade arc here (it reads as a sword slash); the
+    // repair pop at the impact point carries the hit.
     this.swingSide = -this.swingSide;
-    arcs.spawn(
-      {
-        origin: this.chest,
-        dir: this.dir,
-        roll: Math.PI / 2 + this.swingSide * 0.35,
-        radius: 2.6,
-        color: QI_GOLD,
-        duration: 0.2,
-        sweep: 1,
-      },
-      state.position,
-    );
     held.swing('hammer', this.swingSide, 0.24);
     ctx.audio.play('hammerSwing', 1, 0.95 + Math.random() * 0.1);
 
     // --- repair around the aim point, never inside the player's own body.
-    ctx.player.getAimPoint(REACH, this.aim);
+    this.findRepairPoint();
     const r = state.radius + 0.05;
     const a = this.avoid;
     a.minX = state.position.x - r;
@@ -96,14 +82,18 @@ export class Hammer {
     let n = 0;
     for (let i = 0; i < restored.length && n < MAX_BURSTS; i += stride, n++) {
       const vox = restored[i];
+      // Spawn just outside the restored block on the camera's side: sparks born at the voxel centre
+      // would be hidden inside the block that has just snapped back.
       this.v.set(vox.x + 0.5, vox.y + 0.5, vox.z + 0.5);
-      projectiles.emitBurst(this.v, n % 3 === 2 ? QI_CYAN : QI_GOLD, 6, 3.5, 0.5, 0.16, -0.15, this.up, 0.9);
+      this.toCam.subVectors(ctx.camera.position, this.v);
+      const len = this.toCam.length();
+      if (len > 1e-3) this.v.addScaledVector(this.toCam, 0.8 / len);
+      projectiles.emitBurst(this.v, n % 3 === 2 ? QI_CYAN : QI_GOLD, 9, 4.2, 0.75, 0.26, -0.15, this.up, 0.9);
     }
     fx.shockwave(this.aim, QI_GOLD, Math.max(1.5, tuning.hammerRadius * 0.9), 0.3);
-    fx.flash(this.aim, QI_GOLD, 1.8, 0.14);
+    fx.flash(this.aim, QI_GOLD, Math.max(2.2, tuning.hammerRadius * 0.8), 0.22);
     ctx.audio.play('repairPop', 1, 0.9 + Math.min(0.5, restored.length / 180) + Math.random() * 0.08);
     ctx.player.addShake(0.12);
-    ctx.game.crosshair.hitMarker = 0.15;
     ctx.events.emit('repair', { voxels: restored, position: this.aim.clone() });
 
     // Any prefab that this swing brought back to 100 % gets its moment.
@@ -134,14 +124,44 @@ export class Hammer {
     }
   }
 
+  /**
+   * Set `this.aim` to the repair centre: the point along the aim ray (walking out from the
+   * camera) with the most missing blueprint voxels within the hammer radius. A crater is a
+   * hole, so the plain aim point would sail through it into the building; walking the ray
+   * finds the damage the crosshair is actually passing over. Falls back to the aim point.
+   * Returns true if damage is in reach.
+   */
+  private findRepairPoint(): boolean {
+    const ctx = this.kit.ctx;
+    const prefabs = ctx.voxel.prefabs;
+    const radius = ctx.tuning.hammerRadius;
+    ctx.player.getAimPoint(REACH, this.aim);
+    const ray = ctx.player.getAimRay();
+    const o = ray.origin, d = ray.direction;
+    // Distance from the camera to the aim point bounds the walk (the aim point already stops at solids).
+    const maxT = Math.hypot(this.aim.x - o.x, this.aim.y - o.y, this.aim.z - o.z);
+    if (!(maxT > 0) || !Number.isFinite(maxT)) return false;
+    // Pick the sample along the ray that covers the most damage (not merely the first one that
+    // grazes a crater's rim), so each swing fills a satisfying chunk.
+    const SAMPLE_CAP = 48;
+    let best = prefabs.missingNear(this.aim.x, this.aim.y, this.aim.z, radius, SAMPLE_CAP).length;
+    for (let t = Math.min(2, maxT); t <= maxT + 1e-3 && best < SAMPLE_CAP; t += 1) {
+      const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+      const n = prefabs.missingNear(x, y, z, radius, SAMPLE_CAP).length;
+      if (n > best) {
+        best = n;
+        this.aim.set(x, y, z);
+      }
+    }
+    return best > 0;
+  }
+
   /** Recompute `crosshair.hammerInRange` right now. */
   refreshRange(): void {
     const ctx = this.kit.ctx;
     let inRange = false;
     if (ctx.game.activeSlot === 4) {
-      ctx.player.getAimPoint(REACH, this.aim);
-      inRange =
-        ctx.voxel.prefabs.missingNear(this.aim.x, this.aim.y, this.aim.z, ctx.tuning.hammerRadius, 1).length > 0;
+      inRange = this.findRepairPoint();
     }
     ctx.game.crosshair.hammerInRange = inRange;
   }

@@ -10,8 +10,12 @@ import type { CombatTarget, ProjectileSystem } from './Projectiles';
 import { NamePlate, WHITE_HOT, makeGlowSprite } from './gfx';
 
 const DORMANT_TIME = 3;
-/** Masters only attack while the player is within this distance of the dojo centre. */
-export const ENGAGE_RANGE = 60;
+/**
+ * Masters only attack while the player is within this distance of the dojo centre: the
+ * courtyard itself plus the walls and nearest rooftops. Kept tight so they do not bombard
+ * someone repairing a pavilion across town.
+ */
+export const ENGAGE_RANGE = 28;
 
 export abstract class MasterBase implements IMaster, CombatTarget {
   abstract readonly kind: MasterKind;

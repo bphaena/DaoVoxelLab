@@ -146,6 +146,7 @@ export class Tuner {
     }
     if (this.jsonDirty) this.refreshJson();
 
+    if (this.ctx.game.screenshotMode && this.fps.style.display !== 'none') this.fps.style.display = 'none';
     this.fpsTimer -= dt;
     if (this.fpsTimer <= 0) {
       this.fpsTimer = 0.4;
