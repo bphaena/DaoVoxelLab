@@ -8,7 +8,7 @@
  */
 
 import { div } from './rng';
-import { countMemories, hasKin, nameOf, peekTie, person, placeOf } from './ties';
+import { countMemories, hasKin, nameIn, nameOf, peekTie, person, placeOf } from './ties';
 import {
   BELIEF_THRESHOLD, MAX_FACTS,
   type ClaimSpec, type Fact, type FactId, type FactKind, type FactVerb, type Part, type PersonId,
@@ -344,7 +344,7 @@ export function verifyClaim(state: SocialState, speakerId: PersonId, listenerId:
   add(extraordinary ? 'An extraordinary claim' : 'A plausible story', extraordinary ? -5 : 45);
 
   const trust = peekTie(state, listenerId, speakerId).trust;
-  add(`${trust >= 0 ? 'Trusts' : 'Distrusts'} ${nameOf(state, speakerId)}`, div(trust, extraordinary ? 4 : 2));
+  add(`${trust >= 0 ? 'Trusts' : 'Distrusts'} ${nameIn(state, speakerId)}`, div(trust, extraordinary ? 4 : 2));
   const cunning = L.sliders.cunning;
   add(cunning >= 0 ? 'Skeptical by nature' : 'Guileless by nature', -div(cunning, 4));
   if (L.unsure.has(claim.id) && L.heardFrom[claim.id] !== speakerId) add('Has heard the same from someone else', 12);

@@ -240,9 +240,15 @@ function askPerson(T: Turn, id: PersonId, aspect: string): void {
     for (let i = mem.length - 1; i >= 0; i--) {
       if (mem[i].aboutId === fromId) {
         const f = mem[i].factId !== null ? findFact(state, mem[i].factId as FactId) : null;
-        r.parts.push(tx(' I have not forgotten: '));
-        if (f) for (const p of describeFact(state, f, { speakerId: toId, listenerId: fromId })) r.parts.push(p);
-        else r.parts.push(tx(mem[i].text));
+        r.parts.push(tx(' I have not forgotten that '));
+        if (f) {
+          const told = describeFact(state, f, { speakerId: toId, listenerId: fromId });
+          // Mid-sentence now: "that you blew up the bakery", not "that You ...".
+          if (told.length > 0 && (told[0].text === 'You' || told[0].text.indexOf('The ') === 0)) {
+            told[0] = { ...told[0], text: told[0].text.charAt(0).toLowerCase() + told[0].text.slice(1) };
+          }
+          for (const p of told) r.parts.push(p);
+        } else r.parts.push(tx(mem[i].text));
         r.parts.push(tx('.'));
         break;
       }
@@ -430,7 +436,8 @@ function doTell(T: Turn, block: Block & { verb: 'tell_about' }): void {
   r.said = tellSaid(T, f, supportId, 'i_gossip');
   const res = tellFact(state, fromId, toId, f, supportId, T.witnesses);
   if (res.verdict) r.reasons = res.verdict.reasons;
-  const what = factText(state, f);
+  // Quoted speech reads from the speaker's mouth: "I", "you", "the wanderer".
+  const what = factText(state, f, { speakerId: fromId, listenerId: toId });
   if (to.isPlayer) {
     r.outcome = 'said';
     r.summary = `${T.from.name} told you: "${what}".`;
@@ -501,7 +508,8 @@ function doReport(T: Turn, factId: FactId): void {
   const f = findFact(state, factId);
   if (!f || !knows(state, fromId, f.id)) return invalid(T, 'You cannot report what you do not know.');
   r.said = tellSaid(T, f, f.supportId, 'i_report');
-  const what = factText(state, f);
+  // Quoted speech reads from the speaker's mouth: "I", "you", "the wanderer".
+  const what = factText(state, f, { speakerId: fromId, listenerId: toId });
   if (from.handled.indexOf(f.id) < 0) from.handled.push(f.id);
   if (to.isPlayer) { r.outcome = 'said'; return; }
   if (!to.isGuard) {
@@ -984,7 +992,7 @@ function doRequest(T: Turn, what: RequestWhat, leverageId: FactId | null): void 
     if (what === 'coin') moveCoins(state, toId, fromId, 10);
     const settled = debt && clearDebt(from, toId);
     if (!settled) addDebt(to, fromId);
-    badge(T, settled ? 'Agreed (debt settled)' : 'Agreed (you owe them one)', apply(T, { affection: 2 }), 'good');
+    badge(T, settled ? 'Agreed (debt settled)' : 'Agreed (a favor owed in return)', apply(T, { affection: 2 }), 'good');
     r.outcome = 'agreed';
   } else {
     r.parts = [voiced(T, 'refuse')];
@@ -1048,7 +1056,7 @@ function doOffer(T: Turn, what: OfferWhat, amountIn: number | undefined, factId:
     r.said = [tx(from.isPlayer ? 'Thank you. Truly.' : say(from.voice, 'i_thank', T.salt))];
     const f = factId !== null ? findFact(state, factId) : null;
     if (f && from.handled.indexOf(f.id) < 0) from.handled.push(f.id);
-    r.summary = `${from.name} thanked ${to.name}${f ? `: "${factText(state, f)}"` : ''}.`;
+    r.summary = `${from.name} thanked ${to.name}${f ? `: "${factText(state, f, { speakerId: fromId, listenerId: toId })}"` : ''}.`;
     adjustTie(state, fromId, toId, { affection: 3 });
     if (to.isPlayer) { r.outcome = 'said'; return; }
     r.parts = [voiced(T, 'welcome')];
@@ -1142,7 +1150,9 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
     const quote = r.parts.length > 0 && block.verb !== 'ask_about' ? ` ${to.short}: "${partsText(r.parts)}"` : '';
     const tags: string[] = [block.verb, r.outcome];
     if (from.isPlayer || to.isPlayer) tags.push('player');
-    log(state, fromId, toId, ctx.card ?? block.verb, r.summary + quote, r.badges.map(badgeText), tags);
+    const last = r.summary.charAt(r.summary.length - 1);
+    const stop = quote !== '' && last !== '.' && last !== '!' && last !== '?' && last !== '"' ? '.' : '';
+    log(state, fromId, toId, ctx.card ?? block.verb, r.summary.trim() + stop + quote, r.badges.map(badgeText), tags);
     // Fallout logged while the talk was being resolved (a duel, a new rivalry) reads better after the line that caused it.
     const c = state.chronicle;
     const first = c.length - (state.chronicleCount - loggedBefore);
@@ -1165,7 +1175,7 @@ function askLabel(state: SocialState, askerId: PersonId, targetId: PersonId, top
     case 'place': return `Tell me about the ${placeOf(state, topic.id).name}.`;
     case 'fact': {
       const f = findFact(state, topic.id);
-      return f ? `Tell me more: "${factText(state, f, { speakerId: askerId, listenerId: targetId })}"` : 'Tell me more about that.';
+      return f ? `What do you know of this: "${factText(state, f, { speakerId: askerId, listenerId: targetId })}"?` : 'Tell me more about that.';
     }
     case 'person': {
       if (topic.id === askerId) return 'What do you make of me?';
