@@ -1,0 +1,240 @@
+/**
+ * Small shared visual helpers for the combat module: qi colours, a soft radial glow
+ * texture (generated as a DataTexture so no canvas is needed), HDR colour helper and a
+ * canvas-text label sprite for master name plates.
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+export const QI_CYAN = 0x6ff2e0;
+export const QI_GOLD = 0xffd36b;
+export const FIRE_ORANGE = 0xff7a2a;
+export const FIRE_HOT = 0xffc46a;
+export const SKY_AZURE = 0x8fd0ff;
+/** Deeper tints for projectiles: bright colours wash out under ACES + bloom, so start saturated. */
+export const FIREBALL_COLOR = 0xff5416;
+export const SKY_ORB_COLOR = 0x4aa8ff;
+export const WHITE_HOT = 0xfff6e0;
+
+/** Colour pushed above 1.0 so it reads as emissive (and feeds bloom when the renderer has it). */
+export function hdr(hex: number, mult: number, out = new THREE.Color()): THREE.Color {
+  return out.setHex(hex).multiplyScalar(mult);
+}
+
+let glowTex: THREE.DataTexture | null = null;
+
+/** Shared soft radial falloff sprite texture (white, alpha = smooth radial gradient). */
+export function glowTexture(): THREE.Texture {
+  if (glowTex) return glowTex;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / size - 0.5;
+      const dy = (y + 0.5) / size - 0.5;
+      const d = Math.min(1, Math.sqrt(dx * dx + dy * dy) * 2);
+      const a = Math.pow(1 - d, 2.2);
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = Math.round(a * 255);
+    }
+  }
+  glowTex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  glowTex.magFilter = THREE.LinearFilter;
+  glowTex.minFilter = THREE.LinearFilter;
+  glowTex.needsUpdate = true;
+  return glowTex;
+}
+
+/** Additive glow sprite (halo). */
+export function makeGlowSprite(hex: number, scale: number, opacity = 1): THREE.Sprite {
+  const mat = new THREE.SpriteMaterial({
+    map: glowTexture(),
+    color: hex,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const s = new THREE.Sprite(mat);
+  s.scale.setScalar(scale);
+  s.renderOrder = 6;
+  return s;
+}
+
+/** Unlit glowing material (colour above 1 so it stays hot through tone mapping). */
+export function glowMaterial(hex: number, mult = 1.25): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color: hdr(hex, mult), fog: false });
+  return m;
+}
+
+/** Additive translucent unlit material. */
+export function additiveMaterial(hex: number, opacity: number, mult = 1): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    color: hdr(hex, mult),
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+}
+
+/** Normal-blended soft sprite: a coloured aura that still reads against bright daylight. */
+export function makeAuraSprite(hex: number, scale: number, opacity = 0.9): THREE.Sprite {
+  const s = makeGlowSprite(hex, scale, opacity);
+  (s.material as THREE.SpriteMaterial).blending = THREE.NormalBlending;
+  s.renderOrder = 5;
+  return s;
+}
+
+const _tint = new THREE.Color();
+
+/** Paint a whole geometry one colour (linear, may exceed 1 for glow) via a vertex colour attribute. */
+export function tintGeometry<T extends THREE.BufferGeometry>(geo: T, hex: number, mult = 1): T {
+  _tint.setHex(hex).multiplyScalar(mult);
+  const n = geo.attributes.position.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    col[i * 3] = _tint.r;
+    col[i * 3 + 1] = _tint.g;
+    col[i * 3 + 2] = _tint.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+
+/** A tinted box at a position (building block for merged, single-draw-call props). */
+export function tintedBox(
+  hex: number,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  mult = 1,
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return tintGeometry(g, hex, mult);
+}
+
+/** Merge tinted parts into one geometry (and free the parts). */
+export function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  for (const g of parts) g.dispose();
+  if (!merged) throw new Error('combat: mergeParts failed');
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Lit material for merged, vertex-coloured props. A little of the vertex colour is added as
+ * emissive so the prop keeps its hue in shadow / at night (per-part emissive is not possible
+ * on a merged mesh).
+ */
+export function vertexLitMaterial(emissive = 0.14): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vColor.rgb * ${emissive.toFixed(3)};`,
+    );
+  };
+  mat.customProgramCacheKey = () => `combat-vertex-lit-${emissive.toFixed(3)}`;
+  return mat;
+}
+
+/** Unlit glowing material for merged, vertex-coloured props (colours may exceed 1). */
+export function vertexGlowMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+}
+
+/** World size of a name plate at the reference camera distance. */
+const PLATE_W = 2.2;
+const PLATE_CANVAS_W = 200;
+const PLATE_CANVAS_H = 56;
+const PLATE_H = (PLATE_W * PLATE_CANVAS_H) / PLATE_CANVAS_W;
+const PLATE_REF_DIST = 14;
+
+/**
+ * Billboarded name + HP bar plate (canvas texture). The canvas is only redrawn when the
+ * displayed hp fraction changes, so it costs nothing per frame.
+ */
+export class NamePlate {
+  readonly sprite: THREE.Sprite;
+  private canvas: HTMLCanvasElement;
+  private g: CanvasRenderingContext2D | null;
+  private texture: THREE.CanvasTexture;
+  private lastFrac = -1;
+
+  constructor(
+    private readonly label: string,
+    private readonly barColor: string,
+  ) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = PLATE_CANVAS_W;
+    this.canvas.height = PLATE_CANVAS_H;
+    this.g = this.canvas.getContext('2d');
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthWrite: false, fog: false });
+    this.sprite = new THREE.Sprite(mat);
+    // Anchored at its bottom edge so it can sit tight above a head at any size.
+    this.sprite.center.set(0.5, 0);
+    this.sprite.scale.set(PLATE_W, PLATE_H, 1);
+    this.sprite.renderOrder = 8;
+    this.set(1);
+  }
+
+  /**
+   * Size + fade for the current camera distance: compact up close (never looms over the
+   * screen), roughly constant on screen at fighting range, shrinking and fading out far away.
+   */
+  view(distance: number): void {
+    const k = Math.max(0.3, Math.min(1.5, distance / PLATE_REF_DIST));
+    this.sprite.scale.set(PLATE_W * k, PLATE_H * k, 1);
+    const fade = Math.max(0, Math.min(1, (75 - distance) / 30));
+    this.sprite.material.opacity = fade;
+    this.sprite.visible = fade > 0.01;
+  }
+
+  set(frac: number): void {
+    const f = Math.round(Math.max(0, Math.min(1, frac)) * 100) / 100;
+    if (f === this.lastFrac) return;
+    this.lastFrac = f;
+    const g = this.g;
+    if (!g) return;
+    const W = PLATE_CANVAS_W;
+    g.clearRect(0, 0, W, PLATE_CANVAS_H);
+    // Name with an ink outline so it reads against sky and walls alike.
+    g.font = '700 26px "Segoe UI", system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = 5;
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(12,8,6,0.92)';
+    g.strokeText(this.label, W / 2, 18);
+    g.fillStyle = '#fff3d6';
+    g.fillText(this.label, W / 2, 18);
+    // HP bar: ink frame, dark trough, coloured fill, gold end caps.
+    const x0 = 14, bw = W - 28;
+    g.fillStyle = 'rgba(12,8,6,0.88)';
+    g.fillRect(x0 - 3, 36, bw + 6, 16);
+    g.fillStyle = 'rgba(70,52,40,0.9)';
+    g.fillRect(x0, 39, bw, 10);
+    g.fillStyle = this.barColor;
+    g.fillRect(x0, 39, bw * f, 10);
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    g.fillRect(x0, 39, bw * f, 3);
+    g.fillStyle = '#ffd36b';
+    g.fillRect(x0 - 5, 34, 4, 20);
+    g.fillRect(x0 + bw + 1, 34, 4, 20);
+    this.texture.needsUpdate = true;
+  }
+}

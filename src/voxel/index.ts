@@ -100,8 +100,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       gravity: 0.55,
       glow: true,
     });
-    fx.flash(position, color, radius * 1.6, 0.3);
-    fx.shockwave(tmp.copy(position), color, radius * 2.6, 0.45);
+    fx.flash(position, color, radius * 1.5, 0.26);
+    fx.shockwave(tmp.copy(position), color, radius * 1.9, 0.4);
     return removed;
   }
 

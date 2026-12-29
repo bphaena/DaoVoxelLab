@@ -40,15 +40,28 @@ class DebrisPool {
   private readonly resting = new Uint8Array(DEBRIS_POOL);
   private cursor = 0;
   private alive = 0;
+  /** Unlit fraction of the debris colour (dimmed at night by the environment). */
+  readonly floor = { value: 0.3 };
 
   constructor(private readonly world: VoxelWorld) {
     const geo = new THREE.BoxGeometry(1, 1, 1);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    // An ambient floor (a little of the chunk's own colour, unlit) so a tumbling chunk
+    // still reads as plaster / stone / timber when it is in shadow or facing away.
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uFloor = this.floor;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uFloor;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uFloor;');
+    };
+    mat.customProgramCacheKey = () => 'dao-debris';
     this.mesh = new THREE.InstancedMesh(geo, mat, DEBRIS_POOL);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
+    // Debris casts shadows but is not shadowed itself: a crater is mostly in shade, and
+    // shadowed dark chunks read as black specks.
     this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
+    this.mesh.receiveShadow = false;
     for (let i = 0; i < DEBRIS_POOL; i++) {
       this.mesh.setMatrixAt(i, ZERO_MATRIX);
       this.mesh.setColorAt(i, tmpColor.set(0xffffff));
@@ -87,8 +100,11 @@ class DebrisPool {
       this.size[i] = 0.32 + Math.random() * 0.42;
       this.resting[i] = 0;
       const def = BLOCKS[v.id] ?? BLOCKS[4];
-      const shade = 0.82 + Math.random() * 0.3;
-      tmpColor.set(def.topColor !== undefined && Math.random() < 0.35 ? def.topColor : def.color).multiplyScalar(shade);
+      const shade = 0.9 + Math.random() * 0.3;
+      // sRGB hex -> linear, then lift the darkest materials (slate, dark timber) a little.
+      tmpColor.set(def.topColor !== undefined && Math.random() < 0.35 ? def.topColor : def.color);
+      const lift = 0.035;
+      tmpColor.r = (tmpColor.r + lift) * shade; tmpColor.g = (tmpColor.g + lift) * shade; tmpColor.b = (tmpColor.b + lift) * shade;
       this.mesh.setColorAt(i, tmpColor);
     }
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
@@ -334,9 +350,69 @@ class ParticlePool {
 
 // ============================================================================ flashes + rings
 
+const PULSE_VERT = /* glsl */ `
+uniform float uPull;
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  // Flash sprites are pulled toward the camera so they wrap the impact point instead of
+  // being sliced by the wall / floor they sit on (never past the near plane).
+  mv.z += min(uPull, max(0.0, -mv.z - 0.6));
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+/** Thin soft ring: gaussian band, fading to nothing on both its inner and outer edge. */
+const RING_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float d = (r - 0.84) / 0.055;
+  float band = exp(-d * d);
+  float wake = smoothstep(0.25, 0.84, r) * step(r, 0.84) * 0.12;
+  gl_FragColor = vec4(uColor * (band + wake) * uOpacity, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+/** Soft radial glow: hot small core, wide feathered falloff, zero at the sprite edge. */
+const FLASH_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float a = clamp(1.0 - r, 0.0, 1.0);
+  float glow = a * a * a * 0.6 + pow(a, 8.0) * 0.55;
+  vec3 col = mix(uColor, vec3(1.0, 0.93, 0.8), pow(a, 6.0) * 0.6);
+  gl_FragColor = vec4(col * glow * uOpacity, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+function pulseMaterial(fragmentShader: string): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0xffffff) }, uOpacity: { value: 0 }, uPull: { value: 0 } },
+    vertexShader: PULSE_VERT,
+    fragmentShader,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+}
+
+const WARM_FLASH = new THREE.Color(0xffc27a);
+
 interface Pulse {
   mesh: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
+  material: THREE.ShaderMaterial;
   time: number;
   duration: number;
   radius: number;
@@ -371,34 +447,21 @@ export class Effects implements IEffects {
     this.debris = new DebrisPool(world);
     this.group.add(this.debris.mesh, this.dust.points, this.glow.points);
 
-    const sphereGeo = new THREE.SphereGeometry(1, 20, 14);
+    // Flashes are camera-facing soft glow sprites; rings are flat soft bands on the ground plane.
+    const flashGeo = new THREE.PlaneGeometry(2, 2);
     for (let i = 0; i < FLASH_SPHERES; i++) {
-      const material = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      });
-      const mesh = new THREE.Mesh(sphereGeo, material);
+      const material = pulseMaterial(FLASH_FRAG);
+      const mesh = new THREE.Mesh(flashGeo, material);
       mesh.visible = false;
+      mesh.frustumCulled = false;
       mesh.renderOrder = 7;
       this.group.add(mesh);
       this.spheres.push({ mesh, material, time: 0, duration: 0, radius: 1 });
     }
-    const ringGeo = new THREE.RingGeometry(0.78, 1, 56);
+    const ringGeo = new THREE.PlaneGeometry(2, 2);
     ringGeo.rotateX(-Math.PI / 2);
     for (let i = 0; i < RINGS; i++) {
-      const material = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
-      });
+      const material = pulseMaterial(RING_FRAG);
       const mesh = new THREE.Mesh(ringGeo, material);
       mesh.visible = false;
       mesh.renderOrder = 7;
@@ -414,9 +477,10 @@ export class Effects implements IEffects {
     }
   }
 
-  /** Dust is unlit, so the environment dims it at night. */
+  /** Dust and the debris ambient floor are unlit, so the environment dims them at night. */
   setDustBrightness(v: number): void {
     this.dust.material.uniforms.uDim.value = v;
+    this.debris.floor.value = 0.3 * v;
   }
 
   spawnDebris(voxels: readonly VoxelRecord[], origin: THREE.Vector3, force: number): void {
@@ -434,10 +498,13 @@ export class Effects implements IEffects {
     const s = this.spheres[this.sphereCursor];
     this.sphereCursor = (this.sphereCursor + 1) % FLASH_SPHERES;
     s.mesh.position.copy(position);
-    s.material.color.set(color).multiplyScalar(1.7);
+    // Warm-tinted, never pure white.
+    (s.material.uniforms.uColor.value as THREE.Color).set(color).lerp(WARM_FLASH, 0.4);
     s.time = 0;
-    s.duration = dur;
-    s.radius = Math.max(0.1, radius);
+    s.duration = Math.min(dur, 0.3);
+    s.radius = Math.min(9, Math.max(0.1, radius));
+    s.material.uniforms.uPull.value = s.radius * 0.5;
+    s.material.uniforms.uOpacity.value = 0;
     s.mesh.visible = true;
     const l = this.lights[this.lightCursor];
     this.lightCursor = (this.lightCursor + 1) % FLASH_LIGHTS;
@@ -454,10 +521,11 @@ export class Effects implements IEffects {
     const r = this.rings[this.ringCursor];
     this.ringCursor = (this.ringCursor + 1) % RINGS;
     r.mesh.position.copy(position);
-    r.material.color.set(color).multiplyScalar(1.5);
+    (r.material.uniforms.uColor.value as THREE.Color).set(color);
     r.time = 0;
-    r.duration = Math.max(0.03, duration);
-    r.radius = Math.max(0.1, radius);
+    r.duration = Math.min(0.4, Math.max(0.05, duration * 0.75));
+    r.radius = Math.min(11, Math.max(0.1, radius));
+    r.material.uniforms.uOpacity.value = 0;
     r.mesh.visible = true;
   }
 
@@ -483,8 +551,10 @@ export class Effects implements IEffects {
         continue;
       }
       const e = 1 - (1 - t) * (1 - t);
-      s.mesh.scale.setScalar(s.radius * (0.25 + 0.75 * e));
-      s.material.opacity = 0.85 * (1 - t) * (1 - t);
+      // The sprite is ~2x the nominal radius, but most of that is feathered falloff.
+      s.mesh.scale.setScalar(s.radius * (0.9 + 1.1 * e));
+      s.mesh.quaternion.copy(this.camera.quaternion);
+      s.material.uniforms.uOpacity.value = 1.05 * Math.pow(1 - t, 1.6);
     }
     for (let i = 0; i < RINGS; i++) {
       const r = this.rings[i];
@@ -496,8 +566,8 @@ export class Effects implements IEffects {
         continue;
       }
       const e = 1 - (1 - t) * (1 - t) * (1 - t);
-      r.mesh.scale.setScalar(r.radius * (0.08 + 0.92 * e));
-      r.material.opacity = 0.9 * (1 - t);
+      r.mesh.scale.setScalar((r.radius / 0.84) * (0.15 + 0.85 * e));
+      r.material.uniforms.uOpacity.value = 0.34 * (1 - t) * (1 - t);
     }
     for (let i = 0; i < FLASH_LIGHTS; i++) {
       const l = this.lights[i];

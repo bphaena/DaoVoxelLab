@@ -16,6 +16,7 @@ const VERT = /* glsl */ `
 varying vec2 vUv;
 varying vec3 vTint;
 varying float vPhase;
+varying float vFade;
 void main() {
   vUv = uv;
   #ifdef USE_INSTANCING_COLOR
@@ -24,11 +25,19 @@ void main() {
     vTint = vec3(1.0);
   #endif
   vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vPhase = dot(floor(wp.xyz), vec3(0.37, 0.61, 0.23));
-  gl_Position = projectionMatrix * viewMatrix * wp;
+  vec3 cell = floor((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
+  vPhase = dot(cell, vec3(0.37, 0.61, 0.23));
+  vec4 mv = viewMatrix * wp;
+  // Ghosts right in front of the lens fade out so they never fill the screen, and they
+  // thin out toward the edge of the preview radius instead of popping.
+  float dist = length(mv.xyz);
+  vFade = smoothstep(1.4, 3.4, dist) * (1.0 - smoothstep(12.0, 16.5, dist));
+  gl_Position = projectionMatrix * mv;
 }
 `;
 
+// Plain alpha blending with colours kept below 1.0: overlapping ghosts can never stack
+// up into HDR values, so they do not feed the bloom pass.
 const FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uStrength;
@@ -38,14 +47,16 @@ uniform float uHammer;
 varying vec2 vUv;
 varying vec3 vTint;
 varying float vPhase;
+varying float vFade;
 void main() {
   vec2 e = abs(vUv - 0.5) * 2.0;
-  float edge = smoothstep(0.78, 0.98, max(e.x, e.y));
-  float pulse = 0.72 + 0.28 * sin(uTime * 3.2 + vPhase * 2.0);
+  float edge = smoothstep(0.84, 0.97, max(e.x, e.y));
+  float pulse = 0.8 + 0.2 * sin(uTime * 2.6 + vPhase * 2.0);
   vec3 glow = mix(uTintA, uTintB, uHammer);
-  vec3 col = mix(vTint, glow, 0.55 + 0.25 * edge);
-  float a = (0.13 + 0.87 * edge) * uStrength * pulse;
-  gl_FragColor = vec4(col * a, 1.0);
+  vec3 col = mix(vTint, glow, 0.35 + 0.45 * edge) * 0.82;
+  float a = (0.16 + 0.84 * edge) * uStrength * pulse * vFade;
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -61,11 +72,13 @@ export class GhostVoxels {
   private hammer = 0;
   private readonly m = new THREE.Matrix4();
   private readonly c = new THREE.Color();
+  private readonly aim = new THREE.Vector3();
   /** Number of ghost cubes currently shown. */
   count = 0;
 
   constructor(private readonly ctx: GameContext, private readonly prefabs: PrefabRegistry) {
-    const geo = new THREE.BoxGeometry(0.94, 0.94, 0.94);
+    // Inset cubes: visible gaps between neighbours, so they read as loose missing pieces.
+    const geo = new THREE.BoxGeometry(0.86, 0.86, 0.86);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -78,8 +91,8 @@ export class GhostVoxels {
       fragmentShader: FRAG,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      side: THREE.FrontSide,
     });
     this.mesh = new THREE.InstancedMesh(geo, this.material, MAX_GHOSTS);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -108,7 +121,7 @@ export class GhostVoxels {
     const u = this.material.uniforms;
     u.uTime.value = ctx.game.time;
     u.uHammer.value = this.hammer;
-    u.uStrength.value = 0.2 + 0.62 * this.hammer;
+    u.uStrength.value = 0.16 + 0.3 * this.hammer;
 
     this.timer -= dt;
     const revision = ctx.world.revision;
@@ -123,7 +136,10 @@ export class GhostVoxels {
     this.infoTimer -= dt;
     if (this.infoTimer <= 0) {
       this.infoTimer = 0.2;
-      const p = this.prefabs.nearestDamaged(pos.x, pos.y + 0.9, pos.z, 20);
+      // Prefer the prefab with the most damage around the player / under the crosshair
+      // over whichever damaged prefab merely happens to be nearest.
+      const aim = player ? player.getAimPoint(8, this.aim) : undefined;
+      const p = this.prefabs.focusDamaged(pos.x, pos.y + 0.9, pos.z, 12, 20, aim, 5);
       const cur = ctx.game.nearestDamagedPrefab;
       if (!p) {
         ctx.game.nearestDamagedPrefab = null;

@@ -1,0 +1,152 @@
+/**
+ * combatMath — pure combat maths (three.js math classes only, no DOM / WebGL), so it is
+ * unit-testable in node. Every function guards zero-length vectors and zero divisions:
+ * nothing here may ever return NaN.
+ */
+import { Vector3 } from 'three';
+
+const EPS = 1e-6;
+
+export function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** GOLD parry = the shield was raised no longer than `window` seconds ago. */
+export function isParry(shieldActive: boolean, shieldTime: number, window: number): boolean {
+  return shieldActive && shieldTime >= 0 && shieldTime <= window;
+}
+
+/** Linear 1 -> 0 falloff from the blast centre out to `maxRadius` (0 beyond it). */
+export function blastFalloff(distance: number, maxRadius: number): number {
+  if (!(maxRadius > EPS) || !Number.isFinite(distance)) return 0;
+  return clamp01(1 - Math.max(0, distance) / maxRadius);
+}
+
+/** How far (in blast radii) the rocket-jump push reaches. */
+export const ROCKET_JUMP_REACH = 1.7;
+/** Fraction of the force still applied right at the edge of the reach (keeps jumps punchy). */
+const ROCKET_JUMP_FLOOR = 0.3;
+/** Upward bias added to the (normalised) push direction before re-normalising. */
+const ROCKET_JUMP_UP_BIAS = 0.45;
+
+/**
+ * Rocket-jump impulse: pushes the body away from the blast centre, biased upward, scaled by
+ * distance falloff. Writes the impulse into `out` and returns the 0..1 strength (0 = out of reach).
+ */
+export function rocketJumpImpulse(
+  blast: Vector3,
+  bodyCenter: Vector3,
+  blastRadius: number,
+  force: number,
+  out: Vector3,
+): number {
+  out.set(0, 0, 0);
+  const reach = blastRadius * ROCKET_JUMP_REACH;
+  if (!(reach > EPS) || !Number.isFinite(force)) return 0;
+  const dx = bodyCenter.x - blast.x;
+  const dy = bodyCenter.y - blast.y;
+  const dz = bodyCenter.z - blast.z;
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (!Number.isFinite(dist) || dist >= reach) return 0;
+  if (dist > EPS) out.set(dx / dist, dy / dist, dz / dist);
+  else out.set(0, 1, 0);
+  out.y += ROCKET_JUMP_UP_BIAS;
+  const len = out.length();
+  if (len > EPS) out.multiplyScalar(1 / len);
+  else out.set(0, 1, 0);
+  const strength = ROCKET_JUMP_FLOOR + (1 - ROCKET_JUMP_FLOOR) * blastFalloff(dist, reach);
+  out.multiplyScalar(force * strength);
+  return strength;
+}
+
+/** Velocity that sends a projectile at `position` straight at `target` with the given speed. */
+export function reflectVelocity(position: Vector3, target: Vector3, speed: number, out: Vector3): Vector3 {
+  out.subVectors(target, position);
+  const len = out.length();
+  if (len > EPS) out.multiplyScalar(speed / len);
+  else out.set(0, speed, 0);
+  return out;
+}
+
+/**
+ * Launch velocity for a ballistic arc from `from` that lands on `to` after `flightTime`
+ * seconds under `gravity` (positive, pulls -Y).
+ */
+export function solveBallisticArc(
+  from: Vector3,
+  to: Vector3,
+  gravity: number,
+  flightTime: number,
+  out: Vector3,
+): Vector3 {
+  const t = Math.max(0.05, Number.isFinite(flightTime) ? flightTime : 0.05);
+  const g = Number.isFinite(gravity) ? gravity : 0;
+  return out.set((to.x - from.x) / t, (to.y - from.y) / t + 0.5 * g * t, (to.z - from.z) / t);
+}
+
+/** First-order target lead: where the target will be when a shot of `speed` arrives. */
+export function leadTarget(
+  shooter: Vector3,
+  target: Vector3,
+  targetVelocity: Vector3,
+  speed: number,
+  leadFactor: number,
+  maxLeadTime: number,
+  out: Vector3,
+): Vector3 {
+  const dist = shooter.distanceTo(target);
+  const t = speed > EPS ? Math.min(maxLeadTime, dist / speed) : 0;
+  return out.copy(target).addScaledVector(targetVelocity, t * leadFactor);
+}
+
+/**
+ * True when the offset `to` (from the attacker to the target) lies within the cone around the
+ * unit `dir` (cosHalfAngle = cos of half the cone angle). Point-blank targets always count.
+ */
+export function inCone(dir: Vector3, to: Vector3, cosHalfAngle: number, pointBlank = 1.2): boolean {
+  const len = to.length();
+  if (len <= pointBlank) return true;
+  return (dir.x * to.x + dir.y * to.y + dir.z * to.z) / len >= cosHalfAngle;
+}
+
+/**
+ * First intersection of the segment p0->p1 with a sphere. Returns the segment parameter
+ * t in [0,1], or -1 for a miss. A segment starting inside the sphere returns 0.
+ */
+export function segmentSphere(p0: Vector3, p1: Vector3, center: Vector3, radius: number): number {
+  const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+  const fx = p0.x - center.x, fy = p0.y - center.y, fz = p0.z - center.z;
+  const c = fx * fx + fy * fy + fz * fz - radius * radius;
+  if (c <= 0) return 0;
+  const a = dx * dx + dy * dy + dz * dz;
+  if (a < EPS) return -1;
+  const b = 2 * (fx * dx + fy * dy + fz * dz);
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return -1;
+  const t = (-b - Math.sqrt(disc)) / (2 * a);
+  return t >= 0 && t <= 1 ? t : -1;
+}
+
+/**
+ * Distance from a point to the player's vertical body segment (feet + r .. feet + height - r),
+ * i.e. the capsule axis. Compare against (capsule radius + projectile radius).
+ */
+export function distanceToBodyAxis(point: Vector3, feet: Vector3, height: number, radius: number): number {
+  const lo = feet.y + radius;
+  const hi = Math.max(lo, feet.y + height - radius);
+  const cy = point.y < lo ? lo : point.y > hi ? hi : point.y;
+  const dx = point.x - feet.x, dy = point.y - cy, dz = point.z - feet.z;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+/** Frame-rate independent exponential approach factor (0..1) for rate `k` 1/s. */
+export function damp(k: number, dt: number): number {
+  return 1 - Math.exp(-Math.max(0, k) * Math.max(0, dt));
+}
+
+/** Number of physics sub-steps so no step moves further than `maxStep` or lasts longer than `maxDt`. */
+export function subSteps(speed: number, dt: number, maxStep: number, maxDt: number): number {
+  if (!(dt > 0)) return 1;
+  const n = Math.ceil(Math.max((Math.abs(speed) * dt) / Math.max(EPS, maxStep), dt / Math.max(EPS, maxDt)));
+  return Math.max(1, Math.min(64, Number.isFinite(n) ? n : 1));
+}

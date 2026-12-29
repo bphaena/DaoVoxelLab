@@ -1,113 +1,100 @@
 /**
- * GrappleVisual — the glowing cyan -> gold Qi tether.
+ * GrappleVisual — the glowing Qi tether.
  *
- * A camera-facing ribbon (soft outer glow + hot core) from the hand to the hook point with an
- * animated wobble that tightens as the line reels in, a pulsing hook spark at the anchor, a
- * fast "shoot out" on fire and a whip-back on release / miss. Additive + un-tonemapped so the
- * bloom pass catches it.
+ * A thick camera-facing ribbon from the hand to the hook point: a wide soft cyan glow (additive)
+ * around a solid white-cyan core (HDR, blooms) with gold pulses racing toward the anchor, a wobble
+ * that tightens as the line reels in, and a flaring hook burst at the anchor.
+ *
+ * It is driven by PlayerState: whenever `state.grappleActive` is true the tether is drawn hand ->
+ * `state.grappleAnchor`, whichever code path latched it (E key, IPlayer.fireGrapple(), tests poking
+ * the state), from the very first frame. latch()/miss()/release() only add the one-shot flourishes.
  */
-import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Group, Mesh,
-  MeshBasicMaterial, OctahedronGeometry, Vector3,
-} from 'three';
+import { Color, Group, Mesh, OctahedronGeometry, MeshBasicMaterial, PlaneGeometry, Vector3 } from 'three';
+import type { ShaderMaterial } from 'three';
 import type { GameContext } from '../types';
+import type { PlayerState } from './PlayerState';
+import { RibbonMesh, hdr, makeGlowMaterial, makeRibbonMaterial, ribbonSide } from './glow';
 
-const SEGMENTS = 30;
-const CYAN = new Color(0x6ff2e0);
-const GOLD = new Color(0xffd36b);
-const EXTEND_TIME = 0.07;
+const SEGMENTS = 36;
+const EXTEND_TIME = 0.06;
 const RETRACT_TIME = 0.16;
+/** Half widths in world units (the core is ~0.16 across); both widen with camera distance. */
+const CORE_HALF = 0.08;
+const GLOW_HALF = 0.32;
+
+// linear HDR colours
+const CORE_CYAN = hdr(0x5ff0dc, 1.45);
+const CORE_GOLD = hdr(0xffa828, 2.1);
+const GLOW_CYAN = hdr(0x4fe8d6, 1.5);
+const GLOW_GOLD = hdr(0xffb030, 1.7);
 
 type Mode = 'idle' | 'attached' | 'retract' | 'miss';
 
-class Ribbon {
-  readonly mesh: Mesh;
-  readonly positions: Float32Array;
-  readonly colors: Float32Array;
-  private readonly geo: BufferGeometry;
-
-  constructor(readonly halfWidth: number, readonly brightness: number) {
-    this.positions = new Float32Array(SEGMENTS * 2 * 3);
-    this.colors = new Float32Array(SEGMENTS * 2 * 3);
-    const index: number[] = [];
-    for (let i = 0; i < SEGMENTS - 1; i++) {
-      const a = i * 2;
-      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    this.geo = new BufferGeometry();
-    const pos = new BufferAttribute(this.positions, 3);
-    const col = new BufferAttribute(this.colors, 3);
-    pos.setUsage(DynamicDrawUsage);
-    col.setUsage(DynamicDrawUsage);
-    this.geo.setAttribute('position', pos);
-    this.geo.setAttribute('color', col);
-    this.geo.setIndex(index);
-    this.mesh = new Mesh(this.geo, new MeshBasicMaterial({
-      vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false,
-      side: DoubleSide, toneMapped: false, fog: false,
-    }));
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 5;
-  }
-
-  commit(): void {
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.attributes.color.needsUpdate = true;
-  }
-
-  dispose(): void {
-    this.geo.dispose();
-    (this.mesh.material as MeshBasicMaterial).dispose();
-  }
-}
-
 export class GrappleVisual {
   private readonly group = new Group();
-  private readonly glow = new Ribbon(0.17, 0.9);
-  private readonly core = new Ribbon(0.05, 3.2);
+  private readonly glow: RibbonMesh;
+  private readonly core: RibbonMesh;
+  /** Dark jade "ink" edge under the core so the line also reads against bright plaster / sky. */
+  private readonly ink: RibbonMesh;
+  private readonly inkMat: ShaderMaterial;
+  private readonly glowMat: ShaderMaterial;
+  private readonly coreMat: ShaderMaterial;
   private readonly spark: Mesh;
-  private readonly sparkHalo: Mesh;
+  private readonly burst: Mesh;
+  private readonly burstMat: ShaderMaterial;
   private mode: Mode = 'idle';
   private timer = 0;
   private age = 0;
+  private time = 0;
   private startDist = 1;
   private readonly tip = new Vector3();
 
   private readonly dir = new Vector3();
   private readonly axisA = new Vector3();
   private readonly axisB = new Vector3();
-  private readonly point = new Vector3();
-  private readonly widthVec = new Vector3();
-  private readonly toCam = new Vector3();
+  private readonly side = new Vector3();
+  private readonly tan = new Vector3();
+  private readonly pts = new Float32Array(SEGMENTS * 3);
   private readonly end = new Vector3();
-  private readonly color = new Color();
+  private readonly cc = new Color();
+  private readonly gc = new Color();
 
-  constructor(private readonly ctx: GameContext) {
+  constructor(private readonly ctx: GameContext, private readonly state: PlayerState) {
     this.group.name = 'GrappleTether';
     this.group.visible = false;
-    this.group.add(this.glow.mesh, this.core.mesh);
-    const sparkGeo = new OctahedronGeometry(0.2, 0);
-    this.spark = new Mesh(sparkGeo, new MeshBasicMaterial({
-      color: 0xfff1c0, transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false, fog: false,
-    }));
-    this.sparkHalo = new Mesh(sparkGeo, new MeshBasicMaterial({
-      color: 0xffb84a, transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false, toneMapped: false, fog: false,
-    }));
+    this.glowMat = makeRibbonMaterial({ additive: true, power: 1.3, whiten: 0 });
+    this.coreMat = makeRibbonMaterial({ additive: false, power: 0.5, whiten: 0.35 });
+    this.glow = new RibbonMesh(SEGMENTS, this.glowMat, 5);
+    this.core = new RibbonMesh(SEGMENTS, this.coreMat, 6);
+    this.inkMat = makeRibbonMaterial({ additive: false, power: 0.7, whiten: 0 });
+    this.ink = new RibbonMesh(SEGMENTS, this.inkMat, 4);
+    this.group.add(this.ink.mesh, this.glow.mesh, this.core.mesh);
+
+    this.spark = new Mesh(new OctahedronGeometry(0.22, 0), new MeshBasicMaterial({ color: hdr(0xfff1c0, 3) }));
     this.spark.frustumCulled = false;
-    this.sparkHalo.frustumCulled = false;
-    this.group.add(this.spark, this.sparkHalo);
+    this.burstMat = makeGlowMaterial(hdr(0xffd98a, 2.2), 1, 1.7);
+    this.burst = new Mesh(new PlaneGeometry(1, 1), this.burstMat);
+    this.burst.frustumCulled = false;
+    this.burst.renderOrder = 5;
+    this.group.add(this.spark, this.burst);
     ctx.scene.add(this.group);
   }
 
-  /** The hook latched at `anchor`. */
+  /** The hook latched at `anchor` (one-shot flourish; the line itself follows the state). */
   latch(anchor: Vector3, hand: Vector3): void {
+    this.begin(anchor, hand);
+    this.ctx.voxel.fx.burst({ position: anchor, color: 0xffd36b, count: 14, speed: 5, life: 0.4, size: 0.12, gravity: 0.2, glow: true });
+    this.ctx.voxel.fx.flash(anchor, 0x9ff5e6, 2.2, 0.18);
+  }
+
+  private begin(anchor: Vector3, hand: Vector3): void {
     this.mode = 'attached';
     this.timer = 0;
     this.age = 0;
     this.tip.copy(anchor);
     this.startDist = Math.max(1, anchor.distanceTo(hand));
-    this.ctx.voxel.fx.burst({ position: anchor, color: 0xffd36b, count: 14, speed: 5, life: 0.4, size: 0.12, gravity: 0.2, glow: true });
-    this.ctx.voxel.fx.flash(anchor, 0x9ff5e6, 2.2, 0.18);
+    // draw immediately so even a render before the next update shows the line
+    this.write(hand, 0.45, 1);
   }
 
   /** The shot hit nothing in range: whip out toward `point` and back. */
@@ -132,6 +119,16 @@ export class GrappleVisual {
   }
 
   update(dt: number, time: number, hand: Vector3): void {
+    this.time = time;
+    const s = this.state;
+    // follow the state whichever path changed it
+    if (s.grappleActive) {
+      if (this.mode !== 'attached') this.begin(s.grappleAnchor, hand);
+      else this.tip.copy(s.grappleAnchor);
+    } else if (this.mode === 'attached') {
+      this.mode = 'retract';
+      this.timer = 0;
+    }
     if (this.mode === 'idle') {
       if (this.group.visible) this.group.visible = false;
       return;
@@ -142,20 +139,31 @@ export class GrappleVisual {
     // how far along hand -> tip the line currently reaches, and how bright it is
     let extend = 1, alpha = 1;
     if (this.mode === 'attached') {
-      extend = Math.min(1, this.timer / EXTEND_TIME);
+      extend = Math.min(1, 0.45 + 0.55 * (this.timer / EXTEND_TIME));
     } else if (this.mode === 'retract') {
       extend = 1 - this.timer / RETRACT_TIME;
-      alpha = extend;
+      alpha = Math.max(0, extend);
     } else {
       const out = 0.1;
-      extend = this.timer < out ? this.timer / out : 1 - (this.timer - out) / (RETRACT_TIME * 1.3);
-      alpha = 0.75 * Math.min(1, extend * 1.5);
+      extend = this.timer < out ? Math.max(0.2, this.timer / out) : 1 - (this.timer - out) / (RETRACT_TIME * 1.3);
+      alpha = 0.7 * Math.min(1, Math.max(0, extend) * 1.5);
     }
-    if (extend <= 0 || !Number.isFinite(hand.x + hand.y + hand.z + this.tip.x + this.tip.y + this.tip.z)) {
+    if (extend <= 0) {
+      this.hide();
+      return;
+    }
+    this.write(hand, extend, alpha);
+  }
+
+  /** Rebuild both ribbons + the hook burst for the current hand / tip. */
+  private write(hand: Vector3, extend: number, alpha: number): void {
+    if (!Number.isFinite(hand.x + hand.y + hand.z + this.tip.x + this.tip.y + this.tip.z)) {
       this.hide();
       return;
     }
     this.group.visible = true;
+    const time = this.time;
+    const cam = this.ctx.camera;
 
     const end = this.end.copy(hand).lerp(this.tip, extend);
     const dir = this.dir.copy(end).sub(hand);
@@ -168,65 +176,81 @@ export class GrappleVisual {
     this.axisA.cross(dir).normalize();
     this.axisB.copy(dir).cross(this.axisA).normalize();
 
-    // slack: big right after firing, tightening as it reels in / over time
+    // slack: a whip right after firing, then nearly taut and tightening as it reels in
     const reel = Math.min(1, len / this.startDist);
-    const slack = (0.1 + 0.75 * Math.exp(-this.age * 5)) * (0.25 + 0.75 * reel) * Math.min(1, len / 6);
-    const camPos = this.ctx.camera.position;
+    const slack = (0.04 + 0.6 * Math.exp(-this.age * 6)) * (0.3 + 0.7 * reel) * Math.min(1, len / 6);
+    const attached = this.mode === 'attached';
 
+    // pass 1: the wobbling centre line
+    const pts = this.pts;
     for (let i = 0; i < SEGMENTS; i++) {
       const u = i / (SEGMENTS - 1);
       const envelope = Math.sin(Math.PI * u);
-      const wa = Math.sin(u * 13 - time * 17) * slack * envelope;
-      const wb = Math.cos(u * 9 - time * 13 + 1.7) * slack * envelope * 0.8;
-      const p = this.point.copy(hand).lerp(end, u).addScaledVector(this.axisA, wa).addScaledVector(this.axisB, wb);
-      // face the camera
-      this.toCam.copy(camPos).sub(p);
-      this.widthVec.copy(dir).cross(this.toCam);
-      const wl = this.widthVec.length();
-      if (wl < 1e-5) this.widthVec.copy(this.axisA);
-      else this.widthVec.multiplyScalar(1 / wl);
-
-      // cyan at the hand -> gold at the hook, with qi pulses racing toward the anchor
-      const pulse = 0.72 + 0.28 * Math.sin(u * 22 - time * 30);
-      this.color.copy(CYAN).lerp(GOLD, u * u);
-      for (let r = 0; r < 2; r++) {
-        const rb = r === 0 ? this.glow : this.core;
-        const taper = rb === this.glow ? 0.6 + 0.4 * envelope : 1;
-        // keep a readable on-screen width far down the line
-        const hw = rb.halfWidth * taper * Math.max(1, wl * 0.05);
-        const k = i * 6;
-        rb.positions[k] = p.x + this.widthVec.x * hw;
-        rb.positions[k + 1] = p.y + this.widthVec.y * hw;
-        rb.positions[k + 2] = p.z + this.widthVec.z * hw;
-        rb.positions[k + 3] = p.x - this.widthVec.x * hw;
-        rb.positions[k + 4] = p.y - this.widthVec.y * hw;
-        rb.positions[k + 5] = p.z - this.widthVec.z * hw;
-        const b = rb.brightness * pulse * alpha;
-        const cr = this.color.r * b, g = this.color.g * b, bl = this.color.b * b;
-        rb.colors[k] = cr; rb.colors[k + 1] = g; rb.colors[k + 2] = bl;
-        rb.colors[k + 3] = cr; rb.colors[k + 4] = g; rb.colors[k + 5] = bl;
-      }
+      const wa = Math.sin(u * 11 - time * 17) * slack * envelope;
+      const wb = Math.cos(u * 8 - time * 13 + 1.7) * slack * envelope * 0.8;
+      pts[i * 3] = hand.x + (end.x - hand.x) * u + this.axisA.x * wa + this.axisB.x * wb;
+      pts[i * 3 + 1] = hand.y + (end.y - hand.y) * u + this.axisA.y * wa + this.axisB.y * wb;
+      pts[i * 3 + 2] = hand.z + (end.z - hand.z) * u + this.axisA.z * wa + this.axisB.z * wb;
     }
-    this.glow.commit();
-    this.core.commit();
+    // pass 2: widen each cross-section toward the camera using the LOCAL tangent (so the ribbon
+    // keeps its full width even when the line is seen nearly end-on, i.e. aiming at the anchor)
+    for (let i = 0; i < SEGMENTS; i++) {
+      const u = i / (SEGMENTS - 1);
+      const envelope = Math.sin(Math.PI * u);
+      const px = pts[i * 3], py = pts[i * 3 + 1], pz = pts[i * 3 + 2];
+      const i0 = Math.max(0, i - 1) * 3, i1 = Math.min(SEGMENTS - 1, i + 1) * 3;
+      this.tan.set(pts[i1] - pts[i0], pts[i1 + 1] - pts[i0 + 1], pts[i1 + 2] - pts[i0 + 2]);
+      if (this.tan.lengthSq() < 1e-10) this.tan.copy(dir);
+      const dist = ribbonSide(cam, px, py, pz, this.tan, this.axisA, this.side);
+      // keep a constant-ish screen presence far down the line
+      const far = Math.max(1, dist * 0.07);
 
-    // hook spark
-    const beat = 1 + 0.25 * Math.sin(time * 24);
-    const sparkScale = (this.mode === 'attached' ? 1 : 0.6) * alpha * beat * (1 + 1.6 * Math.exp(-this.age * 9));
+      // gold pulses racing from the hand to the hook
+      const wave = Math.sin(u * len * 0.55 - time * 16);
+      const pulse = wave > 0 ? wave * wave * wave * wave : 0;
+      const goldMix = Math.min(1, pulse + u * u * 0.25);
+      this.cc.copy(CORE_CYAN).lerp(CORE_GOLD, goldMix);
+      this.gc.copy(GLOW_CYAN).lerp(GLOW_GOLD, goldMix);
+      const bead = 1 + pulse * 0.6;
+
+      const ch = CORE_HALF * far * bead;
+      this.core.set(i, px, py, pz, this.side.x * ch, this.side.y * ch, this.side.z * ch, this.cc.r, this.cc.g, this.cc.b, alpha);
+      const ih = ch * 2.1;
+      this.ink.set(i, px, py, pz, this.side.x * ih, this.side.y * ih, this.side.z * ih, 0.012, 0.07, 0.085, alpha * 0.62);
+      const gh = GLOW_HALF * far * bead * (0.75 + 0.25 * envelope);
+      const ga = alpha * (0.7 + 0.3 * pulse);
+      this.glow.set(i, px, py, pz, this.side.x * gh, this.side.y * gh, this.side.z * gh, this.gc.r, this.gc.g, this.gc.b, ga);
+    }
+    this.core.commit();
+    this.glow.commit();
+    this.ink.commit();
+
+    // hook burst: flares on latch, then a steady pulsing star at the anchor
+    const flare = Math.exp(-this.age * 8);
+    const beat = 1 + 0.2 * Math.sin(time * 22);
+    const distEnd = cam.position.distanceTo(end);
+    const farEnd = Math.max(1, distEnd * 0.04);
+    const k = (attached ? 1 : 0.55) * alpha;
     this.spark.position.copy(end);
-    this.spark.scale.setScalar(sparkScale);
+    this.spark.scale.setScalar(k * beat * (1 + 1.5 * flare) * farEnd);
     this.spark.rotation.set(time * 5, time * 7, 0);
-    this.sparkHalo.position.copy(end);
-    this.sparkHalo.scale.setScalar(sparkScale * 2.3);
-    this.sparkHalo.rotation.set(-time * 3, time * 2, time * 4);
+    this.burst.position.copy(end);
+    this.burst.quaternion.copy(cam.quaternion);
+    this.burst.scale.setScalar((1.7 + 2.6 * flare) * beat * farEnd * Math.max(0.3, k));
+    this.burstMat.uniforms.uOpacity.value = k * (0.75 + 0.6 * flare);
   }
 
   dispose(): void {
     this.ctx.scene.remove(this.group);
     this.glow.dispose();
     this.core.dispose();
+    this.ink.dispose();
+    this.inkMat.dispose();
+    this.glowMat.dispose();
+    this.coreMat.dispose();
     this.spark.geometry.dispose();
     (this.spark.material as MeshBasicMaterial).dispose();
-    (this.sparkHalo.material as MeshBasicMaterial).dispose();
+    this.burst.geometry.dispose();
+    this.burstMat.dispose();
   }
 }

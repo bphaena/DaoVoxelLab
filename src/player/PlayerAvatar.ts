@@ -202,11 +202,12 @@ export class PlayerAvatar {
     // ---- scarf: neck band + a trailing chain of segments
     this.box(body, scarf, 0.36, 0.08, 0.32, 0, 1.44, 0);
     let parent: Object3D = body;
-    for (let i = 0; i < 4; i++) {
+    // (short, broad and always drooping: it must read as cloth tied at the nape, never as a rod)
+    for (let i = 0; i < 3; i++) {
       const seg = new Group();
-      if (i === 0) seg.position.set(0.09, 1.44, 0.15);
-      else seg.position.set(0, 0, 0.25);
-      this.box(seg, scarf, 0.14 - i * 0.012, 0.03, 0.26, 0, 0, 0.125);
+      if (i === 0) seg.position.set(0.07, 1.42, 0.15);
+      else seg.position.set(0, 0, 0.19);
+      this.box(seg, scarf, 0.2 - i * 0.035, 0.035, 0.2, 0, 0, 0.1);
       parent.add(seg);
       parent = seg;
       this.scarf.push(seg);
@@ -417,13 +418,15 @@ export class PlayerAvatar {
       const seg = this.scarf[i];
       const wave = Math.sin(f.time * (8 + wind * 8) - i * 1.1);
       if (i === 0) {
-        // hangs down at rest (rot.x = +PI/2 => points -Y), streams straight back at speed
-        const hang = (1 - wind) * 1.35 + 0.1 + clamp(v.y * 0.03, -0.6, 0.6) * ab;
-        seg.rotation.x = damp(seg.rotation.x, hang + wave * 0.1, 10, dt);
-        seg.rotation.y = wave * 0.18 * (0.3 + wind) - clamp(vR / run, -1, 1) * 0.4;
+        // hangs down at rest (rot.x = +PI/2 => points -Y); at speed it streams back but stays well
+        // below the horizontal so it never pokes out level with the head
+        const hang = (1 - wind) * 0.9 + 0.55 + clamp(v.y * 0.03, -0.25, 0.5) * ab;
+        seg.rotation.x = damp(seg.rotation.x, clamp(hang, 0.5, 1.5) + wave * 0.1, 10, dt);
+        seg.rotation.y = wave * 0.18 * (0.3 + wind) - clamp(vR / run, -1, 1) * 0.3;
       } else {
-        seg.rotation.x = wave * (0.12 + wind * 0.2);
-        seg.rotation.y = Math.cos(f.time * (7 + wind * 6) - i * 1.3) * (0.1 + wind * 0.18);
+        // each further segment curls a little more (cloth curve) and flutters
+        seg.rotation.x = 0.16 * (1 - wind * 0.5) + wave * (0.12 + wind * 0.22);
+        seg.rotation.y = Math.cos(f.time * (7 + wind * 6) - i * 1.3) * (0.1 + wind * 0.2);
       }
     }
 

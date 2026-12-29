@@ -171,7 +171,7 @@ const CSS = /* css */ `
 .dv-hint-dn.is-night{color:#b9cdfd}
 .dv-hint-fps{min-width:44px;font-size:10px;font-weight:700;color:var(--dim)}
 .dv-hint-fps.is-bad{color:#ff8a70}
-.dv-hint-moves{margin-top:3px;font-size:10px;color:rgba(245,240,228,.72);white-space:nowrap}
+.dv-hint-moves{margin-top:3px;font-size:10px;color:rgba(245,240,228,.9);white-space:nowrap}
 .dv-root.is-tuner .dv-hint{opacity:0}
 
 /* ------------------------------------------------------------------ floating damage numbers */

@@ -122,6 +122,8 @@ export class ControlsHint {
   }
 
   update(dt: number, game: GameState): void {
+    // Staged screenshots run on a software renderer; the frame counter there is meaningless noise.
+    if (game.screenshotMode && this.fps.style.display !== 'none') this.fps.style.display = 'none';
     const night = !!game.isNight;
     if (night !== this.lastNight) {
       this.lastNight = night;

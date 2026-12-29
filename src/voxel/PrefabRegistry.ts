@@ -263,4 +263,51 @@ export class PrefabRegistry implements IPrefabRegistry {
     }
     return best;
   }
+
+  /**
+   * The damaged prefab the player is most plausibly repairing: the one owning the most
+   * missing voxels within `radius` of the point, with voxels near the optional aim point
+   * counting several times over. Falls back to `nearestDamaged(.., fallbackDist)`.
+   */
+  focusDamaged(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    fallbackDist: number,
+    aim?: { x: number; y: number; z: number },
+    aimRadius = 5,
+  ): PrefabInfo | null {
+    if (!(radius >= 0) || !Number.isFinite(x + y + z)) return null;
+    const r2 = radius * radius;
+    const a2 = aimRadius * aimRadius;
+    const useAim = !!aim && Number.isFinite(aim.x + aim.y + aim.z);
+    const sx = this.sx, sxz = this.sxz;
+    let best: PrefabInfo | null = null;
+    let bestScore = 0;
+    for (let p = 0; p < this.prefabs.length; p++) {
+      const set = this.missing[p];
+      if (set.size === 0) continue;
+      if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > r2) continue;
+      let score = 0;
+      for (const idx of set) {
+        const vy = Math.floor(idx / sxz);
+        const rem = idx - vy * sxz;
+        const vz = Math.floor(rem / sx);
+        const vx = rem - vz * sx;
+        const dx = vx + 0.5 - x, dy = vy + 0.5 - y, dz = vz + 0.5 - z;
+        if (dx * dx + dy * dy + dz * dz > r2) continue;
+        score += 1;
+        if (useAim) {
+          const ex = vx + 0.5 - aim!.x, ey = vy + 0.5 - aim!.y, ez = vz + 0.5 - aim!.z;
+          if (ex * ex + ey * ey + ez * ez <= a2) score += 4;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = this.prefabs[p];
+      }
+    }
+    return best ?? this.nearestDamaged(x, y, z, fallbackDist);
+  }
 }

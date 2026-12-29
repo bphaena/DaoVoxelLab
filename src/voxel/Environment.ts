@@ -37,6 +37,14 @@ interface Look {
   fog: THREE.Color;
   fogDensity: number;
   cloud: THREE.Color;
+  cloudWarm: THREE.Color;
+  cloudOpacity: number;
+  rimIntensity: number;
+  peakNear: THREE.Color;
+  peakFar: THREE.Color;
+  peakHaze: THREE.Color;
+  peakSnow: THREE.Color;
+  waterSpecular: THREE.Color;
   exposure: number;
   bloomStrength: number;
   bloomThreshold: number;
@@ -55,7 +63,15 @@ const DAY: Look = {
   horizon: new THREE.Color(0xffc38f),
   fog: new THREE.Color(0xeac0a6),
   fogDensity: 0.0037,
-  cloud: new THREE.Color(0xffe9d2),
+  cloud: new THREE.Color(0xfff1e2),
+  cloudWarm: new THREE.Color(0xffb489),
+  cloudOpacity: 0.62,
+  rimIntensity: 0,
+  peakNear: new THREE.Color(0x4d6f69),
+  peakFar: new THREE.Color(0x8fa3d0),
+  peakHaze: new THREE.Color(0xeebfa2),
+  peakSnow: new THREE.Color(0xffe9d6),
+  waterSpecular: new THREE.Color(0x5a4c38),
   exposure: 0.94,
   bloomStrength: 0.22,
   bloomThreshold: 1.1,
@@ -65,25 +81,112 @@ const DAY: Look = {
 const NIGHT: Look = {
   sunColor: new THREE.Color(0x8fb0ff),
   sunIntensity: 1.15,
-  hemiSky: new THREE.Color(0x4c66b8),
-  hemiGround: new THREE.Color(0x231f33),
-  hemiIntensity: 1.3,
+  hemiSky: new THREE.Color(0x5c72b4),
+  hemiGround: new THREE.Color(0x2a2740),
+  hemiIntensity: 1.6,
   ambient: new THREE.Color(0x4a5a9a),
-  ambientIntensity: 0.3,
-  zenith: new THREE.Color(0x050a1f),
-  horizon: new THREE.Color(0x1d2b55),
-  fog: new THREE.Color(0x141d3b),
-  fogDensity: 0.0062,
-  cloud: new THREE.Color(0x26335c),
+  ambientIntensity: 0.44,
+  zenith: new THREE.Color(0x070d26),
+  horizon: new THREE.Color(0x2c3e76),
+  fog: new THREE.Color(0x1a2545),
+  fogDensity: 0.0056,
+  cloud: new THREE.Color(0x3a4a7c),
+  cloudWarm: new THREE.Color(0x56679c),
+  cloudOpacity: 0.4,
+  rimIntensity: 0.95,
+  peakNear: new THREE.Color(0x0c1330),
+  peakFar: new THREE.Color(0x18244c),
+  peakHaze: new THREE.Color(0x222f60),
+  peakSnow: new THREE.Color(0x3f5290),
+  waterSpecular: new THREE.Color(0x0a0d14),
   exposure: 1.12,
-  bloomStrength: 0.46,
-  bloomThreshold: 1.05,
+  bloomStrength: 0.58,
+  bloomThreshold: 1.0,
   emissive: 0.9,
 };
 
 /** Direction TO the golden-hour sun (low in the south-west) and TO the moon (north, higher). */
 const SUN_DIR = new THREE.Vector3(-0.58, 0.5, 0.64).normalize();
 const MOON_DIR = new THREE.Vector3(0.22, 0.62, -0.75).normalize();
+/** Direction TO the cool night rim light: low, on the far side from the moon. */
+const RIM_DIR = new THREE.Vector3(-0.42, 0.34, 0.84).normalize();
+
+const CLOUD_VERT = /* glsl */ `
+varying vec2 vUv;
+varying float vSeed;
+varying float vDist;
+void main() {
+  vUv = uv;
+  vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 origin = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vSeed = origin.z * 0.071 + origin.y * 0.37;
+  vec4 mv = viewMatrix * wp;
+  vDist = length(mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+/** Soft lobed wisp: feathered to nothing at the rim, warm under-lit edge. */
+const CLOUD_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform vec3 uWarm;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vSeed;
+varying float vDist;
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  float ang = atan(p.y, p.x);
+  float r = length(p) * (1.0 + 0.17 * sin(ang * 3.0 + vSeed) + 0.09 * sin(ang * 7.0 + vSeed * 2.3) + 0.05 * sin(ang * 13.0 - vSeed));
+  float a = smoothstep(1.0, 0.18, r);
+  a *= a;
+  vec3 col = mix(uColor, uWarm, smoothstep(0.1, 0.95, r) * 0.75);
+  a *= uOpacity * (1.0 - smoothstep(300.0, 470.0, vDist));
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(col, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+const PEAK_VERT = /* glsl */ `
+attribute float aLayer;
+varying float vLayer;
+varying float vY;
+varying vec3 vN;
+void main() {
+  vLayer = aLayer;
+  vY = position.y;
+  vN = normal;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+/**
+ * Ink-wash peaks: each depth layer is paler / bluer than the one in front, every peak
+ * dissolves into mist at its foot, and the tall ones carry a pale cap.
+ */
+const PEAK_FRAG = /* glsl */ `
+uniform vec3 uNear;
+uniform vec3 uFar;
+uniform vec3 uHaze;
+uniform vec3 uSnow;
+uniform vec3 uLightDir;
+varying float vLayer;
+varying float vY;
+varying vec3 vN;
+void main() {
+  vec3 col = mix(uNear, uFar, vLayer);
+  float lit = 0.66 + 0.34 * clamp(dot(vN, uLightDir), 0.0, 1.0) + 0.1 * vN.y;
+  col *= lit;
+  col = mix(col, uSnow, smoothstep(95.0, 150.0, vY) * (0.25 + 0.4 * max(vN.y, 0.0)));
+  float mist = 1.0 - smoothstep(6.0, 30.0 + 34.0 * vLayer, vY);
+  col = mix(col, uHaze, clamp(mist * 0.85 + 0.08 + 0.22 * vLayer, 0.0, 1.0));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
 
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
@@ -151,10 +254,12 @@ export class Environment {
   private readonly fog: THREE.FogExp2;
   private readonly sky: THREE.Mesh;
   private readonly skyMat: THREE.ShaderMaterial;
+  private readonly rim: THREE.DirectionalLight;
   private readonly clouds: THREE.InstancedMesh;
-  private readonly cloudMat: THREE.MeshBasicMaterial;
+  private readonly cloudMat: THREE.ShaderMaterial;
   private readonly cloudData: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
-  private readonly mountainMat: THREE.MeshLambertMaterial;
+  private readonly mountainMat: THREE.ShaderMaterial;
+  private readonly sceneryMat: THREE.MeshLambertMaterial;
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly lightDir = new THREE.Vector3().copy(SUN_DIR);
@@ -197,7 +302,12 @@ export class Environment {
 
     this.hemi = new THREE.HemisphereLight(DAY.hemiSky, DAY.hemiGround, DAY.hemiIntensity);
     this.ambient = new THREE.AmbientLight(DAY.ambient, DAY.ambientIntensity);
-    scene.add(this.hemi, this.ambient);
+    // Cool back light for the night: lifts the faces the moon cannot reach so roofs and
+    // trees separate from the sky and the ground. Always present (intensity 0 by day).
+    this.rim = new THREE.DirectionalLight(0x86a4ee, 0);
+    this.rim.position.copy(RIM_DIR).multiplyScalar(100).add(this.focus);
+    this.rim.target.position.copy(this.focus);
+    scene.add(this.hemi, this.ambient, this.rim, this.rim.target);
 
     // ---- sky dome
     this.skyMat = new THREE.ShaderMaterial({
@@ -223,38 +333,66 @@ export class Environment {
     this.sky.name = 'sky-dome';
     scene.add(this.sky);
 
-    // ---- clouds: flat voxel-ish slabs, unlit, tinted per time of day
-    this.cloudMat = new THREE.MeshBasicMaterial({ color: DAY.cloud, transparent: true, opacity: 0.86, fog: false, depthWrite: false });
+    // ---- clouds: a few soft translucent wisps (layered feathered ellipses), under-lit warm
+    this.cloudMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: DAY.cloud.clone() },
+        uWarm: { value: DAY.cloudWarm.clone() },
+        uOpacity: { value: DAY.cloudOpacity },
+      },
+      vertexShader: CLOUD_VERT,
+      fragmentShader: CLOUD_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
     const cloudParts: typeof this.cloudData = [];
     let seed = 7;
     const rnd = () => {
       seed = (seed * 16807) % 2147483647;
       return seed / 2147483647;
     };
-    for (let c = 0; c < 11; c++) {
-      const cx = (rnd() - 0.5) * 640 + 64, cy = 92 + rnd() * 46, cz = (rnd() - 0.5) * 640 + 64;
-      const parts = 3 + Math.floor(rnd() * 3);
+    for (let c = 0; c < 9; c++) {
+      const cx = (rnd() - 0.5) * 660 + 64, cy = 104 + rnd() * 44, cz = (rnd() - 0.5) * 660 + 64;
+      const parts = 3 + Math.floor(rnd() * 2);
       for (let p = 0; p < parts; p++) {
         cloudParts.push({
-          x: cx + (rnd() - 0.5) * 34, y: cy + (rnd() - 0.5) * 5, z: cz + (rnd() - 0.5) * 22,
-          sx: 26 + rnd() * 34, sy: 3 + rnd() * 3.5, sz: 14 + rnd() * 20,
+          x: cx + (rnd() - 0.5) * 46, y: cy + p * 1.6, z: cz + (rnd() - 0.5) * 26,
+          sx: 54 + rnd() * 56, sy: 1, sz: 26 + rnd() * 30,
         });
       }
     }
     this.cloudData = cloudParts;
-    this.clouds = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.cloudMat, cloudParts.length);
+    const cloudGeo = new THREE.PlaneGeometry(1, 1);
+    cloudGeo.rotateX(-Math.PI / 2);
+    this.clouds = new THREE.InstancedMesh(cloudGeo, this.cloudMat, cloudParts.length);
     this.clouds.frustumCulled = false;
     this.clouds.renderOrder = -50;
     this.clouds.name = 'clouds';
     scene.add(this.clouds);
     this.placeClouds(0);
 
-    // ---- horizon: stepped karst peaks dissolving into the fog
-    this.mountainMat = new THREE.MeshLambertMaterial({ color: 0x6f8478 });
+    // ---- horizon: three layers of stepped ink-wash peaks, each hazier and bluer
+    this.mountainMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uNear: { value: DAY.peakNear.clone() },
+        uFar: { value: DAY.peakFar.clone() },
+        uHaze: { value: DAY.peakHaze.clone() },
+        uSnow: { value: DAY.peakSnow.clone() },
+        uLightDir: { value: SUN_DIR.clone() },
+      },
+      vertexShader: PEAK_VERT,
+      fragmentShader: PEAK_FRAG,
+      fog: false,
+    });
     scene.add(this.buildMountains(rnd));
 
-    // ---- endless meadow around the 128 x 128 town (same voxel shader, so it matches the chunks)
+    // ---- endless meadow around the 128 x 128 town (same voxel shader, so it matches the
+    // chunks) with scattered tree clumps and low terraces so it never reads as a bare plane
     scene.add(this.buildOutskirts(world.sizeX, world.sizeZ));
+    this.sceneryMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    scene.add(this.buildScenery(rnd, world.sizeX, world.sizeZ));
 
     // ---- lantern glow
     this.lanterns = new LanternGlow(world);
@@ -272,7 +410,7 @@ export class Environment {
     const span = 760;
     for (let i = 0; i < this.cloudData.length; i++) {
       const c = this.cloudData[i];
-      let x = c.x + time * 1.4;
+      let x = c.x + time * 1.1;
       x = ((((x + span / 2 - 64) % span) + span) % span) - span / 2 + 64;
       this.m4.makeScale(c.sx, c.sy, c.sz).setPosition(x, c.y, c.z);
       this.clouds.setMatrixAt(i, this.m4);
@@ -283,44 +421,123 @@ export class Environment {
   private buildMountains(rnd: () => number): THREE.Mesh {
     const positions: number[] = [];
     const normals: number[] = [];
+    const layers: number[] = [];
     const indices: number[] = [];
     const box = new THREE.BoxGeometry(1, 1, 1);
     const bp = box.attributes.position, bn = box.attributes.normal, bi = box.index!;
-    const addBox = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => {
+    /** Box rotated by `rot` around Y. */
+    const addBox = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, rot: number, layer: number) => {
       const base = positions.length / 3;
+      const c = Math.cos(rot), s = Math.sin(rot);
       for (let i = 0; i < bp.count; i++) {
-        positions.push(cx + bp.getX(i) * sx, cy + bp.getY(i) * sy, cz + bp.getZ(i) * sz);
-        normals.push(bn.getX(i), bn.getY(i), bn.getZ(i));
+        const lx = bp.getX(i) * sx, lz = bp.getZ(i) * sz;
+        positions.push(cx + lx * c - lz * s, cy + bp.getY(i) * sy, cz + lx * s + lz * c);
+        const nx = bn.getX(i), nz = bn.getZ(i);
+        normals.push(nx * c - nz * s, bn.getY(i), nx * s + nz * c);
+        layers.push(layer);
       }
       for (let i = 0; i < bi.count; i++) indices.push(base + bi.getX(i));
     };
-    const peaks = 22;
-    for (let p = 0; p < peaks; p++) {
-      const ang = (p / peaks) * Math.PI * 2 + rnd() * 0.2;
-      const dist = 190 + rnd() * 150;
-      const px = 64 + Math.cos(ang) * dist, pz = 64 + Math.sin(ang) * dist;
-      const height = 55 + rnd() * 120;
-      let w = 30 + rnd() * 34;
-      let y = GROUND_Y;
-      const steps = 4 + Math.floor(rnd() * 3);
+    /** One stepped peak: a stack of shrinking, drifting, slightly twisted blocks. */
+    const addPeak = (px: number, pz: number, height: number, width: number, layer: number, spire: boolean) => {
+      let w = width;
+      let y = GROUND_Y - 2;
+      const steps = (spire ? 6 : 4) + Math.floor(rnd() * 3);
       let ox = 0, oz = 0;
-      for (let s = 0; s < steps; s++) {
-        const hgt = (height / steps) * (0.8 + rnd() * 0.5);
-        addBox(px + ox, y + hgt / 2, pz + oz, w, hgt, w * (0.7 + rnd() * 0.5));
+      let rot = rnd() * Math.PI;
+      const aspect = 0.65 + rnd() * 0.6;
+      for (let st = 0; st < steps; st++) {
+        const hgt = (height / steps) * (0.75 + rnd() * 0.6);
+        addBox(px + ox, y + hgt / 2, pz + oz, w, hgt, w * aspect, rot, layer);
         y += hgt;
-        ox += (rnd() - 0.5) * w * 0.3;
-        oz += (rnd() - 0.5) * w * 0.3;
-        w *= 0.58 + rnd() * 0.2;
+        ox += (rnd() - 0.5) * w * 0.28;
+        oz += (rnd() - 0.5) * w * 0.28;
+        rot += (rnd() - 0.5) * 0.16;
+        w *= spire ? 0.72 + rnd() * 0.14 : 0.56 + rnd() * 0.2;
+      }
+    };
+    // [count, min distance, distance spread, min height, height spread, min width, width spread, layer]
+    const bands = [
+      [10, 185, 50, 22, 34, 50, 44, 0],
+      [11, 270, 60, 46, 62, 44, 40, 0.5],
+      [12, 370, 60, 80, 85, 64, 60, 1],
+    ];
+    for (const [count, d0, dd, h0, dh, w0, dw, layer] of bands) {
+      for (let p = 0; p < count; p++) {
+        const ang = ((p + rnd() * 0.7) / count) * Math.PI * 2 + layer * 1.3;
+        const dist = d0 + rnd() * dd;
+        const px = 64 + Math.cos(ang) * dist, pz = 64 + Math.sin(ang) * dist;
+        const spire = layer > 0 && rnd() < 0.35;
+        const height = h0 + rnd() * dh;
+        const width = (w0 + rnd() * dw) * (spire ? 0.6 : 1);
+        addPeak(px, pz, height * (spire ? 1.3 : 1), width, layer, spire);
+        // a lower shoulder beside most peaks, so no silhouette is a lone tower
+        if (rnd() < 0.75) {
+          const sa = rnd() * Math.PI * 2;
+          addPeak(px + Math.cos(sa) * width * 0.7, pz + Math.sin(sa) * width * 0.7, height * (0.4 + rnd() * 0.3), width * (0.7 + rnd() * 0.4), layer, false);
+        }
       }
     }
     box.dispose();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('aLayer', new THREE.Float32BufferAttribute(layers, 1));
     geo.setIndex(indices);
     const mesh = new THREE.Mesh(geo, this.mountainMat);
     mesh.name = 'distant-peaks';
     mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  /** Tree clumps and low grassy terraces scattered over the outer meadow (one draw call). */
+  private buildScenery(rnd: () => number, sizeX: number, sizeZ: number): THREE.InstancedMesh {
+    const items: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number; shade: number }[] = [];
+    const outside = (x: number, z: number, m: number) => x < -m || x > sizeX + m || z < -m || z > sizeZ + m;
+    const groundY = GROUND_Y + 1;
+    // terraces: wide, very low grass steps
+    for (let i = 0; i < 26; i++) {
+      const ang = rnd() * Math.PI * 2, dist = 100 + rnd() * 190;
+      const x = sizeX / 2 + Math.cos(ang) * dist, z = sizeZ / 2 + Math.sin(ang) * dist;
+      const w = 26 + rnd() * 44, d = 20 + rnd() * 36;
+      if (!outside(x, z, Math.max(w, d) * 0.5 + 6)) continue;
+      const h = 1 + Math.floor(rnd() * 3);
+      items.push({ x, y: groundY + h / 2, z, sx: w, sy: h, sz: d, color: 0x7da84a, shade: 0.9 + rnd() * 0.14 });
+      if (rnd() < 0.6) items.push({ x: x + (rnd() - 0.5) * 8, y: groundY + h + 0.5, z: z + (rnd() - 0.5) * 8, sx: w * 0.55, sy: 1, sz: d * 0.55, color: 0x7da84a, shade: 0.96 + rnd() * 0.12 });
+    }
+    // tree clumps: pines (two stacked canopies) and bamboo / broadleaf tufts
+    for (let c = 0; c < 46; c++) {
+      const ang = rnd() * Math.PI * 2, dist = 78 + rnd() * 215;
+      const cx = sizeX / 2 + Math.cos(ang) * dist, cz = sizeZ / 2 + Math.sin(ang) * dist;
+      const bamboo = rnd() < 0.3;
+      const trees = 3 + Math.floor(rnd() * 6);
+      for (let t = 0; t < trees; t++) {
+        const x = Math.round(cx + (rnd() - 0.5) * 22), z = Math.round(cz + (rnd() - 0.5) * 22);
+        if (!outside(x, z, 5)) continue;
+        const shade = 0.8 + rnd() * 0.35;
+        if (bamboo) {
+          const h = 6 + Math.floor(rnd() * 5);
+          items.push({ x, y: groundY + h / 2, z, sx: 2, sy: h, sz: 2, color: 0x7fa046, shade });
+          items.push({ x, y: groundY + h + 0.5, z, sx: 4, sy: 3, sz: 4, color: 0x6f9d3a, shade });
+        } else {
+          const h = 7 + Math.floor(rnd() * 6);
+          items.push({ x, y: groundY + 1, z, sx: 1, sy: 2, sz: 1, color: 0x4a3426, shade });
+          items.push({ x, y: groundY + 2 + h * 0.3, z, sx: 5, sy: h * 0.6, sz: 5, color: 0x356443, shade });
+          items.push({ x, y: groundY + 2 + h * 0.8, z, sx: 3, sy: h * 0.5, sz: 3, color: 0x3d7049, shade: shade * 1.08 });
+        }
+      }
+    }
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.sceneryMat, items.length);
+    const col = new THREE.Color();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      this.m4.makeScale(it.sx, it.sy, it.sz).setPosition(it.x, it.y, it.z);
+      mesh.setMatrixAt(i, this.m4);
+      mesh.setColorAt(i, col.set(it.color).multiplyScalar(it.shade));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.name = 'outskirts-scenery';
     return mesh;
   }
 
@@ -414,8 +631,18 @@ export class Environment {
     this.ambient.intensity = lerpLook(a.ambientIntensity, b.ambientIntensity, t);
     this.fog.color.copy(a.fog).lerp(b.fog, t);
     this.fog.density = lerpLook(a.fogDensity, b.fogDensity, t);
-    this.cloudMat.color.copy(a.cloud).lerp(b.cloud, t);
-    this.mountainMat.color.set(0x6f8478).lerp(this.tmpColor.set(0x2a3558), t);
+    const cu = this.cloudMat.uniforms;
+    (cu.uColor.value as THREE.Color).copy(a.cloud).lerp(b.cloud, t);
+    (cu.uWarm.value as THREE.Color).copy(a.cloudWarm).lerp(b.cloudWarm, t);
+    cu.uOpacity.value = lerpLook(a.cloudOpacity, b.cloudOpacity, t);
+    const mu = this.mountainMat.uniforms;
+    (mu.uNear.value as THREE.Color).copy(a.peakNear).lerp(b.peakNear, t);
+    (mu.uFar.value as THREE.Color).copy(a.peakFar).lerp(b.peakFar, t);
+    (mu.uHaze.value as THREE.Color).copy(a.peakHaze).lerp(b.peakHaze, t);
+    (mu.uSnow.value as THREE.Color).copy(a.peakSnow).lerp(b.peakSnow, t);
+    this.rim.intensity = lerpLook(a.rimIntensity, b.rimIntensity, t);
+    this.materials.water.specular.copy(a.waterSpecular).lerp(b.waterSpecular, t);
+    this.materials.uniforms.uNight.value = t;
     const u = this.skyMat.uniforms;
     (u.uZenith.value as THREE.Color).copy(a.zenith).lerp(b.zenith, t);
     (u.uHorizon.value as THREE.Color).copy(a.horizon).lerp(b.horizon, t);
@@ -426,12 +653,12 @@ export class Environment {
       this.bloom.threshold = lerpLook(a.bloomThreshold, b.bloomThreshold, t);
     }
     this.materials.uniforms.uEmissive.value = lerpLook(a.emissive, b.emissive, t);
-    this.materials.uniforms.uSkyTint.value.copy(a.horizon).lerp(b.horizon, t).multiplyScalar(lerpLook(1, 1.6, t));
+    this.materials.uniforms.uSkyTint.value.copy(a.horizon).lerp(b.horizon, t).multiplyScalar(lerpLook(1, 0.85, t));
     // Key light swings from the sun's bearing to the moon's.
     this.lightDir.copy(SUN_DIR).lerp(MOON_DIR, t).normalize();
+    (mu.uLightDir.value as THREE.Vector3).copy(this.lightDir);
   }
 
-  private readonly tmpColor = new THREE.Color();
 
   // ------------------------------------------------------------------ per frame
 

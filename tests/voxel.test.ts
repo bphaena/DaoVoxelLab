@@ -352,6 +352,34 @@ describe('prefab blueprints + hammer repair', () => {
     expect(prefabs.repairNear(0, 0, 0, 5, 0)).toEqual([]);
     expect(prefabs.nearestDamaged(NaN, NaN, NaN, 10)).toBeNull();
     expect(prefabs.integrity(999)).toBe(1);
+    expect(prefabs.focusDamaged(NaN, 0, 0, 12, 20)).toBeNull();
+  });
+
+  it('focusDamaged prefers the prefab with the most damage near the player / aim point', () => {
+    const world = new VoxelWorld(64, 32, 64);
+    const prefabs = new PrefabRegistry(world);
+    world.fill(10, 5, 10, 12, 7, 12, BlockId.Stone);
+    const small = prefabs.register('Lantern Post', { x: 10, y: 5, z: 10 }, { x: 12, y: 7, z: 12 });
+    world.fill(16, 5, 8, 26, 12, 14, BlockId.Plaster);
+    const big = prefabs.register('Big Hall', { x: 16, y: 5, z: 8 }, { x: 26, y: 12, z: 14 });
+    expect(prefabs.focusDamaged(11, 6, 11, 12, 20)).toBeNull();
+
+    // One chipped voxel right next to the player, a real crater a few blocks away.
+    world.setBlock(11, 6, 12, BlockId.Air);
+    world.carveSphere(20, 8, 11, 3);
+    expect(prefabs.prefabs[small.id].missingVoxels).toBe(1);
+    expect(prefabs.prefabs[big.id].missingVoxels).toBeGreaterThan(20);
+    // plain nearest picks the chipped post; the focus query picks the hall
+    expect(prefabs.nearestDamaged(11.5, 6.5, 13.5, 20)?.name).toBe('Lantern Post');
+    expect(prefabs.focusDamaged(11.5, 6.5, 13.5, 12, 20)?.name).toBe('Big Hall');
+    // aiming at the post makes its single voxel count more, but the crater still dominates
+    expect(prefabs.focusDamaged(11.5, 6.5, 13.5, 12, 20, { x: 11.5, y: 6.5, z: 12.5 }, 2)?.name).toBe('Big Hall');
+    // out of the focus radius it falls back to the nearest damaged prefab within fallbackDist
+    expect(prefabs.focusDamaged(11.5, 6.5, 13.5, 2, 20)?.name).toBe('Lantern Post');
+    expect(prefabs.focusDamaged(60, 30, 60, 2, 5)).toBeNull();
+    // once the hall is repaired the post is all that is left
+    prefabs.repairNear(20, 8, 11, 8, 1000);
+    expect(prefabs.focusDamaged(11.5, 6.5, 13.5, 12, 20)?.name).toBe('Lantern Post');
   });
 });
 

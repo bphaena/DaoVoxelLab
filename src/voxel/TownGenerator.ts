@@ -189,16 +189,23 @@ function roofTier(b: Builder, outer: Rect, hole: Rect | null, y: number, lantern
       b.set(x, y, z, edge || ax === az ? B.RoofRidge : B.RoofSlate);
     }
   }
+  // Upturned "flying" eaves: the roof edge sweeps up toward every corner. Big roofs rise
+  // two blocks over the last four edge cells, small ones one block over two.
+  const span = Math.min(outer.x1 - outer.x0, outer.z1 - outer.z0) + 1;
+  const profile = span >= 11 ? [2, 2, 1, 1] : span >= 7 ? [2, 1, 1] : [1, 1];
   const cornersX = [outer.x0, outer.x1], cornersZ = [outer.z0, outer.z1];
   for (let i = 0; i < 2; i++) {
     for (let j = 0; j < 2; j++) {
       const cx = cornersX[i], cz = cornersZ[j];
       const sx = i === 0 ? 1 : -1, sz = j === 0 ? 1 : -1;
-      // Upturned eave: corner + its two edge neighbours rise one block, the tip two.
-      b.set(cx, y + 1, cz, B.RoofRidge);
-      b.set(cx + sx, y + 1, cz, B.RoofSlate);
-      b.set(cx, y + 1, cz + sz, B.RoofSlate);
-      b.set(cx, y + 2, cz, B.GoldTrim);
+      for (let d = 0; d < profile.length; d++) {
+        for (let h = 1; h <= profile[d]; h++) {
+          const id = d === 0 || h === profile[d] ? B.RoofRidge : B.RoofSlate;
+          b.set(cx + sx * d, y + h, cz, id);
+          b.set(cx, y + h, cz + sz * d, id);
+        }
+      }
+      b.set(cx, y + profile[0] + 1, cz, B.GoldTrim);
       if (lanterns) b.set(cx + sx, y - 1, cz + sz, lanternId);
     }
   }

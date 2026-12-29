@@ -21,6 +21,7 @@ attribute vec3 iPos;
 attribute vec3 iColor;
 uniform float uSize;
 uniform float uTime;
+uniform float uNight;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vFlicker;
@@ -34,7 +35,9 @@ void main() {
   // shrink halos that are right in the player's face so they never white out the view
   float nearFade = smoothstep(1.5, 14.0, -mv.z);
   vNear = 0.35 + 0.65 * nearFade;
-  mv.xy += position.xy * uSize * vFlicker * (0.6 + 0.4 * nearFade);
+  // far lanterns (rooftops seen from across town) keep a readable glow at night
+  float farGrow = 1.0 + clamp(-mv.z - 14.0, 0.0, 130.0) * 0.011 * uNight;
+  mv.xy += position.xy * uSize * vFlicker * (0.6 + 0.4 * nearFade) * farGrow;
   mv.z += 0.8; // pull toward the camera so the halo wraps the lantern cube
   gl_Position = projectionMatrix * mv;
 }
@@ -50,7 +53,9 @@ void main() {
   float d = length(vUv - 0.5) * 2.0;
   float a = clamp(1.0 - d, 0.0, 1.0);
   float glow = a * a * a * 0.85 + pow(a, 9.0) * 1.6;
-  gl_FragColor = vec4(vColor * glow * uIntensity * vFlicker * vNear, 1.0);
+  // warm the outer glow slightly (deeper orange toward the rim)
+  vec3 tint = mix(vec3(1.0, 0.82, 0.62), vec3(1.0), a);
+  gl_FragColor = vec4(vColor * tint * glow * uIntensity * vFlicker * vNear, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -95,7 +100,7 @@ export class LanternGlow {
     this.haloGeo.setAttribute('iColor', colAttr);
     this.haloGeo.instanceCount = 0;
     this.haloMat = new THREE.ShaderMaterial({
-      uniforms: { uSize: { value: 4 }, uIntensity: { value: 0.2 }, uTime: { value: 0 } },
+      uniforms: { uSize: { value: 4 }, uIntensity: { value: 0.2 }, uTime: { value: 0 }, uNight: { value: 0 } },
       vertexShader: HALO_VERT,
       fragmentShader: HALO_FRAG,
       transparent: true,
@@ -179,8 +184,9 @@ export class LanternGlow {
     }
     const u = this.haloMat.uniforms;
     u.uTime.value = time;
-    u.uSize.value = 2.4 + 1.5 * night;
-    u.uIntensity.value = 0.08 + 0.36 * night;
+    u.uSize.value = 2.4 + 2.2 * night;
+    u.uIntensity.value = 0.08 + 0.4 * night;
+    u.uNight.value = night;
 
     // ---- choose the lanterns that deserve a real light
     this.assignTimer -= dt;

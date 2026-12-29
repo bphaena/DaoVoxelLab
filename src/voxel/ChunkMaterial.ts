@@ -17,6 +17,10 @@ export interface ChunkMaterials {
     uTime: { value: number };
     uSkyTint: { value: THREE.Color };
     uSeam: { value: number };
+    /** 0 day .. 1 night. */
+    uNight: { value: number };
+    /** Albedo multiplier bright surfaces (plaster) fade to at night. */
+    uNightTint: { value: THREE.Color };
   };
 }
 
@@ -41,6 +45,17 @@ uniform float uEmissive;
 uniform float uTime;
 uniform vec3 uSkyTint;
 uniform float uSeam;
+uniform float uNight;
+uniform vec3 uNightTint;
+float voxHash2(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float voxNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(voxHash2(i), voxHash2(i + vec2(1.0, 0.0)), f.x), mix(voxHash2(i + vec2(0.0, 1.0)), voxHash2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 float voxHash(vec3 p) {
   p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
   p *= 17.0;
@@ -57,14 +72,24 @@ const VOXEL_COLOR_FRAGMENT = /* glsl */ `
   // brightness weathering + a faint warm/cool drift per voxel
   // gentle lift of the darkest albedos (slate, dark timber) so they keep reading as material
   diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.86));
-  diffuseColor.rgb *= 1.0 + (voxN - 0.5) * variance * 2.8;
-  diffuseColor.rgb *= mix(vec3(1.0 + variance * 0.5, 1.0, 1.0 - variance * 0.5), vec3(1.0 - variance * 0.5, 1.0, 1.0 + variance * 0.5), voxN2);
+  // at night bright plaster cools and dims, so the lanterns stay the brightest warm things
+  float voxLum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
+  diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * smoothstep(0.22, 0.6, voxLum) * (1.0 - step(0.2, vVoxData.x)));
+  float voxDist = length(vViewPosition);
+  // the per-voxel checker fades out with distance; far ground keeps only soft patches
+  float voxNear = 1.0 - smoothstep(34.0, 100.0, voxDist);
+  diffuseColor.rgb *= 1.0 + (voxN - 0.5) * variance * 2.8 * voxNear;
+  diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.0 + variance * 0.5, 1.0, 1.0 - variance * 0.5), vec3(1.0 - variance * 0.5, 1.0, 1.0 + variance * 0.5), voxN2), voxNear);
+  // large soft weathering patches (meadow drifts, worn paving) at every distance
+  vec2 voxPp = vVoxPos.xz + vVoxPos.y * 0.37;
+  float voxPatch = voxNoise(voxPp * 0.05) * 0.55 + voxNoise(voxPp * 0.013 + 7.3) * 0.45;
+  diffuseColor.rgb *= 1.0 + (voxPatch - 0.5) * variance * 3.4;
+  diffuseColor.rgb *= mix(vec3(1.0 + variance * 0.9, 1.0, 1.0 - variance * 1.2), vec3(1.0 - variance * 0.6, 1.0, 1.0 + variance * 0.5), voxNoise(voxPp * 0.021 + 3.1));
   // seams between voxels (fade out with distance so they never shimmer)
   vec3 voxF = fract(vVoxPos);
   vec3 voxAbsN = abs(vVoxNormal);
   vec2 voxUv = voxAbsN.x > 0.5 ? voxF.yz : (voxAbsN.y > 0.5 ? voxF.xz : voxF.xy);
   float voxEdge = min(min(voxUv.x, 1.0 - voxUv.x), min(voxUv.y, 1.0 - voxUv.y));
-  float voxDist = length(vViewPosition);
   float voxLine = (1.0 - smoothstep(0.0, 0.045 + voxDist * 0.0015, voxEdge)) * (1.0 - smoothstep(14.0, 52.0, voxDist));
   diffuseColor.rgb *= 1.0 - voxLine * uSeam * (0.05 + variance * 1.5);
   // baked ambient occlusion
@@ -74,7 +99,12 @@ const VOXEL_COLOR_FRAGMENT = /* glsl */ `
 `;
 
 const VOXEL_EMISSIVE_FRAGMENT = /* glsl */ `
-totalEmissiveRadiance += vColor.rgb * vVoxData.x * uEmissive;
+{
+  // paper screens (weak emitters) turn into warm lit windows at night
+  float voxPaper = smoothstep(0.2, 0.3, vVoxData.x) * (1.0 - smoothstep(0.9, 1.1, vVoxData.x));
+  vec3 voxEmis = mix(vColor.rgb, vec3(1.0, 0.56, 0.2), voxPaper * uNight * 0.85);
+  totalEmissiveRadiance += voxEmis * vVoxData.x * uEmissive * (1.0 + voxPaper * uNight * 2.0);
+}
 `;
 
 const WATER_NORMAL_FRAGMENT = /* glsl */ `
@@ -99,6 +129,8 @@ export function createChunkMaterials(): ChunkMaterials {
     uTime: { value: 0 },
     uSkyTint: { value: new THREE.Color(0xffd9a8) },
     uSeam: { value: 1 },
+    uNight: { value: 0 },
+    uNightTint: { value: new THREE.Color(0.5, 0.58, 0.78) },
   };
 
   const opaque = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -118,8 +150,8 @@ export function createChunkMaterials(): ChunkMaterials {
     vertexColors: true,
     transparent: true,
     opacity: 1,
-    shininess: 90,
-    specular: new THREE.Color(0xfff0d0),
+    shininess: 48,
+    specular: new THREE.Color(0x4a4030),
     depthWrite: false,
   });
   water.onBeforeCompile = (shader) => {

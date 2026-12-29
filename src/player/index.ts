@@ -47,7 +47,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
   const rig = new CameraRig(ctx, state);
   const avatar = new PlayerAvatar(ctx, state);
   ctx.scene.add(avatar.root);
-  const tether = new GrappleVisual(ctx);
+  const tether = new GrappleVisual(ctx, state);
   const sword = new FlyingSwordVisual(ctx, state);
   const cmd = createCommand();
 
