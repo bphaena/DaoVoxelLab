@@ -68,6 +68,11 @@ export class PlayerState {
   maxHp = 100;
   qi = 100;
   maxQi = 100;
+  /**
+   * Qi regen is owned by the PLAYER module: it regenerates `qi` only while this is <= 0
+   * (and counts it down). Anything that spends qi (flight boost, shield) sets it to ~0.8.
+   */
+  qiRegenCooldown = 0;
   /** > 0 while briefly invulnerable after a hit. */
   hurtTimer = 0;
 

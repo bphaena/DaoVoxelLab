@@ -216,7 +216,12 @@ export interface AimRay {
 
 export interface IPlayer {
   readonly state: PlayerState;
-  /** Root visual object of the player avatar (for effects attachment). */
+  /**
+   * Root visual object of the player avatar. Contract: its position is the feet position
+   * and its ONLY rotation is rotation.y = body facing yaw (avatar faces local -Z). Banking /
+   * leaning is applied to inner child groups, so other modules may parent things here
+   * (held weapon near local (0.38, 1.05, -0.35), shield sphere centred at local (0, 0.95, 0)).
+   */
   readonly object: Object3D;
   /** Reads ctx.input, steps physics, updates camera + avatar visuals. */
   update(dt: number): void;
