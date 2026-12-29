@@ -1,0 +1,345 @@
+/**
+ * Dao Voxel Lab — the village simulation (Milestone 1, Piece 2).
+ *
+ * A pure, deterministic, headless tycoon sim: no three.js, no DOM, no wall clock, no Math.random.
+ * One tick = one sim-minute. The 3D game is a *view* of this state: it walks bodies along the
+ * travel legs the sim emits and reports back what really happened in the voxel world.
+ */
+import type { PlaceId, VillageLayout } from './layout';
+import { defaultLayout } from './layout';
+import type {
+  DeepPartial, FarmPlot, LedgerSnapshot, OreVein, PlayerJob, PlayerWorkKind, SimConfig, SimCore, SimEvent,
+  SimReport, Stock, Tree, VillageState,
+} from './types';
+import { makeConfig } from './config';
+import { coinTotal, emptyStock, totalGoods } from './goods';
+import { rngFork, rngInt } from './rng';
+import { createPlaces } from './places';
+import { arrive, clearPlan, createVillagers, setAction, villagerPosition } from './villagers';
+import { tickNodes } from './nodes';
+import { tickEconomy } from './economy';
+import { stepVillager } from './tasks';
+import { closeJob, findJob, chargeWood, tickJobs, upsertJob } from './repair';
+import { addHeat, tickCrime, witness } from './crime';
+import { refreshWants } from './needs';
+import {
+  createPlayer, jobOffers, playerBuyBread, playerCollectPay, playerPatrolReached, playerRepaired, playerTakeJob,
+  playerTurnInGoods, playerWork,
+} from './player';
+import type { JobOffer, PlayerWorkResult } from './player';
+import { hashState, parseSave, serializeSim } from './serialize';
+import { makeSnapshot } from './snapshot';
+import { emptySocial } from './social';
+
+export * from './types';
+export * from './layout';
+export { defaultConfig, makeConfig } from './config';
+export { DAY, clockString, dayOf, minuteOfDay, phaseOf } from './clock';
+export { GOODS, auditGoods, anyNegative, circulatingGoods, coinTotal, emptyStock, goodsBalanced, totalGoods, walletsTotal } from './goods';
+export { plotStage, plotFraction, treeStage, veinOre, nodePos, nodeLabel } from './nodes';
+export type { TreeStage } from './nodes';
+export { CAST, FLAG, villagerPosition, travelMinutes } from './villagers';
+export { placeName, placePos } from './places';
+export { computeWants, isWanted } from './needs';
+export { describeAction, describeLocation } from './snapshot';
+export { repairRate } from './repair';
+export { PAY_UNIT } from './player';
+export type { JobOffer, PlayerWorkResult } from './player';
+export type { MemoryEntry, Relation } from './social';
+
+export interface VillageSimOptions {
+  seed?: number;
+  layout?: VillageLayout;
+  config?: DeepPartial<SimConfig>;
+}
+
+export interface VillageSim {
+  readonly state: VillageState;
+  readonly config: SimConfig;
+  readonly layout: VillageLayout;
+  /** treasury + wallets + player coin at creation; `coinTotal(state)` must always equal this. */
+  readonly coinExpected: number;
+  /** Advance the sim by whole sim-minutes (default 1). */
+  tick(minutes?: number): void;
+  /** Tell the sim what really happened in the voxel world. */
+  report(r: SimReport): void;
+  /** Returns everything emitted since the last call and clears the queue. */
+  drainEvents(): SimEvent[];
+  snapshot(): LedgerSnapshot;
+  serialize(): string;
+  hash(): string;
+  /** Hydrate / dehydrate every villager (per-villager: set `state.villagers[i].embodied`). */
+  setEmbodied(on: boolean): void;
+  playerTakeJob(job: PlayerJob | null): void;
+  playerWork(kind: PlayerWorkKind, nodeId: number): PlayerWorkResult;
+  playerRepaired(voxels: number): void;
+  playerPatrolReached(index: number): { ok: boolean; loopDone: boolean; next: number };
+  playerTurnInGoods(): { paid: number; owed: number; goods: Partial<Stock> };
+  playerCollectPay(): { paid: number; owed: number };
+  playerBuyBread(): boolean;
+  jobOffers(): JobOffer[];
+}
+
+function createState(seed: number, layout: VillageLayout, cfg: SimConfig): VillageState {
+  const init = rngFork(seed, 'init');
+  const ripeAt = cfg.growMin * 2;
+  const plots: FarmPlot[] = layout.plots.map((p, i) => {
+    const slot = (i + (seed & 3)) % 4;
+    if (slot === 0) return { id: p.id, state: 'ripe', grown: ripeAt, tendedUntil: 0, claimedBy: -1 };
+    const grown = Math.floor((ripeAt * slot) / 4) + rngInt(init, 400);
+    return { id: p.id, state: 'growing', grown, tendedUntil: cfg.startMinute + 500 + rngInt(init, 700), claimedBy: -1 };
+  });
+  const trees: Tree[] = layout.trees.map((t, i) => {
+    if (t.species === 'pine' && i % 6 === 5) {
+      return { id: t.id, species: t.species, state: 'young', grownMin: 3000 + rngInt(init, 3000), chopMin: 0, claimedBy: -1 };
+    }
+    return { id: t.id, species: t.species, state: 'mature', grownMin: 0, chopMin: 0, claimedBy: -1 };
+  });
+  const veins: OreVein[] = layout.veins.map((v) => ({ id: v.id, ore: cfg.veinCap, regenMin: 0, claimedBy: -1 }));
+  const state: VillageState = {
+    version: 1,
+    seed,
+    rng: rngFork(seed, 'village').rng,
+    minute: cfg.startMinute,
+    places: createPlaces(layout, cfg),
+    villagers: createVillagers(layout, cfg, init),
+    plots,
+    trees,
+    veins,
+    treasury: cfg.treasuryStart,
+    taxRate: cfg.taxRates[1],
+    surplus: emptyStock(),
+    audit: { initial: emptyStock(), produced: emptyStock(), consumed: emptyStock(), imported: emptyStock() },
+    today: { produced: emptyStock(), consumed: emptyStock() },
+    quotas: { ...cfg.quotas },
+    ordersDay: 0,
+    bankedDay: 0,
+    wagesDay: 0,
+    jobs: [],
+    nextJobId: 1,
+    wants: [],
+    crime: { heat: 0, level: 'calm', lastCrimeMinute: -1, x: 0, z: 0, incidents: 0 },
+    player: createPlayer(),
+    social: emptySocial(),
+    stats: {
+      reliefMeals: 0, meals: 0, forcedArrivals: 0, forcedRepairs: 0, jobsOpened: 0, jobsClosed: 0, maxJobAgeMin: 0,
+      wagesPaid: 0, taxCollected: 0, ordersByChief: 0, ordersAuto: 0, bankedByScribe: 0, bankedAuto: 0,
+      maxHunger: 0, starvingMinutes: 0,
+    },
+  };
+  state.audit.initial = totalGoods(state);
+  return state;
+}
+
+function build(state: VillageState, config: SimConfig, layout: VillageLayout, customLayout: boolean): VillageSim {
+  let events: SimEvent[] = [];
+  const core: SimCore = {
+    state,
+    config,
+    layout,
+    emit(e: SimEvent) {
+      events.push(e);
+      // A headless soak never drains: keep only the newest `eventCap` events.
+      if (events.length > config.eventCap * 2) events = events.slice(events.length - config.eventCap);
+    },
+  };
+  const coinExpected = config.treasuryStart + state.villagers.length * config.walletStart;
+
+  function tickOnce(): void {
+    state.minute++;
+    tickNodes(core);
+    tickCrime(core);
+    tickEconomy(core);
+    tickJobs(core);
+    for (let i = 0; i < state.villagers.length; i++) stepVillager(core, state.villagers[i]);
+  }
+
+  function report(r: SimReport): void {
+    switch (r.type) {
+      case 'arrived': {
+        const v = state.villagers[r.vid];
+        if (v && v.travel) arrive(core, v, false);
+        break;
+      }
+      case 'stuck': {
+        // The body cannot get there: complete the leg now and have the world snap it (anti-stuck guarantee).
+        const v = state.villagers[r.vid];
+        if (!v) break;
+        v.stuckCount++;
+        if (v.travel) arrive(core, v, true);
+        break;
+      }
+      case 'pathBlocked': {
+        const v = state.villagers[r.vid];
+        upsertJobForBlock(r.prefabId, r.name, r.x, r.z);
+        if (v) {
+          core.emit({ type: 'shout', vid: v.id, kind: 'blocked', x: r.x, z: r.z });
+          if (v.travel) setAction(core, v, 'wait', v.travel.node, v.travel.place);
+        }
+        break;
+      }
+      case 'damage':
+        upsertJob(core, {
+          mode: 'repair', prefabId: r.prefabId, name: r.name, kind: r.kind, place: r.place ?? null,
+          x: r.x, z: r.z, missing: r.missing,
+        });
+        break;
+      case 'blueprint':
+        upsertJob(core, {
+          mode: 'construct', prefabId: r.prefabId, name: r.name, kind: 'structure', place: r.place ?? null,
+          x: r.x, z: r.z, missing: r.missing, priority: 2,
+        });
+        break;
+      case 'repairProgress': {
+        const job = findJob(state, r.jobId);
+        if (!job) break;
+        const next = Math.max(0, Math.floor(r.missing));
+        if (next < job.missing) chargeWood(core, job, job.missing - next);
+        job.missing = next;
+        if (next <= 0) closeJob(core, job, false);
+        break;
+      }
+      case 'placeIntegrity': {
+        const p = state.places[r.place];
+        if (!p) break;
+        p.integrity = Math.max(0, Math.min(1000, Math.round(r.integrity)));
+        p.operational = p.integrity >= config.operationalIntegrity;
+        if (!p.operational) {
+          for (let i = 0; i < state.jobs.length; i++) {
+            const j = state.jobs[i];
+            if (j.place === r.place && j.kind === 'structure') j.priority = 0;
+          }
+        }
+        break;
+      }
+      case 'nodeDamaged': {
+        if (r.kind === 'plot') {
+          const p = state.plots[r.id];
+          if (!p) break;
+          p.state = 'fallow'; // ruined: a normal sow revives it
+          p.grown = 0;
+        } else if (r.kind === 'tree') {
+          const t = state.trees[r.id];
+          if (!t) break;
+          t.state = 'stump';
+          t.chopMin = 0;
+          t.grownMin = 0;
+        } else {
+          const v = state.veins[r.id];
+          if (!v) break;
+          v.ore = Math.max(0, Math.min(v.ore, Math.floor(r.remaining ?? 0)));
+        }
+        core.emit({ type: 'nodeChanged', kind: r.kind, id: r.id });
+        break;
+      }
+      case 'witness':
+        witness(core, r.crime, r.x, r.z, r.vid);
+        break;
+      case 'villagerHit': {
+        const v = state.villagers[r.vid];
+        if (!v || v.koMinutes > 0) break;
+        v.hp -= Math.max(0, r.dmg);
+        const pos = villagerPosition(v, state.minute);
+        core.emit({ type: 'shout', vid: v.id, kind: 'hurt', x: pos.x, z: pos.z });
+        if (v.hp <= 0) {
+          // Rule 10: nobody dies. Knocked out for an hour, then back to the routine.
+          v.hp = 0;
+          v.koMinutes = config.koMinutes;
+          clearPlan(core, v);
+          if (v.travel) {
+            v.pos.x = pos.x;
+            v.pos.z = pos.z;
+            v.travel = null;
+            v.at = null;
+          }
+          setAction(core, v, 'ko', undefined, v.at);
+          addHeat(core, config.crimeKo);
+        }
+        break;
+      }
+      case 'worldReset': {
+        while (state.jobs.length > 0) closeJob(core, state.jobs[0], false);
+        for (const key in state.places) {
+          state.places[key].integrity = 1000;
+          state.places[key].operational = true;
+        }
+        state.crime.heat = 0;
+        addHeat(core, 0);
+        for (let i = 0; i < state.villagers.length; i++) {
+          const v = state.villagers[i];
+          v.hp = config.hpMax;
+          if (v.koMinutes > 0) {
+            v.koMinutes = 0;
+            setAction(core, v, 'idle', undefined, v.at);
+          }
+        }
+        refreshWants(core);
+        break;
+      }
+    }
+  }
+
+  /** A block is in someone's way: make it the builders' top job (rule 1 + §2.4). */
+  function upsertJobForBlock(prefabId: number | undefined, name: string | undefined, x: number, z: number): void {
+    const pid = prefabId ?? -1;
+    for (let i = 0; i < state.jobs.length; i++) {
+      const j = state.jobs[i];
+      const near = Math.abs(j.x - x) <= 3 && Math.abs(j.z - z) <= 3;
+      if ((pid >= 0 && j.prefabId === pid) || (pid < 0 && j.prefabId < 0 && near)) {
+        j.priority = 0;
+        return;
+      }
+    }
+    upsertJob(core, {
+      mode: 'repair', prefabId: pid, name: name ?? 'Blocked path', kind: pid >= 0 ? 'structure' : 'ground',
+      place: null, x, z, missing: 40, priority: 0,
+    });
+  }
+
+  return {
+    state,
+    config,
+    layout,
+    coinExpected,
+    tick(minutes = 1) {
+      const n = Math.max(0, Math.floor(minutes));
+      for (let i = 0; i < n; i++) tickOnce();
+    },
+    report,
+    drainEvents() {
+      const out = events;
+      events = [];
+      return out;
+    },
+    snapshot: () => makeSnapshot(core, coinExpected),
+    serialize: () => serializeSim(state, config, customLayout ? layout : null),
+    hash: () => hashState(state),
+    setEmbodied(on: boolean) {
+      for (let i = 0; i < state.villagers.length; i++) state.villagers[i].embodied = on;
+    },
+    playerTakeJob: (job) => playerTakeJob(core, job),
+    playerWork: (kind, nodeId) => playerWork(core, kind, nodeId),
+    playerRepaired: (voxels) => playerRepaired(core, voxels),
+    playerPatrolReached: (index) => playerPatrolReached(core, index),
+    playerTurnInGoods: () => playerTurnInGoods(core),
+    playerCollectPay: () => playerCollectPay(core),
+    playerBuyBread: () => playerBuyBread(core),
+    jobOffers: () => jobOffers(core),
+  };
+}
+
+export function createVillageSim(opts: VillageSimOptions = {}): VillageSim {
+  const config = makeConfig(opts.config);
+  const layout = opts.layout ?? defaultLayout();
+  const seed = (opts.seed ?? 1) | 0;
+  const sim = build(createState(seed, layout, config), config, layout, !!opts.layout);
+  if (coinTotal(sim.state) !== sim.coinExpected) throw new Error('village sim: coin ledger does not balance at creation');
+  return sim;
+}
+
+export function restoreVillageSim(json: string): VillageSim {
+  const file = parseSave(json);
+  return build(file.state, file.config, file.layout ?? defaultLayout(), !!file.layout);
+}
+
+export type { PlaceId };

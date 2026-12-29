@@ -19,10 +19,11 @@ const SCENES = {
   '1-golden-hour-overview': () => {
     const { ctx, THREE } = __dao;
     const L = ctx.voxel.landmarks;
-    ctx.voxel.setNight(false);
+    ctx.village.debug.skipTo(10 * 60);
+    __dao.advance(0.05);
     ctx.voxel.finishDayNightTransition?.();
     ctx.player.teleport(L.spawn, L.spawnYaw, 0);
-    const target = new THREE.Vector3(62, 10, 56);
+    const target = new THREE.Vector3(126, 10, 120);
     ctx.voxel.debugCamera?.(L.overviewEye.clone().lerp(target, 0.18), target);
     __dao.advance(0.6);
     return { night: ctx.game.isNight, stats: ctx.voxel.debugStats?.() };
@@ -30,21 +31,23 @@ const SCENES = {
   '2-night-lantern-overview': () => {
     const { ctx, THREE } = __dao;
     const L = ctx.voxel.landmarks;
-    ctx.voxel.setNight(true);
+    ctx.village.debug.skipTo(21 * 60 + 30);
+    __dao.advance(0.05);
     ctx.voxel.finishDayNightTransition?.();
-    const target = new THREE.Vector3(62, 10, 56);
+    const target = new THREE.Vector3(126, 10, 120);
     ctx.voxel.debugCamera?.(L.overviewEye.clone().lerp(target, 0.18), target);
     __dao.advance(0.6);
     return { night: ctx.game.isNight, stats: ctx.voxel.debugStats?.() };
   },
   '3-flying-sword-rooftops': () => {
     const { ctx, THREE } = __dao;
-    ctx.voxel.setNight(false);
+    ctx.village.debug.skipTo(10 * 60);
+    __dao.advance(0.05);
     ctx.voxel.finishDayNightTransition?.();
     // Sweep in over the plaza from the south-west in a gentle left-hand curve (so the ribbon trail
     // bends), filmed from a three-quarter chase camera that shows the blade in profile.
-    const from = new THREE.Vector3(30, 26, 92);
-    let yaw = Math.atan2(-(70 - from.x), -(64 - from.z));
+    const from = new THREE.Vector3(94, 26, 156);
+    let yaw = Math.atan2(-(134 - from.x), -(128 - from.z));
     ctx.combat.selectSlot(2); // flying-sword slot: empty hands while riding
     ctx.player.teleport(from, yaw, -0.04);
     ctx.player.toggleFlyingSword(true);
@@ -90,11 +93,11 @@ const SCENES = {
     };
     // Stand on open plaza south-east of the pavilion, clear of the arch, lantern posts and the dojo wall.
     let stand = null, best = 1e9;
-    for (let x = 74; x <= 84; x++) for (let z = 53; z <= 64; z++) {
+    for (let x = 138; x <= 148; x++) for (let z = 117; z <= 128; z++) {
       if (world.surfaceY(x, z) !== 9 || !clearAround(x, z, 4) || !clearAround(x + 2, z + 4, 4)) continue;
       const e = new THREE.Vector3(x + 0.5, 10.55, z + 0.5);
       const ok = [t1, t2, t3].every((t) => inPav(world.raycast(e.x, e.y, e.z, t.x - e.x, t.y - e.y, t.z - e.z, 60)));
-      const score = Math.hypot(x - 82, z - 61);
+      const score = Math.hypot(x - 146, z - 125);
       if (ok && score < best) { best = score; stand = new THREE.Vector3(x + 0.5, 9, z + 0.5); }
     }
     if (!stand) return { error: 'no clear stand position' };

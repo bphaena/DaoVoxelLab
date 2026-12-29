@@ -97,6 +97,11 @@ export class Input {
     return this.gameplayEnabled && this.keysPressed.has(code);
   }
 
+  /** Like `pressed` but ignores `gameplayEnabled` (modal panels read their own keys with this). */
+  rawPressed(code: string): boolean {
+    return this.keysPressed.has(code);
+  }
+
   mouseDown(button: number): boolean {
     return this.gameplayEnabled && !!this.mouseButtons[button];
   }

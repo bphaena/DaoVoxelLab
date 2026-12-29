@@ -14,7 +14,7 @@ import { Effects } from './Effects';
 import { Environment } from './Environment';
 import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
-import { generateTown } from './TownGenerator';
+import { generateRegion, type RegionManifest } from './RegionGenerator';
 
 /** Extras beyond IVoxelSystem (debug / screenshots / tests). */
 export interface VoxelSystem extends IVoxelSystem {
@@ -33,8 +33,11 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   // ---- town + blueprints
   const prefabs = new PrefabRegistry(world);
-  const landmarks: TownLandmarks = generateTown(world, prefabs);
+  const manifest: RegionManifest = generateRegion(world, prefabs);
+  const landmarks: TownLandmarks = manifest.landmarks;
   const pristine = world.snapshot();
+  manifest.nodes.watch();
+  const resetListeners: (() => void)[] = [];
 
   // ---- rendering
   const materials = createChunkMaterials();
@@ -106,24 +109,40 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   }
 
   function resetTown(): void {
-    world.restore(pristine);
+    world.restore(pristine, { diff: true });
     prefabs.resync();
+    manifest.nodes.reapplyAll();
     env.lanterns.rescan();
     fx.clear();
     ghosts.invalidate();
     ctx.game.nearestDamagedPrefab = null;
+    for (const fn of resetListeners) fn();
+  }
+
+  /** 0 outdoors .. 1 when the camera is inside the cave. */
+  function caveAmount(p: THREE.Vector3): number {
+    let best = 0;
+    for (const v of manifest.cave.darkVolumes) {
+      const d = Math.hypot((p.x - v.cx) / v.rx, (p.y - v.cy) / v.ry, (p.z - v.cz) / v.rz);
+      const f = d >= 1 ? 0 : Math.min(1, (1 - d) / 0.3);
+      if (f > best) best = f;
+    }
+    return best;
   }
 
   return {
     prefabs,
     fx,
     landmarks,
+    manifest,
 
     update(dt: number): void {
-      if (ctx.input.pressed('KeyN')) setNight(!env.isNightTarget);
+      // With a village the clock owns day and night (N skips ahead there).
+      if (!ctx.village && ctx.input.pressed('KeyN')) setNight(!env.isNightTarget);
+      env.setCave(caveAmount(env.viewPosition));
       env.update(dt);
-      chunks.update(ctx.camera.position);
-      fx.setDustBrightness(1 - 0.6 * env.night);
+      chunks.update(env.viewPosition);
+      fx.setDustBrightness(1 - 0.6 * env.darkness);
       fx.update(dt);
       ghosts.update(dt);
     },
@@ -136,7 +155,14 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       env.resize(width, height);
     },
 
+    get viewPosition(): THREE.Vector3 {
+      return env.viewPosition;
+    },
+
     resetTown,
+    onReset(fn: () => void): void {
+      resetListeners.push(fn);
+    },
     setNight,
     toggleDayNight(): void {
       setNight(!env.isNightTarget);
@@ -151,6 +177,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       env.setDebugCamera(pos, target);
     },
     finishDayNightTransition(): void {
+      env.setCave(caveAmount(env.viewPosition));
       env.finishTransition();
     },
     debugStats() {

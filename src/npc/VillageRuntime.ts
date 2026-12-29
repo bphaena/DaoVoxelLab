@@ -1,0 +1,750 @@
+/**
+ * VillageRuntime — binds the headless village sim to the voxel world. Pure logic (no three.js
+ * scene, no DOM) so the whole living village runs in Vitest.
+ *
+ *   sim travel legs   -> NpcBody goals; the body's `arrived` is reported back (deadline = hop)
+ *   sim activities    -> a concrete spot inside the place (oven, bed, plot row, tree, vein)
+ *   sim node state    -> wheat / trees / ore voxels (ResourceNodes); rocket damage flows back
+ *   prefab damage     -> build jobs; builders walk there and re-place voxels swing by swing
+ *   world reset (G)   -> jobs cleared, voxels re-synced, the economy keeps running
+ *
+ * The 3D view (avatars, name plates, sparks) reads `actors` and drains `drainFx()`.
+ */
+import type { IPrefabRegistry, PrefabInfo, Vec3i } from '../types';
+import type { VoxelWorld } from '../voxel/VoxelWorld';
+import type { RegionManifest, RegionPlace } from '../voxel/RegionGenerator';
+import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
+import {
+  createVillageSim, plotStage, repairRate, treeStage, villagerPosition, DAY,
+  type Action, type BuildJob, type DeepPartial, type NodeRef, type PlaceId, type SimConfig, type SimEvent,
+  type Villager, type VillageSim,
+} from '../sim';
+import { NpcBody } from './NpcBody';
+import { PathService, isStandable, nearestStandable, type Cell } from './Pathfinder';
+
+export type FxKind = 'zzz' | 'alert' | 'blocked' | 'hungry' | 'bread' | 'coin' | 'hammer' | 'tool' | 'hurt' | 'happy' | 'question';
+
+export type RuntimeFx =
+  | { type: 'emote'; vid: number; kind: FxKind; seconds: number }
+  | { type: 'strike'; vid: number; action: Action; x: number; y: number; z: number; placed: number }
+  | { type: 'placed'; x: number; y: number; z: number }
+  | { type: 'toast'; text: string; color?: string }
+  | { type: 'day'; day: number };
+
+export interface Actor {
+  vid: number;
+  body: NpcBody;
+  /** Action to show once the body stands still. */
+  action: Action;
+  /** Point the worker faces / reaches toward, or null. */
+  focus: { x: number; y: number; z: number } | null;
+  /** Sim travel leg the body is walking (null = none / already confirmed). */
+  legKey: string | null;
+  legDone: boolean;
+  /** Key of the activity spot the body was last sent to. */
+  spotKey: string;
+  /** Cell key this actor has reserved. */
+  claim: string | null;
+  swing: number;
+  repairBudget: number;
+  /** World cell of the crater the builder is working on. */
+  site: Vec3i | null;
+  blocked: boolean;
+}
+
+export interface RuntimeOptions {
+  seed?: number;
+  config?: DeepPartial<SimConfig>;
+  /** PathService deterministic mode (tests): expansions per update. */
+  expansionsPerUpdate?: number;
+  /** Box the builders must not fill (the player). */
+  avoid?: () => { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | null;
+}
+
+/** Sim-minutes per real second at speed 1. */
+export const MINUTES_PER_SECOND = 2;
+export const SPEEDS = [0, 1, 2, 4, 8] as const;
+
+const SWING_SECONDS = 0.9;
+const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
+  'bake', 'smelt', 'forge', 'serve', 'write', 'stocktake', 'paywages', 'inspect',
+]);
+const cellKey = (c: Vec3i): string => `${c.x},${c.y},${c.z}`;
+const FEET_Y = 9;
+
+export class VillageRuntime {
+  sim: VillageSim;
+  readonly paths: PathService;
+  readonly actors: Actor[] = [];
+  /** Index into SPEEDS. */
+  speedIndex = 1;
+  /** ms spent in the last update: sim ticks / body updates (perf HUD). */
+  simMs = 0;
+  npcMs = 0;
+  readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0 };
+
+  private acc = 0;
+  private fx: RuntimeFx[] = [];
+  private readonly claims = new Map<string, number>();
+  private lastMissing: Int32Array;
+  private readonly lastDamageAt: (Vec3i | null)[] = [];
+  private readonly placeByPrefab = new Map<number, PlaceId>();
+  private readonly unsubscribe: () => void;
+  private watchTimer = 0;
+  private nodeTimer = 0;
+  private readonly plotCleared: number[] = [];
+  private readonly plotLoss: number[] = [];
+  private readonly treeShown: number[] = [];
+  private readonly veinShown: number[] = [];
+  private readonly plotShown: number[] = [];
+  private seed: number;
+
+  constructor(
+    readonly world: VoxelWorld,
+    readonly prefabs: IPrefabRegistry,
+    readonly manifest: RegionManifest,
+    private readonly opts: RuntimeOptions = {},
+  ) {
+    this.seed = opts.seed ?? 1;
+    this.sim = createVillageSim({ seed: this.seed, layout: manifest.layout, config: opts.config });
+    this.paths = new PathService(world, { expansionsPerUpdate: opts.expansionsPerUpdate ?? 0 });
+    this.lastMissing = new Int32Array(prefabs.prefabs.length);
+    for (const id of Object.keys(manifest.places) as PlaceId[]) {
+      const name = manifest.places[id].prefab;
+      if (!name) continue;
+      const p = prefabs.prefabs.find((q) => q.name === name);
+      if (p && !this.placeByPrefab.has(p.id)) this.placeByPrefab.set(p.id, id);
+    }
+    // Remember where each prefab was last hit so the job points at the crater, not the centre.
+    this.unsubscribe = world.onChange((x, y, z) => {
+      const p = this.prefabs.prefabAt(x, y, z);
+      if (p) this.lastDamageAt[p.id] = { x, y, z };
+    });
+    for (let i = 0; i < this.sim.state.villagers.length; i++) {
+      this.actors.push({
+        vid: i, body: new NpcBody(world, this.paths), action: 'idle', focus: null, legKey: null, legDone: false,
+        spotKey: '', claim: null, swing: 0, repairBudget: 0, site: null, blocked: false,
+      });
+    }
+    this.attach();
+  }
+
+  dispose(): void {
+    this.unsubscribe();
+    this.paths.dispose();
+  }
+
+  get speed(): number {
+    return SPEEDS[this.speedIndex];
+  }
+
+  /** Start over with a brand-new village (Shift+G). The voxel world is left as it is. */
+  restart(seed: number): void {
+    this.seed = seed;
+    this.sim = createVillageSim({ seed, layout: this.manifest.layout, config: this.opts.config });
+    this.attach();
+  }
+
+  /** Embody every villager where the sim says they are and draw every node. */
+  private attach(): void {
+    this.sim.setEmbodied(true);
+    this.sim.drainEvents();
+    this.claims.clear();
+    this.acc = 0;
+    for (const a of this.actors) {
+      a.claim = null;
+      a.legKey = null;
+      a.spotKey = '';
+      a.site = null;
+      a.blocked = false;
+    }
+    this.placeAll();
+    this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
+    const S = this.sim.state;
+    for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
+    for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
+    for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
+    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = 0; // any standing damage is re-reported
+    this.reconcile();
+  }
+
+  /** Teleport every body to where the sim believes its villager is. */
+  placeAll(): void {
+    const S = this.sim.state;
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      a.body.setGoal(null);
+      a.legKey = null;
+      a.spotKey = '';
+      let cell: Cell | null = null;
+      if (!v.travel) cell = this.activitySpot(a, v);
+      if (!cell) {
+        const p = villagerPosition(v, S.minute);
+        cell = this.groundNear(Math.round(p.x), Math.round(p.z));
+      }
+      a.body.placeAt(cell);
+    }
+  }
+
+  // ------------------------------------------------------------------ frame
+
+  update(dt: number): void {
+    const speed = this.speed;
+    const t0 = now();
+    if (speed > 0) {
+      this.acc += dt * MINUTES_PER_SECOND * speed;
+      let ticks = Math.floor(this.acc);
+      this.acc -= ticks;
+      if (ticks > 40) ticks = 40;
+      for (let i = 0; i < ticks; i++) {
+        this.sim.tick(1);
+        this.handleEvents(this.sim.drainEvents());
+      }
+    }
+    this.reconcile();
+    const t1 = now();
+    this.simMs = t1 - t0;
+
+    // Bodies walk in real time; at xN the frame is sub-stepped so they keep up with the clock.
+    const steps = Math.max(1, speed);
+    for (let s = 0; s < steps; s++) {
+      this.paths.update(steps > 1 ? 1 : 1.5);
+      for (const a of this.actors) {
+        a.body.update(dt);
+        this.handleBody(a);
+      }
+      if (speed > 0) this.builders(dt);
+    }
+    this.watchTimer -= dt;
+    if (this.watchTimer <= 0) {
+      this.watchTimer = 0.35;
+      this.watchDamage();
+    }
+    this.nodeTimer -= dt;
+    this.nodeDamage();
+    this.harvestProgress();
+    if (this.nodeTimer <= 0) {
+      this.nodeTimer = 1;
+      this.manifest.nodes.tick();
+    }
+    this.npcMs = now() - t1;
+  }
+
+  drainFx(): RuntimeFx[] {
+    const out = this.fx;
+    this.fx = [];
+    return out;
+  }
+
+  /** Jump the clock to the next occurrence of minute-of-day `mod` (N = skip to dawn / dusk). */
+  skipTo(mod: number): void {
+    const S = this.sim.state;
+    let delta = mod - (((S.minute % DAY) + DAY) % DAY);
+    if (delta <= 0) delta += DAY;
+    this.sim.setEmbodied(false);
+    for (let left = delta; left > 0; left -= 30) {
+      this.sim.tick(Math.min(30, left));
+      this.handleEvents(this.sim.drainEvents(), true);
+    }
+    this.sim.setEmbodied(true);
+    for (const a of this.actors) {
+      this.release(a);
+      a.site = null;
+      a.blocked = false;
+    }
+    this.placeAll();
+    this.reconcile();
+  }
+
+  /** The voxel world was restored to pristine (G): the economy carries on, the damage is gone. */
+  onWorldReset(): void {
+    this.sim.report({ type: 'worldReset' });
+    this.handleEvents(this.sim.drainEvents());
+    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = p.missingVoxels;
+    this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
+    const S = this.sim.state;
+    for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
+    for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
+    for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
+    this.manifest.nodes.drainDamage();
+    for (const a of this.actors) {
+      a.site = null;
+      a.blocked = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ sim events
+
+  private handleEvents(events: SimEvent[], headless = false): void {
+    for (const e of events) {
+      switch (e.type) {
+        case 'forceArrive': {
+          if (headless) break;
+          const a = this.actors[e.vid];
+          const v = this.sim.state.villagers[e.vid];
+          this.stats.forcedArrivals++;
+          a.legKey = null;
+          a.blocked = false;
+          const head = v.plan[0];
+          const toSite = !!head && (head.k === 'repair' || (head.k === 'go' && (head.purpose === 'repair' || head.purpose === 'build')));
+          const cell = this.travelCell(a, v, e.x, e.z, e.place, e.node, toSite ? 'repair' : '');
+          a.body.setGoal(null);
+          a.body.hopTo(cell);
+          break;
+        }
+        case 'nodeChanged':
+          this.syncNode(e.kind, e.id);
+          break;
+        case 'jobClosed': {
+          // However the job ended (builders, backstop, or a headless skip), the world must match.
+          const p = this.prefabs.prefabs[e.job.prefabId];
+          if (p && p.missingVoxels > 0 && (e.forced || headless)) {
+            const placed = this.prefabs.repairPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined).length;
+            this.stats.voxelsPlaced += placed;
+            if (e.forced) this.stats.forcedRepairs++;
+          }
+          if (p) this.lastMissing[p.id] = p.missingVoxels;
+          for (const a of this.actors) if (this.sim.state.villagers[a.vid].jobId < 0) a.site = null;
+          break;
+        }
+        case 'shout':
+          if (!headless) this.fx.push({ type: 'emote', vid: e.vid, kind: e.kind === 'hurt' ? 'hurt' : e.kind === 'alarm' ? 'alert' : 'blocked', seconds: 3 });
+          break;
+        case 'wagesPaid':
+          if (!headless) for (const a of this.actors) this.fx.push({ type: 'emote', vid: a.vid, kind: 'coin', seconds: 4 });
+          break;
+        case 'dayStarted':
+          this.fx.push({ type: 'day', day: e.day });
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ villagers -> bodies
+
+  /** Make every body pursue what its villager is doing right now (state-driven, idempotent). */
+  private reconcile(): void {
+    const S = this.sim.state;
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      const t = v.travel;
+      if (t) {
+        const key = `${t.start}:${t.x}:${t.z}`;
+        if (a.legKey !== key) {
+          a.legKey = key;
+          a.legDone = false;
+          a.blocked = false;
+          a.spotKey = '';
+          const cell = this.travelCell(a, v, t.x, t.z, t.place, t.node, t.purpose);
+          a.body.setGoal(cell, { fallback: [cell] });
+        }
+        a.action = v.action;
+        a.focus = null;
+        continue;
+      }
+      a.legKey = null;
+      a.action = v.action;
+      if (v.action === 'repair' && v.jobId >= 0) continue; // builders() drives the body
+      a.site = null;
+      const spot = this.activitySpot(a, v);
+      if (spot) {
+        const key = cellKey(spot);
+        if (a.spotKey !== key) {
+          a.spotKey = key;
+          const at = a.body.cell();
+          if (at.x !== spot.x || at.z !== spot.z || at.y !== spot.y) a.body.setGoal(spot, { fallback: [spot] });
+        }
+      }
+      a.focus = this.focusOf(v);
+    }
+  }
+
+  private handleBody(a: Actor): void {
+    const events = a.body.drainEvents();
+    if (events.length === 0) return;
+    const v = this.sim.state.villagers[a.vid];
+    for (const e of events) {
+      if (e.type === 'arrived') {
+        if (a.legKey && !a.legDone && v.travel) {
+          a.legDone = true;
+          a.blocked = false;
+          this.stats.arrivals++;
+          this.sim.report({ type: 'arrived', vid: a.vid });
+          // The sim moves the villager on at its next tick; reconcile() picks that up.
+        }
+      } else if (e.type === 'blocked') {
+        if (!a.legKey || a.legDone || a.blocked) continue;
+        a.blocked = true;
+        this.stats.blockedReports++;
+        // Whose missing blocks are in the way? Look around the body and around the goal.
+        const p =
+          this.prefabs.nearestDamaged(e.at.x + 0.5, e.at.y + 0.5, e.at.z + 0.5, 20) ??
+          this.prefabs.nearestDamaged(e.goal.x + 0.5, e.goal.y + 0.5, e.goal.z + 0.5, 20);
+        if (p && p.kind !== 'wild' && !e.trapped) {
+          const m = this.prefabs.nearestMissing(p.id, e.at.x, e.at.y, e.at.z);
+          this.sim.report({ type: 'pathBlocked', vid: a.vid, prefabId: p.id, name: p.name, x: m?.x ?? e.at.x, z: m?.z ?? e.at.z });
+        } else {
+          this.sim.report({ type: 'stuck', vid: a.vid }); // nothing to repair: the sim snaps the leg
+        }
+        this.handleEvents(this.sim.drainEvents());
+      } else if (e.type === 'fell') {
+        this.fx.push({ type: 'emote', vid: a.vid, kind: 'hurt', seconds: 2 });
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ where things are
+
+  private place(id: PlaceId | string | null | undefined): RegionPlace | null {
+    return id ? (this.manifest.places as Record<string, RegionPlace | undefined>)[id] ?? null : null;
+  }
+
+  private release(a: Actor): void {
+    if (a.claim && this.claims.get(a.claim) === a.vid) this.claims.delete(a.claim);
+    a.claim = null;
+  }
+
+  /** First free cell of `list` (starting at a per-villager offset); shares when all are taken. */
+  private claimSpot(a: Actor, list: readonly Vec3i[]): Cell {
+    const n = list.length;
+    const start = a.vid % n;
+    for (let i = 0; i < n; i++) {
+      const c = list[(start + i) % n];
+      const key = cellKey(c);
+      const owner = this.claims.get(key);
+      if (owner === undefined || owner === a.vid) {
+        if (a.claim !== key) {
+          this.release(a);
+          this.claims.set(key, a.vid);
+          a.claim = key;
+        }
+        return this.standable(c);
+      }
+    }
+    this.release(a);
+    return this.standable(list[start]);
+  }
+
+  /** The cell itself when a body can stand there right now, else the nearest one that works. */
+  private standable(c: Vec3i): Cell {
+    if (isStandable(this.world, c.x, c.y, c.z)) return { x: c.x, y: c.y, z: c.z };
+    return nearestStandable(this.world, c.x, c.y, c.z, 6) ?? { x: c.x, y: c.y, z: c.z };
+  }
+
+  /** Lowest standable cell in / near a column (street level, not the roof above it). */
+  private groundNear(x: number, z: number, avoidBlueprint = false): Cell {
+    const w = this.world;
+    for (let r = 0; r <= 8; r++) {
+      let best: Cell | null = null, bestD = Infinity;
+      for (let dz = -r; dz <= r; dz++)
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const cx = x + dx, cz = z + dz;
+          if (cx < 1 || cz < 1 || cx >= w.sizeX - 1 || cz >= w.sizeZ - 1) continue;
+          for (let y = 2; y < w.sizeY - 3; y++) {
+            if (!isStandable(w, cx, y, cz)) continue;
+            // Never stand where the blueprint wants a block back (the builder would be entombed).
+            if (avoidBlueprint && (this.prefabs.blueprintAt(cx, y, cz) !== 0 || this.prefabs.blueprintAt(cx, y + 1, cz) !== 0)) break;
+            const d = dx * dx + dz * dz + Math.abs(y - FEET_Y) * 3;
+            if (d < bestD) (bestD = d), (best = { x: cx, y, z: cz });
+            break;
+          }
+        }
+      if (best) return best;
+    }
+    return nearestStandable(w, x, w.surfaceY(x, z) + 1, z, 8) ?? { x, y: w.surfaceY(x, z) + 1, z };
+  }
+
+  private nodeCell(a: Actor, node: NodeRef, k = 0): Cell {
+    const N = this.manifest.nodes;
+    if (node.kind === 'plot') return this.standable(N.plotCell(node.id, k));
+    if (node.kind === 'tree') {
+      const b = N.treeBase(node.id);
+      const sides = a.vid % 2 === 0 ? [[1, 0], [0, 1], [-1, 0], [0, -1]] : [[-1, 0], [0, -1], [1, 0], [0, 1]];
+      for (const [dx, dz] of sides) if (isStandable(this.world, b.x + dx, b.y, b.z + dz)) return { x: b.x + dx, y: b.y, z: b.z + dz };
+      return this.groundNear(b.x + 1, b.z);
+    }
+    const v = this.manifest.layout.veins[node.id];
+    return this.groundNear(Math.round(v.x), Math.round(v.z));
+  }
+
+  private placeSpot(a: Actor, v: Villager, id: PlaceId | string, workish: boolean): Cell | null {
+    const p = this.place(id);
+    if (!p) return null;
+    const list = workish && p.work.length ? p.work : p.inside.length ? p.inside : [p.arrive];
+    return this.claimSpot(a, list);
+  }
+
+  /** Where a travel leg should physically end. */
+  private travelCell(a: Actor, v: Villager, x: number, z: number, place?: PlaceId, node?: NodeRef, purpose = ''): Cell {
+    if (node) return this.nodeCell(a, node);
+    if (purpose === 'repair' || purpose === 'build') {
+      const site = v.jobId >= 0 ? this.job(v.jobId) : null;
+      if (site && site.prefabId >= 0) {
+        this.release(a);
+        return this.siteCell(a, site);
+      }
+    }
+    if (place) {
+      const workish = place === v.work && v.planKind === 'work';
+      const spot = this.placeSpot(a, v, place, workish);
+      if (spot) return spot;
+    }
+    this.release(a);
+    // A point in the open: a build site or a patrol post.
+    const job = v.jobId >= 0 ? this.job(v.jobId) : null;
+    if (job) return this.siteCell(a, job);
+    return this.groundNear(Math.round(x), Math.round(z));
+  }
+
+  /** Where the villager should stand for what it is doing now (null = stay put). */
+  private activitySpot(a: Actor, v: Villager): Cell | null {
+    const node = v.actionNode;
+    if (node) {
+      let k = 0;
+      if (node.kind === 'plot') {
+        const head = v.plan[0];
+        const frac = head && head.k === 'work' && head.total > 0 ? 1 - head.left / head.total : 0;
+        const n = this.manifest.nodes.plots[node.id]?.cells.length ?? 1;
+        k = v.action === 'tend' ? (this.sim.state.minute >> 2) * 7 + a.vid * 13 : Math.floor(frac * (n - 1));
+      }
+      this.release(a);
+      return this.nodeCell(a, node, k);
+    }
+    if (v.action === 'patrol' || v.action === 'investigate' || v.action === 'ko') return null;
+    const place = v.actionPlace ?? v.at;
+    if (!place) return null;
+    const station = place === v.work ? this.place(place)?.stations?.[v.action] : undefined;
+    if (station) return this.claimSpot(a, [station.stand]);
+    return this.placeSpot(a, v, place, WORK_AT_PLACE.has(v.action) && place === v.work);
+  }
+
+  private focusOf(v: Villager): { x: number; y: number; z: number } | null {
+    const N = this.manifest.nodes, node = v.actionNode;
+    if (node) {
+      if (node.kind === 'tree') {
+        const b = N.treeBase(node.id);
+        return { x: b.x + 0.5, y: b.y + 1.2, z: b.z + 0.5 };
+      }
+      if (node.kind === 'vein') {
+        const f = N.veinFace(node.id);
+        return { x: f.x + 0.5, y: f.y + 0.3, z: f.z + 0.5 };
+      }
+      return null;
+    }
+    const p = this.place(v.actionPlace ?? v.at);
+    const station = p && p.id === v.work ? p.stations?.[v.action] : undefined;
+    if (station) return { x: station.look.x + 0.5, y: station.look.y + 0.5, z: station.look.z + 0.5 };
+    if (p && p.look && WORK_AT_PLACE.has(v.action) && p.id === v.work) return { x: p.look.x + 0.5, y: p.look.y + 0.5, z: p.look.z + 0.5 };
+    return null;
+  }
+
+  // ------------------------------------------------------------------ builders
+
+  private job(id: number): BuildJob | null {
+    const jobs = this.sim.state.jobs;
+    for (let i = 0; i < jobs.length; i++) if (jobs[i].id === id) return jobs[i];
+    return null;
+  }
+
+  /** A safe cell beside the job's nearest missing block. */
+  private siteCell(a: Actor, job: BuildJob): Cell {
+    const b = a.body.position;
+    const m = job.prefabId >= 0 ? this.prefabs.nearestMissing(job.prefabId, b.x, b.y, b.z) : null;
+    a.site = m;
+    const x = m ? m.x : Math.round(job.x), z = m ? m.z : Math.round(job.z);
+    // Two builders take opposite sides of the hole.
+    const side = a.vid % 2 === 0 ? 2 : -2;
+    return this.groundNear(x + side, z + (a.vid % 2 === 0 ? 1 : -1), true);
+  }
+
+  private builders(dt: number): void {
+    const S = this.sim.state, cfg = this.sim.config;
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      if (v.action !== 'repair' || v.jobId < 0 || v.travel) {
+        a.swing = 0;
+        continue;
+      }
+      const job = this.job(v.jobId);
+      if (!job || job.prefabId < 0) continue;
+      const prefab = this.prefabs.prefabs[job.prefabId];
+      if (!prefab) continue;
+      const b = a.body.position;
+      if (prefab.missingVoxels <= 0) {
+        this.sim.report({ type: 'repairProgress', jobId: job.id, missing: 0 });
+        this.handleEvents(this.sim.drainEvents());
+        continue;
+      }
+      // Walk to the next hole when the nearest missing block is out of reach.
+      if (!a.site || this.world.getBlock(a.site.x, a.site.y, a.site.z) === this.prefabs.blueprintAt(a.site.x, a.site.y, a.site.z)) {
+        a.site = this.prefabs.nearestMissing(prefab.id, b.x, b.y, b.z);
+      }
+      const m = a.site;
+      if (!m) continue;
+      a.focus = { x: m.x + 0.5, y: m.y + 0.5, z: m.z + 0.5 };
+      const far = Math.hypot(m.x + 0.5 - b.x, m.z + 0.5 - b.z);
+      if (far > 9 && !a.body.moving) {
+        const cell = this.groundNear(m.x + (a.vid % 2 === 0 ? 2 : -2), m.z, true);
+        const key = cellKey(cell);
+        if (a.spotKey !== key) {
+          a.spotKey = key;
+          a.body.setGoal(cell, { fallback: [cell] });
+        }
+      }
+      if (a.body.moving && far > 9) continue;
+
+      let rate = repairRate(cfg, prefab.missingVoxels); // per sim-minute
+      if (v.carry.wood <= 0) rate /= 2;
+      if (!v.hasTool) rate /= cfg.noToolFactor;
+      if (v.hunger >= cfg.hungerStarving) rate /= 2;
+      a.repairBudget += rate * MINUTES_PER_SECOND * dt;
+      a.swing += dt;
+      if (a.swing < SWING_SECONDS) continue;
+      a.swing -= SWING_SECONDS;
+      const n = Math.floor(a.repairBudget);
+      if (n <= 0) continue;
+      const avoid = this.opts.avoid?.() ?? undefined;
+      let placed = this.prefabs.repairNear(m.x + 0.5, m.y + 0.5, m.z + 0.5, 3, n, avoid);
+      if (placed.length === 0) placed = this.prefabs.repairPrefab(prefab.id, n, avoid);
+      a.repairBudget -= placed.length || n; // nothing placeable (player in the way): do not bank it
+      if (placed.length > 0) {
+        this.stats.voxelsPlaced += placed.length;
+        const first = placed[0];
+        this.fx.push({ type: 'strike', vid: a.vid, action: 'repair', x: first.x + 0.5, y: first.y + 0.5, z: first.z + 0.5, placed: placed.length });
+        for (let i = 0; i < placed.length; i += 2) this.fx.push({ type: 'placed', x: placed[i].x + 0.5, y: placed[i].y + 0.5, z: placed[i].z + 0.5 });
+      }
+      this.lastMissing[prefab.id] = prefab.missingVoxels;
+      this.sim.report({ type: 'repairProgress', jobId: job.id, missing: prefab.missingVoxels });
+      this.reportIntegrity(prefab);
+      this.handleEvents(this.sim.drainEvents());
+    }
+  }
+
+  // ------------------------------------------------------------------ damage watcher
+
+  private reportIntegrity(p: PrefabInfo): void {
+    const place = this.placeByPrefab.get(p.id);
+    if (place) this.sim.report({ type: 'placeIntegrity', place, integrity: Math.round(this.prefabs.integrity(p.id) * 1000) });
+  }
+
+  private watchDamage(): void {
+    const list = this.prefabs.prefabs;
+    if (this.lastMissing.length < list.length) {
+      const grown = new Int32Array(list.length);
+      grown.set(this.lastMissing);
+      this.lastMissing = grown;
+    }
+    let reported = false;
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.kind === 'wild') continue;
+      const was = this.lastMissing[p.id], is = p.missingVoxels;
+      if (was === is) continue;
+      this.lastMissing[p.id] = is;
+      const hint = this.lastDamageAt[p.id] ?? { x: (p.min.x + p.max.x) >> 1, y: (p.min.y + p.max.y) >> 1, z: (p.min.z + p.max.z) >> 1 };
+      const m = is > 0 ? this.prefabs.nearestMissing(p.id, hint.x, hint.y, hint.z) ?? hint : hint;
+      this.stats.damageReports++;
+      this.sim.report({
+        type: 'damage', prefabId: p.id, name: p.name, kind: p.kind === 'ground' ? 'ground' : 'structure',
+        x: m.x, z: m.z, missing: is, place: this.placeByPrefab.get(p.id),
+      });
+      this.reportIntegrity(p);
+      reported = true;
+      if (is > was + 3) this.witness(m.x, m.z);
+    }
+    if (reported) this.handleEvents(this.sim.drainEvents());
+  }
+
+  /** Someone awake within earshot of fresh damage reports it. */
+  private witness(x: number, z: number): void {
+    const S = this.sim.state;
+    let best = -1, bestD = 34;
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      if (v.action === 'sleep' || v.action === 'ko') continue;
+      const d = Math.hypot(a.body.position.x - x, a.body.position.z - z);
+      if (d < bestD) (bestD = d), (best = a.vid);
+    }
+    if (best < 0) return;
+    this.sim.report({ type: 'witness', crime: 'vandalism', x, z, vid: best });
+    this.fx.push({ type: 'emote', vid: best, kind: 'alert', seconds: 3 });
+  }
+
+  // ------------------------------------------------------------------ resource nodes
+
+  private syncNode(kind: 'plot' | 'tree' | 'vein', id: number): void {
+    const S = this.sim.state, cfg = this.sim.config, N = this.manifest.nodes;
+    if (kind === 'plot') {
+      const p = S.plots[id];
+      if (!p) return;
+      const stage = plotStage(p, cfg);
+      this.plotCleared[id] = 0;
+      this.plotLoss[id] = 0;
+      this.plotShown[id] = stage;
+      N.setPlot(id, stage, 0);
+    } else if (kind === 'tree') {
+      const t = S.trees[id];
+      if (!t) return;
+      const st = treeStage(t, cfg);
+      const stage: VoxelTreeStage = st.form === 'stump' ? 0 : st.form === 'sapling' ? 1 : st.form === 'young' ? 2 : 3;
+      if (this.treeShown[id] === stage) return;
+      this.treeShown[id] = stage;
+      N.setTree(id, stage);
+    } else {
+      const v = S.veins[id];
+      if (!v) return;
+      if (this.veinShown[id] === v.ore) return;
+      this.veinShown[id] = v.ore;
+      N.setVein(id, v.ore / cfg.veinCap);
+    }
+  }
+
+  /** The row a farmer (or the player) has scythed so far falls as they walk it. */
+  private harvestProgress(): void {
+    const S = this.sim.state, N = this.manifest.nodes;
+    const show = (id: number, frac: number): void => {
+      const q = Math.round(Math.max(0, Math.min(1, frac)) * 20);
+      if (this.plotCleared[id] === q || S.plots[id].state !== 'ripe') return;
+      this.plotCleared[id] = q;
+      N.setPlot(id, 3, q / 20);
+    };
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      if (v.action !== 'harvest' || !v.actionNode || v.actionNode.kind !== 'plot' || v.travel) continue;
+      const head = v.plan[0];
+      if (head && head.k === 'work' && head.total > 0) show(v.actionNode.id, 1 - head.left / head.total);
+    }
+    const w = S.player.work;
+    if (w && w.kind === 'harvest') show(w.id, w.progress / Math.max(1, this.sim.config.swingsHarvest));
+  }
+
+  /** Rockets in the wheat, a felled pine, a blasted ore face: tell the sim what was really lost. */
+  private nodeDamage(): void {
+    const dmg = this.manifest.nodes.drainDamage();
+    if (dmg.length === 0) return;
+    const S = this.sim.state;
+    for (const d of dmg) {
+      if (d.kind === 'plot') {
+        this.plotLoss[d.id] = (this.plotLoss[d.id] ?? 0) + d.lost / Math.max(1, d.total);
+        if (this.plotLoss[d.id] >= 0.35 && S.plots[d.id].state !== 'fallow') this.sim.report({ type: 'nodeDamaged', kind: 'plot', id: d.id });
+      } else if (d.kind === 'tree') {
+        if (d.felled && S.trees[d.id].state !== 'stump') this.sim.report({ type: 'nodeDamaged', kind: 'tree', id: d.id });
+      } else {
+        const left = Math.floor(S.veins[d.id].ore * (1 - d.lost / Math.max(1, d.total)));
+        this.veinShown[d.id] = -1;
+        this.sim.report({ type: 'nodeDamaged', kind: 'vein', id: d.id, remaining: left });
+      }
+    }
+    this.handleEvents(this.sim.drainEvents());
+    const d0 = dmg[0], L = this.manifest.layout;
+    const at = d0.kind === 'plot' ? L.plots[d0.id] : d0.kind === 'tree' ? L.trees[d0.id] : L.veins[d0.id];
+    if (at) this.witness(at.x, at.z);
+  }
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : 0;
+}

@@ -1,0 +1,514 @@
+/**
+ * RegionGenerator — the whole 256 x 64 x 256 play region of Milestone 1. Pure (no DOM).
+ *
+ *   terrain -> cave -> legacy town (offset to the middle) + village buildings ->
+ *   ground tiles -> resource nodes -> manifest
+ *
+ * Every coordinate of a place, plot, tree or vein comes from `src/sim/layout.ts`, so the
+ * headless economy and the voxel world always agree on where things are.
+ */
+import { Vector3 } from 'three';
+import {
+  BAKERY_RECT,
+  BARN_RECT,
+  BUNKHOUSE_RECT,
+  CRAFT_ROW,
+  FARMSTEAD_RECT,
+  FORGE_RECT,
+  GUARDPOST_RECT,
+  LODGE_RECT,
+  QUARRY,
+  QUARRY_FACE_X,
+  SOUTH_ROAD,
+  TOWN_OX,
+  TOWN_OZ,
+  WOODS,
+  WOOD_LANE,
+  defaultLayout,
+  type PlaceId,
+  type RectXZ,
+  type VillageLayout,
+} from '../sim/layout';
+import type { IPrefabRegistry, PrefabKind, TownLandmarks, Vec3i } from '../types';
+import { BlockId as B, SOLID } from './blocks';
+import { generateCave, type CaveManifest } from './CaveGenerator';
+import { ResourceNodes } from './ResourceNodes';
+import { generateTerrain } from './Terrain';
+import { Builder, FEET, GROUND_Y, buildTown, grow, hash, inRect, lanternPost, paifang, roofTier, type Rect, type Side } from './TownGenerator';
+import type { VoxelWorld } from './VoxelWorld';
+
+export interface RegionPlace {
+  id: PlaceId;
+  name: string;
+  /** Name of the prefab whose integrity stands for this place (buildings only). */
+  prefab?: string;
+  /** Outdoor feet cell in front of the door / the middle of an open place. */
+  arrive: Vec3i;
+  /** Feet cells inside (or around, for open places): idle, eat, sleep. Nearest the door first. */
+  inside: Vec3i[];
+  /** Feet cells where the place's workers stand. */
+  work: Vec3i[];
+  /** What a worker faces (oven, anvil, crate stack). */
+  look?: Vec3i;
+  /** Per-action stations (keyed by the sim action): where to stand and what to face. */
+  stations?: Record<string, { stand: Vec3i; look: Vec3i }>;
+}
+
+export interface RegionManifest {
+  layout: VillageLayout;
+  landmarks: TownLandmarks;
+  places: Record<PlaceId, RegionPlace>;
+  patrol: { name: string; cell: Vec3i }[];
+  cave: CaveManifest;
+  nodes: ResourceNodes;
+  /** Where the player reads the Needs Board (feet cell) and the board's centre. */
+  board: { stand: Vec3i; center: Vec3i };
+  /** Where the Chief holds court outside the hall. */
+  chiefSpot: Vec3i;
+  /** Granary turn-in point (the Harvest Barn's door). */
+  turnIn: Vec3i;
+}
+
+// ============================================================================ helpers
+
+const WALL_H = 4;
+
+interface CottageOpts {
+  rect: Rect;
+  door: Side;
+  doorHalf: number;
+  wall: B;
+  post: B;
+  roof: B;
+  /** Leave the door side open between posts (the forge). */
+  openFront?: boolean;
+  bay?: number;
+}
+
+/**
+ * Small gabled building: stone platform, plank floor, four-high walls with paper windows
+ * and a stepped thatch / slate gable roof along its long axis. Call inside `b.structure`.
+ */
+function cottage(b: Builder, o: CottageOpts): void {
+  const r = o.rect;
+  const bay = o.bay ?? 4;
+  const plat = grow(r, 1);
+  for (let z = plat.z0; z <= plat.z1; z++)
+    for (let x = plat.x0; x <= plat.x1; x++) {
+      if (b.get(x, FEET, z) !== B.Air) continue; // an older lantern post keeps its footing
+      b.set(x, FEET, z, inRect(grow(r, -1), x, z) ? B.WoodPlank : hash(x, z, 3) < 0.25 ? B.Cobble : B.Stone);
+    }
+
+  const lenX = r.x1 - r.x0 + 1, lenZ = r.z1 - r.z0 + 1;
+  const alongDoor = o.door === 'N' || o.door === 'S';
+  const mid = alongDoor ? (r.x0 + r.x1) >> 1 : (r.z0 + r.z1) >> 1;
+  const by = FEET + 1;
+
+  const wallAt = (t: number, len: number, h: number): B => {
+    const dEnd = Math.min(t, len - 1 - t);
+    if (dEnd === 0 || dEnd % bay === 0) return o.post;
+    if (h === WALL_H - 1) return B.WoodDark;
+    if ((h === 1 || h === 2) && dEnd % bay === bay >> 1) return B.PaperScreen;
+    return o.wall;
+  };
+  const side = (x: number, z: number): Side | null => (z === r.z0 ? 'N' : z === r.z1 ? 'S' : x === r.x0 ? 'W' : x === r.x1 ? 'E' : null);
+
+  for (let h = 0; h < WALL_H; h++)
+    for (let z = r.z0; z <= r.z1; z++)
+      for (let x = r.x0; x <= r.x1; x++) {
+        const s = side(x, z);
+        if (!s) continue;
+        const onX = z === r.z0 || z === r.z1;
+        const corner = (x === r.x0 || x === r.x1) && onX;
+        const t = onX ? x - r.x0 : z - r.z0, len = onX ? lenX : lenZ;
+        let id = corner ? o.post : wallAt(t, len, h);
+        const doorSide = !corner && s === o.door && (o.door === 'N' || o.door === 'S' ? onX : !onX);
+        if (doorSide) {
+          const off = (onX ? x : z) - mid;
+          if (o.openFront) {
+            // Open front: posts every bay, a beam on top, nothing else.
+            id = h === WALL_H - 1 ? B.WoodDark : Math.min(t, len - 1 - t) % bay === 0 ? o.post : B.Air;
+          } else if (Math.abs(off) <= o.doorHalf) id = h === WALL_H - 1 ? B.WoodDark : B.Air;
+          else if (Math.abs(off) === o.doorHalf + 1) id = B.WoodDark;
+        }
+        b.set(x, by + h, z, id);
+      }
+
+  // Door lanterns + plaque.
+  if (!o.openFront) {
+    const out = o.door === 'N' || o.door === 'W' ? -1 : 1;
+    const wallCoord = o.door === 'N' ? r.z0 : o.door === 'S' ? r.z1 : o.door === 'W' ? r.x0 : r.x1;
+    for (const t of [-o.doorHalf - 1, o.doorHalf + 1]) {
+      if (alongDoor) b.set(mid + t, by + 2, wallCoord + out, B.Lantern);
+      else b.set(wallCoord + out, by + 2, mid + t, B.Lantern);
+    }
+    if (alongDoor) b.set(mid, by + WALL_H - 1, wallCoord, B.GoldTrim);
+    else b.set(wallCoord, by + WALL_H - 1, mid, B.GoldTrim);
+  }
+
+  // Gable roof along the long axis, overhanging one block all round.
+  const ridgeAlongX = lenX >= lenZ;
+  const c0 = (ridgeAlongX ? r.z0 : r.x0) - 1, c1 = (ridgeAlongX ? r.z1 : r.x1) + 1;
+  const a0 = (ridgeAlongX ? r.x0 : r.z0) - 1, a1 = (ridgeAlongX ? r.x1 : r.z1) + 1;
+  const put = (a: number, c: number, y: number, id: B): void => (ridgeAlongX ? b.set(a, y, c, id) : b.set(c, y, a, id));
+  const ry = by + WALL_H;
+  for (let k = 0; ; k++) {
+    const lo = c0 + k, hi = c1 - k;
+    if (lo > hi) break;
+    const y = ry + k;
+    const ridge = hi - lo <= 1;
+    for (let a = a0; a <= a1; a++) {
+      const end = a === a0 || a === a1;
+      for (const c of ridge ? [lo, hi] : [lo, lo + 1, hi - 1, hi]) put(a, c, y, ridge || end ? B.RoofRidge : o.roof);
+      // Gable end walls close the triangle under the roof.
+      if ((a === a0 + 1 || a === a1 - 1) && !ridge) for (let c = lo + 2; c <= hi - 2; c++) put(a, c, y, o.wall);
+    }
+    if (ridge) {
+      put(a0, lo, y + 1, B.GoldTrim);
+      put(a1, lo, y + 1, B.GoldTrim);
+      break;
+    }
+  }
+  // Ceiling lantern.
+  b.set((r.x0 + r.x1) >> 1, by + WALL_H, (r.z0 + r.z1) >> 1, B.Lantern);
+}
+
+/** Brick chimney from `y0` up to `y1` (punches through whatever roof is in the way). */
+function chimney(b: Builder, x: number, z: number, y0: number, y1: number): void {
+  for (let y = y0; y <= y1; y++) b.set(x, y, z, B.Brick);
+  b.set(x, y1 + 1, z, B.RoofRidge);
+}
+
+function scarecrow(b: Builder, x: number, z: number): void {
+  b.structure(b.numbered('Scarecrow'), () => {
+    b.set(x, FEET, z, B.WoodDark);
+    b.set(x, FEET + 1, z, B.Thatch);
+    b.set(x - 1, FEET + 1, z, B.WoodDark);
+    b.set(x + 1, FEET + 1, z, B.WoodDark);
+    b.set(x, FEET + 2, z, B.PlasterWarm);
+    b.set(x, FEET + 3, z, B.Thatch);
+  });
+}
+
+// ============================================================================ village
+
+function buildVillage(b: Builder): void {
+  // ---------------------------------------------------------------- Harvest Barn (granary)
+  b.structure('Harvest Barn', () => {
+    const r = BARN_RECT;
+    cottage(b, { rect: r, door: 'S', doorHalf: 2, wall: B.WoodPlank, post: B.WoodDark, roof: B.Thatch });
+    // Grain crates and sacks along the back wall, an aisle up the middle.
+    for (let x = r.x0 + 1; x <= r.x1 - 1; x++) {
+      if (Math.abs(x - ((r.x0 + r.x1) >> 1)) <= 1) continue;
+      const h = 1 + Math.floor(hash(x, r.z0, 211) * 2.4);
+      for (let y = 0; y < h; y++) b.set(x, FEET + 1 + y, r.z0 + 1, hash(x, y, 212) < 0.3 ? B.Thatch : B.Crate);
+      if (hash(x, r.z0, 213) < 0.5) b.set(x, FEET + 1, r.z0 + 2, B.Crate);
+    }
+    b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Thatch);
+    b.set(r.x1 - 1, FEET + 1, r.z1 - 1, B.Crate);
+    b.set(r.x1 - 1, FEET + 2, r.z1 - 1, B.Thatch);
+  });
+
+  // ---------------------------------------------------------------- Golden Wheat Bakery
+  b.structure('Golden Wheat Bakery', () => {
+    const r = BAKERY_RECT;
+    cottage(b, { rect: r, door: 'S', doorHalf: 1, wall: B.Plaster, post: B.Vermilion, roof: B.Thatch });
+    // Brick oven in the north-east corner, mouth glowing to the south.
+    const ox = r.x1 - 3;
+    for (let y = FEET + 1; y <= FEET + 3; y++)
+      for (let z = r.z0 + 1; z <= r.z0 + 2; z++) for (let x = ox; x <= ox + 2; x++) b.set(x, y, z, B.Brick);
+    b.set(ox + 1, FEET + 2, r.z0 + 2, B.OvenGlow);
+    chimney(b, ox + 1, r.z0 + 1, FEET + 4, FEET + 12);
+    // Counter with bread baskets, flour sacks by the west wall.
+    for (let x = r.x0 + 2; x <= r.x0 + 5; x++) b.set(x, FEET + 1, r.z0 + 4, B.WoodPlank);
+    b.set(r.x0 + 3, FEET + 2, r.z0 + 4, B.Thatch);
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
+    b.set(r.x0 + 2, FEET + 1, r.z0 + 1, B.Crate);
+    b.set(r.x0 + 1, FEET + 2, r.z0 + 1, B.Crate);
+  });
+
+  // ---------------------------------------------------------------- Iron Crane Forge
+  b.structure('Iron Crane Forge', () => {
+    const r = FORGE_RECT;
+    cottage(b, { rect: r, door: 'S', doorHalf: 1, wall: B.Cobble, post: B.WoodDark, roof: B.RoofSlate, openFront: true });
+    // Furnace against the east wall, mouth glowing west toward the anvil.
+    const fx = r.x1 - 3;
+    for (let y = FEET + 1; y <= FEET + 3; y++)
+      for (let z = r.z0 + 1; z <= r.z0 + 3; z++) for (let x = fx; x <= fx + 2; x++) b.set(x, y, z, B.Brick);
+    b.set(fx, FEET + 2, r.z0 + 2, B.OvenGlow);
+    b.set(fx, FEET + 1, r.z0 + 2, B.OvenGlow);
+    chimney(b, fx + 1, r.z0 + 2, FEET + 4, FEET + 12);
+    // Anvil on a stone block, quench trough, ore crates and stacked ingots.
+    b.set(r.x0 + 5, FEET + 1, r.z0 + 4, B.IronBlock);
+    b.set(r.x0 + 2, FEET + 1, r.z0 + 1, B.Crate);
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
+    b.set(r.x0 + 1, FEET + 2, r.z0 + 1, B.IronOre);
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 3, B.IronBlock);
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 4, B.IronBlock);
+    b.set(r.x0 + 1, FEET + 2, r.z0 + 4, B.IronBlock);
+  });
+
+  // ---------------------------------------------------------------- South Gate Guard Post
+  b.structure('South Gate Guard Post', () => {
+    const r = GUARDPOST_RECT;
+    for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) b.set(x, FEET, z, hash(x, z, 3) < 0.25 ? B.Cobble : B.Stone);
+    for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]] as const) b.fill(x, FEET + 1, z, x, FEET + 4, z, B.Vermilion);
+    roofTier(b, grow(r, 1), null, FEET + 5, true);
+    b.fill(r.x0 + 1, FEET + 6, r.z0 + 1, r.x1 - 1, FEET + 6, r.z1 - 1, B.RoofSlate);
+    b.fill(r.x0 + 2, FEET + 7, r.z0 + 2, r.x1 - 2, FEET + 7, r.z1 - 2, B.RoofRidge);
+    b.set((r.x0 + r.x1) >> 1, FEET + 8, (r.z0 + r.z1) >> 1, B.GoldTrim);
+    // Weapon rack along the south side, a brazier in the corner.
+    for (let x = r.x0 + 2; x <= r.x1 - 2; x++) b.set(x, FEET + 1, r.z1, x % 2 === 0 ? B.WoodDark : B.IronBlock);
+    b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Stone);
+    b.set(r.x0 + 1, FEET + 2, r.z1 - 1, B.Lantern);
+  });
+
+  // ---------------------------------------------------------------- homes
+  b.structure('Farmstead', () => {
+    const r = FARMSTEAD_RECT;
+    cottage(b, { rect: r, door: 'E', doorHalf: 1, wall: B.PlasterWarm, post: B.WoodDark, roof: B.Thatch });
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
+    b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Thatch);
+    b.set(r.x0 + 2, FEET + 1, r.z1 - 1, B.Thatch);
+  });
+  b.structure("Woodcutters' Lodge", () => {
+    const r = LODGE_RECT;
+    cottage(b, { rect: r, door: 'S', doorHalf: 1, wall: B.WoodPlank, post: B.PineTrunk, roof: B.Thatch });
+    b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
+    // Log pile beside the lodge.
+    for (let z = r.z0 + 1; z <= r.z0 + 4; z++) {
+      b.set(r.x1 + 3, FEET, z, B.PineTrunk);
+      b.set(r.x1 + 4, FEET, z, B.PineTrunk);
+      if (z < r.z0 + 4) b.set(r.x1 + 3, FEET + 1, z, B.PineTrunk);
+    }
+  });
+  b.structure("Miners' Bunkhouse", () => {
+    const r = BUNKHOUSE_RECT;
+    cottage(b, { rect: r, door: 'N', doorHalf: 1, wall: B.Cobble, post: B.WoodDark, roof: B.RoofSlate });
+    b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Crate);
+    b.set(r.x1 - 1, FEET + 1, r.z1 - 1, B.Crate);
+  });
+
+  // ---------------------------------------------------------------- Needs Board
+  b.structure('Needs Board', () => {
+    const x = 134, z = 107;
+    for (const px of [x - 2, x + 2]) b.fill(px, FEET, z, px, FEET + 3, z, B.WoodDark);
+    for (let dx = -1; dx <= 1; dx++) {
+      b.set(x + dx, FEET + 1, z, B.PaperScreen);
+      b.set(x + dx, FEET + 2, z, B.PaperScreen);
+      b.set(x + dx, FEET, z, B.WoodPlank);
+    }
+    for (let dx = -3; dx <= 3; dx++) b.set(x + dx, FEET + 4, z, Math.abs(dx) === 3 ? B.RoofRidge : B.RoofSlate);
+    b.set(x, FEET + 3, z, B.GoldTrim);
+    b.set(x - 1, FEET + 3, z, B.WoodDark);
+    b.set(x + 1, FEET + 3, z, B.WoodDark);
+    b.set(x - 3, FEET + 3, z, B.Lantern);
+    b.set(x + 3, FEET + 3, z, B.Lantern);
+  });
+
+  // ---------------------------------------------------------------- gates, lanterns, field dressing
+  paifang(b, 'West Gate', 66, 120, false, 3, 7);
+
+  b.structure('Craft Row Lanterns', () => {
+    for (const [x, z] of [[108, 184], [136, 184], [154, 179], [176, 179], [190, 183], [156, 184], [176, 184]] as const) lanternPost(b, x, z);
+  });
+  b.structure('Field Lanterns', () => {
+    for (const [x, z] of [[124, 190], [132, 190], [124, 209], [132, 209], [124, 222], [120, 214]] as const) lanternPost(b, x, z);
+  });
+  b.structure("Woodcutters' Lane Lanterns", () => {
+    for (const [x, z] of [[58, 118], [84, 122], [44, 122]] as const) lanternPost(b, x, z);
+  });
+  b.structure('Quarry Lanterns', () => {
+    for (const [x, z] of [[198, 179], [211, 184], [211, 177], [204, 160]] as const) lanternPost(b, x, z, B.SpiritLantern);
+  });
+  scarecrow(b, 112, 190);
+  scarecrow(b, 144, 208);
+  scarecrow(b, 156, 190);
+
+  // Stepping ford where the woodcutters cross the stream.
+  b.structure("Woodcutters' Ford", () => {
+    for (let x = 42; x <= 45; x++)
+      for (let z = 150; z <= 174; z++)
+        if (b.get(x, GROUND_Y, z) === B.Water) {
+          b.prefabs.release(x, GROUND_Y, z); // the stream gives these cells up to the ford
+          b.set(x, GROUND_Y, z, hash(x, z, 221) < 0.3 ? B.CobbleMossy : B.Stone);
+        }
+  });
+
+  // ---------------------------------------------------------------- quarry dressing
+  b.structure('Quarry Adit', () => {
+    const fx = QUARRY_FACE_X;
+    for (let x = fx; x <= fx + 3; x++) for (let z = 180; z <= 182; z++) for (let y = FEET; y <= FEET + 2; y++) b.set(x, y, z, B.Air);
+    for (const z of [179, 183]) b.fill(fx, FEET, z, fx, FEET + 3, z, B.WoodDark);
+    b.fill(fx, FEET + 3, 180, fx, FEET + 3, 182, B.WoodDark);
+    b.set(fx, FEET + 4, 181, B.GoldTrim);
+    b.set(fx + 3, FEET + 2, 181, B.Lantern);
+    b.set(fx + 2, FEET, 180, B.Crate);
+  });
+  b.structure('Quarry Ore Carts', () => {
+    for (const [x, z, h] of [[207, 176, 2], [208, 176, 1], [207, 175, 1], [199, 170, 1], [200, 170, 2], [209, 196, 1]] as const)
+      for (let y = 0; y < h; y++) b.set(x, FEET + y, z, y === h - 1 && h > 1 ? B.IronOre : B.Crate);
+  });
+}
+
+// ============================================================================ region
+
+const TOWN_TILES = [
+  ['Watchtower Hill', 'Crane Yard', 'Pavilion Court', 'Scripture Garden'],
+  ['Inn Lane', 'North Street', 'Plaza Approach', 'Dojo Approach'],
+  ['Teahouse Lane', 'West Plaza Road', 'East Plaza Road', 'Pond Bank'],
+  ['Shrine Grove', 'Bamboo Path', 'South Gate Road', 'Pine Shore'],
+];
+
+function tileInfo(i: number, j: number): { name: string; kind: PrefabKind } {
+  if (i >= 2 && i <= 5 && j >= 2 && j <= 5) return { name: TOWN_TILES[j - 2][i - 2], kind: 'ground' };
+  if (i <= 1 && j >= 2 && j <= 5) return { name: 'Whispering Pine Wood', kind: 'ground' };
+  if (i >= 2 && i <= 5 && j === 6) return { name: 'Wheat Fields', kind: 'ground' };
+  if (i === 6 && j >= 4 && j <= 6) return { name: 'Redstone Quarry', kind: 'ground' };
+  if (i >= 6 && j <= 1) return { name: 'Stone Guardian Mountain', kind: 'wild' };
+  if (i >= 6 && j <= 3) return { name: 'Guardian Foothills', kind: 'wild' };
+  if (i === 7) return { name: 'East Ridge', kind: 'wild' };
+  if (j <= 1) return { name: 'North Meadow', kind: 'wild' };
+  return { name: 'South Meadow', kind: 'wild' };
+}
+
+/** Is a feet cell standable: solid below, two clear cells for the body. */
+function standable(world: VoxelWorld, x: number, y: number, z: number): boolean {
+  return SOLID[world.getBlock(x, y - 1, z)] === 1 && SOLID[world.getBlock(x, y, z)] === 0 && SOLID[world.getBlock(x, y + 1, z)] === 0 && world.getBlock(x, y, z) !== B.Water;
+}
+
+/** Standable feet cell nearest to (x, yHint, z), searching outward a few cells. */
+export function feetNear(world: VoxelWorld, x: number, z: number, yHint: number = FEET, reach = 4): Vec3i {
+  for (let r = 0; r <= reach; r++)
+    for (let dz = -r; dz <= r; dz++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        for (const dy of [0, 1, -1, 2, -2, 3, -3]) if (standable(world, x + dx, yHint + dy, z + dz)) return { x: x + dx, y: yHint + dy, z: z + dz };
+      }
+  return { x, y: world.surfaceY(x, z), z };
+}
+
+/** Up to `count` standable interior cells of a building, spread out, nearest `from` first. */
+function interiorSpots(world: VoxelWorld, rect: RectXZ, from: Vec3i, count: number): Vec3i[] {
+  const cells: Vec3i[] = [];
+  const y = FEET + 1;
+  for (let z = rect.z0 + 1; z <= rect.z1 - 1; z++)
+    for (let x = rect.x0 + 1; x <= rect.x1 - 1; x++) if (standable(world, x, y, z) && SOLID[world.getBlock(x, y + 2, z)] === 0) cells.push({ x, y, z });
+  cells.sort((a, c) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(c.x - from.x, c.z - from.z) || a.x - c.x || a.z - c.z);
+  const out: Vec3i[] = [];
+  for (const c of cells) {
+    if (out.length >= count) break;
+    if (Math.hypot(c.x - from.x, c.z - from.z) < 2.5) continue; // keep the doorway clear
+    if (out.every((o) => Math.abs(o.x - c.x) + Math.abs(o.z - c.z) >= 3)) out.push(c);
+  }
+  return out;
+}
+
+/** Ring of standable cells around a point (open places). */
+function ringSpots(world: VoxelWorld, x: number, z: number, radius: number, count: number): Vec3i[] {
+  const out: Vec3i[] = [];
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + 0.4;
+    const c = feetNear(world, Math.round(x + Math.cos(a) * radius), Math.round(z + Math.sin(a) * radius), FEET, 3);
+    if (!out.some((o) => o.x === c.x && o.z === c.z)) out.push(c);
+  }
+  return out;
+}
+
+export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): RegionManifest {
+  if (world.sizeX !== 256 || world.sizeZ !== 256) throw new Error('generateRegion needs a 256 x 256 world');
+  const layout = defaultLayout();
+
+  generateTerrain(world);
+  const cave = generateCave(world);
+
+  // ---------------------------------------------------------------- town + village
+  const vb = new Builder(world, prefabs, 0, 0);
+  const tb = new Builder(world, prefabs, TOWN_OX, TOWN_OZ);
+  const clearRects: RectXZ[] = [
+    grow(CRAFT_ROW, 4),
+    grow(SOUTH_ROAD, 2),
+    grow(WOOD_LANE, 2),
+    grow(BARN_RECT, 3),
+    grow(BAKERY_RECT, 3),
+    grow(FORGE_RECT, 3),
+    grow(GUARDPOST_RECT, 3),
+    { x0: 130, z0: 104, x1: 138, z1: 108 },
+  ];
+  const landmarks = buildTown(tb, {
+    streamFromX: 1 - TOWN_OX,
+    beforeGreenery: () => buildVillage(vb),
+    keepClear: (x, z) => clearRects.some((r) => inRect(r, x + TOWN_OX, z + TOWN_OZ)),
+  });
+
+  // ---------------------------------------------------------------- ground tiles (last, so they only claim what is left)
+  const counts = new Map<string, number>();
+  for (let j = 0; j < 8; j++)
+    for (let i = 0; i < 8; i++) {
+      const t = tileInfo(i, j);
+      let name = `${t.name} Ground`;
+      if (!(i >= 2 && i <= 5 && j >= 2 && j <= 5)) {
+        const n = (counts.get(t.name) ?? 0) + 1;
+        counts.set(t.name, n);
+        name = `${t.name} #${n}`;
+      }
+      prefabs.register(name, { x: i * 32, y: 1, z: j * 32 }, { x: i * 32 + 31, y: world.sizeY - 1, z: j * 32 + 31 }, t.kind);
+    }
+
+  // ---------------------------------------------------------------- resource nodes (after the tiles: crops and trees stay unowned)
+  const nodes = new ResourceNodes(world, layout);
+  nodes.build(prefabs);
+
+  // ---------------------------------------------------------------- manifest
+  const places = {} as Record<PlaceId, RegionPlace>;
+  for (const p of layout.places) {
+    const arrive = feetNear(world, p.x, p.z);
+    const place: RegionPlace = { id: p.id, name: p.name, arrive, inside: [], work: [] };
+    if (p.rect) {
+      place.prefab = p.name;
+      place.inside = p.id === 'guardpost' ? ringSpots(world, 118, 188, 2, 4) : interiorSpots(world, p.rect, arrive, 8);
+    } else {
+      place.inside = ringSpots(world, p.x, p.z, p.id === 'plaza' ? 7 : 3, p.id === 'plaza' ? 10 : 6);
+    }
+    if (place.inside.length === 0) place.inside = [arrive];
+    place.work = [place.inside[0]];
+    places[p.id] = place;
+  }
+  const at = (x: number, z: number, y: number = FEET): Vec3i => feetNear(world, x, z, y, 2);
+  // Hand-placed work spots where the props are.
+  places.bakery.work = [at(BAKERY_RECT.x1 - 2, BAKERY_RECT.z0 + 3, FEET + 1), at(BAKERY_RECT.x0 + 4, BAKERY_RECT.z0 + 5, FEET + 1)];
+  places.bakery.look = { x: BAKERY_RECT.x1 - 2, y: FEET + 2, z: BAKERY_RECT.z0 + 2 };
+  places.forge.work = [at(FORGE_RECT.x0 + 5, FORGE_RECT.z0 + 5, FEET + 1), at(FORGE_RECT.x1 - 5, FORGE_RECT.z0 + 2, FEET + 1)];
+  places.forge.look = { x: FORGE_RECT.x0 + 5, y: FEET + 1, z: FORGE_RECT.z0 + 4 };
+  // The smith hammers at the anvil and feeds the furnace mouth on the east wall.
+  places.forge.stations = {
+    forge: { stand: places.forge.work[0], look: places.forge.look },
+    smelt: { stand: places.forge.work[1], look: { x: FORGE_RECT.x1 - 3, y: FEET + 1, z: FORGE_RECT.z0 + 2 } },
+  };
+  places.bakery.stations = { bake: { stand: places.bakery.work[0], look: places.bakery.look } };
+  places.barn.work = [at(115, BARN_RECT.z0 + 3, FEET + 1), at(112, BARN_RECT.z0 + 4, FEET + 1)];
+  places.barn.look = { x: 115, y: FEET + 2, z: BARN_RECT.z0 + 1 };
+  places.guardpost.work = [at(118, 187, FEET + 1), at(116, 186, FEET + 1), at(120, 186, FEET + 1)];
+  places.gate.work = [at(126, 184), at(130, 184)];
+  places.mine.work = layout.veins.map((v) => at(v.x, v.z));
+  places.board.look = { x: 134, y: FEET + 2, z: 107 };
+
+  return {
+    layout,
+    landmarks,
+    places,
+    patrol: layout.patrol.map((p) => ({ name: p.name, cell: feetNear(world, p.x, p.z) })),
+    cave,
+    nodes,
+    board: { stand: at(134, 109), center: { x: 134, y: FEET + 2, z: 107 } },
+    chiefSpot: at(124, 108),
+    turnIn: places.barn.arrive,
+  };
+}
+
+/** World-space centre of a feet cell. */
+export function cellCenter(c: Vec3i, out = new Vector3()): Vector3 {
+  return out.set(c.x + 0.5, c.y, c.z + 0.5);
+}
+
+export { WOODS, QUARRY };

@@ -11,9 +11,11 @@ import type { Tuning } from './tuning';
 import type { Input } from './core/Input';
 import type { AudioSystem } from './core/Audio';
 import type { EventBus } from './core/Events';
+import type { RegionManifest } from './voxel/RegionGenerator';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
+export type { RegionManifest, RegionPlace } from './voxel/RegionGenerator';
 
 // ============================================================================
 // Math conventions
@@ -74,6 +76,14 @@ export interface GameState {
   nearestDamagedPrefab: { name: string; integrity: number } | null;
   /** Smoothed frames per second. (main loop) */
   fps: number;
+  /** Last frame's CPU time in ms, smoothed. (main loop) */
+  frameMs: number;
+  /** A village panel (job board) owns the keyboard: gameplay input is suppressed. (village) */
+  modal: boolean;
+  /** An "[E] ..." interaction prompt is showing: E must not fire the grapple. (village) */
+  interactPrompt: boolean;
+  /** Launched with ?perf=1: show the perf readout. (main) */
+  perfMode: boolean;
 }
 
 // ============================================================================
@@ -86,9 +96,17 @@ export interface Vec3i {
   z: number;
 }
 
+/**
+ * What a prefab is, for the village: `structure` and `ground` are maintained by the
+ * Builders (damage raises a build job); `wild` terrain (mountain, cave, far meadow) is
+ * only repaired by the player's hammer.
+ */
+export type PrefabKind = 'structure' | 'ground' | 'wild';
+
 export interface PrefabInfo {
   id: number;
   name: string;
+  kind: PrefabKind;
   /** Inclusive voxel-space bounds of the blueprint. */
   min: Vec3i;
   max: Vec3i;
@@ -105,7 +123,17 @@ export interface IPrefabRegistry {
    * Snapshot the CURRENT world contents inside the inclusive bounds as a prefab's
    * original blueprint. Call after generating the building.
    */
-  register(name: string, min: Vec3i, max: Vec3i): PrefabInfo;
+  register(name: string, min: Vec3i, max: Vec3i, kind?: PrefabKind): PrefabInfo;
+  /** Give up ownership of one voxel (resource nodes: ore, crops). No-op when unowned. */
+  release(x: number, y: number, z: number): void;
+  /** Restore up to `maxVoxels` missing voxels of ONE prefab, lowest first. */
+  repairPrefab(
+    prefabId: number,
+    maxVoxels: number,
+    avoid?: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
+  ): VoxelRecord[];
+  /** Missing voxel of the prefab nearest to the point, or null when it is intact. */
+  nearestMissing(prefabId: number, x: number, y: number, z: number): Vec3i | null;
   /** 0..1 fraction of blueprint voxels currently intact. */
   integrity(prefabId: number): number;
   /** All missing blueprint voxels within `radius` of the world-space point. `id` = blueprint block. */
@@ -127,6 +155,10 @@ export interface IPrefabRegistry {
   repairAll(): number;
   /** Prefab with missing voxels nearest to the point within maxDist, or null. */
   nearestDamaged(x: number, y: number, z: number, maxDist: number): PrefabInfo | null;
+  /** Prefab that owns the voxel, or null. */
+  prefabAt(x: number, y: number, z: number): PrefabInfo | null;
+  /** Blueprint block id at a voxel (0 = Air when unowned). */
+  blueprintAt(x: number, y: number, z: number): number;
 }
 
 export interface BurstOptions {
@@ -186,14 +218,20 @@ export interface IVoxelSystem {
   readonly prefabs: IPrefabRegistry;
   readonly fx: IEffects;
   readonly landmarks: TownLandmarks;
+  /** Places, resource nodes, patrol route and the cave of the generated region. */
+  readonly manifest: RegionManifest;
+  /** Where the frame is drawn from (the camera; a debug camera in screenshots). */
+  readonly viewPosition: Vector3;
   /** Remesh dirty chunks (budgeted), tick fx / lanterns / water / ghost voxels / day-night. */
   update(dt: number): void;
   /** Render the frame (owns tone mapping + any post-processing such as bloom). */
   render(): void;
   /** Call on window resize. */
   resize(width: number, height: number): void;
-  /** Instantly restore the whole town (all voxels, not just prefabs) to its generated state. */
+  /** Instantly restore the whole region (all voxels, not just prefabs) to its generated state. */
   resetTown(): void;
+  /** Run `fn` after every `resetTown` (the village re-syncs crops, trees and bodies). */
+  onReset(fn: () => void): void;
   setNight(night: boolean): void;
   toggleDayNight(): void;
   /**
@@ -283,6 +321,67 @@ export interface ICombat {
 }
 
 // ============================================================================
+// Module 5 — village (src/npc/*, driving the pure sim in src/sim/*)
+// ============================================================================
+
+/** One line of the job board the Chief / Needs Board offers. */
+export interface VillageJobOption {
+  /** Key to press ("1".."5"). */
+  key: string;
+  id: string;
+  title: string;
+  detail: string;
+  pay: string;
+  /** The village is short of this: bounty pay. */
+  wanted: boolean;
+  /** The job the player currently holds. */
+  active: boolean;
+}
+
+/** Perf probe numbers (shown with ?perf=1, read by scripts/screenshots.cjs). */
+export interface VillagePerf {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  simMs: number;
+  pathMs: number;
+  npcMs: number;
+  villagers: number;
+  pathQueue: number;
+}
+
+/** Everything the HUD needs from the village, rebuilt by the village module (the HUD only reads). */
+export interface VillageHudState {
+  day: number;
+  clock: string;
+  /** Sim speed multiplier (1 = 2 sim-minutes per second). 0 = frozen. */
+  speed: number;
+  coin: number;
+  /** Coins the treasury still owes the player. */
+  owed: number;
+  alarm: 'calm' | 'warned' | 'hostile';
+  /** Chief's wants, most urgent first. */
+  wants: { text: string; severity: number }[];
+  /** "[E] Talk to Chief Wen" style prompt for whatever is in reach, or null. */
+  prompt: { key: string; text: string; detail?: string } | null;
+  board: { open: boolean; title: string; subtitle: string; options: VillageJobOption[]; footer: string };
+  /** Tracker for the job the player holds, or null. */
+  job: { title: string; lines: string[] } | null;
+  ledgerOpen: boolean;
+  /** Fresh snapshot while the Ledger is open (refreshed a few times a second), else the last one. */
+  ledger: import('./sim/types').LedgerSnapshot | null;
+  perf: VillagePerf | null;
+}
+
+export interface IVillageSystem {
+  update(dt: number): void;
+  readonly hud: VillageHudState;
+  /** Debug / screenshot / test handle (sim, runtime, avatars). */
+  readonly debug: Record<string, unknown>;
+}
+
+// ============================================================================
 // Module 4 — UI (src/ui/*)
 // ============================================================================
 
@@ -317,6 +416,8 @@ export interface GameContext {
   voxel: IVoxelSystem;
   player: IPlayer;
   combat: ICombat;
+  /** The living village (created after combat, before the HUD). */
+  village: IVillageSystem;
   hud: IHud;
 }
 

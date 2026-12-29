@@ -11,14 +11,19 @@ import * as THREE from 'three';
 import { BlockId } from './blocks';
 import type { VoxelWorld } from './VoxelWorld';
 
-const MAX_LANTERNS = 512;
-const LIGHT_POOL = 8;
+const MAX_LANTERNS = 1024;
+const LIGHT_POOL = 10;
+/** Candidates considered for a real light, and how far apart two lit ones must be (a crystal cluster gets one light, not ten). */
+const LIGHT_CANDIDATES = 48;
+const LIGHT_SPACING = 5;
 const WARM = new THREE.Color(0xffa348);
 const SPIRIT = new THREE.Color(0x6ff2e0);
+const EMBER = new THREE.Color(0xff7a2a);
 
 const HALO_VERT = /* glsl */ `
 attribute vec3 iPos;
 attribute vec3 iColor;
+attribute float iSize;
 uniform float uSize;
 uniform float uTime;
 uniform float uNight;
@@ -37,7 +42,7 @@ void main() {
   vNear = 0.35 + 0.65 * nearFade;
   // far lanterns (rooftops seen from across town) keep a readable glow at night
   float farGrow = 1.0 + clamp(-mv.z - 14.0, 0.0, 130.0) * 0.011 * uNight;
-  mv.xy += position.xy * uSize * vFlicker * (0.6 + 0.4 * nearFade) * farGrow;
+  mv.xy += position.xy * uSize * iSize * vFlicker * (0.6 + 0.4 * nearFade) * farGrow;
   mv.z += 0.8; // pull toward the camera so the halo wraps the lantern cube
   gl_Position = projectionMatrix * mv;
 }
@@ -78,12 +83,14 @@ export class LanternGlow {
   private readonly haloMat: THREE.ShaderMaterial;
   private readonly iPos = new Float32Array(MAX_LANTERNS * 3);
   private readonly iColor = new Float32Array(MAX_LANTERNS * 3);
+  private readonly iSize = new Float32Array(MAX_LANTERNS);
   private readonly slots: LightSlot[] = [];
   private dirty = true;
   private assignTimer = 0;
   private readonly unsubscribe: () => void;
   private readonly wanted: number[] = [];
   private readonly wantedDist: number[] = [];
+  private readonly picked: number[] = [];
 
   constructor(private readonly world: VoxelWorld) {
     this.group.name = 'lantern-glow';
@@ -98,6 +105,9 @@ export class LanternGlow {
     colAttr.setUsage(THREE.DynamicDrawUsage);
     this.haloGeo.setAttribute('iPos', posAttr);
     this.haloGeo.setAttribute('iColor', colAttr);
+    const sizeAttr = new THREE.InstancedBufferAttribute(this.iSize, 1);
+    sizeAttr.setUsage(THREE.DynamicDrawUsage);
+    this.haloGeo.setAttribute('iSize', sizeAttr);
     this.haloGeo.instanceCount = 0;
     this.haloMat = new THREE.ShaderMaterial({
       uniforms: { uSize: { value: 4 }, uIntensity: { value: 0.2 }, uTime: { value: 0 }, uNight: { value: 0 } },
@@ -114,14 +124,14 @@ export class LanternGlow {
 
     for (let i = 0; i < LIGHT_POOL; i++) {
       const light = new THREE.PointLight(WARM, 0, 17, 1.5);
-      light.position.set(64, -40, 64);
+      light.position.set(world.sizeX / 2, -40, world.sizeZ / 2);
       this.group.add(light);
       this.slots.push({ light, key: -1, level: 0 });
     }
 
     this.unsubscribe = world.onChange((x, y, z, oldId, newId) => {
-      const wasL = oldId === BlockId.Lantern || oldId === BlockId.SpiritLantern;
-      const isL = newId === BlockId.Lantern || newId === BlockId.SpiritLantern;
+      const wasL = glows(oldId);
+      const isL = glows(newId);
       if (!wasL && !isL) return;
       const idx = world.index(x, y, z);
       if (isL) this.lanterns.set(idx, newId);
@@ -141,7 +151,7 @@ export class LanternGlow {
     const data = this.world.data;
     for (let i = 0; i < data.length; i++) {
       const id = data[i];
-      if (id === BlockId.Lantern || id === BlockId.SpiritLantern) this.lanterns.set(i, id);
+      if (glows(id)) this.lanterns.set(i, id);
     }
     this.dirty = true;
   }
@@ -161,14 +171,18 @@ export class LanternGlow {
     for (const [idx, id] of this.lanterns) {
       if (n >= MAX_LANTERNS) break;
       this.decode(idx, p);
-      const c = id === BlockId.SpiritLantern ? SPIRIT : WARM;
+      const c = glowColor(id);
       this.iPos[n * 3] = p.x; this.iPos[n * 3 + 1] = p.y; this.iPos[n * 3 + 2] = p.z;
-      this.iColor[n * 3] = c.r; this.iColor[n * 3 + 1] = c.g; this.iColor[n * 3 + 2] = c.b;
+      // Cave crystals and fires come in clusters: a small, soft halo each so they add up to a glow, not a white-out.
+      const soft = id === BlockId.SpiritCrystal ? 0.16 : id === BlockId.OvenGlow ? 0.45 : 1;
+      this.iColor[n * 3] = c.r * soft; this.iColor[n * 3 + 1] = c.g * soft; this.iColor[n * 3 + 2] = c.b * soft;
+      this.iSize[n] = id === BlockId.SpiritCrystal ? 0.42 : id === BlockId.OvenGlow ? 0.6 : 1;
       n++;
     }
     this.haloGeo.instanceCount = n;
     this.haloGeo.attributes.iPos.needsUpdate = true;
     this.haloGeo.attributes.iColor.needsUpdate = true;
+    this.haloGeo.attributes.iSize.needsUpdate = true;
     this.halos.visible = n > 0;
   }
 
@@ -199,16 +213,30 @@ export class LanternGlow {
       for (const idx of this.lanterns.keys()) {
         const d = this.decode(idx, p).distanceToSquared(focus);
         if (d > 70 * 70) continue;
-        // insertion into a tiny sorted list
+        // insertion into a small sorted list of the nearest candidates
         let i = wanted.length;
-        if (i >= LIGHT_POOL && d >= wd[i - 1]) continue;
+        if (i >= LIGHT_CANDIDATES && d >= wd[i - 1]) continue;
         while (i > 0 && wd[i - 1] > d) i--;
         wanted.splice(i, 0, idx);
         wd.splice(i, 0, d);
-        if (wanted.length > LIGHT_POOL) {
-          wanted.length = LIGHT_POOL;
-          wd.length = LIGHT_POOL;
+        if (wanted.length > LIGHT_CANDIDATES) {
+          wanted.length = LIGHT_CANDIDATES;
+          wd.length = LIGHT_CANDIDATES;
         }
+      }
+      // Nearest first, but never two lights within LIGHT_SPACING of each other.
+      {
+        const picked = this.picked;
+        picked.length = 0;
+        const q = scratch2;
+        for (let i = 0; i < wanted.length && picked.length < LIGHT_POOL; i++) {
+          this.decode(wanted[i], p);
+          let ok = true;
+          for (let k = 0; k < picked.length && ok; k++) if (this.decode(picked[k], q).distanceToSquared(p) < LIGHT_SPACING * LIGHT_SPACING) ok = false;
+          if (ok) picked.push(wanted[i]);
+        }
+        wanted.length = 0;
+        for (const idx of picked) wanted.push(idx);
       }
       // Slots whose lantern fell out of the set fade out, then get reassigned below.
       for (const s of this.slots) if (s.key >= 0 && !wanted.includes(s.key)) s.key = -1;
@@ -218,7 +246,9 @@ export class LanternGlow {
         if (!free) continue;
         free.key = idx;
         this.decode(idx, free.light.position);
-        free.light.color.copy(this.lanterns.get(idx) === BlockId.SpiritLantern ? SPIRIT : WARM);
+        const id = this.lanterns.get(idx)!;
+        free.light.color.copy(glowColor(id));
+        free.light.userData.gain = id === BlockId.SpiritCrystal ? 0.5 : id === BlockId.OvenGlow ? 0.6 : 1;
       }
     }
 
@@ -227,7 +257,7 @@ export class LanternGlow {
       const target = s.key >= 0 ? 1 : 0;
       const rate = dt * (target > s.level ? 3.5 : 5);
       s.level += Math.max(-rate, Math.min(rate, target - s.level));
-      s.light.intensity = peak * s.level;
+      s.light.intensity = peak * s.level * (s.light.userData.gain ?? 1);
     }
   }
 
@@ -239,3 +269,13 @@ export class LanternGlow {
 }
 
 const scratch = new THREE.Vector3();
+const scratch2 = new THREE.Vector3();
+
+/** Blocks that carry a halo and may be given a real light: lanterns, cave crystals, fires. */
+function glows(id: number): boolean {
+  return id === BlockId.Lantern || id === BlockId.SpiritLantern || id === BlockId.SpiritCrystal || id === BlockId.OvenGlow;
+}
+
+function glowColor(id: number): THREE.Color {
+  return id === BlockId.SpiritLantern || id === BlockId.SpiritCrystal ? SPIRIT : id === BlockId.OvenGlow ? EMBER : WARM;
+}

@@ -1,0 +1,67 @@
+{
+  "note": "stepMs* = full game step on the CPU (player + combat + village sim + pathfinding + 17 bodies/avatars + voxel upkeep), measured headless. GPU frame time is not measured here (the probe runs on a software renderer); drawCalls/triangles are the portable scene-weight numbers.",
+  "villagers": 17,
+  "world": [
+    256,
+    64,
+    256
+  ],
+  "runs": [
+    {
+      "label": "plaza, ground level, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.092,
+      "stepMsP95": 0.2,
+      "stepMsMax": 2.1,
+      "simMsAvg": 0.009,
+      "pathMsAvg": 0.002,
+      "npcMsAvg": 0.016,
+      "drawCalls": 526,
+      "triangles": 223134
+    },
+    {
+      "label": "village overview, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.095,
+      "stepMsP95": 0.2,
+      "stepMsMax": 1.1,
+      "simMsAvg": 0.009,
+      "pathMsAvg": 0.002,
+      "npcMsAvg": 0.012,
+      "drawCalls": 662,
+      "triangles": 246006
+    },
+    {
+      "label": "whole region from the south-west, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.082,
+      "stepMsP95": 0.2,
+      "stepMsMax": 1.2,
+      "simMsAvg": 0.01,
+      "pathMsAvg": 0.003,
+      "npcMsAvg": 0.015,
+      "drawCalls": 628,
+      "triangles": 234356
+    },
+    {
+      "label": "whole region, x8 fast-forward",
+      "simSpeed": 8,
+      "stepMsAvg": 0.157,
+      "stepMsP95": 0.3,
+      "stepMsMax": 1.5,
+      "simMsAvg": 0.013,
+      "pathMsAvg": 0,
+      "npcMsAvg": 0.076,
+      "drawCalls": 596,
+      "triangles": 232464
+    }
+  ],
+  "stats": {
+    "arrivals": 357,
+    "forcedArrivals": 1,
+    "blockedReports": 1,
+    "voxelsPlaced": 136,
+    "forcedRepairs": 0,
+    "damageReports": 4
+  }
+}

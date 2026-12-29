@@ -16,32 +16,32 @@
  * bounds of the voxels it touched and registers them as a repairable prefab.
  */
 import { Vector3 } from 'three';
-import type { IPrefabRegistry, TownLandmarks } from '../types';
+import type { IPrefabRegistry, PrefabKind, TownLandmarks } from '../types';
 import { BlockId as B } from './blocks';
 import type { VoxelWorld } from './VoxelWorld';
 
 /** y of the top solid ground layer. Open-ground feet height is GROUND_Y + 1. */
 export const GROUND_Y = 8;
-const FEET = GROUND_Y + 1;
+export const FEET = GROUND_Y + 1;
 /** Storey height (floor block + 4 clear). */
-const H = 5;
+export const H = 5;
 
-type Side = 'N' | 'S' | 'E' | 'W';
+export type Side = 'N' | 'S' | 'E' | 'W';
 
-interface Rect {
+export interface Rect {
   x0: number;
   z0: number;
   x1: number;
   z1: number;
 }
 
-const grow = (r: Rect, n: number): Rect => ({ x0: r.x0 - n, z0: r.z0 - n, x1: r.x1 + n, z1: r.z1 + n });
-const inRect = (r: Rect, x: number, z: number): boolean => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
-const onEdge = (r: Rect, x: number, z: number): boolean =>
+export const grow = (r: Rect, n: number): Rect => ({ x0: r.x0 - n, z0: r.z0 - n, x1: r.x1 + n, z1: r.z1 + n });
+export const inRect = (r: Rect, x: number, z: number): boolean => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+export const onEdge = (r: Rect, x: number, z: number): boolean =>
   inRect(r, x, z) && (x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1);
 
 /** Deterministic 0..1 hash. */
-function hash(x: number, z: number, seed = 0): number {
+export function hash(x: number, z: number, seed = 0): number {
   let h = (Math.imul(x, 374761393) + Math.imul(z, 668265263) + Math.imul(seed, 1274126177)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h = h ^ (h >>> 16);
@@ -50,7 +50,12 @@ function hash(x: number, z: number, seed = 0): number {
 
 // ============================================================================ builder
 
-class Builder {
+/**
+ * Writes voxels in LOCAL coordinates: every x/z is shifted by (ox, oz) on its way into
+ * the world, so the same authored town can sit at the origin of a 128 map or in the
+ * middle of the 256 region.
+ */
+export class Builder {
   private minX = Infinity;
   private minY = Infinity;
   private minZ = Infinity;
@@ -59,9 +64,16 @@ class Builder {
   private maxZ = -Infinity;
   private counters = new Map<string, number>();
 
-  constructor(readonly world: VoxelWorld, readonly prefabs: IPrefabRegistry) {}
+  constructor(
+    readonly world: VoxelWorld,
+    readonly prefabs: IPrefabRegistry,
+    readonly ox = 0,
+    readonly oz = 0,
+  ) {}
 
   set(x: number, y: number, z: number, id: B): void {
+    x += this.ox;
+    z += this.oz;
     if (!this.world.setBlock(x, y, z, id)) return;
     if (x < this.minX) this.minX = x;
     if (y < this.minY) this.minY = y;
@@ -72,7 +84,12 @@ class Builder {
   }
 
   get(x: number, y: number, z: number): B {
-    return this.world.getBlock(x, y, z);
+    return this.world.getBlock(x + this.ox, y, z + this.oz);
+  }
+
+  /** Feet height of the highest solid in a local column. */
+  surfaceY(x: number, z: number): number {
+    return this.world.surfaceY(x + this.ox, z + this.oz);
   }
 
   fill(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, id: B): void {
@@ -93,7 +110,7 @@ class Builder {
   }
 
   /** Run `fn`, then register everything it touched as one prefab. */
-  structure(name: string, fn: () => void): void {
+  structure(name: string, fn: () => void, kind: PrefabKind = 'structure'): void {
     this.minX = this.minY = this.minZ = Infinity;
     this.maxX = this.maxY = this.maxZ = -Infinity;
     fn();
@@ -102,7 +119,13 @@ class Builder {
       name,
       { x: this.minX, y: this.minY, z: this.minZ },
       { x: this.maxX, y: this.maxY, z: this.maxZ },
+      kind,
     );
+  }
+
+  /** Register a LOCAL box (x/z shifted by the origin) as a prefab without building. */
+  registerBox(name: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, kind: PrefabKind): void {
+    this.prefabs.register(name, { x: x0 + this.ox, y: y0, z: z0 + this.oz }, { x: x1 + this.ox, y: y1, z: z1 + this.oz }, kind);
   }
 }
 
@@ -148,7 +171,8 @@ function plazaBlock(x: number, z: number): B {
   return id;
 }
 
-function surfaceBlock(x: number, z: number): B {
+/** Surface block of the legacy town at LOCAL (x, z): plaza tiles, streets, sand paths, grass. */
+export function townSurfaceBlock(x: number, z: number): B {
   if (inRect(PLAZA, x, z)) return plazaBlock(x, z);
   for (const s of STREETS) {
     if (inRect(s, x, z)) {
@@ -168,7 +192,7 @@ function layGround(b: Builder): void {
     for (let x = 0; x < w.sizeX; x++) {
       for (let y = 1; y <= 4; y++) w.setBlock(x, y, z, B.Stone);
       for (let y = 5; y < GROUND_Y; y++) w.setBlock(x, y, z, B.Dirt);
-      w.setBlock(x, GROUND_Y, z, surfaceBlock(x, z));
+      w.setBlock(x, GROUND_Y, z, townSurfaceBlock(x, z));
     }
   }
 }
@@ -180,7 +204,7 @@ function layGround(b: Builder): void {
  * left alone), dark edge trim, hip ridges, corners that curl up with gold tips and
  * (optionally) paper lanterns hanging under the corners.
  */
-function roofTier(b: Builder, outer: Rect, hole: Rect | null, y: number, lanterns: boolean, lanternId: B = B.Lantern): void {
+export function roofTier(b: Builder, outer: Rect, hole: Rect | null, y: number, lanterns: boolean, lanternId: B = B.Lantern): void {
   for (let z = outer.z0; z <= outer.z1; z++) {
     for (let x = outer.x0; x <= outer.x1; x++) {
       if (hole && inRect(hole, x, z)) continue;
@@ -213,7 +237,7 @@ function roofTier(b: Builder, outer: Rect, hole: Rect | null, y: number, lantern
 
 // ============================================================================ pavilions
 
-interface PavilionOpts {
+export interface PavilionOpts {
   name: string;
   rect: Rect;
   storeys: number;
@@ -234,7 +258,7 @@ interface PavilionOpts {
   stairs: boolean;
 }
 
-interface PavilionInfo {
+export interface PavilionInfo {
   /** Feet y on the flat top roof layer. */
   roofFeetY: number;
   topRect: Rect;
@@ -259,7 +283,7 @@ function wallBlock(o: PavilionOpts, s: number, t: number, len: number, h: number
   return o.wall;
 }
 
-function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
+export function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
   const base = o.rect;
   let info: PavilionInfo | null = null;
 
@@ -400,7 +424,7 @@ function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
 
 // ============================================================================ small structures
 
-function lanternPost(b: Builder, x: number, z: number, id: B = B.Lantern): void {
+export function lanternPost(b: Builder, x: number, z: number, id: B = B.Lantern): void {
   b.set(x, FEET, z, B.Stone);
   b.set(x, FEET + 1, z, B.WoodDark);
   b.set(x, FEET + 2, z, B.WoodDark);
@@ -409,7 +433,7 @@ function lanternPost(b: Builder, x: number, z: number, id: B = B.Lantern): void 
 }
 
 /** Paifang gate. `alongX` = the gate spans the X axis (street runs N-S through it). */
-function paifang(b: Builder, name: string, cx: number, cz: number, alongX: boolean, half: number, height: number): void {
+export function paifang(b: Builder, name: string, cx: number, cz: number, alongX: boolean, half: number, height: number): void {
   const put = (t: number, y: number, d: number, id: B) => (alongX ? b.set(cx + t, y, cz + d, id) : b.set(cx + d, y, cz + t, id));
   b.structure(name, () => {
     const topY = FEET + height;
@@ -485,12 +509,12 @@ function blossomTree(b: Builder, x: number, z: number, seed: number): void {
   });
 }
 
-function bambooGrove(b: Builder, cx: number, cz: number, stalks: number, seed: number): void {
+function bambooGrove(b: Builder, cx: number, cz: number, stalks: number, seed: number, keepClear?: (x: number, z: number) => boolean): void {
   b.structure(b.numbered('Bamboo Grove'), () => {
     for (let i = 0; i < stalks; i++) {
       const x = cx + Math.round((hash(i, seed, 21) - 0.5) * 7);
       const z = cz + Math.round((hash(seed, i, 22) - 0.5) * 7);
-      if (b.get(x, GROUND_Y, z) !== B.Grass || b.get(x, FEET, z) !== B.Air) continue;
+      if (b.get(x, GROUND_Y, z) !== B.Grass || b.get(x, FEET, z) !== B.Air || keepClear?.(x, z)) continue;
       const height = 6 + Math.floor(hash(x, z, seed) * 5);
       let top = FEET;
       for (; top < FEET + height; top++) {
@@ -573,9 +597,46 @@ function carveStream(b: Builder, xFrom: number, xTo: number): void {
 
 // ============================================================================ town
 
+export interface TownBuildOptions {
+  /** Carve the stream starting at this LOCAL x (the region extends it to the map edge). */
+  streamFromX?: number;
+  /** Extra structures built after the legacy buildings and before the greenery (which skips occupied cells). */
+  beforeGreenery?: (b: Builder) => void;
+  /** LOCAL cells the greenery must leave empty (new lanes / yards the region adds). */
+  keepClear?: (x: number, z: number) => boolean;
+}
+
+/** The legacy 128 x 128 town at the world origin (kept byte-for-byte for the original tests). */
 export function generateTown(world: VoxelWorld, prefabs: IPrefabRegistry): TownLandmarks {
   const b = new Builder(world, prefabs);
   layGround(b);
+  const landmarks = buildTown(b, {});
+
+  // ---------------------------------------------------------------- ground tiles (registered last)
+  const tileNames = [
+    ['Watchtower Hill', 'Crane Yard', 'Pavilion Court', 'Scripture Garden'],
+    ['Inn Lane', 'North Street', 'Plaza Approach', 'Dojo Approach'],
+    ['Teahouse Lane', 'West Plaza Road', 'East Plaza Road', 'Pond Bank'],
+    ['Shrine Grove', 'Bamboo Path', 'South Gate Road', 'Pine Shore'],
+  ];
+  const tx = world.sizeX / 4, tz = world.sizeZ / 4;
+  for (let j = 0; j < 4; j++)
+    for (let i = 0; i < 4; i++)
+      prefabs.register(
+        `${tileNames[j][i]} Ground`,
+        { x: Math.floor(i * tx), y: 1, z: Math.floor(j * tz) },
+        { x: Math.floor((i + 1) * tx) - 1, y: GROUND_Y, z: Math.floor((j + 1) * tz) - 1 },
+        'ground',
+      );
+  return landmarks;
+}
+
+/**
+ * Build the town's structures and greenery through `b` (which may carry an origin offset).
+ * The ground must already exist. Registers 'Plaza Stones' / 'Dojo Foundations' but NOT the
+ * big ground tiles — the caller owns those.
+ */
+export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
 
   // ---------------------------------------------------------------- water first (digs into the ground)
   b.structure('Lotus Pond', () => {
@@ -606,7 +667,7 @@ export function generateTown(world: VoxelWorld, prefabs: IPrefabRegistry): TownL
     carveStream(b, POND_CX - 16, 92);
   });
 
-  b.structure('Spirit Stream', () => carveStream(b, 1, POND_CX - 17));
+  b.structure('Spirit Stream', () => carveStream(b, opts.streamFromX ?? 1, POND_CX - 17));
 
   // ---------------------------------------------------------------- pavilions
   const jade = buildPavilion(b, {
@@ -796,12 +857,15 @@ export function generateTown(world: VoxelWorld, prefabs: IPrefabRegistry): TownL
     b.fill(sx - 3, FEET + 4, sz - 2, sx - 3, FEET + 4, sz + 2, B.WoodDark);
   });
 
+  opts.beforeGreenery?.(b);
+
   // ---------------------------------------------------------------- greenery
   const canPlant = (x: number, z: number, clear = 2): boolean => {
+    if (opts.keepClear?.(x, z)) return false;
     for (let dz = -clear; dz <= clear; dz++)
       for (let dx = -clear; dx <= clear; dx++) {
-        if (world.getBlock(x + dx, FEET, z + dz) !== B.Air) return false;
-        if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && world.getBlock(x + dx, GROUND_Y, z + dz) !== B.Grass) return false;
+        if (b.get(x + dx, FEET, z + dz) !== B.Air) return false;
+        if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && b.get(x + dx, GROUND_Y, z + dz) !== B.Grass) return false;
       }
     return true;
   };
@@ -823,44 +887,31 @@ export function generateTown(world: VoxelWorld, prefabs: IPrefabRegistry): TownL
   const groves: [number, number, number][] = [
     [30, 104, 12], [52, 118, 10], [74, 110, 9], [8, 100, 10], [100, 118, 9], [116, 88, 8], [8, 40, 8], [20, 8, 9], [60, 16, 8], [112, 28, 8],
   ];
-  groves.forEach(([x, z, n], i) => bambooGrove(b, x, z, n, 70 + i));
+  groves.forEach(([x, z, n], i) => bambooGrove(b, x, z, n, 70 + i, opts.keepClear));
 
   const rocks: [number, number][] = [[88, 98], [118, 94], [48, 102], [26, 96], [78, 14], [14, 78]];
   rocks.forEach(([x, z], i) => {
     if (canPlant(x, z, 1)) boulder(b, x, z, 90 + i);
   });
 
-  // ---------------------------------------------------------------- ground tiles (registered last)
-  prefabs.register('Plaza Stones', { x: PLAZA.x0, y: 1, z: PLAZA.z0 }, { x: PLAZA.x1, y: GROUND_Y, z: PLAZA.z1 });
-  prefabs.register('Dojo Foundations', { x: DOJO.x0, y: 1, z: DOJO.z0 }, { x: DOJO.x1, y: GROUND_Y, z: DOJO.z1 });
-  const tileNames = [
-    ['Watchtower Hill', 'Crane Yard', 'Pavilion Court', 'Scripture Garden'],
-    ['Inn Lane', 'North Street', 'Plaza Approach', 'Dojo Approach'],
-    ['Teahouse Lane', 'West Plaza Road', 'East Plaza Road', 'Pond Bank'],
-    ['Shrine Grove', 'Bamboo Path', 'South Gate Road', 'Pine Shore'],
-  ];
-  const tx = world.sizeX / 4, tz = world.sizeZ / 4;
-  for (let j = 0; j < 4; j++)
-    for (let i = 0; i < 4; i++)
-      prefabs.register(
-        `${tileNames[j][i]} Ground`,
-        { x: Math.floor(i * tx), y: 1, z: Math.floor(j * tz) },
-        { x: Math.floor((i + 1) * tx) - 1, y: GROUND_Y, z: Math.floor((j + 1) * tz) - 1 },
-      );
+  // ---------------------------------------------------------------- paved ground (registered before the caller's tiles)
+  b.registerBox('Plaza Stones', PLAZA.x0, 1, PLAZA.z0, PLAZA.x1, GROUND_Y, PLAZA.z1, 'ground');
+  b.registerBox('Dojo Foundations', DOJO.x0, 1, DOJO.z0, DOJO.x1, GROUND_Y, DOJO.z1, 'ground');
 
   // ---------------------------------------------------------------- landmarks
-  const feetAt = (x: number, z: number): Vector3 => new Vector3(x + 0.5, world.surfaceY(x, z), z + 0.5);
+  const ox = b.ox, oz = b.oz;
+  const feetAt = (x: number, z: number): Vector3 => new Vector3(x + ox + 0.5, b.surfaceY(x, z), z + oz + 0.5);
   const innTop = inn.topRect;
   return {
     spawn: feetAt(PLAZA_CX, 80),
     spawnYaw: 0, // looking north (-Z) across the plaza at the Jade Cloud Pavilion
-    plazaCenter: new Vector3(PLAZA_CX + 0.5, FEET, PLAZA_CZ + 4.5),
+    plazaCenter: new Vector3(PLAZA_CX + ox + 0.5, FEET, PLAZA_CZ + oz + 4.5),
     dojoCenter: feetAt(dcx, dcz),
     orbSpot: feetAt(dcx, dcz + 1),
     fireMasterSpot: feetAt(115, dcz),
     skyMasterSpot: feetAt(dcx, 47),
-    overviewEye: new Vector3(112.5, 46, 119.5),
+    overviewEye: new Vector3(112.5 + ox, 46, 119.5 + oz),
     rooftopSpot: feetAt(innTop.x0 + 3, innTop.z0 + 1),
-    mainPavilionCenter: jade.center.clone(),
+    mainPavilionCenter: jade.center.clone().add(new Vector3(ox, 0, oz)),
   };
 }

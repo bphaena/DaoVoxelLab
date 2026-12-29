@@ -258,6 +258,106 @@ const CSS = /* css */ `
   font:10.5px/1.35 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:rgba(200,255,246,.86);background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.14);border-radius:3px;
   scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
 .dv-tn-json:focus{border-color:var(--qi)}
+
+/* ------------------------------------------------------------------ village: plate, prompt, job tracker */
+.dv-vil{position:absolute;left:14px;top:12px;width:232px;padding:7px 10px 7px;background:rgba(10,12,18,.96)}
+.dv-vil-head{display:flex;align-items:baseline;gap:8px}
+.dv-vil-day{font-size:10px;font-weight:800;letter-spacing:.14em;color:var(--dim)}
+.dv-vil-clock{font-size:19px;font-weight:800;letter-spacing:.02em}
+.dv-vil-speed{margin-left:auto;font-size:11px;font-weight:800;color:var(--qi)}
+.dv-vil-purse{display:flex;align-items:center;gap:5px;margin-top:2px}
+.dv-coin{display:inline-block;width:11px;height:11px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff1b8,var(--gold) 55%,#b77f1c);box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+.dv-vil-purse b{font-size:14px;color:var(--gold)}
+.dv-vil-unit{font-size:10px;color:var(--dim)}
+.dv-vil-owed{font-size:10px;color:var(--qi)}
+.dv-vil-alarm{margin-left:auto;font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--gold)}
+.dv-vil-alarm.is-hostile{color:#ff8a73}
+.dv-vil-title{margin-top:7px;padding-top:6px;border-top:1px solid var(--line);font-size:9px;font-weight:800;letter-spacing:.16em;color:var(--dim)}
+.dv-vil-want{margin-top:3px;padding-left:9px;position:relative;font-size:11.5px;line-height:1.3}
+.dv-vil-want::before{content:"";position:absolute;left:0;top:5px;width:4px;height:4px;border-radius:50%;background:var(--dim)}
+.dv-vil-want.s2::before{background:var(--gold)}
+.dv-vil-want.s3{color:#ffb4a3}.dv-vil-want.s3::before{background:var(--verm)}
+.dv-vil-want.is-none{color:var(--dim);padding-left:0}.dv-vil-want.is-none::before{display:none}
+.dv-vil-keys{margin-top:7px;font-size:10px;color:var(--dim)}
+
+.dv-job{position:absolute;left:14px;top:196px;width:232px;padding:7px 10px 8px;border-left:2px solid var(--gold);opacity:0;transition:opacity .18s}
+.dv-job.is-on{opacity:1}
+.dv-job-cap{font-size:9px;font-weight:800;letter-spacing:.16em;color:var(--gold)}
+.dv-job-title{font-size:14px;font-weight:800;margin:1px 0 3px}
+.dv-job-lines{font-size:11.5px;line-height:1.4;color:var(--txt)}
+.dv-job-lines>div+div{color:var(--dim)}
+
+.dv-prompt{position:absolute;left:50%;top:50%;transform:translate(-50%,120px);display:flex;flex-direction:column;align-items:center;gap:4px;opacity:0;transition:opacity .12s}
+.dv-prompt.is-on{opacity:1}
+.dv-prompt-line{display:flex;align-items:center;gap:8px;padding:5px 11px 5px 6px;font-size:13px;font-weight:700}
+.dv-prompt-key{min-width:20px;height:20px;padding:0 5px;display:flex;align-items:center;justify-content:center;border-radius:3px;background:var(--gold);color:#17130a;font-weight:900;text-shadow:none}
+.dv-prompt-detail{padding:2px 9px 3px;font-size:11px;color:#d9d3c5;max-width:360px;text-align:center;background:rgba(10,12,18,.62);border-radius:3px}
+
+/* ------------------------------------------------------------------ village: job board */
+.dv-board{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(6,8,12,.34),rgba(6,8,12,.62))}
+.dv-board.is-on{display:flex}
+.dv-board-panel{width:520px;padding:16px 18px 13px;background:rgba(12,14,20,.9);border-top:2px solid var(--gold)}
+.dv-board-title{font-size:18px;font-weight:800;letter-spacing:.02em}
+.dv-board-sub{margin-top:3px;font-size:12px;color:var(--dim);line-height:1.4}
+.dv-board-list{margin-top:11px;display:flex;flex-direction:column;gap:5px}
+.dv-board-row{display:flex;align-items:center;gap:11px;padding:7px 10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:3px}
+.dv-board-row.is-active{border-color:var(--gold);background:rgba(255,211,107,.1)}
+.dv-board-key{width:24px;height:24px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:3px;background:var(--gold);color:#17130a;font-size:13px;font-weight:900;text-shadow:none}
+.dv-board-mid{flex:1;min-width:0}
+.dv-board-name{font-size:14px;font-weight:800;display:flex;align-items:center;gap:7px}
+.dv-board-tag{padding:1px 5px;border-radius:2px;font-size:8.5px;font-weight:800;letter-spacing:.1em;background:rgba(255,211,107,.2);color:var(--gold)}
+.dv-board-tag.is-wanted{background:rgba(216,67,46,.28);color:#ffb4a3}
+.dv-board-detail{margin-top:1px;font-size:11.5px;color:var(--dim)}
+.dv-board-pay{flex:none;font-size:12px;font-weight:700;color:var(--gold);text-align:right;white-space:nowrap}
+.dv-board-foot{margin-top:11px;font-size:11px;color:var(--dim)}
+
+/* ------------------------------------------------------------------ village: ledger */
+.dv-ledger{position:absolute;left:14px;top:12px;display:none}
+.dv-ledger.is-on{display:block}
+.dv-ledger-panel{width:min(1220px,calc(100vw - 28px));box-sizing:border-box;padding:11px 14px 12px;background:rgba(10,12,18,.9);border-top:2px solid var(--qi)}
+.dv-ledger-head{display:flex;align-items:baseline;gap:12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.dv-ledger-title{font-size:15px;font-weight:800;letter-spacing:.12em}
+.dv-ledger-when{font-size:13px;font-weight:700;color:var(--gold)}
+.dv-ledger-ok{font-size:10.5px;font-weight:700;color:var(--qi)}
+.dv-ledger-ok.is-bad{color:#ff8a73}
+.dv-ledger-close{margin-left:auto;font-size:11px;color:var(--dim)}
+.dv-ledger-cols{display:flex;gap:16px}
+.dv-ledger-col{width:300px;flex:none;overflow:hidden}
+.dv-ledger-col.is-wide{flex:1;width:auto;min-width:0;overflow:hidden}
+.dv-ledger-cap{margin:9px 0 4px;font-size:9px;font-weight:800;letter-spacing:.16em;color:var(--dim)}
+.dv-ledger-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.dv-ledger-table th{padding:1px 4px 3px;text-align:right;font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--dim);white-space:nowrap}
+.dv-ledger-table th:first-child{text-align:left}
+.dv-ledger-table td{padding:2px 4px;text-align:right;border-top:1px solid rgba(255,255,255,.07);white-space:nowrap}
+.dv-ledger-table td.is-name{text-align:left;font-weight:700}
+.dv-ledger-table td.is-low{color:#ff8a73;font-weight:800}
+.dv-ledger-table td.is-plus{color:#9be7a8}
+.dv-ledger-table td.is-minus{color:#f0b6a6}
+.dv-ledger-table td.is-gold{color:var(--gold)}
+.dv-ledger-table.is-people th,.dv-ledger-table.is-people td{text-align:left}
+.dv-ledger-table.is-people td.is-gold,.dv-ledger-table.is-people th:last-child{text-align:right}
+.dv-ledger-table td.is-role{color:var(--dim)}
+.dv-ledger-table td.is-doing{max-width:300px;overflow:hidden;text-overflow:ellipsis}
+.dv-ledger-table td.is-where{max-width:170px;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.dv-ledger-table td.is-carry{color:var(--dim)}
+.dv-ledger-flag{margin-left:5px;padding:0 4px;border-radius:2px;font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;background:rgba(216,67,46,.3);color:#ffb4a3}
+.dv-ledger-fed{display:block;width:44px;height:5px;border-radius:2px;background:rgba(255,255,255,.14);position:relative;overflow:hidden;--f:1}
+.dv-ledger-fed::after{content:"";position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(var(--f));background:#9be7a8}
+.dv-ledger-fed.is-low::after{background:var(--verm)}
+.dv-ledger-coin{display:flex;justify-content:space-between;padding:2px 4px;font-size:11.5px;border-top:1px solid rgba(255,255,255,.07)}
+.dv-ledger-coin b{color:var(--gold)}
+.dv-ledger-coin.is-you span{color:var(--qi)}
+.dv-ledger-coin.is-total{font-weight:800;border-top:1px solid var(--line)}
+.dv-ledger-coin.is-bad b{color:#ff8a73}
+.dv-ledger-wants>div,.dv-ledger-jobs>div{padding:2px 4px;font-size:11.5px;line-height:1.3;border-top:1px solid rgba(255,255,255,.07)}
+.dv-ledger-wants>.s3{color:#ffb4a3}.dv-ledger-wants>.s2{color:#ffe2a0}
+.dv-ledger .is-none{color:var(--dim)}
+.dv-root.is-ledger .dv-vil,.dv-root.is-ledger .dv-job,.dv-root.is-ledger .dv-hint,.dv-root.is-ledger .dv-perf,.dv-root.is-ledger .dv-xh,.dv-root.is-ledger .dv-pips{opacity:0}
+.dv-ledger-panel{background:rgba(10,12,18,.94)}
+
+/* ------------------------------------------------------------------ perf readout */
+.dv-perf{position:absolute;left:18px;bottom:92px;display:none;padding:5px 8px;white-space:pre;font:10.5px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:rgba(200,255,246,.92)}
+.dv-perf.is-on{display:block}
 `;
 
 let injected = false;

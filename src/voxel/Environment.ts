@@ -62,7 +62,7 @@ const DAY: Look = {
   zenith: new THREE.Color(0x2c5fc2),
   horizon: new THREE.Color(0xffc38f),
   fog: new THREE.Color(0xeac0a6),
-  fogDensity: 0.0037,
+  fogDensity: 0.003,
   cloud: new THREE.Color(0xfff1e2),
   cloudWarm: new THREE.Color(0xffb489),
   cloudOpacity: 0.62,
@@ -89,7 +89,7 @@ const NIGHT: Look = {
   zenith: new THREE.Color(0x070d26),
   horizon: new THREE.Color(0x2c3e76),
   fog: new THREE.Color(0x1a2545),
-  fogDensity: 0.0056,
+  fogDensity: 0.0045,
   cloud: new THREE.Color(0x3a4a7c),
   cloudWarm: new THREE.Color(0x56679c),
   cloudOpacity: 0.4,
@@ -107,6 +107,9 @@ const NIGHT: Look = {
 
 /** Direction TO the golden-hour sun (low in the south-west) and TO the moon (north, higher). */
 const SUN_DIR = new THREE.Vector3(-0.58, 0.5, 0.64).normalize();
+const CAVE_FOG = new THREE.Color(0x05080e);
+/** Underground the crystals sit close to the lens: less bloom than a lantern-lit night street. */
+const CAVE_BLOOM = 0.3;
 const MOON_DIR = new THREE.Vector3(0.22, 0.62, -0.75).normalize();
 /** Direction TO the cool night rim light: low, on the far side from the moon. */
 const RIM_DIR = new THREE.Vector3(-0.42, 0.34, 0.84).normalize();
@@ -264,6 +267,13 @@ export class Environment {
   private bloom: UnrealBloomPass | null = null;
   private readonly lightDir = new THREE.Vector3().copy(SUN_DIR);
   private readonly focus = new THREE.Vector3(64, 10, 64);
+  private readonly centerX: number;
+  private readonly centerZ: number;
+  /** 0 outdoors .. 1 deep underground: dims sun / sky fill and thickens the fog. */
+  private cave = 0;
+  private caveTarget = 0;
+  private readonly base = { sun: 0, hemi: 0, ambient: 0, rim: 0, fogDensity: 0, exposure: 1, emissive: 1, bloom: 0, bloomThreshold: 1 };
+  private readonly baseFog = new THREE.Color();
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
@@ -272,6 +282,8 @@ export class Environment {
   private debugCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
   constructor(private readonly ctx: GameContext, private readonly materials: ChunkMaterials) {
+    this.centerX = ctx.world.sizeX / 2;
+    this.centerZ = ctx.world.sizeZ / 2;
     const { scene, renderer, world } = ctx;
 
     renderer.shadowMap.enabled = true;
@@ -354,7 +366,7 @@ export class Environment {
       return seed / 2147483647;
     };
     for (let c = 0; c < 9; c++) {
-      const cx = (rnd() - 0.5) * 660 + 64, cy = 104 + rnd() * 44, cz = (rnd() - 0.5) * 660 + 64;
+      const cx = (rnd() - 0.5) * 760 + this.centerX, cy = 104 + rnd() * 44, cz = (rnd() - 0.5) * 760 + this.centerZ;
       const parts = 3 + Math.floor(rnd() * 2);
       for (let p = 0; p < parts; p++) {
         cloudParts.push({
@@ -407,11 +419,11 @@ export class Environment {
   // ------------------------------------------------------------------ construction helpers
 
   private placeClouds(time: number): void {
-    const span = 760;
+    const span = 880;
     for (let i = 0; i < this.cloudData.length; i++) {
       const c = this.cloudData[i];
       let x = c.x + time * 1.1;
-      x = ((((x + span / 2 - 64) % span) + span) % span) - span / 2 + 64;
+      x = ((((x + span / 2 - this.centerX) % span) + span) % span) - span / 2 + this.centerX;
       this.m4.makeScale(c.sx, c.sy, c.sz).setPosition(x, c.y, c.z);
       this.clouds.setMatrixAt(i, this.m4);
     }
@@ -466,7 +478,7 @@ export class Environment {
       for (let p = 0; p < count; p++) {
         const ang = ((p + rnd() * 0.7) / count) * Math.PI * 2 + layer * 1.3;
         const dist = d0 + rnd() * dd;
-        const px = 64 + Math.cos(ang) * dist, pz = 64 + Math.sin(ang) * dist;
+        const px = this.centerX + Math.cos(ang) * (dist + this.centerX - 64), pz = this.centerZ + Math.sin(ang) * (dist + this.centerZ - 64);
         const spire = layer > 0 && rnd() < 0.35;
         const height = h0 + rnd() * dh;
         const width = (w0 + rnd() * dw) * (spire ? 0.6 : 1);
@@ -613,6 +625,7 @@ export class Environment {
   /** Jump the blend straight to its target (screenshots). */
   finishTransition(): void {
     this.raw = this.target;
+    this.cave = this.caveTarget;
     this.apply(this.raw);
   }
 
@@ -623,14 +636,14 @@ export class Environment {
     this.sun.color.copy(a.sunColor).lerp(b.sunColor, t);
     // Dip the key light mid-transition so the sun "sets" before the moon takes over.
     const dip = 1 - 0.55 * Math.sin(Math.PI * t);
-    this.sun.intensity = lerpLook(a.sunIntensity, b.sunIntensity, t) * dip;
+    this.base.sun = lerpLook(a.sunIntensity, b.sunIntensity, t) * dip;
     this.hemi.color.copy(a.hemiSky).lerp(b.hemiSky, t);
     this.hemi.groundColor.copy(a.hemiGround).lerp(b.hemiGround, t);
-    this.hemi.intensity = lerpLook(a.hemiIntensity, b.hemiIntensity, t);
+    this.base.hemi = lerpLook(a.hemiIntensity, b.hemiIntensity, t);
     this.ambient.color.copy(a.ambient).lerp(b.ambient, t);
-    this.ambient.intensity = lerpLook(a.ambientIntensity, b.ambientIntensity, t);
-    this.fog.color.copy(a.fog).lerp(b.fog, t);
-    this.fog.density = lerpLook(a.fogDensity, b.fogDensity, t);
+    this.base.ambient = lerpLook(a.ambientIntensity, b.ambientIntensity, t);
+    this.baseFog.copy(a.fog).lerp(b.fog, t);
+    this.base.fogDensity = lerpLook(a.fogDensity, b.fogDensity, t);
     const cu = this.cloudMat.uniforms;
     (cu.uColor.value as THREE.Color).copy(a.cloud).lerp(b.cloud, t);
     (cu.uWarm.value as THREE.Color).copy(a.cloudWarm).lerp(b.cloudWarm, t);
@@ -640,23 +653,49 @@ export class Environment {
     (mu.uFar.value as THREE.Color).copy(a.peakFar).lerp(b.peakFar, t);
     (mu.uHaze.value as THREE.Color).copy(a.peakHaze).lerp(b.peakHaze, t);
     (mu.uSnow.value as THREE.Color).copy(a.peakSnow).lerp(b.peakSnow, t);
-    this.rim.intensity = lerpLook(a.rimIntensity, b.rimIntensity, t);
+    this.base.rim = lerpLook(a.rimIntensity, b.rimIntensity, t);
     this.materials.water.specular.copy(a.waterSpecular).lerp(b.waterSpecular, t);
     this.materials.uniforms.uNight.value = t;
     const u = this.skyMat.uniforms;
     (u.uZenith.value as THREE.Color).copy(a.zenith).lerp(b.zenith, t);
     (u.uHorizon.value as THREE.Color).copy(a.horizon).lerp(b.horizon, t);
     u.uNight.value = t;
-    this.ctx.renderer.toneMappingExposure = lerpLook(a.exposure, b.exposure, t);
-    if (this.bloom) {
-      this.bloom.strength = lerpLook(a.bloomStrength, b.bloomStrength, t);
-      this.bloom.threshold = lerpLook(a.bloomThreshold, b.bloomThreshold, t);
-    }
-    this.materials.uniforms.uEmissive.value = lerpLook(a.emissive, b.emissive, t);
+    this.base.exposure = lerpLook(a.exposure, b.exposure, t);
+    this.base.bloom = lerpLook(a.bloomStrength, b.bloomStrength, t);
+    this.base.bloomThreshold = lerpLook(a.bloomThreshold, b.bloomThreshold, t);
+    this.base.emissive = lerpLook(a.emissive, b.emissive, t);
     this.materials.uniforms.uSkyTint.value.copy(a.horizon).lerp(b.horizon, t).multiplyScalar(lerpLook(1, 0.85, t));
     // Key light swings from the sun's bearing to the moon's.
     this.lightDir.copy(SUN_DIR).lerp(MOON_DIR, t).normalize();
     (mu.uLightDir.value as THREE.Vector3).copy(this.lightDir);
+    this.applyCave();
+  }
+
+  /** Camera is underground (0..1). Blends in over about a second. */
+  setCave(amount: number): void {
+    this.caveTarget = amount < 0 ? 0 : amount > 1 ? 1 : amount;
+  }
+
+  /** How dark the surroundings are for glow purposes: night outdoors, always in the cave. */
+  get darkness(): number {
+    return Math.max(this.night, this.cave);
+  }
+
+  private applyCave(): void {
+    const c = this.cave * this.cave * (3 - 2 * this.cave);
+    const b = this.base;
+    this.sun.intensity = b.sun * (1 - 0.94 * c);
+    this.hemi.intensity = b.hemi * (1 - 0.72 * c);
+    this.ambient.intensity = b.ambient * (1 + 0.5 * c); // no sky down here: the fill is what keeps the rock readable
+    this.rim.intensity = b.rim * (1 - c);
+    this.fog.color.copy(this.baseFog).lerp(CAVE_FOG, c);
+    this.fog.density = b.fogDensity + (0.019 - b.fogDensity) * c;
+    this.ctx.renderer.toneMappingExposure = b.exposure + (NIGHT.exposure * 1.05 - b.exposure) * c;
+    if (this.bloom) {
+      this.bloom.strength = b.bloom + (CAVE_BLOOM - b.bloom) * c;
+      this.bloom.threshold = b.bloomThreshold + (NIGHT.bloomThreshold - b.bloomThreshold) * c;
+    }
+    this.materials.uniforms.uEmissive.value = b.emissive + (NIGHT.emissive - b.emissive) * c;
   }
 
 
@@ -668,11 +707,16 @@ export class Environment {
       this.raw = this.target > this.raw ? Math.min(this.target, this.raw + step) : Math.max(this.target, this.raw - step);
       this.apply(this.raw);
     }
+    if (this.cave !== this.caveTarget) {
+      const step = dt * 1.4;
+      this.cave = this.caveTarget > this.cave ? Math.min(this.caveTarget, this.cave + step) : Math.max(this.caveTarget, this.cave - step);
+      this.applyCave();
+    }
     const time = this.ctx.game.time;
     this.skyMat.uniforms.uTime.value = time;
     this.materials.uniforms.uTime.value = time;
     this.placeClouds(time);
-    this.lanterns.update(dt, time, this.night, this.ctx.camera.position);
+    this.lanterns.update(dt, time, this.darkness, this.viewPosition);
   }
 
   /** Keep the shadow frustum centred ahead of the camera, snapped to shadow texels. */
@@ -683,8 +727,8 @@ export class Environment {
     if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
     fwd.normalize();
     const f = this.focus.copy(camera.position).addScaledVector(fwd, 30);
-    f.x = Math.min(104, Math.max(24, f.x));
-    f.z = Math.min(104, Math.max(24, f.z));
+    f.x = Math.min(this.centerX * 2 - 24, Math.max(24, f.x));
+    f.z = Math.min(this.centerZ * 2 - 24, Math.max(24, f.z));
     f.y = 14;
 
     const dir = this.lightDir;
@@ -701,6 +745,11 @@ export class Environment {
     this.sun.position.copy(f).addScaledVector(dir, SHADOW_DISTANCE);
     this.sun.target.updateMatrixWorld();
     this.sun.updateMatrixWorld();
+  }
+
+  /** Where the frame is drawn from: the game camera, or the debug camera while one is set. */
+  get viewPosition(): THREE.Vector3 {
+    return this.debugCam ? this.debugCam.pos : this.ctx.camera.position;
   }
 
   setDebugCamera(pos: THREE.Vector3 | null, target?: THREE.Vector3): void {

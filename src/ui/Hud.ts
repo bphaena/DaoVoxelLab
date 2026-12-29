@@ -23,6 +23,7 @@ import { DamageNumbers } from './DamageNumbers';
 import { ScreenFx } from './ScreenFx';
 import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
+import { JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 
 export class Hud implements IHud {
   private readonly root: HTMLElement;
@@ -37,6 +38,12 @@ export class Hud implements IHud {
   private readonly hint: ControlsHint;
   private readonly toasts: Toasts;
   private readonly overlay: Overlay;
+  private readonly vilPlate: VillagePlate;
+  private readonly vilPrompt: PromptPlate;
+  private readonly vilJob: JobTracker;
+  private readonly vilBoard: JobBoard;
+  private readonly vilLedger: Ledger;
+  private readonly perf: PerfPlate;
   /** Public extra: the Feel Tuner (e.g. `ctx.hud.tuner.open`). */
   readonly tuner: Tuner;
   private errorLogged = false;
@@ -58,6 +65,12 @@ export class Hud implements IHud {
     this.repair = new RepairPlate(top);
     this.toasts = new Toasts(top);
     this.hint = new ControlsHint(hud);
+    this.vilPlate = new VillagePlate(hud);
+    this.vilJob = new JobTracker(hud);
+    this.vilPrompt = new PromptPlate(hud);
+    this.perf = new PerfPlate(hud);
+    this.vilLedger = new Ledger(hud);
+    this.vilBoard = new JobBoard(hud);
 
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
@@ -100,6 +113,16 @@ export class Hud implements IHud {
       this.numbers.update(step);
       this.overlay.update();
       this.tuner.update(step);
+      const vil = ctx.village?.hud;
+      if (vil) {
+        this.root.classList.toggle('is-ledger', vil.ledgerOpen);
+        this.vilPlate.update(vil);
+        this.vilJob.update(vil);
+        this.vilPrompt.update(vil);
+        this.vilBoard.update(vil);
+        this.vilLedger.update(vil);
+        this.perf.update(step, vil.perf, game.perfMode);
+      }
     } catch (err) {
       if (!this.errorLogged) {
         this.errorLogged = true;

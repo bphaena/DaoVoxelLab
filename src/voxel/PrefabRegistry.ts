@@ -7,7 +7,7 @@
  * anyone (rockets, fireballs, repairs, direct setBlock) keeps the per-prefab set of
  * missing voxels up to date incrementally — no rescans on the hot path.
  */
-import type { IPrefabRegistry, PrefabInfo, Vec3i } from '../types';
+import type { IPrefabRegistry, PrefabInfo, PrefabKind, Vec3i } from '../types';
 import { BlockId, SOLID } from './blocks';
 import type { VoxelRecord, VoxelWorld } from './VoxelWorld';
 
@@ -53,7 +53,7 @@ export class PrefabRegistry implements IPrefabRegistry {
 
   // ------------------------------------------------------------------ registration
 
-  register(name: string, min: Vec3i, max: Vec3i): PrefabInfo {
+  register(name: string, min: Vec3i, max: Vec3i, kind: PrefabKind = 'structure'): PrefabInfo {
     const w = this.world;
     const x0 = Math.max(0, Math.min(min.x, max.x)), x1 = Math.min(w.sizeX - 1, Math.max(min.x, max.x));
     const y0 = Math.max(0, Math.min(min.y, max.y)), y1 = Math.min(w.sizeY - 1, Math.max(min.y, max.y));
@@ -76,6 +76,7 @@ export class PrefabRegistry implements IPrefabRegistry {
     const info: PrefabInfo = {
       id,
       name,
+      kind,
       min: { x: x0, y: y0, z: z0 },
       max: { x: x1, y: y1, z: z1 },
       totalVoxels: total,
@@ -84,6 +85,18 @@ export class PrefabRegistry implements IPrefabRegistry {
     this.prefabs.push(info);
     this.missing.push(new Set());
     return info;
+  }
+
+  /** Give up ownership of one voxel (resource nodes). The voxel stops counting as blueprint. */
+  release(x: number, y: number, z: number): void {
+    if (!this.world.inBounds(x, y, z)) return;
+    const i = x + z * this.sx + y * this.sxz;
+    const o = this.owner[i];
+    if (o === 0) return;
+    this.owner[i] = 0;
+    const p = this.prefabs[o - 1];
+    p.totalVoxels--;
+    if (this.missing[o - 1].delete(i)) p.missingVoxels = this.missing[o - 1].size;
   }
 
   private onVoxelChanged(x: number, y: number, z: number, now: BlockId): void {
@@ -221,6 +234,54 @@ export class PrefabRegistry implements IPrefabRegistry {
       if (this.world.setBlock(rec.x, rec.y, rec.z, rec.id)) restored.push(rec);
     }
     return restored;
+  }
+
+  repairPrefab(prefabId: number, maxVoxels: number, avoid?: Avoid): VoxelRecord[] {
+    const restored: VoxelRecord[] = [];
+    const set = this.missing[prefabId];
+    if (!set || set.size === 0 || !(maxVoxels > 0)) return restored;
+    // World index grows with y first, so ascending index = lowest voxels first.
+    const list = Array.from(set).sort((a, b) => a - b);
+    for (let i = 0; i < list.length && restored.length < maxVoxels; i++) {
+      const rec = this.record(list[i]);
+      if (
+        avoid &&
+        SOLID[rec.id] === 1 &&
+        rec.x < avoid.maxX && rec.x + 1 > avoid.minX &&
+        rec.y < avoid.maxY && rec.y + 1 > avoid.minY &&
+        rec.z < avoid.maxZ && rec.z + 1 > avoid.minZ
+      ) {
+        continue;
+      }
+      if (this.world.setBlock(rec.x, rec.y, rec.z, rec.id)) restored.push(rec);
+    }
+    return restored;
+  }
+
+  nearestMissing(prefabId: number, x: number, y: number, z: number): Vec3i | null {
+    const set = this.missing[prefabId];
+    if (!set || set.size === 0) return null;
+    const sx = this.sx, sxz = this.sxz;
+    let best: Vec3i | null = null, bestD = Infinity;
+    for (const idx of set) {
+      const vy = Math.floor(idx / sxz);
+      const rem = idx - vy * sxz;
+      const vz = Math.floor(rem / sx);
+      const vx = rem - vz * sx;
+      const dx = vx + 0.5 - x, dy = vy + 0.5 - y, dz = vz + 0.5 - z;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d < bestD) {
+        bestD = d;
+        best = { x: vx, y: vy, z: vz };
+      }
+    }
+    return best;
+  }
+
+  /** First prefab with this exact name, or null. */
+  findByName(name: string): PrefabInfo | null {
+    for (let i = 0; i < this.prefabs.length; i++) if (this.prefabs[i].name === name) return this.prefabs[i];
+    return null;
   }
 
   repairAll(): number {

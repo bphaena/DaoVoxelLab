@@ -13,7 +13,7 @@
  * material hashes floor(worldPos - normal*0.5) in the fragment shader and uses the
  * `variance` channel as the jitter amount.
  */
-import { BLOCKS, BLOCK_COUNT, BlockId, OPAQUE } from './blocks';
+import { BLOCKS, BLOCK_COUNT, BlockId, FOLIAGE, OPAQUE } from './blocks';
 import { CHUNK_SIZE, type VoxelWorld } from './VoxelWorld';
 
 export interface MeshArrays {
@@ -204,8 +204,11 @@ const EMPTY: MeshArrays = {
   quadCount: 0,
 };
 
+let foliageInChunk = false;
+
 function loadPadded(world: VoxelWorld, ox: number, oy: number, oz: number): number {
   let filled = 0;
+  foliageInChunk = false;
   for (let y = -1; y <= CS; y++) {
     for (let z = -1; z <= CS; z++) {
       let p = (z + 1) * PAD + (y + 1) * PAD2;
@@ -213,7 +216,10 @@ function loadPadded(world: VoxelWorld, ox: number, oy: number, oz: number): numb
       for (let x = -1; x <= CS; x++, p++) {
         const id = world.getBlock(ox + x, oy + y, oz + z);
         padded[p] = id;
-        if (id !== 0 && inner && x >= 0 && x < CS) filled++;
+        if (id !== 0 && inner && x >= 0 && x < CS) {
+          filled++;
+          if (FOLIAGE[id] === 1) foliageInChunk = true;
+        }
       }
     }
   }
@@ -264,12 +270,66 @@ function greedy(
   }
 }
 
+// ---------------------------------------------------------------------------- foliage
+
+/**
+ * Non-solid rendered blocks are drawn as a few small boxes (unit-cube coordinates
+ * x0,y0,z0,x1,y1,z1) instead of a full cube: wheat as two planted rows running along X,
+ * a sapling as a stem with a leaf tuft.
+ */
+const FOLIAGE_BOXES: Partial<Record<BlockId, number[][]>> = {
+  [BlockId.WheatSprout]: [[0, 0, 0.18, 1, 0.26, 0.36], [0, 0, 0.64, 1, 0.26, 0.82]],
+  [BlockId.WheatGreen]: [[0, 0, 0.12, 1, 0.62, 0.4], [0, 0, 0.6, 1, 0.62, 0.88]],
+  [BlockId.WheatRipe]: [[0, 0, 0.08, 1, 0.94, 0.44], [0, 0, 0.56, 1, 0.94, 0.92]],
+  [BlockId.Sapling]: [[0.42, 0, 0.42, 0.58, 0.7, 0.58], [0.22, 0.5, 0.22, 0.78, 0.98, 0.78]],
+};
+const AO_OPEN = Int32Array.of(3, 3, 3, 3);
+const AO_SIDE_X = Int32Array.of(1, 3, 3, 1); // d = 0: u = y, so c00 / c01 are the bottom corners
+const AO_SIDE_Z = Int32Array.of(1, 1, 3, 3); // d = 2: v = y, so c00 / c10 are the bottom corners
+
+function foliageFace(d: number, sign: number, plane: number, u0: number, u1: number, v0: number, v1: number, id: number): void {
+  const u = (d + 1) % 3, v = (d + 2) % 3;
+  corners[d] = plane; corners[u] = u0; corners[v] = v0;
+  corners[3 + d] = plane; corners[3 + u] = u1; corners[3 + v] = v0;
+  corners[6 + d] = plane; corners[6 + u] = u1; corners[6 + v] = v1;
+  corners[9 + d] = plane; corners[9 + u] = u0; corners[9 + v] = v1;
+  opaqueOut.quad(corners, d, sign, id, d === 1, d === 1 ? AO_OPEN : d === 0 ? AO_SIDE_X : AO_SIDE_Z);
+}
+
+function meshFoliage(origin: number[]): void {
+  for (let y = 0; y < CS; y++)
+    for (let z = 0; z < CS; z++) {
+      let p = 1 + (z + 1) * PAD + (y + 1) * PAD2;
+      for (let x = 0; x < CS; x++, p++) {
+        const id = padded[p];
+        if (FOLIAGE[id] !== 1) continue;
+        const boxes = FOLIAGE_BOXES[id as BlockId];
+        if (!boxes) continue;
+        const wx = origin[0] + x, wy = origin[1] + y, wz = origin[2] + z;
+        // Rows run along X: skip the end caps between two cells of the same crop.
+        const capM = padded[p - 1] !== id, capP = padded[p + 1] !== id;
+        for (let b = 0; b < boxes.length; b++) {
+          const bx = boxes[b];
+          const x0 = wx + bx[0], y0 = wy + bx[1], z0 = wz + bx[2];
+          const x1 = wx + bx[3], y1 = wy + bx[4], z1 = wz + bx[5];
+          const full = bx[0] === 0 && bx[3] === 1;
+          foliageFace(1, 1, y1, z0, z1, x0, x1, id);
+          foliageFace(2, 1, z1, x0, x1, y0, y1, id);
+          foliageFace(2, -1, z0, x0, x1, y0, y1, id);
+          if (!full || capP) foliageFace(0, 1, x1, y0, y1, z0, z1, id);
+          if (!full || capM) foliageFace(0, -1, x0, y0, y1, z0, z1, id);
+        }
+      }
+    }
+}
+
 /** Greedy-mesh one chunk (chunk coordinates). */
 export function meshChunk(world: VoxelWorld, cx: number, cy: number, cz: number): ChunkMeshData {
   const origin = [cx * CS, cy * CS, cz * CS];
   if (loadPadded(world, origin[0], origin[1], origin[2]) === 0) return { opaque: EMPTY, water: EMPTY };
   opaqueOut.reset();
   waterOut.reset();
+  if (foliageInChunk) meshFoliage(origin);
 
   for (let d = 0; d < 3; d++) {
     const u = (d + 1) % 3, v = (d + 2) % 3;

@@ -33,9 +33,23 @@ export enum BlockId {
   Sand = 24,
   Water = 25,
   TrainingPost = 26,
+  // ---- Milestone 1 (append-only: ids above are stable)
+  TilledSoil = 27,
+  WheatSprout = 28,
+  WheatGreen = 29,
+  WheatRipe = 30,
+  Sapling = 31,
+  IronOre = 32,
+  CaveStone = 33,
+  SpiritCrystal = 34,
+  Brick = 35,
+  OvenGlow = 36,
+  IronBlock = 37,
+  Thatch = 38,
+  Crate = 39,
 }
 
-export const BLOCK_COUNT = 27;
+export const BLOCK_COUNT = 40;
 
 export interface BlockDef {
   id: BlockId;
@@ -54,6 +68,11 @@ export interface BlockDef {
   emissive: number;
   /** Explosions cannot remove it. */
   indestructible: boolean;
+  /**
+   * Rendered but NOT solid (wheat, saplings): you walk through it, rays pass through it,
+   * it never hides a neighbour's face. Meshed as small boxes instead of a full cube.
+   */
+  foliage: boolean;
 }
 
 function def(
@@ -71,6 +90,7 @@ function def(
     transparent: false,
     emissive: 0,
     indestructible: false,
+    foliage: false,
     ...opts,
   };
 }
@@ -104,6 +124,19 @@ export const BLOCKS: readonly BlockDef[] = [
   def(BlockId.Sand, 'sand', 0xd8c79a, { variance: 0.07 }),
   def(BlockId.Water, 'water', 0x3d8fa8, { solid: false, transparent: true, variance: 0 }),
   def(BlockId.TrainingPost, 'training post', 0xc9a26a, { variance: 0.08 }),
+  def(BlockId.TilledSoil, 'tilled soil', 0x5b4129, { topColor: 0x4d3722, variance: 0.12 }),
+  def(BlockId.WheatSprout, 'wheat sprouts', 0x7fae45, { topColor: 0x9ccc55, variance: 0.12, solid: false, foliage: true }),
+  def(BlockId.WheatGreen, 'green wheat', 0x6f9a36, { topColor: 0x93bb48, variance: 0.14, solid: false, foliage: true }),
+  def(BlockId.WheatRipe, 'ripe wheat', 0xc79a34, { topColor: 0xf0c95a, variance: 0.16, solid: false, foliage: true }),
+  def(BlockId.Sapling, 'sapling', 0x5a4030, { topColor: 0x4f9a40, variance: 0.1, solid: false, foliage: true }),
+  def(BlockId.IronOre, 'iron ore', 0xa8573a, { variance: 0.2 }),
+  def(BlockId.CaveStone, 'cave stone', 0x55525f, { variance: 0.1 }),
+  def(BlockId.SpiritCrystal, 'spirit crystal', 0x35c9dc, { variance: 0.06, emissive: 1.0 }),
+  def(BlockId.Brick, 'kiln brick', 0x9a4f38, { variance: 0.12 }),
+  def(BlockId.OvenGlow, 'oven fire', 0xff7a2a, { variance: 0.02, emissive: 2.4 }),
+  def(BlockId.IronBlock, 'wrought iron', 0x3f4249, { variance: 0.05 }),
+  def(BlockId.Thatch, 'thatch', 0xc7a352, { variance: 0.16 }),
+  def(BlockId.Crate, 'crate', 0xa8763e, { topColor: 0xb98a4c, variance: 0.1 }),
 ];
 
 /** Fast solid lookup table indexed by BlockId. */
@@ -111,6 +144,8 @@ export const SOLID: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid ? 1 
 /** 1 if the block fully hides faces behind it (solid & opaque). */
 export const OPAQUE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid && !b.transparent ? 1 : 0)));
 export const INDESTRUCTIBLE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.indestructible ? 1 : 0)));
+/** 1 for non-solid rendered blocks (wheat, saplings). */
+export const FOLIAGE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.foliage ? 1 : 0)));
 export const EMISSIVE: Float32Array = Float32Array.from(BLOCKS.map((b) => b.emissive));
 
 export function isSolidBlock(id: number): boolean {

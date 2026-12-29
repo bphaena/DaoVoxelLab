@@ -206,11 +206,26 @@ export class VoxelWorld {
   }
 
   /** Restore a snapshot taken from a world of identical size. Marks everything dirty. */
-  restore(snap: Uint8Array): void {
+  restore(snap: Uint8Array, opts?: { diff?: boolean }): number {
     if (snap.length !== this.data.length) throw new Error('snapshot size mismatch');
-    this.data.set(snap);
     this.revision++;
-    this.markAllDirty();
+    if (!opts?.diff) {
+      this.data.set(snap);
+      this.markAllDirty();
+      return -1;
+    }
+    // Diff restore: only chunks whose voxels actually change get remeshed.
+    const data = this.data;
+    let changed = 0, i = 0;
+    for (let y = 0; y < this.sizeY; y++)
+      for (let z = 0; z < this.sizeZ; z++)
+        for (let x = 0; x < this.sizeX; x++, i++) {
+          if (data[i] === snap[i]) continue;
+          data[i] = snap[i];
+          this.markDirtyAround(x, y, z);
+          changed++;
+        }
+    return changed;
   }
 
   // ---------------------------------------------------------------- queries

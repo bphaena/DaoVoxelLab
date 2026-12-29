@@ -1,7 +1,7 @@
 /**
  * DaoVoxelLab — entry point + main loop (orchestrator-owned).
  * Creates the shared GameContext, then the four modules in dependency order:
- *   voxel -> player -> combat -> hud
+ *   voxel -> player -> combat -> village -> hud
  */
 import * as THREE from 'three';
 import { VoxelWorld } from './voxel/VoxelWorld';
@@ -13,6 +13,7 @@ import type { GameContext, GameState } from './types';
 import { createVoxelSystem } from './voxel';
 import { createPlayer } from './player';
 import { createCombat } from './combat';
+import { createVillage } from './npc';
 import { createHud } from './ui';
 
 const MAX_FRAME_DT = 1 / 20;
@@ -40,6 +41,10 @@ function boot(): void {
     crosshair: { grappleInRange: false, hammerInRange: false, hitMarker: 0 },
     nearestDamagedPrefab: null,
     fps: 60,
+    frameMs: 0,
+    modal: false,
+    interactPrompt: false,
+    perfMode: params.has('perf'),
   };
 
   const input = new Input();
@@ -55,7 +60,7 @@ function boot(): void {
     scene,
     camera,
     renderer,
-    world: new VoxelWorld(128, 64, 128),
+    world: new VoxelWorld(256, 64, 256),
     tuning: createTuning(),
     input,
     audio,
@@ -67,6 +72,7 @@ function boot(): void {
   ctx.voxel = createVoxelSystem(ctx);
   ctx.player = createPlayer(ctx);
   ctx.combat = createCombat(ctx);
+  ctx.village = createVillage(ctx);
   ctx.hud = createHud(ctx);
 
   const resize = () => {
@@ -81,9 +87,10 @@ function boot(): void {
 
   const step = (dt: number) => {
     game.time += dt;
-    input.gameplayEnabled = !game.tunerOpen;
+    input.gameplayEnabled = !game.tunerOpen && !game.modal;
     ctx.player.update(dt);
     ctx.combat.update(dt);
+    ctx.village.update(dt);
     ctx.voxel.update(dt);
     ctx.hud.update(dt);
     input.endFrame();
@@ -101,6 +108,10 @@ function boot(): void {
       for (let i = 0; i < n; i++) step(stepDt);
       ctx.voxel.flushMeshes();
       ctx.voxel.render();
+    },
+    /** One simulation step without rendering (perf probe). */
+    step(dt = 1 / 60): void {
+      step(dt);
     },
     render(): void {
       ctx.voxel.flushMeshes();
@@ -122,8 +133,10 @@ function boot(): void {
       fpsAccum = 0;
       fpsFrames = 0;
     }
+    const t0 = performance.now();
     if (!debug.paused) step(Math.min(MAX_FRAME_DT, Math.max(0, rawDt)));
     ctx.voxel.render();
+    game.frameMs += (performance.now() - t0 - game.frameMs) * 0.1;
   };
   requestAnimationFrame(frame);
 }

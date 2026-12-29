@@ -103,7 +103,8 @@ export class ControlsHint {
     const row = el('div', 'dv-hint-row', root);
     const keys: [string, string][] = [
       ['[Tab]', 'Feel Tuner'],
-      ['[N]', 'Day/Night'],
+      ['[L]', 'Ledger'],
+      ['[N]', 'Skip to Dusk/Dawn'],
       ['[G]', 'Reset Town'],
     ];
     keys.forEach(([key, label], i) => {
