@@ -4,11 +4,15 @@
  *  - tracks every lantern voxel (initial scan + `world.onChange`, so destroyed lanterns
  *    go dark and repaired ones light up again),
  *  - one instanced draw call of additive camera-facing halo sprites,
+ *  - a baked light field (see LanternLightField) so every lantern lights the voxels around
+ *    it at any distance,
  *  - a small fixed pool of shadow-less PointLights handed to the lanterns nearest the
- *    camera, cross-faded so reassignment never pops.
+ *    camera for the things the field cannot reach (avatars, props), cross-faded so
+ *    reassignment never pops. The chunk shader ignores these lights.
  */
 import * as THREE from 'three';
 import { BlockId } from './blocks';
+import { LANTERN_LIGHT_DECAY, LanternLightField } from './LanternLightField';
 import type { VoxelWorld } from './VoxelWorld';
 
 const MAX_LANTERNS = 1024;
@@ -78,6 +82,8 @@ interface LightSlot {
 
 export class LanternGlow {
   readonly group = new THREE.Group();
+  /** Light every lantern throws on the voxels, sampled by the chunk shader. */
+  readonly field: LanternLightField;
   /** world index -> block id */
   private readonly lanterns = new Map<number, BlockId>();
   private readonly halos: THREE.Mesh;
@@ -96,6 +102,7 @@ export class LanternGlow {
 
   constructor(private readonly world: VoxelWorld) {
     this.group.name = 'lantern-glow';
+    this.field = new LanternLightField(world.sizeX, world.sizeY, world.sizeZ);
     const plane = new THREE.PlaneGeometry(1, 1);
     this.haloGeo = new THREE.InstancedBufferGeometry();
     this.haloGeo.index = plane.index;
@@ -125,7 +132,7 @@ export class LanternGlow {
     this.group.add(this.halos);
 
     for (let i = 0; i < LIGHT_POOL; i++) {
-      const light = new THREE.PointLight(WARM, 0, 17, 1.5);
+      const light = new THREE.PointLight(WARM, 0, 17, LANTERN_LIGHT_DECAY);
       light.position.set(world.sizeX / 2, -40, world.sizeZ / 2);
       this.group.add(light);
       this.slots.push({ light, key: -1, level: 0 });
@@ -136,8 +143,11 @@ export class LanternGlow {
       const isL = glows(newId);
       if (!wasL && !isL) return;
       const idx = world.index(x, y, z);
-      if (isL) this.lanterns.set(idx, newId);
-      else this.lanterns.delete(idx);
+      if (wasL) this.light(idx, oldId, -1);
+      if (isL) {
+        this.lanterns.set(idx, newId);
+        this.light(idx, newId, 1);
+      } else this.lanterns.delete(idx);
       this.dirty = true;
     });
     this.rescan();
@@ -150,12 +160,23 @@ export class LanternGlow {
   /** Full rescan (startup and after `world.restore`, which bypasses change listeners). */
   rescan(): void {
     this.lanterns.clear();
+    this.field.clear();
     const data = this.world.data;
     for (let i = 0; i < data.length; i++) {
       const id = data[i];
-      if (glows(id)) this.lanterns.set(i, id);
+      if (!glows(id)) continue;
+      this.lanterns.set(i, id);
+      this.light(i, id, 1);
     }
     this.dirty = true;
+  }
+
+  /** Add or remove one glowing voxel's contribution to the light field. */
+  private light(idx: number, id: number, sign: number): void {
+    const p = this.decode(idx, scratch3);
+    const c = glowColor(id);
+    const gain = lightGain(id);
+    this.field.add(p.x, p.y, p.z, c.r * gain, c.g * gain, c.b * gain, sign);
   }
 
   private decode(idx: number, out: THREE.Vector3): THREE.Vector3 {
@@ -265,6 +286,7 @@ export class LanternGlow {
 
   dispose(): void {
     this.unsubscribe();
+    this.field.dispose();
     this.haloGeo.dispose();
     this.haloMat.dispose();
   }
@@ -272,6 +294,12 @@ export class LanternGlow {
 
 const scratch = new THREE.Vector3();
 const scratch2 = new THREE.Vector3();
+const scratch3 = new THREE.Vector3();
+
+/** How much light a glowing voxel adds to the field. Crystals and fires come in clusters. */
+function lightGain(id: number): number {
+  return id === BlockId.SpiritCrystal ? 0.12 : id === BlockId.OvenGlow ? 0.5 : id === BlockId.SpiritLantern ? 0.6 : 1;
+}
 
 /** Blocks that carry a halo and may be given a real light: lanterns, cave crystals, fires. */
 function glows(id: number): boolean {

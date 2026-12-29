@@ -111,6 +111,8 @@ const SUN_DIR = new THREE.Vector3(-0.58, 0.5, 0.64).normalize();
 const CAVE_FOG = new THREE.Color(0x05080e);
 /** Underground the crystals sit close to the lens: less bloom than a lantern-lit night street. */
 const CAVE_BLOOM = 0.3;
+/** Strength of the baked lantern light on the voxels at full darkness. */
+const LANTERN_FIELD_GAIN = 2.7;
 const MOON_DIR = new THREE.Vector3(0.22, 0.62, -0.75).normalize();
 /** Direction TO the cool night rim light: low, on the far side from the moon. */
 const RIM_DIR = new THREE.Vector3(-0.42, 0.34, 0.84).normalize();
@@ -410,6 +412,8 @@ export class Environment {
     // ---- lantern glow
     this.lanterns = new LanternGlow(world);
     scene.add(this.lanterns.group);
+    materials.uniforms.uLightVol.value = this.lanterns.field.texture;
+    materials.uniforms.uLightVolInv.value.set(1 / world.sizeX, 1 / world.sizeY, 1 / world.sizeZ);
 
     // Count draw calls across all post-processing passes (reset manually per frame).
     renderer.info.autoReset = false;
@@ -718,6 +722,7 @@ export class Environment {
     this.materials.uniforms.uTime.value = time;
     this.placeClouds(time);
     this.lanterns.update(dt, time, this.darkness, this.viewPosition);
+    this.materials.uniforms.uLantern.value = LANTERN_FIELD_GAIN * this.darkness;
   }
 
   /** Keep the shadow frustum centred ahead of the camera, snapped to shadow texels. */

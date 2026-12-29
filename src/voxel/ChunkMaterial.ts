@@ -7,6 +7,7 @@
  *   - gently rippling, fresnel-tinted water.
  */
 import * as THREE from 'three';
+import { FIELD_MAX, LANTERN_LIGHT_DECAY } from './LanternLightField';
 
 export interface ChunkMaterials {
   opaque: THREE.MeshLambertMaterial;
@@ -21,6 +22,10 @@ export interface ChunkMaterials {
     uNight: { value: number };
     /** Albedo multiplier bright surfaces (plaster) fade to at night. */
     uNightTint: { value: THREE.Color };
+    /** Baked lantern light (LanternLightField), 1 / world size, and its strength (0 by day). */
+    uLightVol: { value: THREE.Data3DTexture };
+    uLightVolInv: { value: THREE.Vector3 };
+    uLantern: { value: number };
   };
 }
 
@@ -47,6 +52,9 @@ uniform vec3 uSkyTint;
 uniform float uSeam;
 uniform float uNight;
 uniform vec3 uNightTint;
+uniform highp sampler3D uLightVol;
+uniform vec3 uLightVolInv;
+uniform float uLantern;
 float voxHash2(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -109,6 +117,29 @@ const VOXEL_EMISSIVE_FRAGMENT = /* glsl */ `
 }
 `;
 
+/** Lantern light from the baked field, sampled a little off the face so it reads the open air. */
+const VOXEL_LANTERN_FRAGMENT = /* glsl */ `
+{
+  vec3 lvP = (vVoxPos + vVoxNormal * 0.7) * uLightVolInv;
+  vec3 lv = texture(uLightVol, lvP).rgb;
+  float lvIn = step(0.0, min(min(lvP.x, lvP.y), lvP.z)) * step(max(max(lvP.x, lvP.y), lvP.z), 1.0);
+  // glowing blocks already show their own light
+  float lvSelf = 1.0 - smoothstep(0.5, 0.9, vVoxData.x);
+  vec3 lvLit = lv * lv * (${FIELD_MAX.toFixed(1)} * uLantern * lvIn * lvSelf) * diffuseColor.rgb;
+  // roll off the strongest channel so vermilion pillars beside a lantern never turn neon
+  reflectedLight.indirectDiffuse += lvLit / (1.0 + 0.7 * max(lvLit.r, max(lvLit.g, lvLit.b)));
+}
+`;
+
+/** three's point-light loop, with the pooled lantern lights skipped: the field above replaces them. */
+export const POINT_LIGHT_MARKER = 'getPointLightInfo( pointLight, geometryPosition, directLight );';
+function lightsFragmentBegin(): string {
+  return THREE.ShaderChunk.lights_fragment_begin.replace(
+    POINT_LIGHT_MARKER,
+    `${POINT_LIGHT_MARKER}\n\t\tif ( abs( pointLight.decay - ${LANTERN_LIGHT_DECAY.toFixed(2)} ) < 0.005 ) directLight.color = vec3( 0.0 );`,
+  );
+}
+
 const WATER_NORMAL_FRAGMENT = /* glsl */ `
 {
   float wt = uTime;
@@ -133,7 +164,11 @@ export function createChunkMaterials(): ChunkMaterials {
     uSeam: { value: 1 },
     uNight: { value: 0 },
     uNightTint: { value: new THREE.Color(0.5, 0.58, 0.78) },
+    uLightVol: { value: new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1) },
+    uLightVolInv: { value: new THREE.Vector3(1, 1, 1) },
+    uLantern: { value: 0 },
   };
+  uniforms.uLightVol.value.needsUpdate = true;
 
   const opaque = new THREE.MeshLambertMaterial({ vertexColors: true });
   opaque.onBeforeCompile = (shader) => {
@@ -144,7 +179,9 @@ export function createChunkMaterials(): ChunkMaterials {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${VOXEL_PARS_FRAGMENT}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${VOXEL_COLOR_FRAGMENT}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${VOXEL_EMISSIVE_FRAGMENT}`);
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${VOXEL_EMISSIVE_FRAGMENT}`)
+      .replace('#include <lights_fragment_begin>', lightsFragmentBegin())
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${VOXEL_LANTERN_FRAGMENT}`);
   };
   opaque.customProgramCacheKey = () => 'dao-voxel-opaque';
 
@@ -163,7 +200,9 @@ export function createChunkMaterials(): ChunkMaterials {
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VOXEL_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${VOXEL_PARS_FRAGMENT}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${WATER_NORMAL_FRAGMENT}`);
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${WATER_NORMAL_FRAGMENT}`)
+      .replace('#include <lights_fragment_begin>', lightsFragmentBegin())
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${VOXEL_LANTERN_FRAGMENT}`);
   };
   water.customProgramCacheKey = () => 'dao-voxel-water';
 
