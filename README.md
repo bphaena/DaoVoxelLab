@@ -57,7 +57,7 @@ Requires Node 20+.
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
 | `E` | **Talk / work** when a prompt shows (Chief, Needs Board, wheat, tree, ore, Harvest Barn, Inn) — otherwise **Qi grappling hook** (quick-cast) |
-| `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` / `Ctrl` rise / sink |
+| `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `C` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
 | `1`–`5` / scroll | Hotbar |
 | `LMB` | Use the active slot |
 | `RMB` | **Qi Shield** — tap it right as a projectile lands for a **GOLD parry** that reflects it |

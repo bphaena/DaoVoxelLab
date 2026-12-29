@@ -118,7 +118,7 @@ export class ControlsHint {
       'div',
       'dv-hint-moves',
       root,
-      'WASD move · Space jump/double/wall-run · Shift dash · E grapple · F flying sword · RMB shield',
+      'WASD move · Space jump/double/wall-run · Shift dash · E grapple · F flying sword (Space up, C down) · RMB shield',
     );
   }
 

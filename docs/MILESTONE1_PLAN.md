@@ -688,6 +688,7 @@ Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day 
 8. **Wheat** — non-solid voxel blocks you wade through *(recommended)*, or solid cube rows.
 9. **Repairs cost wood** — yes, 1 per 60 voxels, never blocking *(recommended)*, or free.
 10. **`C` key** — becomes the Slam, flying-descend stays on Ctrl only *(recommended)*, or put skills on `Z`/`X`.
+    - *Playtest note (Step 1):* `Ctrl`+`W` is the browser's close-tab shortcut and a page cannot block it, so descend cannot live on `Ctrl` alone. Revisit before Piece 4: keep `C` for descend and move the Slam, or give descend another non-`Ctrl` key.
 11. **Third skill** — include `Q` Thunder Palm *(recommended, first on the cut line)*, or ship two.
 12. **Blacksmith interaction keys** — `T` temper / `Y` donate *(recommended)*.
 13. **Existing building names** — keep "Jade Cloud Pavilion" as the Town Hall and "Crane Watchtower" as the barracks *(recommended, keeps tests and the look)*, or rename.

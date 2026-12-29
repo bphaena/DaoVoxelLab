@@ -29,6 +29,9 @@ export class Input {
   private mouseDX = 0;
   private mouseDY = 0;
   private element: HTMLElement | null = null;
+  /** Ctrl went down during play and has not come up yet / when it last came up (ms). */
+  private ctrlInPlay = false;
+  private ctrlEndedAt = -1e9;
   /** Return false from this hook to veto a pointer-lock request (e.g. tuner open). */
   canLock: () => boolean = () => true;
 
@@ -41,10 +44,27 @@ export class Input {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
       if (this.pointerLocked && (e.code === 'Space' || e.code.startsWith('Arrow') || e.ctrlKey)) e.preventDefault();
       if (e.repeat) return;
+      if (this.pointerLocked && isCtrl(e.code)) this.ctrlInPlay = true;
       this.press(e.code);
     });
-    window.addEventListener('keyup', (e) => this.release(e.code));
-    window.addEventListener('blur', () => this.releaseAll());
+    window.addEventListener('keyup', (e) => {
+      if (isCtrl(e.code)) this.endCtrl();
+      this.release(e.code);
+    });
+    window.addEventListener('blur', () => {
+      this.endCtrl();
+      this.releaseAll();
+    });
+    // Ctrl+W / Ctrl+Q / Ctrl+N belong to the browser: a page never sees them and cannot cancel
+    // them. Ctrl is also "descend" while flying, so Ctrl + W (forward) would close the tab.
+    // Asking the browser to confirm is the only defence a page has.
+    window.addEventListener('beforeunload', (e) => {
+      if (!this.ctrlGuardArmed()) return;
+      this.ctrlInPlay = false;
+      this.ctrlEndedAt = -1e9;
+      e.preventDefault();
+      e.returnValue = '';
+    });
 
     element.addEventListener('mousedown', (e) => {
       if (!this.pointerLocked) {
@@ -70,8 +90,22 @@ export class Input {
     );
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.element;
-      if (!this.pointerLocked) this.releaseAll();
+      if (!this.pointerLocked) {
+        this.endCtrl();
+        this.releaseAll();
+      }
     });
+  }
+
+  /** True while Ctrl is held in play, and for a moment after (the close may land just after the lock drops). */
+  ctrlGuardArmed(now = performance.now()): boolean {
+    return this.ctrlInPlay || now - this.ctrlEndedAt < 1000;
+  }
+
+  private endCtrl(): void {
+    if (!this.ctrlInPlay) return;
+    this.ctrlInPlay = false;
+    this.ctrlEndedAt = performance.now();
   }
 
   requestLock(): void {
@@ -156,4 +190,8 @@ export class Input {
     this.mouseButtonsPressed.fill(false);
     this.wheelSteps = 0;
   }
+}
+
+function isCtrl(code: string): boolean {
+  return code === 'ControlLeft' || code === 'ControlRight';
 }
