@@ -202,6 +202,8 @@ export interface TownLandmarks {
   plazaCenter: Vector3;
   /** Centre of the dojo training courtyard (ground level, feet height). */
   dojoCenter: Vector3;
+  /** Half extents of the dojo courtyard out to the outer face of its walls (the masters' ring). */
+  dojoHalf: { x: number; z: number };
   /** Feet positions where the three training masters stand / hover. */
   orbSpot: Vector3;
   fireMasterSpot: Vector3;

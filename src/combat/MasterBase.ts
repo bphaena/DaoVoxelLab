@@ -8,14 +8,17 @@ import * as THREE from 'three';
 import type { GameContext, IMaster, MasterKind } from '../types';
 import type { CombatTarget, ProjectileSystem } from './Projectiles';
 import { NamePlate, WHITE_HOT, makeGlowSprite } from './gfx';
+import { inRing } from './combatMath';
 
 const DORMANT_TIME = 3;
 /**
- * Masters only attack while the player is within this distance of the dojo centre: the
- * courtyard itself plus the walls and nearest rooftops. Kept tight so they do not bombard
- * someone repairing a pavilion across town.
+ * The masters are sparring partners, not sentries: they attack only while the player is inside
+ * the dojo ring (the courtyard, its walls, the air above it), so walking the streets beside the
+ * dojo never draws fire onto the village. Hitting a master from outside provokes that master
+ * for PROVOKED_SECONDS, as long as the player stays within ENGAGE_RANGE of the dojo centre.
  */
 export const ENGAGE_RANGE = 28;
+export const PROVOKED_SECONDS = 8;
 
 export abstract class MasterBase implements IMaster, CombatTarget {
   abstract readonly kind: MasterKind;
@@ -62,6 +65,9 @@ export abstract class MasterBase implements IMaster, CombatTarget {
     this.group.add(this.flashSprite);
   }
 
+  /** Seconds this master stays willing to fight a player who is outside the ring (set by taking a hit). */
+  protected provoked = 0;
+
   get alive(): boolean {
     return this.dormant <= 0;
   }
@@ -77,6 +83,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
 
   takeDamage(amount: number, opts?: { crit?: boolean; from?: THREE.Vector3 }): void {
     if (!this.alive || !(amount > 0)) return;
+    this.provoked = PROVOKED_SECONDS;
     const dealt = Math.round(amount);
     this.hp = Math.max(0, this.hp - dealt);
     this.hitFlash = 0.16;
@@ -123,6 +130,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
   /** Full reset (G key): back home at full HP, attack timers cleared. */
   reset(): void {
     this.dormant = 0;
+    this.provoked = 0;
     this.hp = this.maxHp;
     this.hitFlash = 0;
     this.wobble = 0;
@@ -139,6 +147,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
       if (this.dormant <= 0) this.reform();
       else return;
     }
+    this.provoked = Math.max(0, this.provoked - dt);
     this.tick(dt);
 
     // Hit feedback: squash-pop, shiver and a white flash that decay in a blink.
@@ -166,12 +175,13 @@ export abstract class MasterBase implements IMaster, CombatTarget {
     );
   }
 
-  /** Player alive and close enough to the dojo for a master to bother attacking. */
+  /** Player alive and either in the dojo ring, or close by having just hit this master. */
   protected playerEngaged(): boolean {
     const s = this.ctx.player.state;
     if (s.hp <= 0) return false;
-    const dojo = this.ctx.voxel.landmarks.dojoCenter;
-    return s.position.distanceTo(dojo) < ENGAGE_RANGE;
+    const lm = this.ctx.voxel.landmarks;
+    if (inRing(s.position, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)) return true;
+    return this.provoked > 0 && s.position.distanceTo(lm.dojoCenter) < ENGAGE_RANGE;
   }
 
   /** Distance-attenuated volume for a master's sounds. */

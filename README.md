@@ -78,6 +78,9 @@ Requires Node 20+.
 
 ### Training masters (in the Dojo courtyard)
 
+They only fight you **inside the dojo ring** (the courtyard, its walls and the air above it). Walk past in the street
+and they hold their fire; hit one from outside and that master answers back for a few seconds.
+
 - **Orb Target** — passive, bobs and orbits; shows floating damage numbers.
 - **T-Posing Fire Master** — telegraphs, then slings fireballs *at* you. Practise the gold parry and dashing around cover.
 - **T-Posing Sky Master** — lobs high-arc orb barrages *near / above* you. Practise flying, grappling and air dodges.

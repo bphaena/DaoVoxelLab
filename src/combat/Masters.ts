@@ -279,7 +279,9 @@ export class FireMaster extends TPoseMaster {
       lu.uOpacity.value = 0.4 + 0.55 * k;
       lu.uLen.value = len;
       lu.uTime.value = this.age;
-      if (this.phaseTimer <= 0) this.sling(orbWorld, target);
+      // The player walked out of the ring mid wind-up: stand down instead of shelling the street.
+      if (!this.forced && !this.playerEngaged()) this.resetBehaviour();
+      else if (this.phaseTimer <= 0) this.sling(orbWorld, target);
     }
   }
 
@@ -425,7 +427,8 @@ export class SkyMaster extends TPoseMaster {
         this.handOrbs[i].scale.setScalar(swell);
         this.handHalos[i].scale.setScalar(swell * 5.4);
       }
-      if (this.phaseTimer <= 0) this.launchBarrage();
+      if (!this.forced && !this.playerEngaged()) this.resetBehaviour();
+      else if (this.phaseTimer <= 0) this.launchBarrage();
     }
     // Halo spins lazily, flaring up while charging.
     this.halo.rotation.z = this.age * 0.6;

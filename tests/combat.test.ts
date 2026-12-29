@@ -5,6 +5,7 @@ import {
   blastFalloff,
   distanceToBodyAxis,
   inCone,
+  inRing,
   isParry,
   leadTarget,
   reflectVelocity,
@@ -203,5 +204,21 @@ describe('hit tests', () => {
     expect(distanceToBodyAxis(new Vector3(2, 10.9, 0), feet, 1.8, 0.3)).toBeCloseTo(2, 6);
     expect(distanceToBodyAxis(new Vector3(0, 13, 0), feet, 1.8, 0.3)).toBeCloseTo(1.5, 6); // above the head
     expect(distanceToBodyAxis(new Vector3(0, 9, 0), feet, 1.8, 0.3)).toBeCloseTo(1.3, 6); // below the feet
+  });
+});
+
+describe('dojo ring (where the masters will fight)', () => {
+  const centre = new Vector3(169.5, 9, 119.5);
+  const hx = 15.5, hz = 13.5;
+  it('covers the courtyard, its walls and the air above it', () => {
+    expect(inRing(centre, centre, hx, hz)).toBe(true);
+    expect(inRing(new Vector3(centre.x + 15, 9, centre.z - 13), centre, hx, hz)).toBe(true);
+    expect(inRing(new Vector3(centre.x, 9 + 25, centre.z), centre, hx, hz)).toBe(true);
+  });
+  it('excludes the streets outside the wall, however close', () => {
+    expect(inRing(new Vector3(centre.x + 17, 9, centre.z), centre, hx, hz)).toBe(false);
+    expect(inRing(new Vector3(centre.x, 9, centre.z + 15), centre, hx, hz)).toBe(false);
+    expect(inRing(new Vector3(centre.x - 16, 12, centre.z - 14), centre, hx, hz)).toBe(false);
+    expect(inRing(new Vector3(centre.x, 9 - 10, centre.z), centre, hx, hz)).toBe(false);
   });
 });

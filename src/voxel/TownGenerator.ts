@@ -907,6 +907,7 @@ export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
     spawnYaw: 0, // looking north (-Z) across the plaza at the Jade Cloud Pavilion
     plazaCenter: new Vector3(PLAZA_CX + ox + 0.5, FEET, PLAZA_CZ + oz + 4.5),
     dojoCenter: feetAt(dcx, dcz),
+    dojoHalf: { x: (DOJO.x1 - DOJO.x0 + 1) / 2, z: (DOJO.z1 - DOJO.z0 + 1) / 2 },
     orbSpot: feetAt(dcx, dcz + 1),
     fireMasterSpot: feetAt(115, dcz),
     skyMasterSpot: feetAt(dcx, 47),

@@ -140,6 +140,16 @@ export function distanceToBodyAxis(point: Vector3, feet: Vector3, height: number
 }
 
 /** Frame-rate independent exponential approach factor (0..1) for rate `k` 1/s. */
+/**
+ * Is a point inside a courtyard "ring": within the half extents of its centre on x / z, and
+ * from a little below its floor up to `ceiling` above it (so the rooftops and the air over
+ * the yard count, the street outside the wall does not).
+ */
+export function inRing(point: Vector3, center: Vector3, halfX: number, halfZ: number, ceiling = 40): boolean {
+  const dy = point.y - center.y;
+  return Math.abs(point.x - center.x) <= halfX && Math.abs(point.z - center.z) <= halfZ && dy >= -4 && dy <= ceiling;
+}
+
 export function damp(k: number, dt: number): number {
   return 1 - Math.exp(-Math.max(0, k) * Math.max(0, dt));
 }

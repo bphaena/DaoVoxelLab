@@ -1,3 +1,4 @@
+import { inRing } from '../src/combat/combatMath';
 import { describe, expect, it } from 'vitest';
 import { BlockId, SOLID } from '../src/voxel/blocks';
 import { CHUNK_SIZE, VoxelWorld } from '../src/voxel/VoxelWorld';
@@ -445,6 +446,16 @@ describe('town generator', () => {
     const eye = 1.2;
     const spots = [lm.orbSpot, lm.fireMasterSpot, lm.skyMasterSpot, lm.dojoCenter];
     for (const a of spots) for (const b of spots) expect(world.lineOfSight(a.x, a.y + eye, a.z, b.x, b.y + eye, b.z)).toBe(true);
+    // the dojo ring holds the masters and stops at the courtyard wall: the plaza, the spawn and
+    // the street cells just outside the wall are all out of it
+    for (const p of [lm.orbSpot, lm.fireMasterSpot, lm.skyMasterSpot, lm.dojoCenter]) expect(inRing(p, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)).toBe(true);
+    for (const p of [lm.spawn, lm.plazaCenter, lm.mainPavilionCenter]) expect(inRing(p, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)).toBe(false);
+    for (const [dx, dz] of [[lm.dojoHalf.x + 1.5, 0], [-lm.dojoHalf.x - 1.5, 0], [0, lm.dojoHalf.z + 1.5], [0, -lm.dojoHalf.z - 1.5]]) {
+      const out = lm.dojoCenter.clone();
+      out.x += dx;
+      out.z += dz;
+      expect(inRing(out, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)).toBe(false);
+    }
     // the spawn looks north (-Z, yaw 0) at the main pavilion across open plaza
     expect(lm.spawnYaw).toBe(0);
     expect(lm.mainPavilionCenter.z).toBeLessThan(lm.spawn.z);
