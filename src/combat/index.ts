@@ -91,7 +91,7 @@ export function createCombat(ctx: GameContext): ICombat {
     const digit = hotbar.digitPressed();
     if (digit >= 0) {
       selectSlot(digit);
-      if (digit === SLOT_GRAPPLE) ctx.player.fireGrapple();
+      if (digit === SLOT_GRAPPLE) grapplePrimary();
       else if (digit === SLOT_FLY) ctx.player.toggleFlyingSword();
     }
     const before = ctx.game.activeSlot;
