@@ -1,0 +1,319 @@
+/**
+ * Shared interfaces — LOCKED. Every module codes against these; do not change
+ * signatures without the orchestrator. Type-only three.js imports keep this file
+ * free of runtime side effects.
+ */
+import type { Vector3, Scene, PerspectiveCamera, WebGLRenderer, Object3D } from 'three';
+import type { VoxelWorld, VoxelRecord } from './voxel/VoxelWorld';
+import type { BlockId } from './voxel/blocks';
+import type { PlayerState } from './player/PlayerState';
+import type { Tuning } from './tuning';
+import type { Input } from './core/Input';
+import type { AudioSystem } from './core/Audio';
+import type { EventBus } from './core/Events';
+
+export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
+export type { Tuning } from './tuning';
+
+// ============================================================================
+// Math conventions
+// ============================================================================
+
+/**
+ * Unit look direction from yaw/pitch.
+ * yaw = 0 -> -Z, positive yaw turns left (CCW seen from above), pitch > 0 looks up.
+ */
+export function lookDirection(yaw: number, pitch: number, out: Vector3): Vector3 {
+  const cp = Math.cos(pitch);
+  return out.set(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp);
+}
+
+/** Horizontal forward (-Z at yaw 0) and right (+X at yaw 0) unit vectors. */
+export function flatForward(yaw: number, out: Vector3): Vector3 {
+  return out.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+}
+export function flatRight(yaw: number, out: Vector3): Vector3 {
+  return out.set(Math.cos(yaw), 0, -Math.sin(yaw));
+}
+
+// ============================================================================
+// Global mutable game state (read by HUD, written by owners noted below)
+// ============================================================================
+
+export const HOTBAR_SLOTS = [
+  { key: '1', name: 'Sword & Qi Shield', short: 'Sword', hint: 'LMB slash · RMB shield' },
+  { key: '2', name: 'Qi Grappling Hook', short: 'Grapple', hint: 'LMB / E fire · Space cancel' },
+  { key: '3', name: 'Flying Sword', short: 'Fly', hint: 'LMB / F toggle · Shift boost' },
+  { key: '4', name: 'Qi Rocket', short: 'Rocket', hint: 'LMB fire · aim down to rocket-jump' },
+  { key: '5', name: 'Repair Hammer', short: 'Hammer', hint: 'LMB / R repair ghost voxels' },
+] as const;
+
+export interface GameState {
+  /** Seconds of simulated time. (main loop) */
+  time: number;
+  /** Active hotbar slot 0..4. (combat) */
+  activeSlot: number;
+  /** Per-slot cooldown remaining as 0..1 fraction (0 = ready). (combat) */
+  slotCooldown: number[];
+  /** Night mode on. (voxel/environment) */
+  isNight: boolean;
+  /** Feel Tuner drawer is open — gameplay input is suppressed. (ui) */
+  tunerOpen: boolean;
+  /** True when launched with ?shot=1 — hide click-to-play overlays etc. (main) */
+  screenshotMode: boolean;
+  /** Crosshair hints. */
+  crosshair: {
+    /** A grapple-able surface is under the crosshair within range. (player) */
+    grappleInRange: boolean;
+    /** Damaged prefab voxels are within hammer reach of the aim point. (combat) */
+    hammerInRange: boolean;
+    /** Set to ~0.15 when the player lands a hit; HUD decays it. (combat) */
+    hitMarker: number;
+  };
+  /** Name + integrity (0..1) of the nearest damaged prefab, or null. (voxel) */
+  nearestDamagedPrefab: { name: string; integrity: number } | null;
+  /** Smoothed frames per second. (main loop) */
+  fps: number;
+}
+
+// ============================================================================
+// Module 1 — voxel system (src/voxel/*)
+// ============================================================================
+
+export interface Vec3i {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface PrefabInfo {
+  id: number;
+  name: string;
+  /** Inclusive voxel-space bounds of the blueprint. */
+  min: Vec3i;
+  max: Vec3i;
+  /** Number of non-air voxels in the original blueprint. */
+  totalVoxels: number;
+  /** Blueprint voxels currently missing / different from the blueprint. */
+  missingVoxels: number;
+}
+
+/** Pure-logic prefab blueprint registry (must work in Vitest — no three.js scene access). */
+export interface IPrefabRegistry {
+  readonly prefabs: readonly PrefabInfo[];
+  /**
+   * Snapshot the CURRENT world contents inside the inclusive bounds as a prefab's
+   * original blueprint. Call after generating the building.
+   */
+  register(name: string, min: Vec3i, max: Vec3i): PrefabInfo;
+  /** 0..1 fraction of blueprint voxels currently intact. */
+  integrity(prefabId: number): number;
+  /** All missing blueprint voxels within `radius` of the world-space point. `id` = blueprint block. */
+  missingNear(x: number, y: number, z: number, radius: number, limit?: number): VoxelRecord[];
+  /**
+   * Restore up to `maxVoxels` missing blueprint voxels within `radius` of the point,
+   * nearest / lowest first (so buildings regrow from supported pieces). Skips voxels that
+   * would overlap the optional `avoid` AABB (the player). Returns the voxels restored.
+   */
+  repairNear(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    maxVoxels: number,
+    avoid?: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
+  ): VoxelRecord[];
+  /** Restore every prefab to its blueprint. Returns number of voxels restored. */
+  repairAll(): number;
+  /** Prefab with missing voxels nearest to the point within maxDist, or null. */
+  nearestDamaged(x: number, y: number, z: number, maxDist: number): PrefabInfo | null;
+}
+
+export interface BurstOptions {
+  position: Vector3;
+  /** sRGB hex colour. */
+  color: number;
+  count: number;
+  /** Initial speed (units/s); particles get random directions unless `direction` given. */
+  speed: number;
+  /** Lifetime seconds. */
+  life: number;
+  /** World-space size of each particle. */
+  size: number;
+  /** Gravity multiplier (0 = floaty embers/qi, 1 = dust falls). Default 0.3. */
+  gravity?: number;
+  /** Additive glowing particles (embers, qi sparks) vs. opaque dust. Default true. */
+  glow?: boolean;
+  /** Optional bias direction (unit) and cone spread 0..1 (1 = full sphere). */
+  direction?: Vector3;
+  spread?: number;
+}
+
+/** Shared particle / debris effects. Implemented by Module 1, used by everyone. */
+export interface IEffects {
+  /** Flying physical debris cubes (gravity + bounce off voxels) for carved voxels. */
+  spawnDebris(voxels: readonly VoxelRecord[], origin: Vector3, force: number): void;
+  /** Generic particle burst (dust, embers, qi sparks, repair pops). */
+  burst(opts: BurstOptions): void;
+  /** Brief point-light flash + expanding glow sphere (explosions, parries). */
+  flash(position: Vector3, color: number, radius: number, duration: number): void;
+  /** Expanding ground/air shock ring. */
+  shockwave(position: Vector3, color: number, radius: number, duration: number): void;
+  update(dt: number): void;
+}
+
+export interface TownLandmarks {
+  /** Player spawn (feet position) + facing yaw. */
+  spawn: Vector3;
+  spawnYaw: number;
+  /** Centre of the central plaza (ground level, feet height). */
+  plazaCenter: Vector3;
+  /** Centre of the dojo training courtyard (ground level, feet height). */
+  dojoCenter: Vector3;
+  /** Feet positions where the three training masters stand / hover. */
+  orbSpot: Vector3;
+  fireMasterSpot: Vector3;
+  skyMasterSpot: Vector3;
+  /** A good elevated point (e.g. watchtower roof) for overview cameras. */
+  overviewEye: Vector3;
+  /** Feet position on a runnable rooftop. */
+  rooftopSpot: Vector3;
+  /** Name + centre of the main pavilion (demo destruction target). */
+  mainPavilionCenter: Vector3;
+}
+
+export interface IVoxelSystem {
+  readonly prefabs: IPrefabRegistry;
+  readonly fx: IEffects;
+  readonly landmarks: TownLandmarks;
+  /** Remesh dirty chunks (budgeted), tick fx / lanterns / water / ghost voxels / day-night. */
+  update(dt: number): void;
+  /** Render the frame (owns tone mapping + any post-processing such as bloom). */
+  render(): void;
+  /** Call on window resize. */
+  resize(width: number, height: number): void;
+  /** Instantly restore the whole town (all voxels, not just prefabs) to its generated state. */
+  resetTown(): void;
+  setNight(night: boolean): void;
+  toggleDayNight(): void;
+  /**
+   * Explosion helper used by rockets/fireballs: carve a crater, record prefab damage,
+   * spawn debris + dust/embers + flash. Returns the removed voxels.
+   */
+  explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[];
+  /** Force all pending chunk remeshes to finish now (screenshots / tests). */
+  flushMeshes(): void;
+}
+
+// ============================================================================
+// Module 2 — player (src/player/*)
+// ============================================================================
+
+export interface AimRay {
+  origin: Vector3;
+  direction: Vector3;
+}
+
+export interface IPlayer {
+  readonly state: PlayerState;
+  /** Root visual object of the player avatar (for effects attachment). */
+  readonly object: Object3D;
+  /** Reads ctx.input, steps physics, updates camera + avatar visuals. */
+  update(dt: number): void;
+  /** Ray from the camera through the crosshair (what the player is aiming at). */
+  getAimRay(): AimRay;
+  /**
+   * World point the crosshair is aiming at: first solid voxel hit along the aim ray
+   * within maxDist, else the point at maxDist. Projectiles should fly from the
+   * player's chest toward this point so shots land on the crosshair.
+   */
+  getAimPoint(maxDist: number, out?: Vector3): Vector3;
+  /** Instant velocity change (rocket jump, knockback). Leaves ground state appropriately. */
+  applyImpulse(impulse: Vector3): void;
+  /** Deal damage (ignored while hurtTimer > 0). Handles hp, hurt flash, respawn at 0 hp. */
+  damage(amount: number, from?: Vector3): void;
+  heal(amount: number): void;
+  /** Teleport feet to position, zero velocity, optionally set look angles. */
+  teleport(position: Vector3, yaw?: number, pitch?: number): void;
+  setLook(yaw: number, pitch: number): void;
+  /** Fire the Qi grapple along the aim ray. Returns true if it latched. */
+  fireGrapple(): boolean;
+  releaseGrapple(): void;
+  /** Toggle (or force) flying-sword mode. */
+  toggleFlyingSword(force?: boolean): void;
+  /** Camera shake impulse, 0..1. */
+  addShake(amount: number): void;
+  /** If the AABB is inside solid voxels (after repair / town reset), move up until free. */
+  unstuck(): void;
+  respawn(): void;
+}
+
+// ============================================================================
+// Module 3 — combat (src/combat/*)
+// ============================================================================
+
+export type MasterKind = 'orb' | 'fire' | 'sky';
+
+export interface IMaster {
+  readonly kind: MasterKind;
+  readonly name: string;
+  readonly position: Vector3;
+  hp: number;
+  readonly maxHp: number;
+  /** Immediately begin a telegraphed attack (debug / screenshots). */
+  forceAttack(): void;
+}
+
+export interface ICombat {
+  readonly masters: readonly IMaster[];
+  /** Reads ctx.input (hotbar keys, LMB/RMB, scroll, R, G), ticks weapons, projectiles, masters. */
+  update(dt: number): void;
+  selectSlot(slot: number): void;
+  /** Trigger the active slot's primary action (as if LMB pressed). */
+  primaryFire(): void;
+  /** Force the Qi shield on/off (as if RMB held). */
+  setShield(on: boolean): void;
+  /** G key: rebuild town + reset masters + heal player. */
+  resetTown(): void;
+}
+
+// ============================================================================
+// Module 4 — UI (src/ui/*)
+// ============================================================================
+
+export interface IHud {
+  update(dt: number): void;
+  setTunerOpen(open: boolean): void;
+  /** Floating world-space damage number (projected to screen by the HUD). */
+  spawnDamageNumber(position: Vector3, amount: number, opts?: { crit?: boolean; color?: string }): void;
+  /** Short centre-screen toast ("TOWN RESET", "GOLD PARRY!"). */
+  toast(text: string, color?: string): void;
+}
+
+// ============================================================================
+// Game context — the one object every module receives
+// ============================================================================
+
+export interface GameContext {
+  readonly scene: Scene;
+  readonly camera: PerspectiveCamera;
+  readonly renderer: WebGLRenderer;
+  readonly world: VoxelWorld;
+  readonly tuning: Tuning;
+  readonly input: Input;
+  readonly audio: AudioSystem;
+  readonly events: EventBus;
+  readonly game: GameState;
+  /** Root element for HUD DOM (pointer-events: none; children opt in). */
+  readonly uiRoot: HTMLElement;
+  // Filled in by main.ts in creation order: voxel -> player -> combat -> hud.
+  // A module's factory may only touch modules created BEFORE it; anything later
+  // must be accessed lazily inside update() / callbacks.
+  voxel: IVoxelSystem;
+  player: IPlayer;
+  combat: ICombat;
+  hud: IHud;
+}
+
+/** Convenience aliases some modules like. */
+export type { BlockId };
