@@ -105,7 +105,7 @@ const VOXEL_EMISSIVE_FRAGMENT = /* glsl */ `
   // paper screens (weak emitters) turn into warm lit windows at night
   float voxPaper = smoothstep(0.2, 0.3, vVoxData.x) * (1.0 - smoothstep(0.9, 1.1, vVoxData.x));
   vec3 voxEmis = mix(vColor.rgb, vec3(1.0, 0.56, 0.2), voxPaper * uNight * 0.85);
-  totalEmissiveRadiance += voxEmis * max(vVoxData.x, 0.0) * uEmissive * (1.0 + voxPaper * uNight * 2.0);
+  totalEmissiveRadiance += voxEmis * max(vVoxData.x, 0.0) * uEmissive * (1.0 + voxPaper * uNight * 1.0);
 }
 `;
 

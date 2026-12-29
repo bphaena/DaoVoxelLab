@@ -83,9 +83,9 @@ const NIGHT: Look = {
   sunIntensity: 1.15,
   hemiSky: new THREE.Color(0x5c72b4),
   hemiGround: new THREE.Color(0x2a2740),
-  hemiIntensity: 1.6,
+  hemiIntensity: 1.9,
   ambient: new THREE.Color(0x4a5a9a),
-  ambientIntensity: 0.44,
+  ambientIntensity: 0.5,
   zenith: new THREE.Color(0x070d26),
   horizon: new THREE.Color(0x2c3e76),
   fog: new THREE.Color(0x1a2545),
@@ -100,9 +100,10 @@ const NIGHT: Look = {
   peakSnow: new THREE.Color(0x3f5290),
   waterSpecular: new THREE.Color(0x0a0d14),
   exposure: 1.12,
-  bloomStrength: 0.58,
-  bloomThreshold: 1.0,
-  emissive: 0.9,
+  // Lanterns should read as warm paper cubes with a soft aura, not white-hot bulbs.
+  bloomStrength: 0.4,
+  bloomThreshold: 1.05,
+  emissive: 0.72,
 };
 
 /** Direction TO the golden-hour sun (low in the south-west) and TO the moon (north, higher). */

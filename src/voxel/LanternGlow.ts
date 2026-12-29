@@ -39,10 +39,10 @@ void main() {
   vec4 mv = viewMatrix * vec4(iPos, 1.0);
   // shrink halos that are right in the player's face so they never white out the view
   float nearFade = smoothstep(1.5, 14.0, -mv.z);
-  vNear = 0.35 + 0.65 * nearFade;
+  vNear = 0.7 + 0.3 * nearFade;
   // far lanterns (rooftops seen from across town) keep a readable glow at night
   float farGrow = 1.0 + clamp(-mv.z - 14.0, 0.0, 130.0) * 0.011 * uNight;
-  mv.xy += position.xy * uSize * iSize * vFlicker * (0.6 + 0.4 * nearFade) * farGrow;
+  mv.xy += position.xy * uSize * iSize * vFlicker * (0.75 + 0.25 * nearFade) * farGrow;
   mv.z += 0.8; // pull toward the camera so the halo wraps the lantern cube
   gl_Position = projectionMatrix * mv;
 }
@@ -57,7 +57,9 @@ varying float vNear;
 void main() {
   float d = length(vUv - 0.5) * 2.0;
   float a = clamp(1.0 - d, 0.0, 1.0);
-  float glow = a * a * a * 0.85 + pow(a, 9.0) * 1.6;
+  // a wide, gentle aura that is weakest over the lantern cube itself: the cube keeps its
+  // own amber instead of being pushed to a white-hot core that bloom then smears
+  float glow = a * a * mix(1.0, 0.45, a * a * a) * 0.9;
   // warm the outer glow slightly (deeper orange toward the rim)
   vec3 tint = mix(vec3(1.0, 0.82, 0.62), vec3(1.0), a);
   gl_FragColor = vec4(vColor * tint * glow * uIntensity * vFlicker * vNear, 1.0);
@@ -174,9 +176,9 @@ export class LanternGlow {
       const c = glowColor(id);
       this.iPos[n * 3] = p.x; this.iPos[n * 3 + 1] = p.y; this.iPos[n * 3 + 2] = p.z;
       // Cave crystals and fires come in clusters: a small, soft halo each so they add up to a glow, not a white-out.
-      const soft = id === BlockId.SpiritCrystal ? 0.16 : id === BlockId.OvenGlow ? 0.45 : 1;
+      const soft = id === BlockId.SpiritCrystal ? 0.16 : id === BlockId.OvenGlow ? 0.45 : id === BlockId.SpiritLantern ? 0.75 : 1;
       this.iColor[n * 3] = c.r * soft; this.iColor[n * 3 + 1] = c.g * soft; this.iColor[n * 3 + 2] = c.b * soft;
-      this.iSize[n] = id === BlockId.SpiritCrystal ? 0.42 : id === BlockId.OvenGlow ? 0.6 : 1;
+      this.iSize[n] = id === BlockId.SpiritCrystal ? 0.42 : id === BlockId.OvenGlow ? 0.6 : id === BlockId.SpiritLantern ? 0.9 : 1;
       n++;
     }
     this.haloGeo.instanceCount = n;
@@ -198,8 +200,8 @@ export class LanternGlow {
     }
     const u = this.haloMat.uniforms;
     u.uTime.value = time;
-    u.uSize.value = 2.4 + 2.2 * night;
-    u.uIntensity.value = 0.08 + 0.4 * night;
+    u.uSize.value = 2.4 + 2.0 * night;
+    u.uIntensity.value = 0.08 + 0.32 * night;
     u.uNight.value = night;
 
     // ---- choose the lanterns that deserve a real light
