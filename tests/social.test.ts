@@ -1,0 +1,774 @@
+import { describe, expect, it } from 'vitest';
+import * as S from '../src/social/index';
+import type { Block, PersonId, Reply, SocialEffect, SocialState } from '../src/social/index';
+
+// Raw source text of every file in src/social (loaded by Vite, so the tests need no filesystem access).
+const SOURCES = import.meta.glob<string>('../src/social/*.ts', { query: '?raw', import: 'default', eager: true });
+
+const badges = (r: Reply): string => r.badges.map(S.badgeText).join(' | ');
+const id = (st: SocialState, name: string): PersonId => {
+  const found = S.findPerson(st, name);
+  if (found < 0) throw new Error(`no villager ${name}`);
+  return found;
+};
+const village = (seed = 1): SocialState => {
+  const st = S.createVillage(seed);
+  S.positionPeople(st);
+  return st;
+};
+const kinds = (fx: SocialEffect[]): string[] => fx.map((e) => e.type);
+
+/** Every number in the state is a finite integer inside its documented range, and nothing has outgrown its cap. */
+function assertHealthy(st: SocialState): void {
+  for (const p of st.people) {
+    expect(p.ties.length).toBeLessThanOrEqual(S.MAX_TIES);
+    expect(p.memories.length).toBeLessThanOrEqual(S.MAX_MEMORIES);
+    expect(p.recent.length).toBeLessThanOrEqual(48);
+    expect(Number.isInteger(p.mood) && Number.isInteger(p.coin) && Number.isInteger(p.status)).toBe(true);
+    expect(p.coin).toBeGreaterThanOrEqual(0);
+    for (const t of p.ties) {
+      for (const axis of S.TIE_AXES) {
+        const v = t[axis];
+        expect(Number.isInteger(v), `${p.name} ${axis} = ${v}`).toBe(true);
+        const lo = axis === 'fear' || axis === 'romance' || axis === 'awkwardness' ? 0 : -100;
+        expect(v).toBeGreaterThanOrEqual(lo);
+        expect(v).toBeLessThanOrEqual(100);
+      }
+    }
+    // Strict epistemics: everything a person knows is a real fact that lists them as a knower.
+    p.knownFacts.forEach((fid) => {
+      const f = S.findFact(st, fid);
+      expect(f, `${p.name} knows a fact that no longer exists`).not.toBeNull();
+      expect(f!.knowerIds.has(p.id)).toBe(true);
+    });
+  }
+  expect(st.facts.length).toBeLessThanOrEqual(S.MAX_FACTS);
+  expect(st.chronicle.length).toBeLessThanOrEqual(S.MAX_CHRONICLE);
+  expect(st.effects.length).toBeLessThanOrEqual(512);
+  for (let i = 1; i < st.facts.length; i++) expect(st.facts[i].id).toBeGreaterThan(st.facts[i - 1].id);
+  for (let i = 1; i < st.chronicle.length; i++) expect(st.chronicle[i].n).toBeGreaterThan(st.chronicle[i - 1].n);
+}
+
+// ------------------------------------------------------------------ purity & determinism
+
+describe('social: purity', () => {
+  const files = Object.keys(SOURCES);
+
+  it('finds the source files', () => {
+    expect(files.length).toBeGreaterThanOrEqual(10);
+    for (const need of ['types', 'cast', 'facts', 'legoTalk', 'voices', 'brain', 'events', 'index']) {
+      expect(files.some((f) => f.endsWith(`/${need}.ts`)), need).toBe(true);
+    }
+  });
+
+  it('uses no unseeded randomness, no clock, no Three.js, no DOM, no Math.pow', () => {
+    const banned: [string, RegExp][] = [
+      ['Math.random', /Math\s*\.\s*random/],
+      ['Date', /\bDate\b/],
+      ['performance', /\bperformance\b/],
+      ['Math.pow', /Math\s*\.\s*pow/],
+      ['exponent operator', /\*\*/],
+      ['document', /\bdocument\b/],
+      ['window', /\bwindow\s*[.[]/],
+      ['globalThis', /\bglobalThis\b/],
+      ['timers', /\b(setTimeout|setInterval|requestAnimationFrame)\b/],
+      ['DOM types', /\bHTML[A-Z]\w+|\bnavigator\b|\blocalStorage\b/],
+      ['three', /\bTHREE\b|['"]three['"/]/],
+      ['crypto', /\bcrypto\b/],
+    ];
+    for (const file of files) {
+      // Block comments are stripped first so prose (and the comment opener itself) cannot trip a rule.
+      const code = SOURCES[file].replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const [label, re] of banned) expect(re.test(code), `${file} must not use ${label}`).toBe(false);
+    }
+  });
+
+  it('imports nothing from outside src/social', () => {
+    for (const file of files) {
+      const code = SOURCES[file];
+      const specs = [
+        ...code.matchAll(/\bfrom\s+['"]([^'"\n]+)['"]\s*;/g),
+        ...code.matchAll(/^\s*import\s+['"]([^'"\n]+)['"]/gm),
+        ...code.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"\n]+)['"]/g),
+      ].map((m) => m[1]);
+      expect(specs.length + (file.endsWith('/types.ts') || file.endsWith('/rng.ts') ? 1 : 0), file).toBeGreaterThan(0);
+      for (const spec of specs) expect(spec.startsWith('./'), `${file} imports ${spec}`).toBe(true);
+    }
+  });
+});
+
+describe('social: determinism', () => {
+  it('same seed gives a byte-identical 100-day chronicle and state', () => {
+    const run = (seed: number) => {
+      const st = village(seed);
+      S.advanceDays(st, 100);
+      return { text: S.chronicleText(st), hash: S.stateHash(st), day: st.day };
+    };
+    const a = run(42);
+    const b = run(42);
+    expect(a.day).toBe(101);
+    expect(a.text.length).toBeGreaterThan(10000);
+    expect(b.text).toBe(a.text);
+    expect(b.hash).toBe(a.hash);
+    const c = run(43);
+    expect(c.text).not.toBe(a.text);
+  });
+
+  it('a save/load round trip continues exactly where it left off', () => {
+    const a = village(9);
+    S.advanceDays(a, 20);
+    const b = S.deserialize(S.serialize(a));
+    expect(S.serialize(b)).toBe(S.serialize(a));
+    S.advanceDays(a, 20);
+    S.advanceDays(b, 20);
+    expect(S.stateHash(b)).toBe(S.stateHash(a));
+    expect(S.chronicleText(b)).toBe(S.chronicleText(a));
+  });
+
+  it('scoring cards is a pure read: it never changes the state', () => {
+    const st = village(3);
+    S.advanceDays(st, 5);
+    const before = S.stateHash(st);
+    for (const p of st.people) {
+      for (const opt of S.scoreCards(st, p.id)) {
+        expect(opt.reasons.reduce((sum, r) => sum + r.delta, 0), `${p.name} ${opt.card}`).toBe(opt.score);
+      }
+      if (!p.isPlayer) S.suggestBlocks(st, st.playerId, p.id);
+    }
+    expect(S.stateHash(st)).toBe(before);
+  });
+});
+
+// ------------------------------------------------------------------ cast & consistency
+
+describe('social: cast', () => {
+  it('has the 17 named villagers of the plan, in their roles', () => {
+    const st = village();
+    const expected: [string, string][] = [
+      ['Elder Bai Songhe', 'Chief'], ['Steward Wen Zhu', 'Scribe'], ['Auntie Mai Xiang', 'Baker'], ['Tie Dachui', 'Blacksmith'],
+      ['Madam Hu', 'Innkeeper'], ['Tian Da', 'Farmer'], ['Tian Er', 'Farmer'], ['He Miao', 'Farmer'], ['Lin Fu', 'Woodcutter'],
+      ['Lin Song', 'Woodcutter'], ['Shi Tou', 'Miner'], ['Kuang Liang', 'Miner'], ['Mu Jiang', 'Builder'], ['Zhu Ping', 'Builder'],
+      ['Captain Yue Feng', 'Guard Captain'], ['Luo Gang', 'Guard'], ['Han Shan', 'Guard'],
+    ];
+    expect(st.people.length).toBe(18); // the player + 17
+    expect(st.people[0].isPlayer).toBe(true);
+    for (const [name, role] of expected) {
+      const p = st.people[id(st, name)];
+      expect(p.role, name).toBe(role);
+    }
+    expect(st.people.filter((p) => p.isGuard).map((p) => p.name)).toEqual(['Captain Yue Feng', 'Luo Gang', 'Han Shan']);
+  });
+
+  it('has zero contradictory wants / traits / voices in the authored casts', () => {
+    for (const p of S.createGhostScenario(1).state.people) expect(S.findContradictions(p), p.name).toEqual([]);
+  });
+
+  it('has zero contradictions across 200 generated NPCs', () => {
+    let total = 0;
+    const voices = new Set<string>();
+    const wants = new Set<string>();
+    for (let seed = 1; seed <= 4; seed++) {
+      const st = S.createRandomVillage(seed * 101, 50);
+      for (const p of st.people) {
+        if (p.isPlayer) continue;
+        total++;
+        voices.add(p.voice);
+        for (const w of p.wants) wants.add(w);
+        expect(p.wants.length).toBeGreaterThan(0);
+        expect(S.findContradictions(p), `${p.name} ${JSON.stringify(p.sliders)} ${p.wants} ${p.traits} ${p.voice}`).toEqual([]);
+        for (const s of S.SLIDER_IDS) {
+          expect(Number.isInteger(p.sliders[s])).toBe(true);
+          expect(Math.abs(p.sliders[s])).toBeLessThanOrEqual(100);
+        }
+        // The two examples from the brief, spelled out.
+        if (p.wants.includes('wealth')) expect(p.sliders.greed).toBeGreaterThanOrEqual(-20);
+        if (p.wants.includes('safety')) expect(p.sliders.boldness).toBeLessThanOrEqual(20);
+      }
+    }
+    expect(total).toBe(200);
+    expect(voices.size).toBe(6);
+    expect(wants.size).toBeGreaterThanOrEqual(10);
+  });
+
+  it('the checker really does catch contradictions', () => {
+    const base = { name: 'Test', voice: 'blunt' as const, traits: [] };
+    expect(S.findContradictions({ ...base, wants: ['wealth'], sliders: { greed: -30, honor: 0, boldness: 0, warmth: 0, cunning: 0 } }).length).toBe(1);
+    expect(S.findContradictions({ ...base, wants: ['safety'], sliders: { greed: 0, honor: 0, boldness: 80, warmth: 0, cunning: 0 } }).length).toBe(1);
+    expect(S.findContradictions({ ...base, wants: ['peace'], traits: ['greedy', 'generous'], sliders: { greed: 60, honor: 0, boldness: 0, warmth: 0, cunning: 0 } }).length).toBeGreaterThanOrEqual(1);
+    expect(S.findContradictions({ ...base, wants: ['wealth'], sliders: { greed: 40, honor: 0, boldness: 0, warmth: 0, cunning: 0 } })).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ the dialogue pipe
+
+describe('social: lego dialogue', () => {
+  it('offers 3-4 one-click prompts plus a composer, and every prompt is a valid block', () => {
+    const st = village();
+    const me = st.playerId;
+    for (const p of st.people) {
+      if (p.isPlayer) continue;
+      const sug = S.suggestBlocks(st, me, p.id);
+      expect(sug.quick.length, p.name).toBeGreaterThanOrEqual(3);
+      expect(sug.quick.length, p.name).toBeLessThanOrEqual(4);
+      expect(sug.composer.askPeople.length).toBeGreaterThan(0);
+      expect(sug.composer.flatterTargets.length).toBe(5);
+      expect(sug.composer.moves).toEqual(['touch', 'hug', 'kiss', 'confess']);
+      expect(sug.composer.mockTargets.length).toBe(5);
+    }
+    const sug = S.suggestBlocks(st, me, id(st, 'Madam Hu'));
+    for (const q of sug.quick) {
+      const r = S.speak(st, me, id(st, 'Madam Hu'), q.block);
+      expect(r.outcome, q.label).not.toBe('invalid');
+      expect(S.partsText(r.parts).length, q.label).toBeGreaterThan(0);
+    }
+  });
+
+  it('answers with clickable people, places and facts that generate follow-up questions', () => {
+    const st = village();
+    const me = st.playerId;
+    const mai = id(st, 'Auntie Mai Xiang');
+    const r = S.speak(st, me, mai, { verb: 'ask_about', topic: { t: 'person', id: id(st, 'Madam Hu') } });
+    expect(r.parts.some((p) => p.t === 'person')).toBe(true);
+    const labels = r.followUps.map((f) => f.label);
+    expect(labels).toContain('Where is Madam Hu?');
+    expect(labels).toContain('What is Madam Hu like?');
+    expect(labels).toContain('What is Madam Hu to you?');
+    const where = S.speak(st, me, mai, { verb: 'ask_about', topic: { t: 'person', id: id(st, 'Madam Hu'), aspect: 'where' } });
+    expect(where.parts.some((p) => p.t === 'place')).toBe(true);
+    const place = where.parts.find((p) => p.t === 'place')!;
+    expect(S.followUps(st, me, mai, place).length).toBeGreaterThan(0);
+    // Replies are short: one or two sentences, never a wall of text.
+    for (const reply of [r, where]) expect(S.partsText(reply.parts).length).toBeLessThan(260);
+  });
+
+  it('speaks in six distinct voices', () => {
+    const lines = new Set<string>();
+    for (const v of ['blunt', 'courtly', 'hothead', 'sly', 'pious', 'shy'] as const) lines.add(S.say(v, 'weirded', 0));
+    expect(lines.size).toBe(6);
+  });
+
+  it('never lets anyone talk about a fact they do not know (strict epistemic rule)', () => {
+    const st = village();
+    const me = st.playerId;
+    const skims = st.facts.find((f) => f.verb === 'skims')!;
+    const hu = id(st, 'Madam Hu');
+    const mai = id(st, 'Auntie Mai Xiang');
+    expect(S.knows(st, hu, skims.id)).toBe(true);
+    expect(S.knows(st, mai, skims.id)).toBe(false);
+    expect(S.knows(st, me, skims.id)).toBe(false);
+    // The player cannot tell, report or cite it.
+    expect(S.speak(st, me, mai, { verb: 'tell_about', factId: skims.id }).outcome).toBe('invalid');
+    expect(S.speak(st, me, id(st, 'Captain Yue Feng'), { verb: 'report', factId: skims.id }).outcome).toBe('invalid');
+    // Auntie Mai adores the player but cannot reveal what she never heard.
+    S.adjustTie(st, mai, me, { trust: 90, affection: 90 });
+    const fromMai = S.speak(st, me, mai, { verb: 'ask_about', topic: { t: 'person', id: skims.subject } }, { private: true });
+    expect(fromMai.parts.some((p) => p.t === 'fact' && p.id === skims.id)).toBe(false);
+    expect(S.knows(st, me, skims.id)).toBe(false);
+    // Madam Hu knows it, but will not share a secret with a stranger...
+    const guarded = S.speak(st, me, hu, { verb: 'ask_about', topic: { t: 'person', id: skims.subject } }, { private: true });
+    expect(badges(guarded)).toMatch(/Guarded \(needs Trust \d+, has \d+\)/);
+    expect(S.knows(st, me, skims.id)).toBe(false);
+    // ...until she trusts them.
+    S.adjustTie(st, hu, me, { trust: 70, affection: 40 });
+    const told = S.speak(st, me, hu, { verb: 'ask_about', topic: { t: 'person', id: skims.subject } }, { private: true });
+    expect(told.parts.some((p) => p.t === 'fact' && p.id === skims.id)).toBe(true);
+    expect(S.knows(st, me, skims.id)).toBe(true);
+    expect(S.speak(st, me, mai, { verb: 'tell_about', factId: skims.id }).outcome).toBe('believed');
+  });
+
+  it('flattery works on the vain, is seen through by the shrewd, and wears thin when repeated', () => {
+    const st = village();
+    const me = st.playerId;
+    const zhu = id(st, 'Zhu Ping');
+    const first = S.speak(st, me, zhu, { verb: 'flatter', target: 'craft', tone: 'subtle' });
+    expect(first.badges.length).toBeGreaterThan(0);
+    expect(first.badges[0].tone).toBe('good');
+    const wen = S.speak(st, me, id(st, 'Steward Wen Zhu'), { verb: 'flatter', target: 'honor', tone: 'bold' });
+    expect(wen.outcome).toBe('sees_through');
+    let last = first;
+    for (let i = 0; i < 4; i++) last = S.speak(st, me, zhu, { verb: 'flatter', target: 'craft', tone: 'subtle' });
+    expect(last.badges[0].tone).not.toBe('good');
+  });
+
+  it('public mockery humiliates, makes rivals and can end in a duel', () => {
+    const st = village();
+    const me = st.playerId;
+    S.advancePhase(st); // supper: the whole village is at the inn
+    const miao = id(st, 'He Miao');
+    const shy = S.speak(st, me, miao, { verb: 'mock', target: 'cowardice', publicly: true });
+    expect(shy.witnesses.length).toBeGreaterThan(5);
+    expect(shy.outcome).toBe('humiliated');
+    expect(badges(shy)).toMatch(/Publicly Humiliated.*Respect/);
+    expect(S.peekTie(st, miao, me).affection).toBeLessThan(-15);
+    S.drainEffects(st);
+    const fu = id(st, 'Lin Fu');
+    const hot = S.speak(st, me, fu, { verb: 'mock', target: 'cowardice', publicly: true });
+    expect(hot.outcome).toBe('duel');
+    expect(badges(hot)).toMatch(/Duel Challenge!.*Rival!/);
+    expect(S.hasKin(st, fu, me, 'rival')).toBe(true);
+    const fx = S.drainEffects(st);
+    expect(fx).toContainEqual({ type: 'duel_challenge', challengerId: fu, targetId: me });
+    // The game resolves the fight and reports back.
+    const duel = S.applyWorldEvent(st, { type: 'duel_result', winnerId: me, loserId: fu })!;
+    expect(duel.verb).toBe('bested');
+    expect(duel.knowerIds.size).toBeGreaterThan(5);
+    expect(S.peekTie(st, fu, me).fear).toBeGreaterThan(0);
+  });
+
+  it('telling a victim a lie about themselves is caught on the spot and remembered', () => {
+    const st = village();
+    const me = st.playerId;
+    const shi = id(st, 'Shi Tou');
+    const before = S.peekTie(st, shi, me).trust;
+    const r = S.speak(st, me, shi, { verb: 'tell_about', claim: { verb: 'stole_from', subject: id(st, 'Lin Fu'), object: shi } });
+    expect(r.outcome).toBe('caught_lying');
+    expect(badges(r)).toMatch(/Caught Lying! \(-\d+ Trust/);
+    expect(S.peekTie(st, shi, me).trust).toBeLessThan(before - 15);
+    expect(S.recalls(st, shi, me, 'lied_to', 1)).toBe(true);
+    // Once bitten: the next story from the same mouth starts in a hole.
+    const fact = S.addFact(st, { verb: 'repaired', subject: me, place: 'forge', knowers: [me] });
+    const v = S.verifyClaim(st, me, shi, fact, null);
+    expect(v.reasons.some((x) => x.label === 'Has caught them lying before' && x.delta < 0)).toBe(true);
+  });
+
+  it('a rival can be framed to someone who already wants to believe the worst of them', () => {
+    const st = village();
+    const me = st.playerId;
+    const shi = id(st, 'Shi Tou'); // Lin Fu's sworn rival
+    const fu = id(st, 'Lin Fu');
+    S.adjustTie(st, shi, me, { trust: 20 });
+    const r = S.speak(st, me, shi, { verb: 'tell_about', claim: { verb: 'stole_from', subject: fu, object: id(st, 'Madam Hu') } }, { private: true });
+    expect(r.outcome).toBe('believed');
+    expect(r.reasons.some((x) => x.label.startsWith('Eager to believe the worst of'))).toBe(true);
+    const lie = S.factOf(st, r.newFactIds[0]);
+    expect(lie.truth).toBe(false);
+    expect(lie.sourceId).toBe(me);
+    // The supposed victim knows it never happened: when the tale reaches her she blames the inventor, not the messenger.
+    const hu = id(st, 'Madam Hu');
+    const trustInShi = S.peekTie(st, hu, shi).trust;
+    const trustInMe = S.peekTie(st, hu, me).trust;
+    const passed = S.speak(st, shi, hu, { verb: 'tell_about', factId: lie.id });
+    expect(passed.outcome).toBe('seen_through');
+    expect(S.peekTie(st, hu, me).trust).toBeLessThan(trustInMe);
+    expect(S.peekTie(st, hu, shi).trust).toBeGreaterThanOrEqual(trustInShi);
+  });
+
+  it('blackmail with a real, still-secret crime makes a coward pay; an empty threat makes an enemy', () => {
+    const st = village();
+    const me = st.playerId;
+    const wen = id(st, 'Steward Wen Zhu');
+    const skims = st.facts.find((f) => f.verb === 'skims')!;
+    S.learnFact(st, me, skims.id, id(st, 'Madam Hu'));
+    const coinBefore = st.people[me].coin;
+    const r = S.speak(st, me, wen, { verb: 'request', what: 'coin', leverageFactId: skims.id }, { private: true });
+    expect(r.outcome).toBe('yielded');
+    expect(badges(r)).toMatch(/Yielded \(paid \d+ coin\).*Fear/);
+    expect(st.people[me].coin).toBeGreaterThan(coinBefore);
+    expect(S.peekTie(st, wen, me).fear).toBeGreaterThan(15);
+    // Leverage must actually be about the target.
+    const bad = S.speak(st, me, id(st, 'Tie Dachui'), { verb: 'request', what: 'coin', leverageFactId: skims.id });
+    expect(bad.outcome).toBe('invalid');
+  });
+
+  it('exposing an affair to the wronged spouse lands as a betrayal', () => {
+    const st = village();
+    const me = st.playerId;
+    const hu = id(st, 'Madam Hu');
+    const dachui = id(st, 'Tie Dachui');
+    const fu = id(st, 'Lin Fu');
+    S.wed(st, hu, dachui);
+    const affair = S.makeLovers(st, hu, fu, [])!;
+    expect(affair.verb).toBe('affair_with');
+    expect(affair.secret).toBe(true);
+    expect(S.knows(st, dachui, affair.id)).toBe(false);
+    S.learnFact(st, me, affair.id, -1);
+    S.adjustTie(st, dachui, me, { trust: 40 });
+    const before = S.peekTie(st, dachui, hu).trust;
+    const r = S.speak(st, me, dachui, { verb: 'tell_about', factId: affair.id }, { private: true });
+    expect(r.outcome).toBe('believed');
+    expect(badges(r)).toContain('Betrayed by Madam Hu');
+    expect(S.peekTie(st, dachui, hu).trust).toBeLessThan(before - 30);
+    expect(S.hasKin(st, dachui, fu, 'rival')).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------ scenario 1
+
+describe("scenario 1: the Dead Husband's Ghost", () => {
+  const ghost = (g: S.GhostScenario, withProof: boolean): Block => ({
+    verb: 'tell_about',
+    claim: { verb: 'saw_ghost', subject: g.state.playerId, object: g.husbandId },
+    ...(withProof ? { supportFactId: g.secretFactId } : {}),
+  });
+
+  it('starts with the secret known only to the widow, her twin and the dead man', () => {
+    const g = S.createGhostScenario(1);
+    const secret = S.factOf(g.state, g.secretFactId);
+    expect(secret.secret).toBe(true);
+    expect([...secret.knowerIds].sort((a, b) => a - b)).toEqual([g.widowId, g.twinId, g.husbandId].sort((a, b) => a - b));
+    expect(g.state.people[g.husbandId].alive).toBe(false);
+    expect(S.hasKin(g.state, g.widowId, g.twinId, 'sibling')).toBe(true);
+    expect(S.knows(g.state, g.state.playerId, g.secretFactId)).toBe(false);
+  });
+
+  it('without the secret fact, the widow rejects the ghost story', () => {
+    const g = S.createGhostScenario(1);
+    const st = g.state;
+    const r = S.speak(st, st.playerId, g.widowId, ghost(g, false), { private: true });
+    expect(r.outcome).toBe('doubted');
+    expect(badges(r)).toMatch(/^Doubted \(\d+\/50\)/);
+    const claim = S.factOf(st, r.newFactIds[0]);
+    expect(S.believes(st, g.widowId, claim.id)).toBe(false);
+    // The player cannot bluff the proof either: they do not know it yet.
+    const bluff = S.speak(st, st.playerId, g.widowId, ghost(g, true), { private: true });
+    expect(bluff.outcome).toBe('invalid');
+  });
+
+  it('the player learns the secret from the twin, and with it the widow believes', () => {
+    const g = S.createGhostScenario(1);
+    const st = g.state;
+    const me = st.playerId;
+
+    // The twin is guarded at first, and says exactly how much trust is missing.
+    const first = S.speak(st, me, g.twinId, { verb: 'ask_about', topic: { t: 'person', id: g.husbandId } }, { private: true });
+    expect(badges(first)).toMatch(/Guarded \(needs Trust \d+, has \d+\)/);
+    expect(S.knows(st, me, g.secretFactId)).toBe(false);
+
+    // One small kindness later she shares the memory, as a clickable fact.
+    expect(S.speak(st, me, g.twinId, { verb: 'offer', what: 'gift' }).outcome).toBe('accepted');
+    const second = S.speak(st, me, g.twinId, { verb: 'ask_about', topic: { t: 'person', id: g.husbandId } }, { private: true });
+    expect(second.parts.some((p) => p.t === 'fact' && p.id === g.secretFactId)).toBe(true);
+    expect(badges(second)).toContain('Secret Learned');
+    expect(S.knows(st, me, g.secretFactId)).toBe(true);
+    expect(st.facts.some((f) => f.verb === 'confided' && f.subject === g.twinId && f.object === me && f.aboutId === g.secretFactId)).toBe(true);
+
+    // The con is now offered as a one-click prompt, and as [claim] + [supporting fact] in the composer.
+    const sug = S.suggestBlocks(st, me, g.widowId);
+    expect(sug.quick[0].label).toContain('I saw the ghost of Jiang He');
+    expect(sug.composer.claims.some((c) => c.value.verb === 'saw_ghost')).toBe(true);
+    expect(sug.composer.supports.some((s) => s.value === g.secretFactId)).toBe(true);
+
+    const trustBefore = S.peekTie(st, g.widowId, me).trust;
+    const r = S.speak(st, me, g.widowId, sug.quick[0].block, { private: true });
+    expect(r.outcome).toBe('believed');
+    expect(badges(r)).toMatch(/Believed! \(\+\d+ Trust/);
+    expect(S.peekTie(st, g.widowId, me).trust).toBeGreaterThanOrEqual(trustBefore + 15);
+    // Transparent reasoning: the private truth is what tipped it.
+    const proof = r.reasons.find((x) => x.label.startsWith('A private truth only'));
+    expect(proof && proof.delta).toBeGreaterThanOrEqual(40);
+    const total = r.reasons.reduce((sum, x) => sum + x.delta, 0);
+    expect(total).toBeGreaterThanOrEqual(S.BELIEF_THRESHOLD);
+    expect(total - proof!.delta).toBeLessThan(S.BELIEF_THRESHOLD);
+    const claim = S.factOf(st, r.newFactIds[0]);
+    expect(claim.truth).toBe(false);
+    expect(S.believes(st, g.widowId, claim.id)).toBe(true);
+  });
+
+  it('the con can come undone: the twin knows exactly how the player learned that memory', () => {
+    const g = S.createGhostScenario(1);
+    const st = g.state;
+    const me = st.playerId;
+    S.speak(st, me, g.twinId, { verb: 'offer', what: 'gift' });
+    S.speak(st, me, g.twinId, { verb: 'ask_about', topic: { t: 'person', id: g.husbandId } }, { private: true });
+    const told = S.speak(st, me, g.widowId, ghost(g, true), { private: true });
+    expect(told.outcome).toBe('believed');
+    const claim = S.factOf(st, told.newFactIds[0]);
+    const trusted = S.peekTie(st, g.widowId, me).trust;
+
+    // The widow shares the wonderful news with her sister, who sees straight through it.
+    const passed = S.speak(st, g.widowId, g.twinId, { verb: 'tell_about', factId: claim.id });
+    expect(passed.outcome).toBe('seen_through');
+    expect(S.believes(st, g.widowId, claim.id)).toBe(false);
+    expect(S.peekTie(st, g.widowId, me).trust).toBeLessThan(trusted - 30);
+    expect(S.recalls(st, g.widowId, me, 'lied_to', 1)).toBe(true);
+    expect(st.chronicle.some((e) => e.card === 'Betrayal')).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------ scenario 2
+
+describe('scenario 2: the weirded-out friend and the public scandal', () => {
+  it('kissing a platonic friend spikes awkwardness and costs trust', () => {
+    const st = village();
+    const me = st.playerId;
+    const friend = id(st, 'Mu Jiang');
+    S.adjustTie(st, friend, me, { affection: 60, trust: 50, respect: 30 });
+    S.addKin(st, friend, me, 'friend');
+    const before = { ...S.peekTie(st, friend, me) };
+    // A hug between friends is welcome...
+    expect(S.speak(st, me, friend, { verb: 'escalate', move: 'hug' }, { private: true }).badges[0].tone).toBe('good');
+    const mid = { ...S.peekTie(st, friend, me) };
+    expect(mid.awkwardness).toBe(before.awkwardness);
+    // ...a kiss is not. Nothing locked the option; the friend just reacts like a person.
+    const r = S.speak(st, me, friend, { verb: 'escalate', move: 'kiss' }, { private: true });
+    expect(r.outcome).toBe('weirded_out');
+    expect(badges(r)).toMatch(/^Weirded Out \(.*-\d+ Trust.*\+\d+ Awkward\)/);
+    const after = S.peekTie(st, friend, me);
+    expect(after.awkwardness - mid.awkwardness).toBeGreaterThanOrEqual(20);
+    expect(after.trust - mid.trust).toBeLessThanOrEqual(-10);
+    expect(S.hasKin(st, friend, me, 'lover')).toBe(false);
+    expect(S.stanceOf(st, friend, me)).not.toBe('devoted');
+  });
+
+  it('kissing a sibling is far worse (and works the same NPC to NPC)', () => {
+    const st = village();
+    const da = id(st, 'Tian Da');
+    const er = id(st, 'Tian Er');
+    const before = { ...S.peekTie(st, er, da) };
+    const r = S.speak(st, da, er, { verb: 'escalate', move: 'kiss' }, { private: true });
+    expect(r.outcome).toBe('weirded_out');
+    const after = S.peekTie(st, er, da);
+    expect(after.awkwardness - before.awkwardness).toBeGreaterThanOrEqual(40);
+    expect(after.trust - before.trust).toBeLessThanOrEqual(-20);
+    expect(after.respect).toBeLessThan(before.respect);
+  });
+
+  it('a returned kiss with a married notable in public becomes a scandal that spreads at the inn', () => {
+    const st = village();
+    const me = st.playerId;
+    const hu = id(st, 'Madam Hu');
+    const dachui = id(st, 'Tie Dachui');
+    S.wed(st, hu, dachui);
+    S.adjustTie(st, hu, me, { romance: 90, affection: 70, trust: 50 });
+    S.advancePhase(st); // supper at the Drunken Crane
+    expect(st.phase).toBe('evening');
+    expect(st.people[hu].at).toBe('inn');
+    S.drainEffects(st);
+
+    // Dachui, another villager and the Elder are at her table.
+    const table = [dachui, id(st, 'Auntie Mai Xiang'), id(st, 'Elder Bai Songhe')];
+    const r = S.speak(st, me, hu, { verb: 'escalate', move: 'kiss' }, { witnesses: table });
+    expect(r.outcome).toBe('scandal');
+    expect(badges(r)).toContain('Public Scandal! (3 saw it)');
+    const scandal = r.newFactIds.map((f) => S.factOf(st, f)).find((f) => f.kind === 'witnessed_scandal')!;
+    expect(scandal.verb).toBe('kissed');
+    expect(scandal.secret).toBe(false);
+    for (const w of table) expect(S.knows(st, w, scandal.id)).toBe(true);
+    const fx = S.drainEffects(st);
+    expect(fx).toContainEqual({ type: 'scandal', factId: scandal.id, a: me, b: hu });
+    expect(kinds(fx)).toContain('relationship');
+    // The husband saw it.
+    expect(S.hasKin(st, dachui, me, 'rival')).toBe(true);
+    expect(S.peekTie(st, dachui, hu).trust).toBeLessThan(0);
+    expect(S.stanceOf(st, dachui, me)).toBe('hostile');
+
+    const knewAtFirst = scandal.knowerIds.size;
+    S.advanceDays(st, 4);
+    expect(scandal.knowerIds.size).toBeGreaterThanOrEqual(knewAtFirst + 6);
+    const told = st.chronicle.filter((e) => e.text.includes('kissed Madam Hu') && e.tags.includes('tell_about'));
+    expect(told.length).toBeGreaterThanOrEqual(4);
+    expect(told.some((e) => e.place === 'inn')).toBe(true);
+    // Reputation cost: people who heard think less of both of them.
+    const heard = st.people.filter((p) => !p.isPlayer && p.id !== hu && S.believes(st, p.id, scandal.id));
+    expect(heard.filter((p) => S.peekTie(st, p.id, me).respect < 0).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('the same kiss in private starts a secret affair instead', () => {
+    const st = village();
+    const me = st.playerId;
+    const hu = id(st, 'Madam Hu');
+    S.wed(st, hu, id(st, 'Tie Dachui'));
+    S.adjustTie(st, hu, me, { romance: 90, affection: 70, trust: 50 });
+    const r = S.speak(st, me, hu, { verb: 'escalate', move: 'kiss' }, { private: true });
+    expect(r.outcome).toBe('romance_started');
+    const affair = S.factOf(st, r.newFactIds[0]);
+    expect(affair.verb).toBe('affair_with');
+    expect(affair.secret).toBe(true);
+    expect([...affair.knowerIds].sort((a, b) => a - b)).toEqual([me, hu].sort((a, b) => a - b));
+    expect(st.facts.some((f) => f.kind === 'witnessed_scandal')).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------ scenario 3
+
+describe('scenario 3: the bakery explosion witness chain', () => {
+  function blast(seed = 1) {
+    const st = village(seed);
+    const me = st.playerId;
+    const mai = id(st, 'Auntie Mai Xiang');
+    const captain = id(st, 'Captain Yue Feng');
+    S.applyWorldEvent(st, { type: 'moved', personId: mai, place: 'bakery' });
+    S.drainEffects(st);
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: me, place: 'bakery', witnesses: [mai] })!;
+    return { st, me, mai, captain, crime };
+  }
+
+  it('creates a witnessed_crime fact known only to the culprit and the witness', () => {
+    const { st, me, mai, captain, crime } = blast();
+    expect(crime.kind).toBe('witnessed_crime');
+    expect(crime.verb).toBe('blew_up');
+    expect(S.isCrime(crime)).toBe(true);
+    expect([...crime.knowerIds].sort((a, b) => a - b)).toEqual([me, mai].sort((a, b) => a - b));
+    expect(S.knows(st, captain, crime.id)).toBe(false);
+    expect(S.peekTie(st, mai, me).trust).toBeLessThan(-15);
+    expect(S.stanceOf(st, mai, me)).not.toBe('neutral');
+    // Nobody has told the watch yet.
+    expect(kinds(S.drainEffects(st))).not.toContain('crime_reported');
+    expect(st.heat[me] ?? 0).toBe(0);
+    // The baker now has a need the player can ask about.
+    const need = S.speak(st, me, mai, { verb: 'ask_about', topic: { t: 'need' } });
+    expect(S.partsText(need.parts)).toContain('Golden Wheat Bakery');
+  });
+
+  it('the witness autonomously reports to Captain Yue Feng, and the watch and the village react', () => {
+    for (const seed of [1, 2, 3]) {
+      const { st, me, mai, captain, crime } = blast(seed);
+      // Reporting is her top-scored card, for reasons she can state.
+      const top = S.scoreCards(st, mai)[0];
+      expect(top.card).toBe('ReportCrime');
+      expect(top.targetId).toBe(captain);
+      expect(top.reasons.map((r) => r.label)).toContain('A crime should be answered');
+
+      S.advanceDay(st);
+      const fx = S.drainEffects(st);
+      const report = fx.find((e) => e.type === 'crime_reported' && e.factId === crime.id);
+      expect(report, `seed ${seed}`).toMatchObject({ suspectId: me, reporterId: mai, guardId: captain });
+      expect(fx.some((e) => e.type === 'heat' && e.suspectId === me && e.amount > 0)).toBe(true);
+      expect(st.heat[me]).toBeGreaterThan(20);
+      expect(st.chronicle.some((e) => e.card === 'ReportCrime' && e.actorId === mai && e.targetId === captain)).toBe(true);
+      // The whole watch is briefed and thinks the worse of the player.
+      for (const g of st.people.filter((p) => p.isGuard)) {
+        expect(S.believes(st, g.id, crime.id), g.name).toBe(true);
+        expect(S.peekTie(st, g.id, me).trust, g.name).toBeLessThan(0);
+      }
+
+      S.advanceDays(st, 5);
+      const believers = st.people.filter((p) => !p.isPlayer && S.believes(st, p.id, crime.id));
+      expect(believers.length, `seed ${seed}`).toBeGreaterThanOrEqual(9);
+      for (const p of believers) expect(S.peekTie(st, p.id, me).trust, p.name).toBeLessThan(0);
+      // Heat cools with time but has not vanished.
+      expect(st.heat[me]).toBeGreaterThan(0);
+    }
+  });
+
+  it('a guard who sees it acts at once', () => {
+    const st = village();
+    const me = st.playerId;
+    const luo = id(st, 'Luo Gang');
+    S.drainEffects(st);
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: me, place: 'bakery', witnesses: [luo] })!;
+    const fx = S.drainEffects(st);
+    expect(fx).toContainEqual(expect.objectContaining({ type: 'crime_reported', factId: crime.id, reporterId: luo, guardId: luo }));
+    expect(S.knows(st, id(st, 'Captain Yue Feng'), crime.id)).toBe(true);
+  });
+
+  it('with no witness there is a ruined bakery, but no accusation', () => {
+    const st = village();
+    const me = st.playerId;
+    const mai = id(st, 'Auntie Mai Xiang');
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: me, place: 'bakery', witnesses: [] })!;
+    expect([...crime.knowerIds]).toEqual([me]);
+    const need = st.facts.find((f) => f.verb === 'needs_repair' && f.place === 'bakery')!;
+    expect(S.knows(st, mai, need.id)).toBe(true);
+    expect(S.knows(st, mai, crime.id)).toBe(false);
+    S.advanceDays(st, 5);
+    expect(crime.knowerIds.size).toBe(1);
+    expect(st.heat[me] ?? 0).toBe(0);
+    expect(S.peekTie(st, mai, me).trust).toBeGreaterThanOrEqual(0);
+  });
+
+  it('good deeds travel the same way: repairs and monster-slaying earn thanks and respect', () => {
+    const st = village();
+    const me = st.playerId;
+    const bai = id(st, 'Elder Bai Songhe');
+    S.applyWorldEvent(st, { type: 'place_damaged', actorId: id(st, 'Lin Fu'), place: 'hall', severity: 40, witnesses: [] });
+    const need = st.facts.find((f) => f.verb === 'needs_repair' && f.place === 'hall')!;
+    expect(need.resolved).toBe(false);
+    const repair = S.applyWorldEvent(st, { type: 'place_repaired', actorId: me, place: 'hall' })!;
+    expect(need.resolved).toBe(true);
+    expect(S.knows(st, bai, repair.id)).toBe(true);
+    expect(S.peekTie(st, bai, me).trust).toBeGreaterThan(5);
+    const ogre = S.applyWorldEvent(st, { type: 'monster_slain', actorId: me, what: 'the Cave Ogre' })!;
+    expect(S.factText(st, ogre)).toBe('You slew the Cave Ogre');
+    expect(S.peekTie(st, id(st, 'Captain Yue Feng'), me).respect).toBeGreaterThan(10);
+    S.drainEffects(st);
+    S.advanceDays(st, 3);
+    const barks = S.drainEffects(st).filter((e) => e.type === 'bark');
+    expect(st.chronicle.some((e) => e.card === 'ThankBenefactor' && e.targetId === me)).toBe(true);
+    expect(barks.length).toBeGreaterThan(0);
+    expect(ogre.knowerIds.size).toBeGreaterThan(6);
+  });
+});
+
+// ------------------------------------------------------------------ autonomous soak
+
+describe('social: 100-day autonomous soak on the 17 villagers', () => {
+  it('produces friendships, rivalries, romances and spreading gossip, with no NaN and no bloat', () => {
+    for (const seed of [1, 2, 3]) {
+      const st = village(seed);
+      const seededFacts = st.facts.length;
+      let guard = 0;
+      while (st.day <= 100) {
+        S.advancePhase(st);
+        expect(++guard).toBeLessThan(400);
+        if (st.day % 10 === 0 && st.phase === 'day') {
+          assertHealthy(st);
+          S.drainEffects(st);
+        }
+      }
+      expect(st.day).toBe(101);
+      assertHealthy(st);
+
+      // Genuine social life, all of it from the brains.
+      expect(st.stats.friendships, `seed ${seed} friendships`).toBeGreaterThanOrEqual(3);
+      expect(st.stats.romances, `seed ${seed} romances`).toBeGreaterThanOrEqual(1);
+      expect(st.stats.gossip, `seed ${seed} gossip`).toBeGreaterThanOrEqual(40);
+      expect(st.stats.conversations).toBeGreaterThan(1500);
+      const web = S.relationshipWeb(st);
+      expect(web.some((e) => e.bond === 'friend')).toBe(true);
+      expect(web.some((e) => e.bond === 'rival') || st.stats.rivalries > 0).toBe(true);
+      expect(web.some((e) => e.bond === 'lover' || e.bond === 'spouse')).toBe(true);
+      const cards = new Set(st.chronicle.map((e) => e.card));
+      for (const c of ['Chat', 'AskNews', 'GossipFact', 'Flirt', 'GiftFriend', 'InsultRival', 'ReportCrime', 'Duel', 'Friendship', 'Romance']) {
+        expect(cards.has(c), `seed ${seed} never played ${c}`).toBe(true);
+      }
+      expect(cards.size).toBeGreaterThanOrEqual(14);
+
+      // Gossip really spread: the steward's secret started with two knowers.
+      const skims = st.facts.find((f) => f.verb === 'skims' && f.truth && f.sourceId === null)!;
+      expect(skims.knowerIds.size, `seed ${seed}`).toBeGreaterThanOrEqual(8);
+      // ...and a watch that hears of a crime acts on it without the player lifting a finger.
+      expect(st.stats.reports).toBeGreaterThanOrEqual(1);
+
+      // Bounded: the fact graph is nowhere near its cap, and nobody talks to the dead or to themselves.
+      expect(st.facts.length).toBeGreaterThan(seededFacts);
+      expect(st.facts.length).toBeLessThan(S.MAX_FACTS);
+      for (const e of st.chronicle) {
+        expect(e.text).not.toMatch(/NaN|undefined|Infinity|\[object/);
+        expect(e.actorId).not.toBe(e.targetId);
+      }
+      // Every villager is still alive and took part.
+      for (const p of st.people) {
+        if (p.isPlayer) continue;
+        expect(p.alive).toBe(true);
+        expect(st.chronicle.some((e) => e.actorId === p.id), p.name).toBe(true);
+      }
+    }
+  });
+
+  it('stays bounded over a full year', () => {
+    const st = village(5);
+    S.advanceDays(st, 365);
+    assertHealthy(st);
+    expect(st.day).toBe(366);
+    expect(st.facts.length).toBeLessThanOrEqual(S.MAX_FACTS);
+    expect(st.chronicle.length).toBeLessThanOrEqual(S.MAX_CHRONICLE);
+    expect(st.chronicleCount).toBeGreaterThan(st.chronicle.length);
+    expect(S.serialize(st).length).toBeLessThan(3_000_000);
+    // Still lively at the end, not frozen and not a brawl.
+    const lastMonth = st.chronicle.filter((e) => e.day > 335);
+    expect(lastMonth.length).toBeGreaterThan(300);
+    expect(lastMonth.filter((e) => e.card === 'Duel').length).toBeLessThan(30);
+  });
+
+  it('every autonomous action goes through the same speak() pipe as the player', () => {
+    const st = village(2);
+    S.advanceDays(st, 10);
+    const spoken = st.chronicle.filter((e) => S.ALL_CARDS.includes(e.card as S.CardId) && e.card !== 'Arrest');
+    expect(spoken.length).toBeGreaterThan(100);
+    // speak() stamps its block verb as the first tag on every line it logs.
+    const verbs = ['ask_about', 'tell_about', 'flatter', 'escalate', 'mock', 'request', 'report', 'offer'];
+    for (const e of spoken) expect(verbs, `${e.card}: ${e.text}`).toContain(e.tags[0]);
+    expect(st.stats.conversations).toBeGreaterThanOrEqual(spoken.length);
+  });
+});
