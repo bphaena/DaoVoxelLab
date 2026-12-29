@@ -1,7 +1,7 @@
 /**
  * GhostVoxels — the repair preview. Missing blueprint voxels near the player are drawn
- * as faint translucent cubes with bright edges (one InstancedMesh). They are always
- * faintly visible near damage and turn bright gold while the Repair Hammer is selected.
+ * as translucent cubes with bright gold edges (one InstancedMesh). They only show while
+ * the Repair Hammer is selected, fading in and out as the tool is switched.
  */
 import * as THREE from 'three';
 import type { GameContext } from '../types';
@@ -110,6 +110,12 @@ export class GhostVoxels {
     this.infoTimer = 0;
   }
 
+  /** Rebuild the cubes on this frame (the grid was hidden, so it may be stale). */
+  private invalidateGrid(): void {
+    this.lastRevision = -1;
+    this.timer = 0;
+  }
+
   update(dt: number): void {
     const ctx = this.ctx;
     // The player module is created after us, so it may not exist during the very first frames.
@@ -121,12 +127,16 @@ export class GhostVoxels {
     const u = this.material.uniforms;
     u.uTime.value = ctx.game.time;
     u.uHammer.value = this.hammer;
-    u.uStrength.value = 0.16 + 0.5 * this.hammer;
+    u.uStrength.value = 0.66 * this.hammer;
+    // The rebuild grid belongs to the hammer: hidden (and not rebuilt) with any other tool.
+    const show = this.hammer > 0.02;
+    if (show && !this.mesh.visible) this.invalidateGrid();
+    this.mesh.visible = show;
 
     this.timer -= dt;
     const revision = ctx.world.revision;
     const moved = this.lastPos.distanceToSquared(pos) > 2.25;
-    if ((revision !== this.lastRevision && this.timer <= 0.12) || (moved && this.timer <= 0)) {
+    if (show && ((revision !== this.lastRevision && this.timer <= 0.12) || (moved && this.timer <= 0))) {
       this.timer = 0.2;
       this.lastRevision = revision;
       this.lastPos.copy(pos);

@@ -74,7 +74,7 @@ Requires Node 20+.
 2. **Qi Grappling Hook** — latch any voxel surface, reel + swing, jump-cancel for huge air
 3. **Flying Sword** — sword-surf flight with banking and a boost trail
 4. **Qi Rocket** — carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet
-5. **Repair Hammer** — damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
+5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
 
 ### Training masters (in the Dojo courtyard)
 
