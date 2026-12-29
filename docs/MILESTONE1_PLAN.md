@@ -1,14 +1,15 @@
 # Milestone 1 Plan — One Living, Self-Feeding Voxel Village + Monster Cave + Guard/Combat Loop
 
-**Status: PLAN ONLY — no game code written. Waiting for review.**
+**Status: APPROVED. All 14 picks in §7 accepted. Building Phase 1 Step 1 ("IT'S ALIVE!" = Pieces 1 + 2).**
+Master sequence: [`ROADMAP.md`](./ROADMAP.md). Piece 3 (Step 2, "PUT 'EM UP") is not built until the owner has played Step 1.
 
 Three pieces, two playtest stops:
 
 | Piece | Delivers | Stop |
 |---|---|---|
 | 1 | `256×64×256` destructible region: town + farms + woods + mine + workplaces + empty cave | internal checkpoint (screenshots + perf numbers) |
-| 2 | Headless `src/sim/` economy, 17 voxel villagers, pathfinding + anti-stuck, repair crews, Village Ledger (`L`) | **Playtest Stop #1** |
-| 3 | Guard reactions, cave monsters + mini-boss, 3 Qi skills, drops → Blacksmith | **Playtest Stop #2** |
+| 2 | Headless `src/sim/` economy, 17 voxel villagers, pathfinding + anti-stuck, repair/construct crews, Chief's wants + taxes, **player step-in jobs for coins**, Village Ledger (`L`) | **Playtest Stop #1** |
+| 3 | Guard reactions, cave monsters + mini-boss, **monster food raids**, **Dojo Master** teaching skills, drops → Blacksmith | **Playtest Stop #2** |
 
 Out of scope for M1 (hooks only): macro continent, multiple villages, dialogue/social brain, trade caravans, villager death.
 
@@ -324,11 +325,13 @@ interface FarmPlot { id; state: 'fallow'|'sown'|'growing'|'ripe'|'ruined'; grown
 interface Tree     { id; species: 'pine'|'bamboo'; state: 'mature'|'stump'|'sapling'|'young'; grownMin: number; chopMin: number; claimedBy: number }
 interface OreVein  { id; ore: number; regenMin: number; claimedBy: number }
 
-interface RepairJob { id; prefabId: number; place: PlaceId | null; missing: number;
+interface BuildJob  { id; mode: 'repair' | 'construct';   // same Builder hammer pipeline for both
+                      prefabId: number; place: PlaceId | null; missing: number;
                       priority: 0|1|2|3; state: 'open'|'claimed'|'done'; builders: number[]; openedAt: number }
+type RepairJob = BuildJob;   // mode 'repair' = a damaged prefab; 'construct' = a blueprint with nothing built yet
 
 interface VillageState { seed; rng; minute; places; villagers; plots; trees; veins;
-                         treasury: number; surplus: Stock; audit: Audit; quotas; jobs: RepairJob[];
+                         treasury: number; taxRate: number; surplus: Stock; audit: Audit; quotas; jobs: BuildJob[]; wants: Want[];
                          needs: Need[]; crime: CrimeState; cave: CaveState; player: PlayerEconomy }
 ```
 
@@ -348,7 +351,7 @@ interface VillageState { seed; rng; minute; places; villagers; plots; trees; vei
 | forge tools | 60 | 2 iron + 1 wood → 1 tools |
 | builder repair | — | 20 voxels per sim-min; 1 wood per 60 voxels |
 
-Other constants: walk speed 2 voxels/sim-min (4 voxels/s); 2 bread per villager per day; inn hearth 2 wood/day; one tool lasts 5 worker-days for farmers/woodcutters/miners/builders (no tool → actions take ×1.5, never blocked); wage 4 coin/day, bread 2 coin.
+Other constants: walk speed 2 voxels/sim-min (4 voxels/s); 2 bread per villager per day; inn hearth 2 wood/day; one tool lasts 5 worker-days for farmers/woodcutters/miners/builders (no tool → actions take ×1.5, never blocked); gross wage 6 coin/day, bread 2 coin, head tax 1–3 coin/day set by the Chief (§3.5a).
 
 **Chief's morning orders = daily quotas**: yesterday's consumption + an **export quota**, clamped by inputs. Initial quotas: bread 48, wood 40, ore 20, iron 8, tools 3; grain = every ripe plot. The export quota is the kingdom hook (a future tribute/trade dial).
 
@@ -378,8 +381,24 @@ The blacksmith and baker are the tight ones; if the soak shows them slipping, th
 **Surplus**: at the 16:30 stock-take the Scribe moves everything above the 3-day reserve (bread 102, grain 204, wood 63, ore 48, iron 18, tools 6) into `surplus` — "surplus crates" in the barn. That keeps workers busy every day and gives the soak a monotone number to assert on.
 
 **No fake money, no fake goods**
-- Coin is a closed loop: treasury 300 + 17 wallets × 8 = **436 coin, constant forever**. Wages move treasury → wallet, bread sales move wallet → treasury. Test asserts the sum every sim-day.
+- Coin is a closed loop: treasury 300 + 17 wallets × 8 + player 0 = **436 coin, constant forever**. Wages move treasury → wallet; bread sales and the head tax move wallet → treasury; job pay moves treasury → player; the player's purchases move player → treasury. Test asserts `treasury + Σ wallets + player.coin == 436` every sim-day.
 - Every unit of a good is created only by a recipe that consumed its inputs. `audit` tracks produced / consumed / imported (player turn-ins) / banked per good; test asserts `bins + carried + surplus == initial + produced + imported − consumed` and that no bin is ever negative.
+
+### 3.5a Chief's wants and taxes
+
+- **Wants are derived from real sim state**, recomputed every sim-hour and shown on the Needs Board and in the Ledger. Each want is `{ who (role or villager), what, severity, since }`:
+
+| Want | Raised when (real state) | Chief's response |
+|---|---|---|
+| "Woodcutters want new axes" / "Miners want pickaxes" / "Farmers want sickles" / "Builders want hammers" | a worker of that role has `hasTool == false` and no tools are in the barn | tools quota +1, smith puts forging ahead of smelting |
+| "Guards asking for bread" (any role) | that role's `pantryBread == 0` or hunger ≥ 90 | bread quota +1 batch, innkeeper restocks first |
+| "Baker needs grain / firewood", "Forge needs ore" | recipe input missing at the workplace and in the barn | quota for the missing input raised |
+| "Wages owed to …" | `owedWages > 0` | tax rate raised next morning |
+| "… wants the Bakery repaired" | home or workplace integrity < 100 % | build job priority raised |
+| "Timber low for repairs" | open build jobs and wood below reserve | wood quota raised |
+
+- **Head tax**: collected by the Scribe at the wage table. The Chief sets it each morning from the treasury level: treasury < 150 → 3 coin, 150–350 → 2 coin, > 350 → 1 coin. With a gross wage of 6 and 4 coin of bread, a villager's wallet is flat at tax 2, grows at tax 1 and shrinks at tax 3 — so the treasury self-corrects when the player draws pay out of it. A villager who cannot pay is not taxed that day.
+- Any good on the wants list pays the player a **×1.5 bounty** (§3.11a), so the board tells the player what the village actually needs.
 
 ### 3.6 Daily routine
 
@@ -465,12 +484,42 @@ Non-modal HTML panel on the right, styled from the Feel Tuner's classes; gamepla
 └ ALARM calm ── CAVE (Piece 3) ─────────────────────────────────────────┘
 ```
 
+### 3.11a Player step-in jobs (any village job, for real coins)
+
+- **Taking a job**: walk up to the Chief, or to the **Needs Board** in front of the Town Hall (always available, even when the Chief is asleep), and press `E`. A small job board opens: `Farm Wheat`, `Chop Wood`, `Mine Iron`, `Repair Buildings`, `Patrol`, plus `Collect pay` and `Quit job`. `E` only interacts while an interaction prompt is on screen; everywhere else it is still the grapple.
+- **Doing the work physically** (prompt shows progress; each press is one work swing with chips, sound and a swing pose):
+
+| Job | In the world | Sim effect (same state the villagers use) |
+|---|---|---|
+| Farm Wheat | `E` at a ripe plot: 6 sickle swings; also `E` on a fallow plot to sow | plot → fallow, player carries 24 grain |
+| Chop Wood | `E` at a mature pine/bamboo: 8 / 3 axe swings, tree comes down top-first | tree → stump, player carries 10 / 4 wood |
+| Mine Iron | `E` at an ore vein: 2 pick swings per ore | vein ore −1, player carries ore |
+| Repair Buildings | the existing Repair Hammer (`5` / `R`) on any damaged village prefab | build job `missing` drops; voxels credited to the player |
+| Patrol | walk the glowing guard-route beacons in order | one loop credited |
+
+- **Getting paid**: goods are turned in at the **Granary** (Harvest Barn) with `E` — they enter the barn bin and are audited as normal production. Repair and patrol credits are paid at the Chief or the Needs Board.
+
+| Work | Pay | With a ×1.5 bounty |
+|---|---|---|
+| 4 grain | 1 coin (6 per plot) | 9 per plot |
+| 2 wood | 1 coin (5 per pine) | 7 per pine |
+| 1 ore | 1 coin | 1.5 |
+| 30 voxels repaired | 1 coin | — |
+| 1 patrol loop | 5 coin | — |
+
+- **Honest coin**: pay is `treasury → player.coin`. If the treasury cannot cover it, the remainder is an IOU (`owedToPlayer`) settled at a later turn-in; coin is never minted. The player can spend coin at the Inn (`E` at the innkeeper: 2 coin for bread, restores health and Qi), which is `player.coin → treasury`. Carry cap 40 per good.
+- Player state lives in `sim/player.ts` (`coin, job, carry, repairCredit, patrolLoops, owedToPlayer, earnedTotal`) so it serialises with the village.
+
+### 3.11b Builder `repair | construct` hook
+
+Build jobs carry `mode: 'repair' | 'construct'`. Both run the identical pipeline: claim → fetch timber → walk to a stand cell → hammer swings that call the prefab registry → job closes when `missing == 0`. A `construct` job is simply a prefab whose blueprint exists but whose voxels have not been placed yet (opened by a `blueprint` report instead of a `damage` report). Step 1 ships the field, the sim path and a headless test that a construct job is built to completion; Phase 2 Step 2 (founding and growth) supplies the blueprints.
+
 `G` after this piece: restore all voxels, clear repair jobs, heal and re-place villagers, calm the alarm; the economy and day count keep running. `Shift+G` starts a brand-new village at day 1.
 
 ### 3.12 Piece 2 tests
 
 `tests/villageSim.test.ts`
-- unit: each recipe conserves goods; wages/sales conserve coin; hunger and meals; schedule phases; node state machines; claims; repair-job lifecycle including the 3-hour backstop; Needs Board; crime heat transitions.
+- unit: each recipe conserves goods; wages/sales/tax conserve coin; wants appear and clear with the state that causes them; tax rate follows the treasury; a `construct` build job completes through the repair pipeline; player jobs (harvest → turn-in → pay, IOU when the treasury is short, bounty ×1.5) keep `treasury + wallets + player.coin` constant; hunger and meals; schedule phases; node state machines; claims; repair-job lifecycle including the 3-hour backstop; Needs Board; crime heat transitions.
 - determinism: same seed → identical state hash after 10 days; `serialize → deserialize` mid-run continues to the identical hash (hydrate/dehydrate proof).
 - **100-day soak**, seeds 1–3 (144 000 ticks each, expected < 2 s):
   - no villager ever reaches starving (hunger < 110) after day 2; ≥ 99 % of meals eaten; bread stock never 0 after day 3;
@@ -481,7 +530,8 @@ Non-modal HTML panel on the right, styled from the Feel Tuner's classes; gamepla
 - stress soaks (must still self-feed, with halved surplus thresholds):
   - (a) all travel ×2;
   - (b) scripted vandal — each day one workplace to 40 % integrity, two `pathBlocked` reports, one villager KO, one ruined plot, one felled grove;
-  - (c) Chief and Scribe never report arrival (every leg ends by deadline).
+  - (c) Chief and Scribe never report arrival (every leg ends by deadline);
+  - (d) a scripted player who works a different job every day and collects all pay.
 
 `tests/pathfinder.test.ts`
 - standable / step-up / step-down / drop / no-corner-cut / door waypoints / water prefers the bridge;
@@ -497,7 +547,7 @@ Non-modal HTML panel on the right, styled from the Feel Tuner's classes; gamepla
 
 ### 3.13 Playtest Stop #1 — what you will be able to do
 
-Fly over the village with the Ledger open and watch a full day: farmers sowing/harvesting gold wheat, the baker's oven glowing, the smith at the anvil, woodcutters felling and replanting, miners at the cliff, the supper rush and wage table at the Inn, the night guard's lantern. Rocket a building or the south road and watch the shout, the repair job appear in the Ledger and both builders run out with gold hammers. Trap someone on purpose and watch the nudge. **I stop here and wait.**
+Take a job from the Chief or the Needs Board, harvest wheat / fell a pine / mine ore / hammer a crater / walk the patrol, and get paid out of the village treasury. Fly over the village with the Ledger open and watch a full day: farmers sowing/harvesting gold wheat, the baker's oven glowing, the smith at the anvil, woodcutters felling and replanting, miners at the cliff, the supper rush and wage table at the Inn, the night guard's lantern. Rocket a building or the south road and watch the shout, the repair job appear in the Ledger and both builders run out with gold hammers. Trap someone on purpose and watch the nudge. **I stop here and wait.**
 
 ---
 
@@ -537,6 +587,22 @@ Stone Guardian attacks:
 
 Brains are small pure state machines (`step(dt, perception) → intent`) so `tests/cave.test.ts` can check telegraph timings and flags without a renderer. Monsters are leashed to the cave in M1 (raids on the village are a later milestone). Respawn: a cleared chamber refills after 2 sim-days, the boss after 4, only while the player is outside the cave.
 
+### 4.2a Monster food raids
+
+- While any cave chamber is populated, `sim/cave.ts` rolls a raid every 2–3 sim-days (seeded): a pack of 3–5 (goblins with one or two slimes) leaves the cave mouth at dusk or dawn and paths to the **Granary** or the **Bakery**, whichever holds more food.
+- Each raider that reaches the bin steals up to 6 bread/grain (real stock, audited as `stolen`) and runs back to the cave; killing it on the way drops the food as a pickup that returns to the bin.
+- A raid raises the alarm (`raid` level, separate from crime heat): guards sprint to intercept with spear, Qi bolts and leaps, civilians run indoors. Guards fight raiders in live 3D whether or not the player helps.
+- Headless: a raid resolves by a deterministic guards-vs-pack roll, so off-screen villages lose a bounded amount of food. Soak test: the village still self-feeds with raids enabled, and stolen goods balance the audit.
+- Monsters are otherwise leashed to the cave; a raid is the one exception.
+
+### 4.2b Dojo Master
+
+- **Master Shen** stands in the Dojo courtyard (the existing sparring masters stay as the ranged-attack toys).
+- `E` → **Spar**: a duel inside the courtyard ring with a telegraphed, parryable three-strike staff combo, a palm push and a leap. Spar damage is non-lethal — at 0 HP either side kneels and the bout ends. Sparring is never a crime.
+- **Teaching**: he teaches Skill #1 (`C` Qi Shockwave Slam) on the first visit. Skill #2 (`V` Crescent Sword Wave) unlocks at **martial level 3**; Skill #3 (`Q` Thunder Palm) at level 5 if it ships.
+- **Martial level** is earned from martial XP: cave kills (slime 5, goblin 12, Guardian 150) and sparring (20 for a loss, 50 for a win, once per sim-day each). Levels at 40 / 120 / 250 / 450 XP. Stored in `sim/player.ts`.
+- Untaught skills show as locked pips on the HUD. The Feel Tuner gets an **"Unlock all skills"** toggle for sandbox testing.
+
 ### 4.3 Drops and the Blacksmith
 
 - Kills drop floating voxel pickups (magnet radius 3): slimes 0–1 shard; goblins 1 shard + 1–3 ore; the Guardian 12 shards + 1 Guardian Core. Loot tables use the sim's seeded RNG.
@@ -554,7 +620,7 @@ Brains are small pure state machines (`step(dt, perception) → intent`) so `tes
 | `V` | **Crescent Sword Wave** | 20 | 2.5 s | large piercing crescent (reuses the 3rd-hit wave projectile + mesh, scaled up), speed 40, 35 damage to everything on the line, range 28, small crater at the end |
 | `Q` | **Thunder Palm** | 15 | 4 s | 6-voxel cone burst, 15 damage, huge knockback, **no terrain damage** — the in-town crowd-pusher |
 
-Each gets a cast pose on the avatar, a distinct sound, hit-stop on connect, and a HUD cooldown pip beside the hotbar. `C` currently doubles as "descend while flying" alongside Ctrl; descend stays on Ctrl only.
+Each gets a cast pose on the avatar, a distinct sound, hit-stop on connect, and a HUD cooldown pip beside the hotbar. Skills are taught by the Dojo Master (§4.2b); the Feel Tuner toggle unlocks them all. `C` currently doubles as "descend while flying" alongside Ctrl; descend stays on Ctrl only.
 
 ### 4.5 Piece 3 tests, verification, visual audit
 
@@ -564,7 +630,7 @@ Each gets a cast pose on the avatar, a distinct sound, hit-stop on connect, and 
 - boss state machine: slam flagged unblockable with a 1.1 s telegraph, orbs parryable, phase switch at 50 %, full-volley reflect → stun;
 - clearing → drops → turn-in: village bins and audit update, sword tier applies its multiplier, coin total still 436.
 
-Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day soak with daily alarms (civilians fleeing) still self-feeds.
+Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day soak with daily alarms (civilians fleeing) still self-feeds; a 100-day soak with food raids still self-feeds and the `stolen` audit balances; martial XP → level → skill unlock table.
 
 **Final verification for the milestone**: all Vitest suites, `npm run build`, then `scripts/screenshots.cjs` extended with staged scenes — region overview (day + night), farmers in the wheat, baker and smith at work, builders hammer-repairing a crater, Ledger open, guards responding (bolt in flight + leap), cave mouth, grotto with slimes, raider camp, Guardian slam telegraph, each skill. A **Sonnet sub-agent** reviews every image against a written checklist (readable silhouettes, no floating or buried figures, no z-fighting, no missing textures, UI legible at 1280×720, cave neither black nor flat-lit); I fix what it flags and re-shoot before each playtest stop.
 
@@ -584,18 +650,18 @@ Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day 
 **Piece 2**
 8. `sim` core: rng, clock, goods, places, villagers, tasks; purity test.
 9. Nodes + planners + economy; unit tests.
-10. Repair, crime state, needs, serialize; soak + stress soaks green.
+10. Build jobs (`repair | construct`), wants + taxes, player jobs, crime state, serialize; soak + stress soaks green.
 11. `Pathfinder` + `PathService` + tests.
 12. `NpcBody`, watchdog, anti-stuck tests.
 13. Avatars, outfits, animations.
 14. `VillageDirector`, `NodeView`, `DamageWatcher`, clock-driven day/night.
-15. Ledger; screenshots + audit → **STOP #1**.
+15. Ledger, job board + interaction prompts; screenshots + audit → **STOP #1**.
 
 **Piece 3**
 16. Target registry, knockback, event attribution.
 17. Guard brain + alarm UI.
-18. Monsters, pickups, `sim/cave`, cave tests.
-19. Skills C / V / Q.
+18. Monsters, pickups, `sim/cave`, cave tests; food raids.
+19. Skills C / V / Q; Dojo Master (spar + teaching), unlock toggle.
 20. Blacksmith turn-in + gear tiers.
 21. Full screenshot audit → **STOP #2**.
 
@@ -608,9 +674,9 @@ Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day 
 | Villager draw calls on weak GPUs | 6 meshes per villager, distance-gated shadows; fall back to instancing per limb type if the probe shows > 600 calls |
 | New Craft Row buildings clash with existing greenery/lanterns | generator already skips occupied cells; overlap test in `worldgen.test.ts` |
 | Cave reads flat without real voxel light | camera-based ambient dimming + crystal lights first; baked sky-exposure in the mesher is the fallback |
-| Scope of Piece 3 | cut line, in order: Thunder Palm → sword tier 3 → slime split → boss charge |
+| Scope of Piece 3 | cut line, in order: Thunder Palm → sword tier 3 → slime split → boss charge (raids and the Dojo Master are not on the cut line) |
 
-## 7. Open questions (my recommended pick first)
+## 7. Decisions (all 14 recommended picks **approved** by the owner)
 
 1. **World storage** — dense `256×64×256` *(recommended)*, or a sparse chunk map now.
 2. **Town position** — centred with +64/+64 offset *(recommended)*, or left in the corner and grown east/south only.
@@ -625,4 +691,4 @@ Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day 
 11. **Third skill** — include `Q` Thunder Palm *(recommended, first on the cut line)*, or ship two.
 12. **Blacksmith interaction keys** — `T` temper / `Y` donate *(recommended)*.
 13. **Existing building names** — keep "Jade Cloud Pavilion" as the Town Hall and "Crane Watchtower" as the barracks *(recommended, keeps tests and the look)*, or rename.
-14. **Locked-interface changes in §1.4** — approve the additive list as written?
+14. **Locked-interface changes in §1.4** — approved as written (additive only).

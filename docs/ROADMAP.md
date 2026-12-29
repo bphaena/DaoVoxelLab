@@ -1,0 +1,57 @@
+# DaoVoxelLab — Official 2-Phase Master Roadmap
+
+This is the agreed sequence. Every session builds the **current step only** and stops at its playtest stop.
+Detailed engineering for Phase 1 Steps 1–2 lives in [`MILESTONE1_PLAN.md`](./MILESTONE1_PLAN.md).
+
+## Phase 1 — ONE Living Village (`256×64×256` fixed region)
+
+### Step 1 — `IT'S ALIVE!` (= Milestone 1 Pieces 1 + 2 → **Playtest Stop #1**)
+- Self-feeding living village with 17 employed, named villagers.
+- Chief managing real villager wants and taxes.
+- Builders repairing damage, through a job pipeline with a `repair | construct` blueprint hook.
+- **Player can step into ANY village job for coins** (farm, chop, mine, repair, patrol), paid out of the village treasury.
+- Village Ledger (`L`).
+
+### Step 2 — `PUT 'EM UP` (= Milestone 1 Piece 3 → **Playtest Stop #2**)
+- Destructible Monster Cave, populated.
+- **Occasional Monster Food Raids** leaving the cave to steal village food, so Guards visibly defend the town.
+- **Dojo Master**: spar with him; he teaches Skill #1 first and Skill #2 at a higher level.
+- Blacksmith forging better swords from monster and cave materials.
+
+### Step 3 — `WORDS TO ME`
+- **3A**: Fact-Graph, Personalities and Lego Building-Block Dialogue.
+- **3B**: Autonomous NPC Brains, Romance, Rivalries, Schemes and Local Succession.
+
+## Phase 2 — A Whole New World
+
+### Step 1 — `A Tale of Two Cities`
+- **3D Chunk Streaming + Off-Screen Headless Sim.**
+- 2nd village + road + Cart Merchants, comparative advantage.
+- `Famine` (crops die) and `Feast` (crops doubled) events.
+
+### Step 2 — `Founding & Growth`
+- Founding a new settlement from 1 Town Hall where everyone lives and works until Builders construct homes and workshops.
+- Villages organically growing into towns and cities.
+
+### Step 3 — `Kingdom-Scale Social`
+- Multi-city kingdoms, vassals, distant rivalries.
+- High-level political social sim running alongside local village life.
+
+### Step 4 — `Xianxia Endgame World`
+- The Tower + Heavenly Realm (NPCs hear and talk when you clear floors).
+- Sects, Mystical Mountains (rare skills / items / meditation).
+- Exiled-Villager Bandit Camps, Wilderness Monster Caves.
+
+### Step 5 — `Deep History & Generations`
+- Generational families, multi-century history.
+- Cherry-picking proven soak / determinism invariants.
+
+---
+
+## Standing rules (carry into every step)
+
+1. `src/sim/` stays pure and headless: no Three.js, no DOM, seeded RNG only, Vitest soak tests. Embodiment (`src/npc`, `src/voxel`, `src/ui`) hydrates from it and can be dehydrated at any time.
+2. No fake money, no fake goods: coin is a closed loop (`treasury + villager wallets + player coin` is constant); every good is produced by a recipe that consumed its inputs.
+3. No villager may ever halt the economy: travel deadlines, the 6-second unstuck watchdog and role fallbacks stay in force.
+4. Everything built is destructible and hammer-repairable through `PrefabRegistry`.
+5. Each step ends with: all Vitest suites green, `npm run build` clean, Playwright screenshots audited by a sub-agent, push to `main`, then stop for the owner's playtest.
