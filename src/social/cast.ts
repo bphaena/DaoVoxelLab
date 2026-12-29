@@ -142,6 +142,7 @@ export function addPerson(state: SocialState, spec: PersonSpec): Person {
     knownFacts: new Set<number>(),
     disbelieved: new Set<number>(),
     unsure: new Set<number>(),
+    aired: {},
     heardFrom: {},
     handled: [],
     owedBy: [],

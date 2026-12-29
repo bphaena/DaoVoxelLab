@@ -40,6 +40,7 @@ function playgroundUI() {
   const ui = {
     demoOpen: true, st: null, ghost: null, seed: 1, sel: 1, privacy: false, tab: 'chronicle', verb: 'ask',
     transcript: [], effects: [], claim: null, chronFilter: 'drama', factFilter: 'all', seen: true,
+    askAll: false, askFilter: '', factsAll: false,
   };
   let acts = [];
   const act = (fn) => { acts.push(fn); return `data-a="${acts.length - 1}"`; };
@@ -69,6 +70,9 @@ function playgroundUI() {
     ui.privacy = false;
     ui.demoOpen = true;
     ui.verb = 'ask';
+    ui.askAll = false;
+    ui.askFilter = '';
+    ui.factsAll = false;
     S.drainEffects(ui.st);
   }
 
@@ -122,6 +126,12 @@ function playgroundUI() {
   const chip = (text, cls, extra) => `<span class="chip ${cls || ''}" ${extra || ''}>${esc(text)}</span>`;
   const btn = (text, fn, cls, title) => `<button class="${cls || ''}" ${title ? `title="${esc(title)}"` : ''} ${act(fn)}>${esc(text)}</button>`;
   const badgeHtml = (b) => `<span class="badge ${b.tone}">${esc(S.badgeText(b))}</span>`;
+  const LEAD = {
+    hush: 'who is listening', hush_secret: 'who is listening', withheld: 'who is listening', blame: 'what you did', thanks: 'what you did',
+    crisis_bad: 'a fresh crisis', crisis_good: 'good news', need: 'a pressing need', rival: 'a rival', love: 'a new romance', crush: 'a crush',
+    smitten: 'you', grief: 'a grief', gossip: 'village gossip', guarded: 'something they will not share yet', quiet: 'nothing pressing (a quiet day)',
+  };
+  const leadHtml = (r) => (r.lead && LEAD[r.lead] ? `<span class="badge lead" title="Small talk leads with whatever matters most to them right now">On their mind: ${esc(LEAD[r.lead])}</span>` : '');
 
   function partsHtml(parts, entry) {
     return parts.map((p, i) => {
@@ -167,7 +177,7 @@ function playgroundUI() {
         if (o.id === p.id) continue;
         for (const k of S.kinKinds(st, p.id, o.id)) if (k === 'spouse' || k === 'lover' || k === 'rival') kin.push(`${k} of ${o.isPlayer ? 'YOU' : o.short}`);
       }
-      return `<div class="person ${p.id === ui.sel ? 'sel' : ''} ${p.alive ? '' : 'dead'}" ${act(() => { ui.sel = p.id; ui.claim = null; })}>
+      return `<div class="person ${p.id === ui.sel ? 'sel' : ''} ${p.alive ? '' : 'dead'}" ${act(() => { ui.sel = p.id; ui.claim = null; ui.askAll = false; ui.factsAll = false; })}>
         <div class="pn">${esc(p.name)} ${p.alive ? chip(stance, STANCE_COLOR[stance], 'title="How they feel about you"') : chip('dead', 'mute')}</div>
         <div class="pr">${esc(p.role)} &middot; ${p.alive ? esc(placeName(p.at)) : 'the grave'}${kin.length ? ` &middot; <i>${esc(kin.join(', '))}</i>` : ''}</div>
       </div>`;
@@ -213,10 +223,21 @@ function playgroundUI() {
     const opt = (label, block, cls) => btn(label, () => say(target.id, block), `opt ${cls || ''}`);
     let body = '';
     if (ui.verb === 'ask') {
+      // Curated by the engine: only who and what is relevant to THIS villager right now.
+      const rel = (o, topic, cls) => `<button class="opt rel ${cls}" title="${esc(cap(o.why))}" ${act(() => say(target.id, { verb: 'ask_about', topic }))}>${esc(o.label)}<span class="why">${esc(o.why)}</span></button>`;
+      const facts = ui.factsAll ? comp.askFacts : comp.askFacts.slice(0, 4);
+      const moreFacts = comp.askFacts.length > 4 ? btn(ui.factsAll ? 'Fewer facts' : `All ${comp.askFacts.length} facts...`, () => { ui.factsAll = !ui.factsAll; }, 'more') : '';
+      const everyone = comp.askPeople.filter((o) => o.value !== me());
+      const all = ui.askAll ? `<div class="allbox">
+          <input id="ask-filter" type="search" placeholder="Search villagers and places..." value="${esc(ui.askFilter)}" autocomplete="off">
+          <div class="row"><span class="rl">All villagers</span>${everyone.map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'person', id: o.value } }, 'p any')).join('')}</div>
+          <div class="row"><span class="rl">All places</span>${comp.askPlaces.map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'place', id: o.value } }, 'pl any')).join('')}</div>
+        </div>` : '';
       body = `<div class="row"><span class="rl">Them</span>${opt('How are you?', { verb: 'ask_about', topic: { t: 'self' } })}${opt('What do you need?', { verb: 'ask_about', topic: { t: 'need' } })}${opt('Any news?', { verb: 'ask_about', topic: { t: 'rumor' } })}${opt('What do you make of me?', { verb: 'ask_about', topic: { t: 'person', id: me() } })}</div>
-        <div class="row"><span class="rl">A person</span>${comp.askPeople.filter((o) => o.value !== me()).map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'person', id: o.value } }, 'p')).join('')}</div>
-        <div class="row"><span class="rl">A place</span>${comp.askPlaces.map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'place', id: o.value } }, 'pl')).join('')}</div>
-        <div class="row"><span class="rl">A fact you know</span>${comp.askFacts.map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'fact', id: o.value } }, 'f')).join('') || '<i class="none">You know no facts yet. Ask for news.</i>'}</div>`;
+        <div class="row"><span class="rl">Relevant people</span>${comp.relevantPeople.map((o) => rel(o, { t: 'person', id: o.value }, 'p')).join('')}</div>
+        <div class="row"><span class="rl">Relevant places</span>${comp.relevantPlaces.map((o) => rel(o, { t: 'place', id: o.value }, 'pl')).join('')}${btn(ui.askAll ? 'Hide full list' : 'All villagers / places...', () => { ui.askAll = !ui.askAll; ui.askFilter = ''; }, 'more', `Everyone else: ${everyone.length} villagers, ${comp.askPlaces.length} places`)}</div>
+        ${all}
+        <div class="row"><span class="rl">A fact you know</span>${facts.map((o) => opt(o.label, { verb: 'ask_about', topic: { t: 'fact', id: o.value } }, 'f')).join('') || '<i class="none">You know no facts yet. Ask for news.</i>'}${moreFacts}</div>`;
     } else if (ui.verb === 'tell') {
       const people = st.people.filter((p) => !p.isPlayer);
       const sel = (idAttr, opts) => `<select id="${idAttr}">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
@@ -283,7 +304,7 @@ function playgroundUI() {
       return `<div class="turn ${idx === 0 ? 'latest' : ''}">
         <div class="said"><span class="who">You</span> ${partsHtml(r.said) || '<i>(nothing)</i>'}${r.witnesses.length ? ` <span class="sub">overheard by ${esc(r.witnesses.map((w) => P(w).short).join(', '))}</span>` : ' <span class="sub">in private</span>'}</div>
         <div class="reply"><span class="who">${esc(to.name)}</span> ${partsHtml(r.parts, e)}</div>
-        <div class="badges">${r.badges.map(badgeHtml).join('')}</div>${why}${follow}
+        <div class="badges">${leadHtml(r)}${r.badges.map(badgeHtml).join('')}</div>${why}${follow}
       </div>`;
     }).join('');
   }
@@ -338,6 +359,15 @@ function playgroundUI() {
       </div>
       ${ui.transcript.length > 1 ? `<h3>Earlier conversations <span class="sub">all villagers, newest first</span></h3><div class="transcript">${transcriptHtml(1)}</div>` : ''}`;
     $('priv').addEventListener('change', (e) => { ui.privacy = e.target.checked; render(); });
+    const filter = $('ask-filter');
+    if (filter) {
+      const apply = () => {
+        const q = ui.askFilter.trim().toLowerCase();
+        document.querySelectorAll('.allbox button.any').forEach((b) => { b.hidden = q !== '' && !b.textContent.toLowerCase().includes(q); });
+      };
+      filter.addEventListener('input', () => { ui.askFilter = filter.value; apply(); });
+      apply();
+    }
   }
 
   // ---- right: chronicle / web / facts / brain / effects
@@ -535,6 +565,10 @@ button.q{text-align:left;background:#1d3350;border-color:#33598a;font-weight:600
 .tabs.big{flex-wrap:nowrap} .tabs.big .tab{font-size:12.5px;font-weight:600;padding:6px 8px;white-space:nowrap}
 .comp{max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#121923}
 .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:3px 0;padding-left:118px;position:relative} .rl{position:absolute;left:0;top:5px;width:112px;color:var(--mute);font-size:12px}
+button.opt.rel{display:inline-flex;flex-direction:column;align-items:flex-start;line-height:1.15;padding:3px 9px} button.opt.rel .why{font-size:10.5px;color:var(--mute);font-weight:400}
+button.more{padding:3px 8px;font-size:12px;color:var(--mute);border-style:dashed;background:none} button.more:hover{color:inherit}
+.allbox{border:1px dashed var(--line);border-radius:8px;padding:6px 8px;margin:4px 0 6px;background:#10161f} .allbox input{width:100%;box-sizing:border-box;margin-bottom:4px;padding:4px 8px;font:inherit;font-size:13px;color:inherit;background:#0c1118;border:1px solid var(--line);border-radius:6px} .allbox [hidden]{display:none}
+.badge.lead{color:#d9c98a;border-color:#5a5330;background:#211e12;font-weight:500}
 button.opt{padding:3px 8px;font-size:13px} button.opt.f{border-color:#5a5330;text-align:left} button.opt.p{border-color:#2f5a84} button.opt.pl{border-color:#2f6a4b} button.opt.bad{border-color:#7a3434} button.opt.go{background:#24456b}
 button.mini{padding:1px 7px;font-size:12px}
 .pair{border:1px dashed var(--line);border-radius:6px;padding:3px 6px;font-size:13px}

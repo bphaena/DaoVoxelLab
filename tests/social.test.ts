@@ -772,3 +772,298 @@ describe('social: 100-day autonomous soak on the 17 villagers', () => {
     expect(st.stats.conversations).toBeGreaterThanOrEqual(spoken.length);
   });
 });
+
+// ------------------------------------------------------------------ small talk that is about something
+
+const selfBlock: Block = { verb: 'ask_about', topic: { t: 'self' } };
+const newsBlock: Block = { verb: 'ask_about', topic: { t: 'rumor' } };
+const words = (r: Reply): string => S.partsText(r.parts);
+
+describe('social: context-first small talk', () => {
+  it('leads with who is standing within earshot, once, and not at all in private', () => {
+    const st = village();
+    const me = st.playerId;
+    const fu = id(st, 'Lin Fu');
+    const shi = id(st, 'Shi Tou');
+    const first = S.speak(st, me, fu, selfBlock, { witnesses: [shi] });
+    expect(first.lead).toBe('hush');
+    expect(words(first)).toContain('Shi Tou');
+    expect(badges(first)).toContain('Shi Tou is within earshot');
+    // Said once; the second time they move on to the feud itself.
+    const second = S.speak(st, me, fu, selfBlock, { witnesses: [shi] });
+    expect(second.lead).toBe('rival');
+    expect(words(second)).toContain('Shi Tou');
+    // Nobody is hushed about a rival who is not there.
+    const other = village();
+    expect(S.speak(other, other.playerId, fu, selfBlock, { private: true }).lead).toBe('rival');
+  });
+
+  it('will not gossip about someone who can hear it, and says why', () => {
+    const st = village();
+    const me = st.playerId;
+    const tie = id(st, 'Tie Dachui');
+    const wen = id(st, 'Steward Wen Zhu');
+    const secret = S.addFact(st, { verb: 'skims', subject: wen, knowers: [wen, tie] });
+    S.adjustTie(st, tie, me, { trust: 70 });
+    expect(S.waryOf(st, tie, wen).secret).toBe(true);
+    const hush = S.speak(st, me, tie, newsBlock, { witnesses: [wen] });
+    expect(hush.lead).toBe('hush_secret');
+    expect(hush.outcome).toBe('guarded');
+    expect(words(hush)).toContain('Steward Wen Zhu');
+    const held = S.speak(st, me, tie, newsBlock, { witnesses: [wen] });
+    expect(held.lead).toBe('withheld');
+    expect(badges(held)).toContain('Holding back: Steward Wen Zhu is within earshot');
+    expect(S.knows(st, me, secret.id)).toBe(false);
+    // Pulled aside, the same question gets the secret.
+    const told = S.speak(st, me, tie, newsBlock, { private: true });
+    expect(told.outcome).toBe('shared');
+    expect(told.newFactIds).toContain(secret.id);
+    expect(S.knows(st, me, secret.id)).toBe(true);
+  });
+
+  it('vents a fresh crime at the culprit, then the ruin it left, and only then goes quiet', () => {
+    const st = village();
+    const me = st.playerId;
+    const mai = id(st, 'Auntie Mai Xiang');
+    S.applyWorldEvent(st, { type: 'moved', personId: mai, place: 'bakery' });
+    S.applyWorldEvent(st, { type: 'place_damaged', actorId: me, place: 'bakery', witnesses: [mai] });
+    const blame = S.speak(st, me, mai, selfBlock, { private: true });
+    expect(blame.lead).toBe('blame');
+    expect(words(blame)).toContain('You blew up the Golden Wheat Bakery');
+    expect(badges(blame)).not.toContain('Pleasant Chat');
+    const need = S.speak(st, me, mai, selfBlock, { private: true });
+    expect(need.lead).toBe('need');
+    expect(words(need)).toContain('Golden Wheat Bakery still lies in ruins');
+    const after = S.speak(st, me, mai, selfBlock, { private: true });
+    expect(after.lead).toBe('quiet');
+    // "Any news?" does not pretend the week was quiet.
+    expect(words(S.speak(st, me, mai, newsBlock, { private: true }))).toBe(S.say('pious', 'news_known', 0));
+    // The repair is the first thing she says next.
+    S.applyWorldEvent(st, { type: 'place_repaired', actorId: me, place: 'bakery', witnesses: [mai] });
+    const thanks = S.speak(st, me, mai, selfBlock, { private: true });
+    expect(thanks.lead).toBe('thanks');
+    expect(words(thanks)).toContain('You repaired the Golden Wheat Bakery');
+  });
+
+  it("a witness blurts out someone else's crime, and the asker learns it (but never with the culprit listening)", () => {
+    const st = village(3);
+    const me = st.playerId;
+    const fu = id(st, 'Lin Fu');
+    const da = id(st, 'Tian Da');
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: fu, place: 'bakery', witnesses: [da] })!;
+    expect(S.knows(st, me, crime.id)).toBe(false);
+    // With the culprit in earshot the witness is wary instead.
+    const wary = S.speak(st, me, da, selfBlock, { witnesses: [fu] });
+    expect(wary.lead).toBe('hush_secret');
+    expect(S.knows(st, me, crime.id)).toBe(false);
+    const vent = S.speak(st, me, da, selfBlock, { private: true });
+    expect(vent.lead).toBe('crisis_bad');
+    expect(words(vent)).toContain('Lin Fu blew up the Golden Wheat Bakery');
+    expect(vent.newFactIds).toContain(crime.id);
+    expect(S.knows(st, me, crime.id)).toBe(true);
+    // A great deed by the asker is thanked the same way.
+    S.applyWorldEvent(st, { type: 'monster_slain', actorId: me, what: 'the Cave Ogre', witnesses: [da] });
+    const thanks = S.speak(st, me, da, selfBlock, { private: true });
+    expect(thanks.lead).toBe('thanks');
+    expect(words(thanks)).toContain('slew the Cave Ogre');
+  });
+
+  it('brings up personal drama: a rival, a grief', () => {
+    const st = village();
+    const shi = S.speak(st, st.playerId, id(st, 'Shi Tou'), selfBlock, { private: true });
+    expect(shi.lead).toBe('rival');
+    expect(words(shi)).toContain('Lin Fu');
+    const g = S.createGhostScenario(1);
+    S.positionPeople(g.state);
+    const widow = S.speak(g.state, g.state.playerId, g.widowId, selfBlock, { private: true });
+    expect(widow.lead).toBe('grief');
+    expect(words(widow)).toContain('Jiang He');
+  });
+
+  it('only when life is quiet falls back to mood and a want, and never recites an address', () => {
+    const st = village();
+    const me = st.playerId;
+    const elder = id(st, 'Elder Bai Songhe');
+    const first = S.speak(st, me, elder, selfBlock, { private: true });
+    expect(first.lead).toBe('quiet');
+    const chiefWants = st.people[elder].wants.map((w) => S.wantLine('chief', w));
+    expect(chiefWants.some((line) => words(first).includes(line))).toBe(true);
+    // Asked again the same day: no second recital of the want.
+    const again = S.speak(st, me, elder, selfBlock, { private: true });
+    expect(chiefWants.some((line) => words(again).includes(line))).toBe(false);
+    expect(words(again)).not.toBe(words(first));
+
+    // Across the whole cast and three weeks of village life.
+    const seen = new Set<string>();
+    for (let day = 0; day < 21; day++) {
+      for (const p of st.people) {
+        if (p.isPlayer || !p.alive) continue;
+        for (const block of [selfBlock, selfBlock, newsBlock]) {
+          const r = S.speak(st, me, p.id, block);
+          const text = words(r);
+          expect(text.length, p.name).toBeGreaterThan(0);
+          expect(text, p.name).not.toContain('Find me at');
+          expect(text, p.name).not.toContain('{x}');
+          if (r.lead) seen.add(r.lead);
+        }
+      }
+      S.advanceDays(st, 1);
+      S.positionPeople(st);
+    }
+    assertHealthy(st);
+    for (const p of st.people) expect(Object.keys(p.aired).length, p.name).toBeLessThanOrEqual(S.MAX_AIRED);
+    // Not one canned answer: several different things were on people's minds.
+    expect(seen.size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('loads saves from before villagers remembered what they had aired', () => {
+    const st = village();
+    S.speak(st, st.playerId, id(st, 'Shi Tou'), selfBlock, { private: true });
+    expect(Object.keys(st.people[id(st, 'Shi Tou')].aired).length).toBeGreaterThan(0);
+    const plain = JSON.parse(S.serialize(st)) as { people: Record<string, unknown>[] };
+    for (const p of plain.people) delete p.aired;
+    const old = S.deserialize(JSON.stringify(plain));
+    for (const p of old.people) expect(p.aired).toEqual({});
+    expect(S.speak(old, old.playerId, id(old, 'Shi Tou'), selfBlock, { private: true }).lead).toBe('rival');
+  });
+});
+
+describe('social: role-aware wants', () => {
+  it('has zero role / want-line contradictions across the full cast', () => {
+    const casts = [village().people, S.createGhostScenario(1).state.people];
+    for (let seed = 1; seed <= 4; seed++) casts.push(S.createRandomVillage(seed * 101, 50).people);
+    let checked = 0;
+    for (const cast of casts) {
+      for (const p of cast) {
+        if (p.isPlayer) continue;
+        checked++;
+        expect(S.roleLineIssues(p), `${p.name} (${p.role})`).toEqual([]);
+        // Everyone has a world of their own to speak from.
+        expect(S.roleClassOf(p.role, p.isGuard), `${p.name} (${p.role})`).not.toBe('common');
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(17 + 19 + 200);
+  });
+
+  it('holds for every role and every want, not only the pairs the cast happens to use', () => {
+    for (const rc of S.ROLE_CLASSES) {
+      for (const want of Object.keys(S.WANT_LINES) as (keyof typeof S.WANT_LINES)[]) {
+        const line = S.wantLine(rc, want);
+        expect(line.length, `${rc} ${want}`).toBeGreaterThan(0);
+        for (const banned of S.ROLE_FORBIDDEN[rc]) expect(line, `${rc} ${want}`).not.toContain(banned);
+      }
+      for (const line of S.DAY_LINES[rc]) for (const banned of S.ROLE_FORBIDDEN[rc]) expect(line, rc).not.toContain(banned);
+    }
+  });
+
+  it('the Elder never longs for a seat nearer the Elder; guards and crafters speak from their own posts', () => {
+    const st = village();
+    const elder = st.people[id(st, 'Elder Bai Songhe')];
+    expect(S.roleClassOf(elder.role)).toBe('chief');
+    expect(elder.wants).toContain('status');
+    for (const w of elder.wants) expect(S.wantLine('chief', w)).not.toMatch(/Elder|Chief/);
+    expect(S.wantLine('chief', 'peace')).toBe('To hold this village together when trouble comes.');
+    expect(S.wantLine('chief', 'craft')).toBe('To see the granary full before winter.');
+    expect(S.roleClassOf('Guard Captain', true)).toBe('captain');
+    expect(S.roleClassOf('Guard', true)).toBe('guard');
+    expect(S.roleClassOf('Blacksmith')).toBe('crafter');
+    expect(S.roleClassOf('Innkeeper')).toBe('innkeeper');
+    expect(S.wantLine('guard', 'status')).not.toBe(S.wantLine('crafter', 'status'));
+    expect(S.wantLine('innkeeper', 'wealth')).not.toBe(S.wantLine('common', 'wealth'));
+    // In the mouth of the actual pipe, over a month.
+    const me = st.playerId;
+    const captain = id(st, 'Captain Yue Feng');
+    for (let day = 0; day < 30; day++) {
+      for (const block of [selfBlock, { verb: 'ask_about', topic: { t: 'need' } } as Block]) {
+        expect(words(S.speak(st, me, elder.id, block, { private: true }))).not.toMatch(/nearer the Elder|the Chief/);
+        expect(words(S.speak(st, me, captain, block, { private: true }))).not.toMatch(/the Captain|quiet life/);
+      }
+      S.advanceDays(st, 1);
+    }
+  });
+
+  it('the checker really does catch role contradictions', () => {
+    // The line that started this: fine for a farmer, impossible for the Chief.
+    const old = S.WANT_LINES.status.common;
+    expect(old).toContain('nearer the Elder');
+    expect(S.ROLE_FORBIDDEN.chief.some((banned) => old.includes(banned))).toBe(true);
+    expect(S.roleLineIssues({ name: 'A farmer', role: 'Farmer', isGuard: false, status: 30, wants: ['status'] })).toEqual([]);
+    // A guard whose role reads as something else is flagged.
+    expect(S.roleLineIssues({ name: 'Odd', role: 'Baker', isGuard: true, status: 40, wants: ['craft'] }).length).toBe(1);
+    // Someone at the very top who falls back to the commoner's status line is flagged.
+    expect(S.roleLineIssues({ name: 'Queen', role: 'Empress', isGuard: false, status: 99, wants: ['status'] }).length).toBe(1);
+  });
+});
+
+describe('social: curated "Ask about" chips', () => {
+  it('offers 3-5 relevant people and 1-3 places for every villager, each with a reason', () => {
+    const st = village();
+    const me = st.playerId;
+    S.advanceDays(st, 12);
+    S.positionPeople(st);
+    for (const p of st.people) {
+      if (p.isPlayer) continue;
+      const comp = S.suggestBlocks(st, me, p.id).composer;
+      expect(comp.askPeople.length).toBeGreaterThanOrEqual(16);
+      expect(comp.relevantPeople.length, p.name).toBeGreaterThanOrEqual(3);
+      expect(comp.relevantPeople.length, p.name).toBeLessThanOrEqual(5);
+      expect(comp.relevantPlaces.length, p.name).toBeGreaterThanOrEqual(1);
+      expect(comp.relevantPlaces.length, p.name).toBeLessThanOrEqual(3);
+      const ids = comp.relevantPeople.map((o) => o.value);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).not.toContain(me);
+      expect(ids).not.toContain(p.id);
+      const all = comp.askPeople.map((o) => o.value);
+      for (const o of comp.relevantPeople) {
+        expect(all).toContain(o.value);
+        expect(o.why.length, `${p.name} -> ${o.label}`).toBeGreaterThan(0);
+      }
+      for (const o of comp.relevantPlaces) expect(o.why.length).toBeGreaterThan(0);
+      // Their workplace is always one of the places.
+      expect(comp.relevantPlaces.map((o) => o.value)).toContain(p.work);
+    }
+  });
+
+  it('picks kin and rivals, whoever is in earshot, and the people and places in the news', () => {
+    const st = village();
+    const me = st.playerId;
+    const fu = id(st, 'Lin Fu');
+    const why = (targetId: PersonId, name: string): string | undefined =>
+      S.relevantAskTopics(st, me, targetId).people.find((o) => o.value === id(st, name))?.why;
+    expect(why(fu, 'Shi Tou')).toBe('their rival');
+    expect(why(fu, 'Lin Song')).toBe('their sibling');
+    // Earshot: at most three chips are there only for standing near, and they are really near.
+    const elder = id(st, 'Elder Bai Songhe');
+    const near = S.overhearers(st, me, elder, false);
+    const nearChips = S.relevantAskTopics(st, me, elder).people.filter((o) => o.why === 'within earshot');
+    expect(nearChips.length).toBe(Math.min(3, near.length));
+    for (const o of nearChips) expect(near).toContain(o.value);
+    // News the asker knows pulls in its people and its place.
+    const mai = id(st, 'Auntie Mai Xiang');
+    const tie = id(st, 'Tie Dachui');
+    expect(why(tie, 'Auntie Mai Xiang')).toBeUndefined();
+    S.applyWorldEvent(st, { type: 'place_damaged', actorId: me, place: 'bakery', witnesses: [mai] });
+    expect(why(tie, 'Auntie Mai Xiang')).toBe('in the latest news');
+    const bakery = S.relevantAskTopics(st, me, tie).places.find((o) => o.value === 'bakery');
+    expect(bakery?.why).toBe('in the latest news');
+    // The dead are still worth asking about.
+    const g = S.createGhostScenario(1);
+    S.positionPeople(g.state);
+    const husband = S.relevantAskTopics(g.state, g.state.playerId, g.widowId).people.find((o) => o.value === g.husbandId);
+    expect(husband?.why).toBe('their late spouse');
+    expect(husband?.label).toContain('(dead)');
+  });
+
+  it('never gives away a secret affair the asker has not learned of', () => {
+    const st = village();
+    const me = st.playerId;
+    const hu = id(st, 'Madam Hu');
+    const tie = id(st, 'Tie Dachui');
+    S.addKin(st, hu, tie, 'lover');
+    const affair = S.addFact(st, { verb: 'affair_with', subject: hu, object: tie, knowers: [hu, tie] });
+    const lover = (): string | undefined => S.relevantAskTopics(st, me, hu).people.find((o) => o.value === tie)?.why;
+    expect(lover()).not.toBe('their lover');
+    S.learnFact(st, me, affair.id, hu);
+    expect(lover()).toBe('their lover');
+  });
+});

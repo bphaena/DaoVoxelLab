@@ -6,7 +6,7 @@
  */
 
 import { hash32 } from './rng';
-import type { EscalateMove, FlatterTarget, MockTarget, VoiceId } from './types';
+import type { EscalateMove, FlatterTarget, MockTarget, VoiceId, WantId } from './types';
 
 type Lines = Record<VoiceId, string | string[]>;
 
@@ -358,6 +358,160 @@ export const LINES = {
     'My conscience compels me:',
     'I, um, saw something bad...',
   ),
+  // ------------------------------------------------------------ what matters right now
+  // {x} = a person or a fact, filled in as clickable links by legoTalk.
+  hush: L(
+    'Not now. {x} is standing right there.',
+    'Softly, I beg you: {x} is within earshot.',
+    'Not with {x} breathing down my neck!',
+    'Lower your voice. {x} has long ears.',
+    'Hush. {x} is near, and I will not feed that quarrel.',
+    'N-not here... {x} is right there.',
+  ),
+  hush_secret: L(
+    'Keep your voice down. {x} is right there, and I know things about that one.',
+    'Softly. {x} is listening, and I hold something of theirs best left unspoken.',
+    'Shh! {x} is right there, and what I know would start a fire!',
+    'Lower your voice. {x} is in earshot, and what I know about them is worth more unsaid.',
+    'Hush. {x} stands near, and I carry a thing about them I must not let slip.',
+    'Um... {x} can hear us. I know something about them. N-not here.',
+  ),
+  aside: L(
+    'Pull me aside and ask again.',
+    'Draw me aside, and ask again.',
+    'Get me alone and ask me then!',
+    'Ask me again somewhere quieter.',
+    'Ask me again in private.',
+    'M-maybe ask me when we are alone?',
+  ),
+  withheld: L(
+    'I have something. Not with {x} listening.',
+    'There is a thing worth telling, though not while {x} can hear.',
+    "Oh, I've got news! Not in front of {x}, though!",
+    'I have a morsel for you. It keeps until {x} is out of earshot.',
+    'I know a thing, and I will not speak it before {x}.',
+    'I, um, heard something. But {x} is right there.',
+  ),
+  vent_blame: L(
+    'You have nerve, asking. {x}.',
+    'You ask that of me? {x}. I have not forgotten.',
+    'How do you THINK I am?! {x}!',
+    "Oh, I'm keeping accounts. {x}. That one is on yours.",
+    'Heaven saw it, and so did I. {x}.',
+    'I... I know what happened. {x}.',
+  ),
+  vent_thanks: L(
+    'Better, since {x}.',
+    'Much the better, now that {x}. I do not forget it.',
+    'Ha! Never better! {x}!',
+    'In your debt, irritatingly, since {x}.',
+    'Heaven sent you. {x}, and I gave thanks for it.',
+    'B-better. Because {x}.',
+  ),
+  crisis_bad: L(
+    'Rattled. {x}.',
+    'Shaken, I confess. {x}.',
+    'Furious! {x}!',
+    'Counting the cost. {x}.',
+    'Troubled in spirit. {x}.',
+    'S-scared, honestly. {x}.',
+  ),
+  crisis_good: L(
+    'Better than I was. {x}.',
+    'Heartened, truly. {x}.',
+    'Ha! Have you heard? {x}!',
+    'Pleasantly surprised. {x}.',
+    'Giving thanks. {x}.',
+    'A bit braver today. {x}.',
+  ),
+  drama_need: L(
+    'Not good. {x}.',
+    'I have known better days. {x}.',
+    "How am I? {x}! That's how!",
+    'Bleeding coin. {x}.',
+    'Heaven tests me. {x}.',
+    'N-not great. {x}.',
+  ),
+  drama_rival: L(
+    "I'd be fine if {x} kept out of my way.",
+    'Well enough, were it not for {x}.',
+    "I'll be better once {x} eats those words!",
+    'Watching {x}. Somebody has to.',
+    'I am praying for patience with {x}. It is slow in coming.',
+    'I... I keep running into {x}. It is not going well.',
+  ),
+  drama_love: L(
+    'Good. {x} has something to do with it.',
+    'Absurdly well. I blame {x} entirely.',
+    'Never better! Ask {x} why!',
+    "Distracted. {x} is bad for business and I don't even mind.",
+    'Blessed. Heaven sent me {x}.',
+    "H-happy. It's {x}. Don't tell anyone.",
+  ),
+  drama_crush: L(
+    "Can't keep my mind on the work. Blame {x}.",
+    'Distracted, I confess. {x} has rather taken up residence in my thoughts.',
+    "Ugh! I can't stop thinking about {x}, all right?!",
+    "I've a weakness, and its name is {x}. That stays between us.",
+    'My prayers wander lately. Toward {x}, if you must know.',
+    'I... um. I keep thinking about {x}. Please say nothing.',
+  ),
+  drama_smitten: L(
+    'Better, now.',
+    'Improved immeasurably within the last moment.',
+    "Fine! ...Better now you're here. Shut up.",
+    'Suddenly, much better. Funny, that.',
+    'Glad. Heaven keeps putting you in my path.',
+    'B-better now. I mean. Hello.',
+  ),
+  drama_grief: L(
+    'Getting by. The house is too quiet without {x}.',
+    'One endures. I still set a place for {x}.',
+    'How do you think? {x} is gone and nobody will say the name!',
+    'I keep the accounts and avoid the quiet. {x} left a great deal of quiet.',
+    'I burn incense for {x} each dawn. It is all the peace I have.',
+    'I... I still miss {x}.',
+  ),
+  quiet_good: L(
+    ['Good. No complaints.', 'Fine day. Fine work.'],
+    ['Uncommonly well, thank you.', 'In excellent spirits, and it shows, I fear.'],
+    ['Great! Best I have felt all season!', "Ha! Couldn't be better!"],
+    ['Very well. Suspiciously well.', 'Fortune is smiling. I am counting her teeth.'],
+    ['Heaven is generous this week.', 'My cup is full, and I am grateful.'],
+    ['G-good, actually. Really good.', "I'm happy today. Is that odd?"],
+  ),
+  quiet_low: L(
+    ['Tired. It passes.', 'Seen better weeks.'],
+    ['A touch worn, though one hides it well.', 'Out of sorts, if I am honest.'],
+    ["Rotten! Don't ask!", 'In a foul mood, since you ask!'],
+    ['Out of pocket and out of patience.', "I've had better runs of luck."],
+    ['My heart is heavy. It will lift.', 'Heaven sends lean days too.'],
+    ['N-not my best week.', 'A bit low. Sorry.'],
+  ),
+  want_lead: L(
+    "What I'm after?",
+    'And if I am permitted a wish?',
+    'Know what I want?',
+    'What am I angling for?',
+    'What do I pray for?',
+    'What I hope for? Um.',
+  ),
+  news_known: L(
+    'You know the news already.',
+    'Nothing you have not already had from me.',
+    'I told you already! Were you listening?!',
+    'Nothing new since I last opened my mouth.',
+    'Only what I have already told you.',
+    'J-just what I said before.',
+  ),
+  news_quiet: L(
+    ['Nothing new.', 'Quiet week.'],
+    ['The village is mercifully dull this week.', 'Nothing worth your ear, I fear.'],
+    ['Nothing! Dead boring around here!', 'Not a thing. Somebody do something!'],
+    ["For once, I've heard nothing.", 'Slow week for secrets.'],
+    ['All is still. I do not complain.', 'No tidings, and I am glad of it.'],
+    ['N-nothing I know of.', "I haven't heard anything. Sorry."],
+  ),
 } satisfies Record<string, Lines>;
 
 export type LineKey = keyof typeof LINES;
@@ -408,3 +562,200 @@ export const VOICE_BLURB: Record<VoiceId, string> = {
   pious: 'Pious: Heaven is always watching',
   shy: 'Shy: stammers, blushes, means it',
 };
+
+// ---------------------------------------------------------------- role-aware wants
+
+/**
+ * A want is a drive ("status", "peace"); how someone words it depends on where they stand.
+ * The Chief does not long for "a seat nearer the Elder": the Chief IS the Elder.
+ */
+export const ROLE_CLASSES = ['chief', 'official', 'captain', 'guard', 'innkeeper', 'crafter', 'land', 'trader', 'wanderer', 'common'] as const;
+export type RoleClass = (typeof ROLE_CLASSES)[number];
+
+const ROLE_WORDS: [RoleClass, string[]][] = [
+  ['chief', ['chief', 'elder', 'headman', 'magistrate']],
+  ['captain', ['captain']],
+  ['guard', ['guard', 'watchman', 'soldier']],
+  ['official', ['scribe', 'steward', 'clerk']],
+  ['innkeeper', ['innkeeper', 'taverner']],
+  ['crafter', ['baker', 'smith', 'builder', 'weaver', 'potter', 'carpenter', 'herbalist', 'mason']],
+  ['land', ['farmer', 'woodcutter', 'miner', 'fisher', 'ferryman', 'hunter', 'herder']],
+  ['trader', ['peddler', 'merchant', 'trader']],
+  ['wanderer', ['cultivator', 'wanderer', 'pilgrim']],
+];
+
+/** Which world a role lives in. Unknown roles are 'common'. */
+export function roleClassOf(role: string, isGuard = false): RoleClass {
+  const r = role.toLowerCase();
+  for (let i = 0; i < ROLE_WORDS.length; i++) {
+    const words = ROLE_WORDS[i][1];
+    for (let j = 0; j < words.length; j++) if (r.indexOf(words[j]) >= 0) return ROLE_WORDS[i][0];
+  }
+  return isGuard ? 'guard' : 'common';
+}
+
+/** `common` is the fallback; any role class may override it with a line from its own world. */
+export const WANT_LINES: Record<WantId, { common: string } & Partial<Record<RoleClass, string>>> = {
+  wealth: {
+    common: 'Coin. Enough that I never count it again.',
+    chief: 'A treasury that outlasts three bad harvests.',
+    official: 'Ledgers that balance in my favor, for once.',
+    captain: 'A watch that is paid on time and armed properly.',
+    guard: "Pay that matches the risk. It doesn't.",
+    innkeeper: 'Every bed let and every cup paid for.',
+    crafter: 'Orders stacked past the door, and paid in advance.',
+    land: 'One fat season, sold at a fair price.',
+    trader: 'To buy cheap here and sell dear three valleys over.',
+  },
+  safety: {
+    common: 'A quiet life, and that cave sealed shut.',
+    chief: 'Every door in this village still standing come spring.',
+    captain: 'That cave sealed, and no new name cut into the watch-stone.',
+    guard: 'Quiet nights on the wall, and every one of us walking home.',
+    innkeeper: 'A common room where nobody draws steel.',
+    land: 'To do my work without watching the tree line.',
+  },
+  glory: {
+    common: 'A name they still say when I am dust.',
+    chief: 'To be the one they measure the next chiefs against.',
+    captain: 'A watch so feared the raiders choose another valley.',
+    guard: 'One deed at the gate worth a song.',
+    crafter: 'My mark on work they keep for a hundred years.',
+    land: "To do one thing bigger than my day's work.",
+  },
+  love: {
+    common: 'Someone to walk home to.',
+    chief: 'Someone who sees me, and not the seal of office.',
+    captain: 'Someone who is not afraid of the uniform.',
+    guard: 'Someone waiting up when the night watch ends.',
+    innkeeper: 'Someone who stays after the last cup, and not for the wine.',
+  },
+  status: {
+    common: 'A seat nearer the Elder than the door.',
+    chief: 'To hand this office on higher than I found it.',
+    official: 'To be the voice the Elder listens to first.',
+    captain: 'A seat at the council table, not a post outside it.',
+    guard: "A captain's knot on my shoulder.",
+    innkeeper: 'The best table in the valley, and everyone knowing it is mine.',
+    crafter: 'To be the name they send for from the next valley.',
+    land: 'To be asked my opinion before things are decided, for once.',
+  },
+  justice: {
+    common: 'To see the crooked made straight.',
+    chief: 'To judge fairly, even when it costs me friends.',
+    captain: 'Every crime in this village answered for. Every one.',
+    guard: 'To catch the guilty one, not the handy one.',
+  },
+  knowledge: {
+    common: 'To know what the old scrolls are hiding.',
+    chief: 'To learn what the last chief took to the grave.',
+    official: 'To read what was scraped off the old records.',
+    captain: 'To know what is in that cave before it comes to us.',
+    guard: 'To know what really comes out of that cave at night.',
+    innkeeper: "To know every traveller's business before they finish their soup.",
+    crafter: "To learn the old masters' tricks before they are lost.",
+  },
+  family: {
+    common: 'My kin fed, close, and proud of me.',
+    chief: 'This whole village is my household. I want it fed.',
+    captain: 'Every one of my guards home to their own table.',
+    guard: 'My kin asleep and safe behind the wall I stand on.',
+  },
+  peace: {
+    common: 'No quarrels. Is that so much to ask?',
+    chief: 'To hold this village together when trouble comes.',
+    captain: 'A whole season without the alarm bell.',
+    guard: 'A watch with nothing to report.',
+    innkeeper: 'One evening without a brawl over the dice.',
+  },
+  revenge: {
+    common: 'To see a certain someone brought low.',
+    chief: 'To outlast those who said I would fail this village.',
+    captain: 'To put one particular face behind bars.',
+    guard: 'To put one particular face behind bars.',
+  },
+  craft: {
+    common: 'To make one perfect thing before I die.',
+    chief: 'To see the granary full before winter.',
+    official: 'A record so clean no one can ever dispute it.',
+    captain: 'To drill this watch until it moves as one.',
+    guard: 'A spear-form with no opening in it.',
+    innkeeper: 'A broth people cross the mountain for.',
+    land: 'Honest work, done so well it needs no second look.',
+  },
+  freedom: {
+    common: 'The open road, and no one to answer to.',
+    chief: 'One day, to set down the seal and go fishing.',
+    captain: 'To hang up the sword with a clear conscience.',
+    guard: 'A day that is mine, with no bell to answer.',
+    innkeeper: 'To lock this door one morning and not look back.',
+    crafter: 'To make what I like, not what is ordered.',
+    land: 'To sell up and see what is past the mountain.',
+  },
+};
+
+/**
+ * A beat of ordinary working life, for when someone is asked how they are a second time and
+ * nothing is wrong: the same small talk, but from inside their own trade.
+ */
+export const DAY_LINES: Record<RoleClass, string[]> = {
+  chief: ['Three petitions before noon, and two of them about the same goat.', 'The council sat late again. We agreed on the date of the next sitting.'],
+  official: ['The tallies are done and nobody thanked me for it.', 'Ink on my sleeve, and the harvest count still off by a sack.'],
+  captain: ['Drilled the watch at dawn. They hate me a little more, and stand a little straighter.', 'Walked the wall twice. One loose stone, no raiders.'],
+  guard: ['Quiet watch. I never trust a quiet watch.', 'Stood my post since dawn. My feet have filed a complaint.'],
+  innkeeper: ['Full house last night, and nobody broke a chair.', 'The stew is on and the gossip is fresh.'],
+  crafter: ['The work is going right, for once.', 'Three orders waiting and only two hands.'],
+  land: ['The weather holds, so the work gets done.', 'Up before the sun, same as yesterday.'],
+  trader: ['Sold little, haggled much.', 'The road was kind and the buyers were not.'],
+  wanderer: ['The road has been long.', 'Another valley, another sky.'],
+  common: ['The day goes as days do.', 'Nothing worth a song.'],
+};
+
+/** How this kind of person words this want. */
+export function wantLine(role: RoleClass, want: WantId): string {
+  return WANT_LINES[want][role] ?? WANT_LINES[want].common;
+}
+
+/**
+ * Phrases a role may never say about its own wants: they would talk about their own office as
+ * if it belonged to someone else, or wish for a life their post rules out.
+ */
+export const ROLE_FORBIDDEN: Record<RoleClass, string[]> = {
+  chief: ['the Elder', 'the Chief', 'nearer', 'asked my opinion', 'quiet life', 'no one to answer to', 'open road'],
+  captain: ['the Captain', "captain's knot", 'quiet life', 'no one to answer to', 'open road'],
+  guard: ['quiet life', 'no one to answer to', 'open road'],
+  official: ['the Scribe', 'the Steward'],
+  innkeeper: ['the innkeeper', 'open road'],
+  crafter: [],
+  land: [],
+  trader: [],
+  wanderer: [],
+  common: [],
+};
+
+/**
+ * Role / want-line contradictions for one person ([] when clean). Unit-tested across the
+ * authored casts and generated villagers, exactly like findContradictions for sliders.
+ */
+export function roleLineIssues(p: { name: string; role: string; isGuard: boolean; status: number; wants: WantId[] }): string[] {
+  const out: string[] = [];
+  const rc = roleClassOf(p.role, p.isGuard);
+  if (p.isGuard && rc !== 'guard' && rc !== 'captain') out.push(`${p.name}: a guard whose role "${p.role}" reads as ${rc}`);
+  const banned = ROLE_FORBIDDEN[rc];
+  for (let i = 0; i < p.wants.length; i++) {
+    const line = wantLine(rc, p.wants[i]);
+    if (line.length === 0) out.push(`${p.name}: no line for ${p.wants[i]}`);
+    for (let j = 0; j < banned.length; j++) {
+      if (line.indexOf(banned[j]) >= 0) out.push(`${p.name} (${p.role}) would say "${line}": a ${rc} cannot say "${banned[j]}"`);
+    }
+    // Whoever already sits at the top of the village cannot wish to climb toward the top.
+    if (p.status >= 90 && line.indexOf('nearer') >= 0) out.push(`${p.name} (status ${p.status}) would say "${line}"`);
+  }
+  const days = DAY_LINES[rc];
+  for (let i = 0; i < days.length; i++) {
+    for (let j = 0; j < banned.length; j++) {
+      if (days[i].indexOf(banned[j]) >= 0) out.push(`${p.name} (${p.role}) would say "${days[i]}": a ${rc} cannot say "${banned[j]}"`);
+    }
+  }
+  return out;
+}

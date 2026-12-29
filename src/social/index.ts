@@ -32,10 +32,15 @@ export {
 export type { FactSpec, Pov } from './facts';
 export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, tellFact, wed } from './react';
 export type { TellResult } from './react';
-export { FLATTER_FRAGMENT, LINES, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, VOICE_BLURB, say } from './voices';
-export type { LineKey } from './voices';
-export { explain, finishDuel, followUps, shareGate, speak, suggestBlocks } from './legoTalk';
-export type { ShareGate } from './legoTalk';
+export {
+  DAY_LINES, FLATTER_FRAGMENT, LINES, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, ROLE_CLASSES, ROLE_FORBIDDEN, VOICE_BLURB, WANT_LINES, roleClassOf,
+  roleLineIssues, say, wantLine,
+} from './voices';
+export type { LineKey, RoleClass } from './voices';
+export { concernKey, concernsOf, hasAired, markAired, waryOf } from './context';
+export type { Concern, ConcernKind } from './context';
+export { explain, finishDuel, followUps, relevantAskTopics, shareGate, speak, suggestBlocks } from './legoTalk';
+export type { RelevantTopics, ShareGate } from './legoTalk';
 export {
   EXCLUSIVE, TRAIT_RULES, VILLAGE_CAST, VOICE_RULES, WANT_RULES, addPerson, createGhostScenario, createRandomVillage,
   createState, createVillage, findContradictions, generatePerson, relate, villagePlaces,
@@ -92,7 +97,7 @@ export function deserialize(json: string): SocialState {
   const plain = JSON.parse(json) as PlainState;
   return {
     ...plain,
-    people: plain.people.map((p) => ({ ...p, knownFacts: new Set(p.knownFacts), disbelieved: new Set(p.disbelieved), unsure: new Set(p.unsure) })),
+    people: plain.people.map((p) => ({ ...p, aired: p.aired ?? {}, knownFacts: new Set(p.knownFacts), disbelieved: new Set(p.disbelieved), unsure: new Set(p.unsure) })),
     facts: plain.facts.map((f) => ({ ...f, knowerIds: new Set(f.knowerIds) })),
   };
 }

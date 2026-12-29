@@ -21,9 +21,10 @@ import {
 import type {
   Badge, Block, ChronicleEntry, ClaimSpec, Composer, EscalateMove, Fact, FactId, FlatterTarget, FlatterTone, KinKind,
   MockTarget, OfferWhat, Part, Person, PersonId, PlaceId, Reason, Reply, RequestWhat, SliderId, SocialState,
-  SpeakCtx, Suggestion, Suggestions, TieDelta, Topic, VoiceId, WantId,
+  RelevantOption, SpeakCtx, Suggestion, Suggestions, TieDelta, Topic, VoiceId,
 } from './types';
-import { FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, say, type LineKey } from './voices';
+import { DAY_LINES, FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, roleClassOf, say, wantLine, type LineKey } from './voices';
+import { concernKey, concernsOf, hasAired, markAired, waryOf, type Concern } from './context';
 
 // ---------------------------------------------------------------- small helpers
 
@@ -42,20 +43,11 @@ interface Turn {
 
 const VOICE_PREFIX: Record<VoiceId, string> = { blunt: '', courtly: 'Ah. ', hothead: 'Hah! ', sly: 'Mm. ', pious: '', shy: 'Um... ' };
 
-const WANT_LINE: Record<WantId, string> = {
-  wealth: 'Coin. Enough that I never count it again.',
-  safety: 'A quiet life, and that cave sealed shut.',
-  glory: 'A name they still say when I am dust.',
-  love: 'Someone to walk home to.',
-  status: 'A seat nearer the Elder than the door.',
-  justice: 'To see the crooked made straight.',
-  knowledge: 'To know what the old scrolls are hiding.',
-  family: 'My kin fed, close, and proud of me.',
-  peace: 'No quarrels. Is that so much to ask?',
-  revenge: 'To see a certain someone brought low.',
-  craft: 'To make one perfect thing before I die.',
-  freedom: 'The open road, and no one to answer to.',
-};
+/** What this person is after, worded from where they stand (the Chief never envies "the Elder"). */
+function wantOf(p: Person, salt: number): string {
+  if (p.wants.length === 0) return 'Nothing I lack.';
+  return wantLine(roleClassOf(p.role, p.isGuard), p.wants[salt % p.wants.length]);
+}
 
 const KIN_WORD: Record<KinKind, string> = {
   spouse: 'My spouse', sibling: 'My own blood: we shared a cradle', parent: 'My parent', child: 'My child',
@@ -200,7 +192,12 @@ function opinion(T: Turn, aboutId: PersonId): string {
   if (t.respect >= 50) bits.push('none better at what they do');
   else if (t.respect <= -40) bits.push('a joke');
   if (t.awkwardness >= 40) bits.push("I can't look them in the eye");
-  if (bits.length === 0) bits.push('well enough, I suppose');
+  if (bits.length === 0) {
+    if (t.lastDay < 0) bits.push('by reputation only');
+    else if (t.affection <= -10 || t.trust <= -15) bits.push('we do not see eye to eye');
+    else if (t.affection >= 10) bits.push('decent enough');
+    else bits.push('well enough, I suppose');
+  }
   let s = bits.join('; ');
   s = s[0].toUpperCase() + s.slice(1) + '.';
   if (t.fear >= 40) s += ' Keep your voice down when you say that name.';
@@ -276,6 +273,188 @@ function askPerson(T: Turn, id: PersonId, aspect: string): void {
   r.outcome = 'answered';
 }
 
+// ---------------------------------------------------------------- small talk: what matters now
+
+/** A voiced line whose {x} is filled with clickable parts. `fill(mid)` is told if {x} sits mid-sentence. */
+function voicedParts(T: Turn, key: LineKey, fill: (mid: boolean) => Part[]): Part[] {
+  const line = say(T.to.voice, key, T.salt);
+  const at = line.indexOf('{x}');
+  if (at < 0) return [tx(line)];
+  let end = at;
+  while (end > 0 && line[end - 1] === ' ') end--;
+  const mid = end > 0 && '.!?'.indexOf(line[end - 1]) < 0;
+  const out: Part[] = [];
+  if (at > 0) out.push(tx(line.slice(0, at)));
+  const x = fill(mid);
+  for (let i = 0; i < x.length; i++) out.push(x[i]);
+  if (at + 3 < line.length) out.push(tx(line.slice(at + 3)));
+  return out;
+}
+
+/** The fact as the listener would say it, cased for where it lands in the sentence. */
+function factParts(T: Turn, f: Fact, mid: boolean): Part[] {
+  const told = describeFact(T.state, f, { speakerId: T.toId, listenerId: T.fromId });
+  if (mid && told.length > 0 && (told[0].text === 'You' || told[0].text.indexOf('The ') === 0)) {
+    told[0] = { ...told[0], text: told[0].text.charAt(0).toLowerCase() + told[0].text.slice(1) };
+  }
+  return told;
+}
+
+/** The listener speaks of a fact: the asker learns it if it is news, and only if they would be told. */
+function airFact(T: Turn, f: Fact): boolean {
+  const { state, toId, fromId, r } = T;
+  if (T.from.knownFacts.has(f.id)) return true;
+  if (!shareGate(state, toId, fromId, f).ok) return false;
+  tellFact(state, toId, fromId, f, null, T.witnesses);
+  r.badges.push({ label: f.secret ? 'Secret Learned' : 'Learned', deltas: [], tone: 'good' });
+  r.newFactIds.push(f.id);
+  state.stats.gossip++;
+  return true;
+}
+
+/** Lead the reply with one concern. False when it cannot be voiced to this asker after all. */
+function leadWith(T: Turn, c: Concern): boolean {
+  const { state, toId, r } = T;
+  const about = c.aboutId;
+  const f = c.factId !== null ? findFact(state, c.factId) : null;
+  const who = (): Part[] => (about === null ? [] : [pLink(T, about, true)]);
+  switch (c.kind) {
+    case 'hush':
+    case 'hush_secret': {
+      if (about === null) return false;
+      for (const p of voicedParts(T, c.kind, who)) r.parts.push(p);
+      r.parts.push(tx(' ' + say(T.to.voice, 'aside', T.salt)));
+      r.badges.push({ label: `Guarded: ${nameOf(state, about)} is within earshot`, deltas: [], tone: 'neutral' });
+      break;
+    }
+    case 'blame': {
+      // An accusation they have only heard second-hand is held in silence, not thrown in a face.
+      if (!f || !T.from.knownFacts.has(f.id)) return false;
+      for (const p of voicedParts(T, 'vent_blame', (mid) => factParts(T, f, mid))) r.parts.push(p);
+      break;
+    }
+    case 'thanks':
+    case 'crisis_bad':
+    case 'crisis_good': {
+      if (!f || !airFact(T, f)) return false;
+      const key: LineKey = c.kind === 'thanks' ? 'vent_thanks' : c.kind;
+      for (const p of voicedParts(T, key, (mid) => factParts(T, f, mid))) r.parts.push(p);
+      break;
+    }
+    case 'need': {
+      if (!f || f.place === null || !airFact(T, f)) return false;
+      const place = f.place;
+      const ruin = (mid: boolean): Part[] => [
+        { t: 'place', id: place, text: `${mid ? 'the' : 'The'} ${placeOf(state, place).name}` },
+        tx(' '),
+        { t: 'fact', id: f.id, text: 'still lies in ruins' },
+      ];
+      for (const p of voicedParts(T, 'drama_need', ruin)) r.parts.push(p);
+      break;
+    }
+    case 'rival': for (const p of voicedParts(T, 'drama_rival', who)) r.parts.push(p); break;
+    case 'love': for (const p of voicedParts(T, 'drama_love', who)) r.parts.push(p); break;
+    case 'crush': for (const p of voicedParts(T, 'drama_crush', who)) r.parts.push(p); break;
+    case 'grief': for (const p of voicedParts(T, 'drama_grief', who)) r.parts.push(p); break;
+    case 'smitten': r.parts.push(voiced(T, 'drama_smitten')); break;
+  }
+  markAired(state, toId, c.key);
+  r.lead = c.kind;
+  return true;
+}
+
+/** Nothing pressing: their mood, and (not every time) what they are after. */
+function quietLine(T: Turn): void {
+  const { state, toId, fromId, to, r } = T;
+  r.parts.push(voiced(T, to.mood >= 25 ? 'quiet_good' : to.mood <= -25 ? 'quiet_low' : 'chat'));
+  const key = concernKey('want', fromId, 0);
+  if (to.wants.length > 0 && !hasAired(state, toId, key, 2)) {
+    r.parts.push(tx(` ${say(to.voice, 'want_lead', T.salt)} ${wantOf(to, hash32(state.day, toId))}`));
+    markAired(state, toId, key);
+  } else if (to.mood > -25) {
+    // Asked again: a beat from inside their own trade, once a day.
+    const dayKey = concernKey('day', fromId, 0);
+    if (!hasAired(state, toId, dayKey, 0)) {
+      const lines = DAY_LINES[roleClassOf(to.role, to.isGuard)];
+      r.parts.push(tx(' ' + lines[hash32(state.day, toId, 3) % lines.length]));
+      markAired(state, toId, dayKey);
+    }
+  }
+  r.lead = 'quiet';
+}
+
+/** "How are you?": lead with what matters right now; fall back to mood only when life is quiet. */
+function answerSelf(T: Turn): void {
+  const cs = concernsOf(T.state, T.toId, T.fromId, T.witnesses);
+  for (let i = 0; i < cs.length; i++) if (leadWith(T, cs[i])) return;
+  quietLine(T);
+}
+
+/** "Any news?": the same priorities, with gossip where personal drama would otherwise go. */
+function answerNews(T: Turn): void {
+  const { state, toId, to, r } = T;
+  const cs = concernsOf(state, toId, T.fromId, T.witnesses);
+  // 1. Someone is listening: say so before anything else.
+  for (let i = 0; i < cs.length; i++) {
+    if (cs[i].tier === 1 && leadWith(T, cs[i])) { r.outcome = 'guarded'; return; }
+  }
+  // 2. The crisis everyone is talking about.
+  for (let i = 0; i < cs.length; i++) {
+    if (cs[i].tier === 2 && leadWith(T, cs[i])) { r.outcome = r.newFactIds.length > 0 ? 'shared' : 'answered'; return; }
+  }
+  // 3. Gossip: never about someone who can hear it.
+  const near = T.witnesses;
+  const wary: PersonId[] = [];
+  for (let i = 0; i < near.length; i++) if (waryOf(state, toId, near[i]).score > 0) wary.push(near[i]);
+  const eavesdropper = (f: Fact): PersonId => {
+    const ids = [f.subject, f.object];
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (id === null) continue;
+      if (wary.indexOf(id) >= 0 || (f.valence < 0 && near.indexOf(id) >= 0)) return id;
+    }
+    return -1;
+  };
+  const base = (f: Fact): boolean => f.kind !== 'need' && !(involves(f, toId) && f.valence < 0);
+  const pick = pickShare(T, (f) => base(f) && eavesdropper(f) < 0);
+  if (pick.fact) {
+    shareInto(T, pick.fact, say(to.voice, 'i_gossip', T.salt) + ' ');
+    state.stats.gossip++;
+    r.outcome = 'shared';
+    r.lead = 'gossip';
+    return;
+  }
+  const held = pickShare(T, (f) => base(f) && eavesdropper(f) >= 0);
+  if (held.fact) {
+    const who = eavesdropper(held.fact);
+    for (const p of voicedParts(T, 'withheld', () => [pLink(T, who, true)])) r.parts.push(p);
+    r.badges.push({ label: `Holding back: ${nameOf(state, who)} is within earshot`, deltas: [], tone: 'neutral' });
+    r.outcome = 'guarded';
+    r.lead = 'withheld';
+    return;
+  }
+  // 4. Their own troubles.
+  for (let i = 0; i < cs.length; i++) {
+    if (cs[i].tier === 3 && leadWith(T, cs[i])) { r.outcome = 'answered'; return; }
+  }
+  // 5. A genuinely quiet week.
+  if (pick.guarded) {
+    // They know something, and say so: it is the trust that is missing, not the news.
+    r.parts.push(voiced(T, 'guarded'));
+    r.badges.push({ label: `Guarded (needs Trust ${pick.guarded.gate.need}, has ${pick.guarded.gate.has})`, deltas: [], tone: 'neutral' });
+    r.outcome = 'guarded';
+    r.lead = 'guarded';
+    return;
+  }
+  // Quiet for the listener, or only because they have already said their piece?
+  let said = false;
+  const all = concernsOf(state, toId, T.fromId, T.witnesses, true);
+  for (let i = 0; i < all.length; i++) if (all[i].tier === 2 || all[i].kind === 'need') said = true;
+  r.parts.push(voiced(T, said ? 'news_known' : 'news_quiet'));
+  r.outcome = 'nothing';
+  r.lead = 'quiet';
+}
+
 function doAsk(T: Turn, topic: Topic): void {
   const { state, toId, fromId, to, r } = T;
   const t = peekTie(state, toId, fromId);
@@ -289,9 +468,9 @@ function doAsk(T: Turn, topic: Topic): void {
   }
   switch (topic.t) {
     case 'self': {
-      const want = to.wants.length > 0 ? WANT_LINE[to.wants[hash32(state.day, toId) % to.wants.length]] : 'Nothing I lack.';
-      r.parts.push(voiced(T, 'chat'), tx(` What I'm after? ${want} Find me at `), placeLink(T, to.work), tx('.'));
-      if (!did(T, 'ask_about', 0)) {
+      answerSelf(T);
+      // An accusation is not a pleasant chat.
+      if (r.lead !== 'blame' && !did(T, 'ask_about', 0)) {
         const d = rapport(state, fromId, toId);
         const cur = peekTie(state, toId, fromId);
         const a = apply(T, { affection: d < 0 || cur.affection < 40 ? d : 0, trust: d > 0 && cur.trust < 30 ? 1 : 0 });
@@ -340,25 +519,14 @@ function doAsk(T: Turn, topic: Topic): void {
         r.parts.push(tx('. Mend it and I am in your debt.'));
         tellFact(state, toId, fromId, own, null, []);
       } else {
-        const want = to.wants.length > 0 ? WANT_LINE[to.wants[0]] : 'Nothing I lack.';
-        r.parts.push(tx(`What do I need? ${want}`));
+        r.parts.push(tx(`What do I need? ${wantOf(to, 0)}`));
       }
       r.outcome = 'answered';
       break;
     }
-    case 'rumor': {
-      const pick = pickShare(T, (f) => f.kind !== 'need' && !(involves(f, toId) && f.valence < 0));
-      if (pick.fact) {
-        shareInto(T, pick.fact, say(to.voice, 'i_gossip', T.salt) + ' ');
-        state.stats.gossip++;
-        r.outcome = 'shared';
-      } else {
-        r.parts.push(voiced(T, 'dontKnow'));
-        if (pick.guarded) guardedNote(T, pick.guarded);
-        r.outcome = pick.guarded ? 'guarded' : 'nothing';
-      }
+    case 'rumor':
+      answerNews(T);
       break;
-    }
     case 'fact': {
       const f = findFact(state, topic.id);
       if (!f || !to.knownFacts.has(f.id)) {
@@ -1169,7 +1337,7 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
 
 function askLabel(state: SocialState, askerId: PersonId, targetId: PersonId, topic: Topic): string {
   switch (topic.t) {
-    case 'self': return 'How are you? What are you after?';
+    case 'self': return 'How are you?';
     case 'need': return 'What do you need?';
     case 'rumor': return 'Any news?';
     case 'place': return `Tell me about the ${placeOf(state, topic.id).name}.`;
@@ -1285,14 +1453,14 @@ export function suggestBlocks(state: SocialState, playerId: PersonId, targetId: 
     }
   }
   push({ label: 'Any news?', block: { verb: 'ask_about', topic: { t: 'rumor' } }, hint: 'They share the juiciest thing they will trust you with' });
-  push({ label: 'How are you? What are you after?', block: { verb: 'ask_about', topic: { t: 'self' } }, hint: 'Small talk builds rapport' });
+  push({ label: 'How are you?', block: { verb: 'ask_about', topic: { t: 'self' } }, hint: 'They lead with whatever is on their mind right now' });
   const best: FlatterTarget = target.isGuard ? 'skill' : target.sliders.honor > 50 ? 'honor' : target.sliders.cunning > 40 ? 'wit' : 'craft';
   push({ label: `Flatter their ${best}`, block: { verb: 'flatter', target: best, tone: 'subtle' }, hint: 'Safe opener' });
   push({ label: 'What do you make of me?', block: { verb: 'ask_about', topic: { t: 'person', id: playerId } } });
 
   // ---- composer
   const composer: Composer = {
-    askPeople: [], askPlaces: [], askFacts: [], tellFacts: [], claims: [], supports: [], reportFacts: [], leverage: [],
+    relevantPeople: [], relevantPlaces: [], askPeople: [], askPlaces: [], askFacts: [], tellFacts: [], claims: [], supports: [], reportFacts: [], leverage: [],
     flatterTargets: ['skill', 'looks', 'wit', 'honor', 'craft'],
     flatterTones: ['subtle', 'poetic', 'bold'],
     moves: ['touch', 'hug', 'kiss', 'confess'],
@@ -1306,6 +1474,9 @@ export function suggestBlocks(state: SocialState, playerId: PersonId, targetId: 
     composer.askPeople.push({ label: p.isPlayer ? 'me' : p.alive ? p.name : `${p.name} (dead)`, value: p.id });
   }
   for (let i = 0; i < state.places.length; i++) composer.askPlaces.push({ label: state.places[i].name, value: state.places[i].id });
+  const relevant = relevantAskTopics(state, playerId, targetId);
+  composer.relevantPeople = relevant.people;
+  composer.relevantPlaces = relevant.places;
   const sorted = mine.slice().sort((a, b) => b.weight - a.weight || b.id - a.id);
   for (let i = 0; i < sorted.length && i < 40; i++) {
     const f = sorted[i];
@@ -1330,6 +1501,180 @@ export function suggestBlocks(state: SocialState, playerId: PersonId, targetId: 
     if (target.isGuard) claim(`${p.name} skimmed coin from the treasury`, { verb: 'skims', subject: p.id });
   }
   return { quick, composer };
+}
+
+// ---------------------------------------------------------------- curated "Ask about" chips
+
+export interface RelevantTopics {
+  people: RelevantOption<PersonId>[];
+  places: RelevantOption<PlaceId>[];
+}
+
+const KIN_WHY: Record<KinKind, string> = {
+  spouse: 'spouse', sibling: 'sibling', parent: 'parent', child: 'child', rival: 'rival', friend: 'friend', lover: 'lover',
+};
+const KIN_PULL: Record<KinKind, number> = { rival: 58, lover: 56, spouse: 52, sibling: 36, parent: 36, child: 36, friend: 26 };
+
+/**
+ * The handful of people and places actually worth asking `targetId` about right now, each
+ * with the reason it made the cut. A UI shows these by default and keeps the full cast behind
+ * an "All villagers / places..." toggle.
+ *
+ * Built only from what the asker can see or already knows (who is in earshot, public bonds,
+ * facts the asker holds), so a chip never leaks a secret.
+ */
+export function relevantAskTopics(state: SocialState, askerId: PersonId, targetId: PersonId, limit = 5): RelevantTopics {
+  const target = person(state, targetId);
+  const asker = person(state, askerId);
+  const n = state.people.length;
+  const maxPeople = clamp(limit, 3, 8);
+  const score: number[] = [];
+  const top: number[] = [];
+  const why: string[] = [];
+  for (let i = 0; i < n; i++) { score.push(0); top.push(-1); why.push(''); }
+  // `rank` picks the reason shown on the chip: a bond says more than "they were standing there".
+  const add = (id: PersonId, pts: number, reason: string, rank: number): void => {
+    if (id < 0 || id >= n || id === askerId || id === targetId) return;
+    score[id] += pts;
+    if (rank > top[id]) { top[id] = rank; why[id] = reason; }
+  };
+  const mine = knownFactsOf(state, askerId);
+
+  // Who is standing right here.
+  const close = overhearers(state, askerId, targetId, false);
+  for (let i = 0; i < close.length; i++) add(close[i], 60, 'within earshot', 5);
+  const around = overhearers(state, askerId, targetId, true);
+  for (let i = 0; i < around.length; i++) if (close.indexOf(around[i]) < 0) add(around[i], 18, 'nearby', 1);
+
+  // Their kin, rivals and lovers (a secret affair only if the asker is in on it).
+  for (let i = 0; i < target.kin.length; i++) {
+    const k = target.kin[i];
+    if (k.kind === 'lover') {
+      let hidden = false;
+      let known = false;
+      for (let j = 0; j < state.facts.length; j++) {
+        const f = state.facts[j];
+        if (f.verb !== 'affair_with' || !f.secret || !involves(f, targetId) || !involves(f, k.to)) continue;
+        hidden = true;
+        if (asker.knownFacts.has(f.id)) known = true;
+      }
+      if (hidden && !known) continue;
+    }
+    const dead = !person(state, k.to).alive;
+    add(k.to, KIN_PULL[k.kind] + (dead ? 8 : 0), `their ${dead ? 'late ' : ''}${KIN_WHY[k.kind]}`, 6);
+    // In-laws: the husband or wife of their own blood.
+    if (k.kind === 'sibling' || k.kind === 'parent' || k.kind === 'child') {
+      const theirs = person(state, k.to).kin;
+      for (let j = 0; j < theirs.length; j++) {
+        if (theirs[j].kind !== 'spouse') continue;
+        const gone = !person(state, theirs[j].to).alive;
+        add(theirs[j].to, 30 + (gone ? 8 : 0), `their ${gone ? 'late ' : ''}in-law`, 6);
+      }
+    }
+  }
+
+  // People in the stories the asker knows.
+  const factPull: number[] = [];
+  const factFresh: boolean[] = [];
+  for (let i = 0; i < n; i++) { factPull.push(0); factFresh.push(false); }
+  for (let i = 0; i < mine.length; i++) {
+    const f = mine[i];
+    if (f.kind === 'need' && f.resolved) continue;
+    const fresh = state.day - f.day <= 6;
+    const theirs = involves(f, targetId) || (f.place !== null && (f.place === target.work || f.place === target.home));
+    if (!fresh && f.weight < 60 && !theirs) continue;
+    const pull = div(f.weight, 3) + (fresh ? 10 : 0) + (theirs ? 25 : 0);
+    const ids: (PersonId | null)[] = [f.subject, f.object];
+    // Whoever works where it happened is part of the story too.
+    if (f.place !== null && fresh) {
+      for (let j = 0; j < n; j++) if (state.people[j].alive && !state.people[j].isPlayer && state.people[j].work === f.place) ids.push(j);
+    }
+    for (let j = 0; j < ids.length; j++) {
+      const id = ids[j];
+      if (id === null || id < 0 || id >= n) continue;
+      if (pull > factPull[id]) { factPull[id] = pull; factFresh[id] = fresh; }
+    }
+  }
+  for (let i = 0; i < n; i++) if (factPull[i] > 0) add(i, factPull[i], factFresh[i] ? 'in the latest news' : 'in a story you know', 4);
+
+  for (let i = 0; i < n; i++) {
+    const p = state.people[i];
+    if (p.id === askerId || p.id === targetId) continue;
+    // Open bad blood, or an obvious closeness.
+    const t = peekTie(state, targetId, p.id);
+    if (t.affection <= -40 || t.trust <= -40) add(p.id, 30, 'bad blood between them', 3);
+    else if (t.affection >= 60) add(p.id, 18, 'close to them', 3);
+    if (p.alive && !p.isPlayer) {
+      if (p.work === target.work) add(p.id, 22, 'works alongside them', 2);
+      else if (p.home === target.home) add(p.id, 14, 'shares their roof', 2);
+      if (p.status >= 70) add(p.id, 6, 'village notable', 0);
+    }
+  }
+  // The asker's own entanglements.
+  for (let i = 0; i < asker.kin.length; i++) {
+    const k = asker.kin[i];
+    if (k.kind === 'rival' || k.kind === 'lover' || k.kind === 'spouse') add(k.to, 16, `your ${KIN_WHY[k.kind]}`, 1);
+  }
+
+  const order: PersonId[] = [];
+  for (let i = 0; i < n; i++) if (score[i] > 0) order.push(i);
+  order.sort((a, b) => score[b] - score[a] || a - b);
+  if (order.length < 3) {
+    // A thin day: pad with the village's best-known faces.
+    const rest: PersonId[] = [];
+    for (let i = 0; i < n; i++) {
+      const p = state.people[i];
+      if (score[i] === 0 && p.alive && !p.isPlayer && p.id !== askerId && p.id !== targetId) rest.push(i);
+    }
+    rest.sort((a, b) => state.people[b].status - state.people[a].status || a - b);
+    for (let i = 0; i < rest.length && order.length < 3; i++) { why[rest[i]] = 'a neighbor'; order.push(rest[i]); }
+  }
+  // A crowded room must not push out kin and rivals: at most three chips are there only for standing near.
+  const people: RelevantOption<PersonId>[] = [];
+  const chip = (id: PersonId): RelevantOption<PersonId> => {
+    const p = state.people[id];
+    return { label: p.isPlayer ? 'the wanderer' : p.alive ? p.name : `${p.name} (dead)`, value: id, why: why[id] };
+  };
+  let bystanders = 0;
+  let newsmakers = 0;
+  for (let i = 0; i < order.length && people.length < maxPeople; i++) {
+    const p = state.people[order[i]];
+    if (why[p.id] === 'within earshot' && ++bystanders > 3) continue;
+    if ((why[p.id] === 'in the latest news' || why[p.id] === 'in a story you know') && ++newsmakers > 2) continue;
+    people.push(chip(p.id));
+  }
+  for (let i = 0; i < order.length && people.length < 3; i++) {
+    let have = false;
+    for (let j = 0; j < people.length; j++) if (people[j].value === order[i]) have = true;
+    if (!have) people.push(chip(order[i]));
+  }
+
+  // Places: where they work, where you both stand, and wherever the news is.
+  const pScore: Record<string, number> = {};
+  const pTop: Record<string, number> = {};
+  const pWhy: Record<string, string> = {};
+  const addPlace = (id: PlaceId | null, pts: number, reason: string): void => {
+    if (id === null) return;
+    pScore[id] = (pScore[id] ?? 0) + pts;
+    if (pts > (pTop[id] ?? 0)) { pTop[id] = pts; pWhy[id] = reason; }
+  };
+  addPlace(target.work, 50, 'where they work');
+  addPlace(target.at, 40, 'where you are now');
+  addPlace(target.home, 22, 'their home');
+  for (let i = 0; i < mine.length; i++) {
+    const f = mine[i];
+    if (f.place === null) continue;
+    if (f.kind === 'need') { if (!f.resolved) addPlace(f.place, 46, 'in ruins'); continue; }
+    if (state.day - f.day <= 6) addPlace(f.place, 44, 'in the latest news');
+  }
+  const places: RelevantOption<PlaceId>[] = [];
+  for (let i = 0; i < state.places.length; i++) {
+    const pl = state.places[i];
+    if (pl.ownerId === targetId) addPlace(pl.id, 20, 'theirs');
+    if ((pScore[pl.id] ?? 0) > 0) places.push({ label: pl.name, value: pl.id, why: pWhy[pl.id] });
+  }
+  places.sort((a, b) => pScore[b.value] - pScore[a.value] || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  return { people, places: places.slice(0, 3) };
 }
 
 /** Did the listener weigh in on this (for UIs that want the "why" drawer)? */

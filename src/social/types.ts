@@ -113,6 +113,11 @@ export interface Person {
   flatteredDay: number;
   flatteredCount: number;
   recent: RecentAction[];
+  /**
+   * What this person has already got off their chest, and to whom: concern key -> the day they
+   * last led with it. Stops "How are you?" opening with the same grievance every time.
+   */
+  aired: Record<string, number>;
 }
 
 export interface Place {
@@ -271,6 +276,11 @@ export interface Reply {
   newFactIds: FactId[];
   /** One-line chronicle summary. */
   summary: string;
+  /**
+   * For small talk: what the listener chose to lead with ('hush', 'blame', 'crisis_bad', 'need',
+   * 'rival', ... or 'quiet' when nothing is pressing). Absent for other blocks.
+   */
+  lead?: string;
 }
 
 export interface ComposerOption<T> {
@@ -278,7 +288,16 @@ export interface ComposerOption<T> {
   value: T;
 }
 
+/** A curated chip: `why` is the short human reason it made the cut ("within earshot"). */
+export interface RelevantOption<T> extends ComposerOption<T> {
+  why: string;
+}
 export interface Composer {
+  /** The 3-5 people worth asking THIS villager about right now. Show these by default. */
+  relevantPeople: RelevantOption<PersonId>[];
+  /** The 1-3 places worth asking them about right now. */
+  relevantPlaces: RelevantOption<PlaceId>[];
+  /** Everyone / everywhere, for the "All villagers / places..." search. */
   askPeople: ComposerOption<PersonId>[];
   askPlaces: ComposerOption<PlaceId>[];
   askFacts: ComposerOption<FactId>[];
@@ -385,6 +404,8 @@ export const TIE_AXES: readonly TieAxis[] = ['trust', 'affection', 'respect', 'f
 export const SLIDER_IDS: readonly SliderId[] = ['greed', 'honor', 'boldness', 'warmth', 'cunning'];
 export const MAX_TIES = 24;
 export const MAX_MEMORIES = 24;
+/** Aired-concern keys kept per person. */
+export const MAX_AIRED = 24;
 export const MAX_FACTS = 420;
 export const MAX_CHRONICLE = 6000;
 export const BELIEF_THRESHOLD = 50;

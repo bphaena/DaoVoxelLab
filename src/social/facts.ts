@@ -36,7 +36,7 @@ export const VERBS: Record<FactVerb, VerbInfo> = {
   gifted: { kind: 'deed', tpl: '{S} [gave a gift to] {O}', valence: 25, weight: 12 },
   bested: { kind: 'deed', tpl: '{S} [bested] {O} in a duel', valence: 0, weight: 50 },
   weirded: { kind: 'memory', tpl: '{S} [did something deeply odd] in front of {O}', valence: -15, weight: 25 },
-  punished: { kind: 'deed', tpl: '{S} [dragged] {O} before the Elder to be fined', valence: 0, weight: 55 },
+  punished: { kind: 'deed', tpl: '{S} [dragged] {O} before the village to be fined', valence: 0, weight: 55 },
   memory: { kind: 'secret', tpl: '{D}', valence: 0, weight: 30, secret: true },
   skims: { kind: 'secret', tpl: '{S} [skimmed coin] from the village treasury', valence: -60, weight: 70, secret: true, communal: true },
   loves: { kind: 'secret', tpl: '{S} [secretly pined for] {O}', valence: 0, weight: 45, secret: true },
