@@ -1,0 +1,266 @@
+/**
+ * PrefabRegistry — blueprint tracking + hammer repair. Pure logic (no three.js / DOM).
+ *
+ * Every structure registers the voxels inside its bounds as its original blueprint.
+ * A world-sized `owner` table maps each claimed voxel to its prefab (first registered
+ * wins on overlap), and the registry subscribes to `world.onChange`, so ANY edit by
+ * anyone (rockets, fireballs, repairs, direct setBlock) keeps the per-prefab set of
+ * missing voxels up to date incrementally — no rescans on the hot path.
+ */
+import type { IPrefabRegistry, PrefabInfo, Vec3i } from '../types';
+import { BlockId, SOLID } from './blocks';
+import type { VoxelRecord, VoxelWorld } from './VoxelWorld';
+
+interface Avoid {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+interface Candidate {
+  idx: number;
+  score: number;
+}
+
+export class PrefabRegistry implements IPrefabRegistry {
+  readonly prefabs: PrefabInfo[] = [];
+
+  /** Blueprint block id per world voxel (only meaningful where owner != 0). */
+  private readonly blueprint: Uint8Array;
+  /** Prefab id + 1 that owns each voxel, 0 = unowned. */
+  private readonly owner: Uint16Array;
+  /** Per prefab: world indices of blueprint voxels that currently differ from the blueprint. */
+  private readonly missing: Set<number>[] = [];
+  private readonly unsubscribe: () => void;
+  private readonly sx: number;
+  private readonly sxz: number;
+  private candidates: Candidate[] = [];
+
+  constructor(private readonly world: VoxelWorld) {
+    this.blueprint = new Uint8Array(world.data.length);
+    this.owner = new Uint16Array(world.data.length);
+    this.sx = world.sizeX;
+    this.sxz = world.sizeX * world.sizeZ;
+    this.unsubscribe = world.onChange((x, y, z, _old, now) => this.onVoxelChanged(x, y, z, now));
+  }
+
+  dispose(): void {
+    this.unsubscribe();
+  }
+
+  // ------------------------------------------------------------------ registration
+
+  register(name: string, min: Vec3i, max: Vec3i): PrefabInfo {
+    const w = this.world;
+    const x0 = Math.max(0, Math.min(min.x, max.x)), x1 = Math.min(w.sizeX - 1, Math.max(min.x, max.x));
+    const y0 = Math.max(0, Math.min(min.y, max.y)), y1 = Math.min(w.sizeY - 1, Math.max(min.y, max.y));
+    const z0 = Math.max(0, Math.min(min.z, max.z)), z1 = Math.min(w.sizeZ - 1, Math.max(min.z, max.z));
+    const id = this.prefabs.length;
+    let total = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let z = z0; z <= z1; z++) {
+        let i = x0 + z * this.sx + y * this.sxz;
+        for (let x = x0; x <= x1; x++, i++) {
+          const block = w.data[i];
+          // Bedrock can never be removed, so it is not worth tracking.
+          if (block === BlockId.Air || block === BlockId.Bedrock || this.owner[i] !== 0) continue;
+          this.owner[i] = id + 1;
+          this.blueprint[i] = block;
+          total++;
+        }
+      }
+    }
+    const info: PrefabInfo = {
+      id,
+      name,
+      min: { x: x0, y: y0, z: z0 },
+      max: { x: x1, y: y1, z: z1 },
+      totalVoxels: total,
+      missingVoxels: 0,
+    };
+    this.prefabs.push(info);
+    this.missing.push(new Set());
+    return info;
+  }
+
+  private onVoxelChanged(x: number, y: number, z: number, now: BlockId): void {
+    const i = x + z * this.sx + y * this.sxz;
+    const o = this.owner[i];
+    if (o === 0) return;
+    const set = this.missing[o - 1];
+    if (now === this.blueprint[i]) {
+      if (set.delete(i)) this.prefabs[o - 1].missingVoxels = set.size;
+    } else if (!set.has(i)) {
+      set.add(i);
+      this.prefabs[o - 1].missingVoxels = set.size;
+    }
+  }
+
+  /**
+   * Recompute every missing set from scratch. Needed after `world.restore()` (which
+   * bypasses change listeners), e.g. on town reset.
+   */
+  resync(): void {
+    for (const s of this.missing) s.clear();
+    const data = this.world.data, owner = this.owner, bp = this.blueprint;
+    for (let i = 0; i < data.length; i++) {
+      const o = owner[i];
+      if (o !== 0 && data[i] !== bp[i]) this.missing[o - 1].add(i);
+    }
+    for (let p = 0; p < this.prefabs.length; p++) this.prefabs[p].missingVoxels = this.missing[p].size;
+  }
+
+  // ------------------------------------------------------------------ queries
+
+  integrity(prefabId: number): number {
+    const p = this.prefabs[prefabId];
+    if (!p || p.totalVoxels <= 0) return 1;
+    return 1 - p.missingVoxels / p.totalVoxels;
+  }
+
+  /** Total missing voxels across all prefabs. */
+  totalMissing(): number {
+    let n = 0;
+    for (let i = 0; i < this.prefabs.length; i++) n += this.prefabs[i].missingVoxels;
+    return n;
+  }
+
+  /** Prefab that owns the voxel, or null. */
+  prefabAt(x: number, y: number, z: number): PrefabInfo | null {
+    if (!this.world.inBounds(x, y, z)) return null;
+    const o = this.owner[x + z * this.sx + y * this.sxz];
+    return o === 0 ? null : this.prefabs[o - 1];
+  }
+
+  /** Blueprint block id at a voxel (Air when unowned). */
+  blueprintAt(x: number, y: number, z: number): BlockId {
+    if (!this.world.inBounds(x, y, z)) return BlockId.Air;
+    const i = x + z * this.sx + y * this.sxz;
+    return this.owner[i] === 0 ? BlockId.Air : (this.blueprint[i] as BlockId);
+  }
+
+  private static boxDistSq(p: PrefabInfo, x: number, y: number, z: number): number {
+    const dx = x < p.min.x ? p.min.x - x : x > p.max.x + 1 ? x - (p.max.x + 1) : 0;
+    const dy = y < p.min.y ? p.min.y - y : y > p.max.y + 1 ? y - (p.max.y + 1) : 0;
+    const dz = z < p.min.z ? p.min.z - z : z > p.max.z + 1 ? z - (p.max.z + 1) : 0;
+    return dx * dx + dy * dy + dz * dz;
+  }
+
+  /** Collect missing voxels within radius into this.candidates (score = distance^2). Returns lowest y found. */
+  private collect(x: number, y: number, z: number, radius: number): number {
+    const out = this.candidates;
+    out.length = 0;
+    if (!(radius > 0) || !Number.isFinite(x + y + z + radius)) return 0;
+    const r2 = radius * radius;
+    const sx = this.sx, sxz = this.sxz;
+    let lowest = Infinity;
+    for (let p = 0; p < this.prefabs.length; p++) {
+      const set = this.missing[p];
+      if (set.size === 0) continue;
+      if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > r2) continue;
+      for (const idx of set) {
+        const vy = Math.floor(idx / sxz);
+        const rem = idx - vy * sxz;
+        const vz = Math.floor(rem / sx);
+        const vx = rem - vz * sx;
+        const dx = vx + 0.5 - x, dy = vy + 0.5 - y, dz = vz + 0.5 - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > r2) continue;
+        out.push({ idx, score: d2 });
+        if (vy < lowest) lowest = vy;
+      }
+    }
+    return lowest;
+  }
+
+  private record(idx: number): VoxelRecord {
+    const y = Math.floor(idx / this.sxz);
+    const rem = idx - y * this.sxz;
+    const z = Math.floor(rem / this.sx);
+    return { x: rem - z * this.sx, y, z, id: this.blueprint[idx] as BlockId };
+  }
+
+  missingNear(x: number, y: number, z: number, radius: number, limit?: number): VoxelRecord[] {
+    this.collect(x, y, z, radius);
+    const c = this.candidates;
+    if (limit !== undefined && c.length > limit) {
+      c.sort((a, b) => a.score - b.score);
+      c.length = Math.max(0, Math.floor(limit));
+    }
+    const out: VoxelRecord[] = new Array(c.length);
+    for (let i = 0; i < c.length; i++) out[i] = this.record(c[i].idx);
+    return out;
+  }
+
+  repairNear(x: number, y: number, z: number, radius: number, maxVoxels: number, avoid?: Avoid): VoxelRecord[] {
+    const restored: VoxelRecord[] = [];
+    if (!(maxVoxels > 0)) return restored;
+    const lowest = this.collect(x, y, z, radius);
+    const c = this.candidates;
+    if (c.length === 0) return restored;
+    // Nearest first, with a bias toward low voxels so structures regrow from the ground up.
+    for (let i = 0; i < c.length; i++) {
+      const vy = Math.floor(c[i].idx / this.sxz);
+      c[i].score = Math.sqrt(c[i].score) + (vy - lowest) * 1.25;
+    }
+    c.sort((a, b) => a.score - b.score || a.idx - b.idx);
+    for (let i = 0; i < c.length && restored.length < maxVoxels; i++) {
+      const rec = this.record(c[i].idx);
+      if (
+        avoid &&
+        SOLID[rec.id] === 1 &&
+        rec.x < avoid.maxX && rec.x + 1 > avoid.minX &&
+        rec.y < avoid.maxY && rec.y + 1 > avoid.minY &&
+        rec.z < avoid.maxZ && rec.z + 1 > avoid.minZ
+      ) {
+        continue;
+      }
+      if (this.world.setBlock(rec.x, rec.y, rec.z, rec.id)) restored.push(rec);
+    }
+    return restored;
+  }
+
+  repairAll(): number {
+    let n = 0;
+    for (let p = 0; p < this.prefabs.length; p++) {
+      const set = this.missing[p];
+      if (set.size === 0) continue;
+      const list = Array.from(set);
+      for (let i = 0; i < list.length; i++) {
+        const rec = this.record(list[i]);
+        if (this.world.setBlock(rec.x, rec.y, rec.z, rec.id)) n++;
+      }
+    }
+    return n;
+  }
+
+  nearestDamaged(x: number, y: number, z: number, maxDist: number): PrefabInfo | null {
+    if (!(maxDist >= 0) || !Number.isFinite(x + y + z)) return null;
+    let best: PrefabInfo | null = null;
+    let bestD2 = maxDist * maxDist;
+    const sx = this.sx, sxz = this.sxz;
+    for (let p = 0; p < this.prefabs.length; p++) {
+      const set = this.missing[p];
+      if (set.size === 0) continue;
+      if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > bestD2) continue;
+      // Distance to the nearest actually-missing voxel (big ground tiles would otherwise
+      // always win just because the player is standing on them).
+      for (const idx of set) {
+        const vy = Math.floor(idx / sxz);
+        const rem = idx - vy * sxz;
+        const vz = Math.floor(rem / sx);
+        const vx = rem - vz * sx;
+        const dx = vx + 0.5 - x, dy = vy + 0.5 - y, dz = vz + 0.5 - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= bestD2) {
+          bestD2 = d2;
+          best = this.prefabs[p];
+        }
+      }
+    }
+    return best;
+  }
+}

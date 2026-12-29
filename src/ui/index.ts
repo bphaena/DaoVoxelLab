@@ -1,11 +1,12 @@
-// STUB — replaced by Module 4 (ui). Keeps the project compiling while modules are built in parallel.
+/**
+ * Module 4 — minimal HUD + live "A-to-Z" Feel Tuner.
+ * Plain DOM + CSS under ctx.uiRoot; see Hud.ts for the layer layout.
+ */
 import type { GameContext, IHud } from '../types';
+import { Hud } from './Hud';
 
 export function createHud(ctx: GameContext): IHud {
-  return {
-    update() {},
-    setTunerOpen(open) { ctx.game.tunerOpen = open; },
-    spawnDamageNumber() {},
-    toast() {},
-  };
+  return new Hud(ctx);
 }
+
+export { Hud } from './Hud';

@@ -1,31 +1,170 @@
-// STUB — replaced by Module 1 (voxel). Keeps the project compiling while modules are built in parallel.
+/**
+ * Module 1 — voxel system entry point.
+ *
+ * Wires together: procedural town + prefab blueprints, greedy chunk meshes, the
+ * day/night environment (lights, sky, fog, lanterns, bloom), pooled effects and the
+ * ghost-voxel repair preview.
+ */
 import * as THREE from 'three';
-import type { GameContext, IVoxelSystem, IPrefabRegistry, IEffects, TownLandmarks } from '../types';
-import { BlockId } from './blocks';
+import type { GameContext, IVoxelSystem, TownLandmarks, VoxelRecord } from '../types';
+import { BLOCKS } from './blocks';
+import { createChunkMaterials } from './ChunkMaterial';
+import { ChunkRenderer } from './ChunkRenderer';
+import { Effects } from './Effects';
+import { Environment } from './Environment';
+import { GhostVoxels } from './GhostVoxels';
+import { PrefabRegistry } from './PrefabRegistry';
+import { generateTown } from './TownGenerator';
 
-export function createVoxelSystem(ctx: GameContext): IVoxelSystem {
-  ctx.world.fill(0, 1, 0, ctx.world.sizeX - 1, 8, ctx.world.sizeZ - 1, BlockId.Stone);
-  const prefabs: IPrefabRegistry = {
-    prefabs: [],
-    register: (name, min, max) => ({ id: 0, name, min, max, totalVoxels: 0, missingVoxels: 0 }),
-    integrity: () => 1,
-    missingNear: () => [],
-    repairNear: () => [],
-    repairAll: () => 0,
-    nearestDamaged: () => null,
-  };
-  const fx: IEffects = { spawnDebris() {}, burst() {}, flash() {}, shockwave() {}, update() {} };
-  const p = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const landmarks: TownLandmarks = {
-    spawn: p(64, 9, 80), spawnYaw: 0, plazaCenter: p(64, 9, 64), dojoCenter: p(64, 9, 40),
-    orbSpot: p(64, 9, 40), fireMasterSpot: p(56, 9, 34), skyMasterSpot: p(72, 9, 34),
-    overviewEye: p(30, 40, 100), rooftopSpot: p(64, 9, 64), mainPavilionCenter: p(64, 12, 64),
-  };
-  ctx.scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+/** Extras beyond IVoxelSystem (debug / screenshots / tests). */
+export interface VoxelSystem extends IVoxelSystem {
+  readonly prefabs: PrefabRegistry;
+  readonly fx: Effects;
+  /** Override the camera at render time (pass null to release). */
+  debugCamera(pos: THREE.Vector3 | null, target?: THREE.Vector3): void;
+  /** Skip the remaining day/night blend. */
+  finishDayNightTransition(): void;
+  /** Draw calls / triangles of the last frame, chunk quad count, lanterns, ghosts. */
+  debugStats(): { calls: number; triangles: number; quads: number; lanterns: number; ghosts: number; prefabs: number };
+}
+
+export function createVoxelSystem(ctx: GameContext): VoxelSystem {
+  const { world, scene } = ctx;
+
+  // ---- town + blueprints
+  const prefabs = new PrefabRegistry(world);
+  const landmarks: TownLandmarks = generateTown(world, prefabs);
+  const pristine = world.snapshot();
+
+  // ---- rendering
+  const materials = createChunkMaterials();
+  const chunks = new ChunkRenderer(world, materials);
+  scene.add(chunks.group);
+  const env = new Environment(ctx, materials);
+  const fx = new Effects(world, ctx.camera, ctx.renderer);
+  scene.add(fx.group);
+  const ghosts = new GhostVoxels(ctx, prefabs);
+  scene.add(ghosts.mesh);
+
+  chunks.flush();
+  ctx.game.isNight = false;
+
+  const dustColor = new THREE.Color();
+  const tmp = new THREE.Vector3();
+
+  function setNight(night: boolean): void {
+    if (env.isNightTarget === night && ctx.game.isNight === night) return;
+    env.setNight(night);
+    ctx.game.isNight = night;
+    ctx.events.emit('dayNight', { isNight: night });
+    ctx.audio.play('ui', 0.6, night ? 0.8 : 1.2);
+  }
+
+  function explode(position: THREE.Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[] {
+    if (!(radius > 0) || !Number.isFinite(position.x + position.y + position.z + radius)) return [];
+    const removed = world.carveSphere(position.x, position.y, position.z, radius);
+    const color = opts?.color ?? 0xffa24a;
+    const force = opts?.debrisForce ?? 7 + radius * 2;
+
+    if (removed.length > 0) {
+      fx.spawnDebris(removed, position, force);
+      // Dust takes the average colour of what was destroyed (stone dust, plaster dust, leaves...).
+      let r = 0, g = 0, b = 0;
+      const step = Math.max(1, Math.floor(removed.length / 24));
+      let n = 0;
+      for (let i = 0; i < removed.length; i += step, n++) {
+        const c = BLOCKS[removed[i].id].color;
+        r += (c >> 16) & 255;
+        g += (c >> 8) & 255;
+        b += c & 255;
+      }
+      dustColor.setRGB(r / n / 255, g / n / 255, b / n / 255, THREE.SRGBColorSpace).lerp(tmpGrey, 0.35);
+      fx.burst({
+        position,
+        color: dustColor.getHex(),
+        count: Math.min(90, 22 + Math.floor(radius * 9)),
+        speed: 2.5 + radius * 2.2,
+        life: 1.5,
+        size: 0.9 + radius * 0.32,
+        gravity: 0.12,
+        glow: false,
+      });
+    }
+    fx.burst({
+      position,
+      color,
+      count: Math.min(110, 26 + Math.floor(radius * 10)),
+      speed: 5 + radius * 3.8,
+      life: 0.95,
+      size: 0.42,
+      gravity: 0.55,
+      glow: true,
+    });
+    fx.flash(position, color, radius * 1.6, 0.3);
+    fx.shockwave(tmp.copy(position), color, radius * 2.6, 0.45);
+    return removed;
+  }
+
+  function resetTown(): void {
+    world.restore(pristine);
+    prefabs.resync();
+    env.lanterns.rescan();
+    fx.clear();
+    ghosts.invalidate();
+    ctx.game.nearestDamagedPrefab = null;
+  }
+
   return {
-    prefabs, fx, landmarks,
-    update() {}, render() { ctx.renderer.render(ctx.scene, ctx.camera); }, resize() {},
-    resetTown() {}, setNight(n) { ctx.game.isNight = n; }, toggleDayNight() { ctx.game.isNight = !ctx.game.isNight; },
-    explode: (pos, r) => ctx.world.carveSphere(pos.x, pos.y, pos.z, r), flushMeshes() {},
+    prefabs,
+    fx,
+    landmarks,
+
+    update(dt: number): void {
+      if (ctx.input.pressed('KeyN')) setNight(!env.isNightTarget);
+      env.update(dt);
+      chunks.update(ctx.camera.position);
+      fx.setDustBrightness(1 - 0.6 * env.night);
+      fx.update(dt);
+      ghosts.update(dt);
+    },
+
+    render(): void {
+      env.render();
+    },
+
+    resize(width: number, height: number): void {
+      env.resize(width, height);
+    },
+
+    resetTown,
+    setNight,
+    toggleDayNight(): void {
+      setNight(!env.isNightTarget);
+    },
+    explode,
+
+    flushMeshes(): void {
+      chunks.flush();
+    },
+
+    debugCamera(pos, target): void {
+      env.setDebugCamera(pos, target);
+    },
+    finishDayNightTransition(): void {
+      env.finishTransition();
+    },
+    debugStats() {
+      const i = env.info();
+      return {
+        calls: i.calls,
+        triangles: i.triangles,
+        quads: chunks.quadCount,
+        lanterns: env.lanterns.count,
+        ghosts: ghosts.count,
+        prefabs: prefabs.prefabs.length,
+      };
+    },
   };
 }
+
+const tmpGrey = new THREE.Color(0x9a9186);
