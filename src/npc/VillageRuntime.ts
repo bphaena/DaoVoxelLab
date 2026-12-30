@@ -6,12 +6,14 @@
  *   sim activities    -> a concrete spot inside the place (oven, bed, plot row, tree, vein)
  *   sim node state    -> wheat / trees / ore voxels (ResourceNodes); rocket damage flows back
  *   prefab damage     -> build jobs; builders walk there and re-place voxels swing by swing
+ *   shattered props   -> the same jobs (PROP_COST voxels each); a swing puts one prop back
  *   world reset (G)   -> jobs cleared, voxels re-synced, the economy keeps running
  *
  * The 3D view (avatars, name plates, sparks) reads `actors` and drains `drainFx()`.
  */
 import type { IPrefabRegistry, PrefabInfo, Vec3i } from '../types';
 import type { VoxelWorld } from '../voxel/VoxelWorld';
+import { PROP_REPAIR_COST, type AABB, type FieldProp, type PropField } from '../voxel/props/field';
 import type { RegionManifest, RegionPlace } from '../voxel/RegionGenerator';
 import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
 import {
@@ -19,7 +21,7 @@ import {
   type Action, type BuildJob, type DeepPartial, type NodeRef, type PlaceId, type SimConfig, type SimEvent,
   type Villager, type VillageSim,
 } from '../sim';
-import { NpcBody } from './NpcBody';
+import { NPC_HEIGHT, NPC_RADIUS, NpcBody } from './NpcBody';
 import { PathService, isStandable, nearestStandable, type Cell } from './Pathfinder';
 
 export type FxKind = 'zzz' | 'alert' | 'blocked' | 'hungry' | 'bread' | 'coin' | 'hammer' | 'tool' | 'hurt' | 'happy' | 'question';
@@ -79,6 +81,8 @@ export const MINUTES_PER_SECOND = 2;
 export const SPEEDS = [0, 1, 2, 4, 8] as const;
 
 const SWING_SECONDS = 0.9;
+/** Voxels of repair work a shattered prop adds to its building's job. */
+const PROP_COST = PROP_REPAIR_COST;
 const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
   'bake', 'smelt', 'forge', 'serve', 'write', 'stocktake', 'paywages', 'inspect',
 ]);
@@ -94,12 +98,17 @@ export class VillageRuntime {
   /** ms spent in the last update: sim ticks / body updates (perf HUD). */
   simMs = 0;
   npcMs = 0;
-  readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0 };
+  readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0, propsRestored: 0 };
 
   private acc = 0;
   private fx: RuntimeFx[] = [];
   private readonly claims = new Map<string, number>();
   private lastMissing: Int32Array;
+  /** The furniture: shattered props are repair work for the building that owns them. */
+  private readonly field: PropField;
+  /** Cells of the props that are in pieces right now: builders must not stand where one comes back. */
+  private readonly propGaps = new Set<number>();
+  private readonly unsubscribeProps: () => void;
   private readonly lastDamageAt: (Vec3i | null)[] = [];
   private readonly placeByPrefab = new Map<number, PlaceId>();
   private readonly unsubscribe: () => void;
@@ -125,6 +134,14 @@ export class VillageRuntime {
     this.sim = createVillageSim({ seed: this.seed, layout: manifest.layout, config: opts.config });
     this.paths = new PathService(world, { expansionsPerUpdate: opts.expansionsPerUpdate ?? 0 });
     this.lastMissing = new Int32Array(prefabs.prefabs.length);
+    this.field = manifest.props;
+    this.unsubscribeProps = this.field.onChange((prop, shattered) => {
+      for (const c of prop.cells) {
+        const k = c.x + c.z * world.sizeX + c.y * world.sizeX * world.sizeZ;
+        if (shattered) this.propGaps.add(k);
+        else this.propGaps.delete(k);
+      }
+    });
     for (const id of Object.keys(manifest.places) as PlaceId[]) {
       const name = manifest.places[id].prefab;
       if (!name) continue;
@@ -147,6 +164,7 @@ export class VillageRuntime {
 
   dispose(): void {
     this.unsubscribe();
+    this.unsubscribeProps();
     this.paths.dispose();
   }
 
@@ -286,7 +304,8 @@ export class VillageRuntime {
   onWorldReset(): void {
     this.sim.report({ type: 'worldReset' });
     this.handleEvents(this.sim.drainEvents());
-    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = p.missingVoxels;
+    this.field.reset();
+    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = this.missingOf(p);
     this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
     const S = this.sim.state;
     for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
@@ -330,6 +349,9 @@ export class VillageRuntime {
             this.stats.voxelsPlaced += placed;
             if (e.forced) this.stats.forcedRepairs++;
           }
+          // The furniture comes back with the walls. (Villagers caught inside are pushed out by
+          // their own bodies; a prop the player stands in stays down and is reported again.)
+          if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined);
           if (p) this.lastMissing[p.id] = p.missingVoxels;
           for (const a of this.actors) if (this.sim.state.villagers[a.vid].jobId < 0) a.site = null;
           break;
@@ -492,6 +514,8 @@ export class VillageRuntime {
             if (!isStandable(w, cx, y, cz)) continue;
             // Never stand where the blueprint wants a block back (the builder would be entombed).
             if (avoidBlueprint && (this.prefabs.blueprintAt(cx, y, cz) !== 0 || this.prefabs.blueprintAt(cx, y + 1, cz) !== 0)) break;
+            // ... nor where a shattered prop is about to be put back.
+            if (avoidBlueprint && this.propGaps.size > 0 && (this.propGaps.has(cx + cz * w.sizeX + y * w.sizeX * w.sizeZ) || this.propGaps.has(cx + cz * w.sizeX + (y + 1) * w.sizeX * w.sizeZ))) break;
             const d = dx * dx + dz * dz + Math.abs(y - FEET_Y) * 3;
             if (d < bestD) (bestD = d), (best = { x: cx, y, z: cz });
             break;
@@ -599,6 +623,12 @@ export class VillageRuntime {
     const b = a.body.position;
     const m = job.prefabId >= 0 ? this.prefabs.nearestMissing(job.prefabId, b.x, b.y, b.z) : null;
     a.site = m;
+    // Nothing missing but furniture: head for the nearest broken prop (the job's x / z may be stale).
+    const prop = !m && job.prefabId >= 0 ? this.field.nearestShattered(job.prefabId, b.x, b.y, b.z) : null;
+    if (prop) {
+      const c = this.field.centerOf(prop.id);
+      return this.groundNear(Math.floor(c.x) + (a.vid % 2 === 0 ? 2 : -2), Math.floor(c.z) + (a.vid % 2 === 0 ? 1 : -1), true);
+    }
     const x = m ? m.x : Math.round(job.x), z = m ? m.z : Math.round(job.z);
     // Two builders take opposite sides of the hole.
     const side = a.vid % 2 === 0 ? 2 : -2;
@@ -618,16 +648,29 @@ export class VillageRuntime {
       const prefab = this.prefabs.prefabs[job.prefabId];
       if (!prefab) continue;
       const b = a.body.position;
-      if (prefab.missingVoxels <= 0) {
+      const propsDown = this.field.shatteredCount(prefab.id);
+      if (prefab.missingVoxels <= 0 && propsDown === 0) {
         this.sim.report({ type: 'repairProgress', jobId: job.id, missing: 0 });
         this.handleEvents(this.sim.drainEvents());
         continue;
       }
       // Walk to the next hole when the nearest missing block is out of reach.
-      if (!a.site || this.world.getBlock(a.site.x, a.site.y, a.site.z) === this.prefabs.blueprintAt(a.site.x, a.site.y, a.site.z)) {
-        a.site = this.prefabs.nearestMissing(prefab.id, b.x, b.y, b.z);
+      let m: Vec3i | null = null;
+      if (prefab.missingVoxels > 0) {
+        if (!a.site || this.world.getBlock(a.site.x, a.site.y, a.site.z) === this.prefabs.blueprintAt(a.site.x, a.site.y, a.site.z)) {
+          a.site = this.prefabs.nearestMissing(prefab.id, b.x, b.y, b.z);
+        }
+        m = a.site;
+      } else a.site = null;
+      // The walls are whole (or no hole can be found): the nearest broken prop is the site.
+      let prop: FieldProp | null = null;
+      if (!m && propsDown > 0) {
+        prop = this.field.nearestShattered(prefab.id, b.x, b.y, b.z);
+        if (prop) {
+          const c = this.field.centerOf(prop.id);
+          m = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
+        }
       }
-      const m = a.site;
       if (!m) continue;
       a.focus = { x: m.x + 0.5, y: m.y + 0.5, z: m.z + 0.5 };
       const far = Math.hypot(m.x + 0.5 - b.x, m.z + 0.5 - b.z);
@@ -652,23 +695,46 @@ export class VillageRuntime {
       const n = Math.floor(a.repairBudget);
       if (n <= 0) continue;
       const avoid = this.opts.avoid?.() ?? undefined;
-      let placed = this.prefabs.repairNear(m.x + 0.5, m.y + 0.5, m.z + 0.5, 3, n, avoid);
-      if (placed.length === 0) placed = this.prefabs.repairPrefab(prefab.id, n, avoid);
+      let placed = prop ? [] : this.prefabs.repairNear(m.x + 0.5, m.y + 0.5, m.z + 0.5, 3, n, avoid);
+      if (!prop && placed.length === 0) placed = this.prefabs.repairPrefab(prefab.id, n, avoid);
+      // No voxel to place this swing: put one piece of furniture back instead.
+      const mended = placed.length === 0 && propsDown > 0 ? this.field.restoreForPrefab(prefab.id, 1, this.bodyBoxes(avoid))[0] : undefined;
       a.repairBudget -= placed.length || n; // nothing placeable (player in the way): do not bank it
       if (placed.length > 0) {
         this.stats.voxelsPlaced += placed.length;
         const first = placed[0];
         this.fx.push({ type: 'strike', vid: a.vid, action: 'repair', x: first.x + 0.5, y: first.y + 0.5, z: first.z + 0.5, placed: placed.length });
         for (let i = 0; i < placed.length; i += 2) this.fx.push({ type: 'placed', x: placed[i].x + 0.5, y: placed[i].y + 0.5, z: placed[i].z + 0.5 });
+      } else if (mended) {
+        this.stats.propsRestored++;
+        const c = this.field.centerOf(mended.id);
+        this.fx.push({ type: 'strike', vid: a.vid, action: 'repair', x: c.x, y: c.y, z: c.z, placed: PROP_COST });
+        this.fx.push({ type: 'placed', x: c.x, y: c.y, z: c.z });
       }
-      this.lastMissing[prefab.id] = prefab.missingVoxels;
-      this.sim.report({ type: 'repairProgress', jobId: job.id, missing: prefab.missingVoxels });
+      const left = this.missingOf(prefab);
+      this.lastMissing[prefab.id] = left;
+      this.sim.report({ type: 'repairProgress', jobId: job.id, missing: left });
       this.reportIntegrity(prefab);
       this.handleEvents(this.sim.drainEvents());
     }
   }
 
   // ------------------------------------------------------------------ damage watcher
+
+  /** Repair work a prefab needs: its missing voxels plus PROP_COST for each of its shattered props. */
+  private missingOf(p: PrefabInfo): number {
+    return p.missingVoxels + PROP_COST * this.field.shatteredCount(p.id);
+  }
+
+  /** Boxes a restored prop must not close around: the player and every villager's body. */
+  private bodyBoxes(player?: AABB): AABB[] {
+    const out: AABB[] = player ? [player] : [];
+    for (const a of this.actors) {
+      const p = a.body.position;
+      out.push({ minX: p.x - NPC_RADIUS, minY: p.y, minZ: p.z - NPC_RADIUS, maxX: p.x + NPC_RADIUS, maxY: p.y + NPC_HEIGHT, maxZ: p.z + NPC_RADIUS });
+    }
+    return out;
+  }
 
   private reportIntegrity(p: PrefabInfo): void {
     const place = this.placeByPrefab.get(p.id);
@@ -686,11 +752,19 @@ export class VillageRuntime {
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (p.kind === 'wild') continue;
-      const was = this.lastMissing[p.id], is = p.missingVoxels;
+      const was = this.lastMissing[p.id], is = this.missingOf(p);
       if (was === is) continue;
       this.lastMissing[p.id] = is;
       const hint = this.lastDamageAt[p.id] ?? { x: (p.min.x + p.max.x) >> 1, y: (p.min.y + p.max.y) >> 1, z: (p.min.z + p.max.z) >> 1 };
-      const m = is > 0 ? this.prefabs.nearestMissing(p.id, hint.x, hint.y, hint.z) ?? hint : hint;
+      let m = is > 0 ? this.prefabs.nearestMissing(p.id, hint.x, hint.y, hint.z) ?? hint : hint;
+      // Only furniture is broken: the job points at the nearest shattered prop.
+      if (p.missingVoxels === 0 && is > 0) {
+        const prop = this.field.nearestShattered(p.id, hint.x, hint.y, hint.z);
+        if (prop) {
+          const c = this.field.centerOf(prop.id);
+          m = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
+        }
+      }
       this.stats.damageReports++;
       this.sim.report({
         type: 'damage', prefabId: p.id, name: p.name, kind: p.kind === 'ground' ? 'ground' : 'structure',
