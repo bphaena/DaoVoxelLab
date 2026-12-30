@@ -36,6 +36,17 @@ export function postNews(core: WorldCore, origin: SettlementId, spec: NewsSpec):
   return item;
 }
 
+/**
+ * Make a sentence fit to follow "The road brought word that ...": a leading article loses its
+ * capital and a closing full stop goes. A leading name is left alone.
+ */
+export function asWord(text: string): string {
+  let t = text.trim();
+  if (t.endsWith('.')) t = t.slice(0, -1);
+  const m = /^(The|A|An) /.exec(t);
+  return m ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+}
+
 export function newsById(core: WorldCore, id: number): NewsItem | null {
   const list = core.state.news;
   for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
@@ -66,11 +77,22 @@ export function deliverNews(core: WorldCore, c: Caravan, at: SettlementId): numb
   c.news = [];
   for (let i = 0; i < ids.length; i++) {
     const item = newsById(core, ids[i]);
-    if (!item || item.known.indexOf(at) >= 0) continue;
+    if (!item) continue;
+    if (item.known.indexOf(at) >= 0) {
+      // Another carrier got here first: the town hears it again, from a second mouth.
+      core.emit({ type: 'newsRepeated', item: { ...item, known: item.known.slice() }, at, carrier: c.id, carrierKind: c.kind });
+      continue;
+    }
     item.known.push(at);
     told++;
     core.state.stats.newsDelivered++;
-    core.emit({ type: 'newsArrived', item: { ...item, known: item.known.slice() }, at, carrier: c.id, carrierKind: c.kind });
+    // Word that the player robs carts or keeps what they were trusted with: the town's law takes note at once.
+    let heat = 0;
+    if (item.kind === 'stole_from' && item.about === 'player' && core.sims[at]) {
+      heat = core.state.rules.threats.robHeat;
+      core.sims[at].addHeat(heat);
+    }
+    core.emit({ type: 'newsArrived', item: { ...item, known: item.known.slice() }, at, carrier: c.id, carrierKind: c.kind, heat });
   }
   return told;
 }

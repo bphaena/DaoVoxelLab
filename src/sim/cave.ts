@@ -195,7 +195,10 @@ export function endRaid(sim: SimCore): void {
     addXp(sim, sim.config.xpRaidRepelled, repelled ? 'raid repelled' : 'raid defence');
   }
   scheduleNext(sim);
-  sim.emit({ type: 'raidEnded', id: raid.id, target: raid.target, size, slain: raid.slain, stolen, repelled, live: raid.live });
+  sim.emit({
+    type: 'raidEnded', id: raid.id, target: raid.target, size, slain: raid.slain, stolen,
+    stolenBread: raid.stolenBread, stolenGrain: raid.stolenGrain, repelled, live: raid.live,
+  });
 }
 
 export function tickCave(sim: SimCore): void {

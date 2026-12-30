@@ -55,6 +55,24 @@ export interface WorldSpec {
   /** The independent traveller. Omit for a realm without one. */
   peddler?: { name: string; home: SettlementId };
   trade?: DeepPartial<TradeConfig>;
+  /** Outlaw camps and beasts' lairs beside the roads. Omit for quiet roads. */
+  camps?: CampSpec[];
+  /** Overrides on `defaultRealmRules()` (Famine, diplomacy, threats, contracts). */
+  rules?: DeepPartial<RealmRules>;
+}
+
+/** A camp as authored data. */
+export interface CampSpec {
+  kind: CampKind;
+  name: string;
+  site: { x: number; z: number };
+  /** Fighters it starts with, and the most it regroups to. */
+  strength: number;
+  cap: number;
+  /** One of the fighters is an Elder (cultists): a live ambush brings one, and dusk is theirs. */
+  elder?: boolean;
+  /** The road it preys on. Default: the nearest one. */
+  road?: RoadId;
 }
 
 // ---------------------------------------------------------------------------- roads
@@ -160,6 +178,27 @@ export interface Caravan {
   news: number[];
   /** Guards riding with it (set by contracts / diplomacy; 0 = the driver alone). */
   escort: number;
+  /** The hired road guard stays on until this day (a town hires one after its cart is robbed). */
+  escortUntilDay: number;
+  /** Id of the ambush holding it on the road (0 = none). */
+  ambush: number;
+  /** A beast's harrying holds it until this minute (0 = free). */
+  heldUntil: number;
+  /** Minutes of ambush and harrying already granted on this leg (the leg deadline grew by as much). */
+  delayMin: number;
+  /** Where the road watch last saw it, and on which leg (`phaseSince`): finds the camps it passes. */
+  watchS: number;
+  watchLeg: number;
+  /** Turned back at an embargoed gate on this trip. */
+  turned: boolean;
+  /** Coin aboard that is a Chief's gift for `dest` (a courier), not a float. */
+  gift: number;
+  /** Lifetime: times robbed, and what it lost. */
+  robbed: number;
+  lostCoin: number;
+  /** Day the outlaw player last set on it (one hue and cry a day), and the trip whose strongbox they broke. */
+  outlawDay: number;
+  boxTrip: number;
   /** Coin drawn from the home treasury for this trip (the float). */
   floatOut: number;
   /** First day it may set out again. */
@@ -189,6 +228,22 @@ export interface Relation {
   /** Caravans between the two are turned back at the gate before this minute (0 = no embargo). */
   embargoUntil: number;
   incidents: { day: number; text: string; delta: number }[];
+  /** Who declared the running embargo (-1 = none). */
+  embargoBy: SettlementId;
+  /** No Chief declares another embargo on this pair before this day. */
+  embargoRestDay: number;
+  /** A Chief's own tariff at `a`'s gate / `b`'s gate (% of the sale); -1 = the stance's customary rate. */
+  decreeA: number;
+  decreeB: number;
+  /** Coin `a` owes `b` for food sent on credit (negative: `b` owes `a`). A promise, not coin: no ledger bucket. */
+  debt: number;
+  /** Day the oldest part of `debt` was run up (0 = none). */
+  debtDay: number;
+  /** Days on which a cart traded between the two (the last one), for the daily drift. */
+  tradedDay: number;
+  /** Day the pair last quarrelled over prices at the cap during a Famine / last sent relief (once a day each). */
+  gougedDay: number;
+  reliefDay: number;
 }
 
 export type CampKind = 'bandits' | 'cultists' | 'wolves' | 'boar';
@@ -212,6 +267,44 @@ export interface Camp {
   cap: number;
   stash: Stash;
   regrowDay: number;
+  /** One of its fighters is an Elder. */
+  elder: boolean;
+  /** Voxels from its site to its stretch of road. */
+  reach: number;
+  /** The towns know where it is (it has shown itself on the road, or been assaulted). */
+  known: boolean;
+  /** Day it last robbed a cart (0 = never), last harried one, and was last cleared. */
+  robbedDay: number;
+  sightedDay: number;
+  clearedDay: number;
+  /** The player is fighting at the camp until this minute (0 = no). */
+  assaultUntil: number;
+  /** What the last clearing gave back, for the Ledger. */
+  recovered: { day: number; by: 'player' | 'wardens'; coin: number; goods: Stock } | null;
+  ambushes: number;
+  robberies: number;
+}
+
+/** A cart stopped on the road by a camp. Mirrors the cave raid: live with bodies, or dice. */
+export interface Ambush {
+  id: number;
+  camp: CampId;
+  caravan: CaravanId;
+  x: number;
+  z: number;
+  startedAt: number;
+  /** The 3D layer has put real foes on the road: no dice, only the backstop. */
+  live: boolean;
+  /** Minute the dice fall (headless) or the backstop ends it (live). */
+  resolveAt: number;
+  foes: number;
+  slain: number;
+  /** Lots a live foe has carried off and nobody has won back (already in the camp's stash). */
+  grabbed: Stock;
+  /** Wolves and the boar harry; they do not rob. */
+  harass: boolean;
+  /** The player stood by the cart when it began (escort contracts). */
+  playerNear: boolean;
 }
 
 export type MacroKind = 'famine' | 'feast';
@@ -226,6 +319,7 @@ export interface MacroEvent {
 }
 
 export type ContractKind = 'escort' | 'clear' | 'hunt' | 'deliver';
+export type ContractState = 'open' | 'accepted' | 'done' | 'failed';
 
 export interface Contract {
   id: number;
@@ -238,19 +332,66 @@ export interface Contract {
   postedDay: number;
   /** Absolute minute it lapses. */
   deadline: number;
-  state: 'open' | 'accepted' | 'done' | 'failed';
+  state: ContractState;
   caravan?: CaravanId;
   camp?: CampId;
   to?: SettlementId;
   good?: Good;
   qty?: number;
+  /** Whose treasury escrowed the reward (the receiving town for a delivery; else the poster). */
+  payer: SettlementId;
+  /** One line for the Notice Board. */
+  detail: string;
+  /** Standing earned in a second town as well (escort: the destination; delivery: the receiver); 0 = none. */
+  standingOther: number;
+  /** 'cave' for a Cave Threat hunt, 'boar' for the Spirit Boar. */
+  target?: 'cave' | 'boar';
+  /** Hunt (cave): the player's kills when it was accepted, and how many more it asks for. */
+  baseline?: number;
+  need?: number;
+  /** Delivery: units handed to the player at acceptance. */
+  carried?: number;
+  /** Escort: the player missed an ambush on the way. */
+  missed?: boolean;
+  acceptedAt: number;
+  /** Day it was settled (0 = still running); settled contracts leave the board at the next dawn. */
+  closedDay: number;
+  /** Why it failed ('' otherwise). */
+  reason: string;
 }
 
+/** What a player-facing action answers. */
+export interface ActionResult {
+  ok: boolean;
+  /** '' when ok; else a short reason fit for a toast. */
+  reason: string;
+}
+
+/**
+ * A piece of news, as the realm carries it. The vocabulary is free, but the realm's own producers
+ * keep to this contract, which the bridge relies on when it re-tells an item in another town:
+ *
+ * - `famine`, `feast`, `tariff`, `embargo`: `about` is a settlement NAME (the town struck, the town
+ *   feasting, the town whose carts the tariff or the closed gate is aimed at). The end of each is a
+ *   kind of its own (`famine_over`, `feast_over`, `embargo_lifted`), so "has struck" is never said
+ *   of something that is over.
+ * - `ambush`: `about` is the NAME of the caravan that was robbed, harried or fought its way clear.
+ * - `sweep`, `gift`, `contract`: `about` is a settlement name (whose wardens, who gave, whose notice).
+ * - Player deeds: `about` is `'player'` and `kind` is one of `slew`, `robbery`, `robbed`, `theft`,
+ *   `stole_from`, `exposed`, `rose_to_chief`. The realm itself mints `slew` (a camp cleared by the
+ *   player) and `stole_from` (a cart robbed; a delivery kept).
+ * - `detail` is spoken verbatim. For a player deed it is the object of the verb: it must read
+ *   after "You robbed ..." / "You slew ..." ("the Green Banner caravan of Emerald Hollow, on the
+ *   Trade Road"). For everything else it is a clause that must read after "The road brought word
+ *   that ..." ("famine has struck Redstone Gorge"): no capital unless it opens with a name, no
+ *   full stop.
+ * - A kind the listener does not know is plain tidings.
+ */
 export interface NewsItem {
   id: number;
-  /** 'famine' | 'feast' | 'ambush' | 'tariff' | 'embargo' | 'deed' | ... (free vocabulary; the bridge maps it to a fact). */
+  /** See the contract above. */
   kind: string;
-  /** Who or what it is about (a name, 'player', a settlement name). */
+  /** A settlement name, a caravan name, or 'player'. */
   about: string;
   origin: SettlementId;
   day: number;
@@ -291,6 +432,14 @@ export interface SettlementRecord {
   total: TradeTally;
   /** Settlement facts the realm has already reacted to (it polls; it never drains the sim's events). */
   seen: { bankedDay: number; raidId: number; chief: number };
+  /** The next Famine or Feast the seasons hold for it (null = none planned). */
+  nextMacro: { kind: MacroKind; startDay: number; days: number } | null;
+  /** Day the Guard Captain last sent the wardens out. */
+  sweepDay: number;
+  /** Day its Chief last hired a road guard / sent a peace gift. */
+  giftDay: number;
+  /** Day a raid from its cave last got away with food (0 = never). */
+  raidLossDay: number;
 }
 
 // ---------------------------------------------------------------------------- whole state
@@ -303,6 +452,37 @@ export interface WorldStats {
   coinMoved: number;
   newsDelivered: number;
   playerCrossings: number;
+  famines: number;
+  feasts: number;
+  ambushes: number;
+  ambushesLive: number;
+  robberies: number;
+  repelled: number;
+  harried: number;
+  sweeps: number;
+  campsCleared: number;
+  /** Coin and goods (units) that went into stashes, and came back out of them. */
+  stashedCoin: number;
+  stashedGoods: number;
+  returnedCoin: number;
+  returnedGoods: number;
+  playerRobberies: number;
+  contractsPosted: number;
+  contractsDone: number;
+  contractsFailed: number;
+  contractsExpired: number;
+  /** Coin escrowed at posting, paid out to the player, and refunded to the posters. */
+  escrowed: number;
+  escrowPaid: number;
+  escrowRefunded: number;
+  embargoes: number;
+  gifts: number;
+  giftCoin: number;
+  /** Food sent on credit to a town that could not pay (coin value), repaid, and written off. */
+  creditGiven: number;
+  creditRepaid: number;
+  creditForgiven: number;
+  couriers: number;
 }
 
 export interface WorldState {
@@ -325,6 +505,12 @@ export interface WorldState {
   nextContractId: number;
   /** Contract rewards held between posting and payment. */
   escrow: number;
+  /** Carts stopped on the road right now. */
+  ambushes: Ambush[];
+  nextAmbushId: number;
+  nextCampId: number;
+  /** Famine, diplomacy, threat and contract rules: in the save, so it replays with the numbers it was made with. */
+  rules: RealmRules;
   news: NewsItem[];
   nextNewsId: number;
   player: {
@@ -373,21 +559,44 @@ export interface WorldAudit {
 // ---------------------------------------------------------------------------- events out / reports in
 
 export type WorldEvent =
+  /**
+   * A carrier (cart, peddler or courier) has begun its stop in `at` and will leave for `to` at
+   * `leavesAt`: it takes on `at`'s news as it goes, so anything posted before then rides with it.
+   * A courier sent at once has `leavesAt === minute` (its saddlebag is already packed).
+   */
+  | { type: 'caravanLoading'; id: CaravanId; kind: CaravanKind; name: string; at: SettlementId; to: SettlementId; leavesAt: number }
   | { type: 'caravanDeparted'; id: CaravanId; kind: CaravanKind; name: string; from: SettlementId; to: SettlementId; road: RoadId; cargo: Stock; lots: number; eta: number; deadline: number }
   | { type: 'caravanArrived'; id: CaravanId; at: SettlementId; forced: boolean; turnedBack: boolean }
-  | { type: 'caravanTraded'; id: CaravanId; at: SettlementId; sold: Stock; bought: Stock; saleValue: number; buyValue: number; tariff: number; net: number }
+  /** `relief`: the food in this sale went to a hungry town at the seller's home price, not the posted one. */
+  | { type: 'caravanTraded'; id: CaravanId; at: SettlementId; sold: Stock; bought: Stock; saleValue: number; buyValue: number; tariff: number; net: number; relief?: boolean }
   /** `returned`: coin handed back to the treasury (float included); `dividend`: `returned` minus the float drawn. */
   | { type: 'caravanReturned'; id: CaravanId; home: SettlementId; imports: Stock; returned: number; dividend: number; limped: boolean; reason: string }
-  | { type: 'ambushStarted'; id: number; camp: CampId; caravan: CaravanId; x: number; z: number; foes: number; live: boolean }
-  | { type: 'ambushEnded'; id: number; camp: CampId; caravan: CaravanId; robbed: boolean; coin: number; goods: Stock; live: boolean }
-  | { type: 'campCleared'; camp: CampId; by: 'player' | 'wardens'; returnedCoin: number; returnedGoods: Stock }
-  | { type: 'macroStarted'; id: number; kind: MacroKind; settlement: SettlementId; endDay: number }
+  /** `harass`: wolves or the boar (they delay and strike, they do not rob). `resolveAt`: when the dice fall if nobody claims it. */
+  | { type: 'ambushStarted'; id: number; camp: CampId; caravan: CaravanId; x: number; z: number; foes: number; live: boolean; kind?: CampKind; harass?: boolean; elder?: boolean; resolveAt?: number }
+  /** `repelled`: the foes were driven off; `delayed`: minutes a harried cart loses on top. */
+  | { type: 'ambushEnded'; id: number; camp: CampId; caravan: CaravanId; robbed: boolean; coin: number; goods: Stock; live: boolean; repelled?: boolean; slain?: number; delayed?: number }
+  | { type: 'campCleared'; camp: CampId; by: 'player' | 'wardens'; returnedCoin: number; returnedGoods: Stock; town?: SettlementId }
+  /** The wardens rode out (headless dice): `won` cost the camp `slain` fighters. */
+  | { type: 'wardenSweep'; camp: CampId; town: SettlementId; won: boolean; slain: number; strength: number }
+  /** The outlaw player took lots or the strongbox off a cart. */
+  | { type: 'caravanRobbed'; id: CaravanId; by: 'player'; coin: number; goods: Stock; at: SettlementId }
+  /** A Chief's gift reached the other town's treasury. */
+  | { type: 'giftDelivered'; from: SettlementId; to: SettlementId; amount: number; regard: number }
+  /** Food went over on credit (`credit` > 0), an old debt was paid (`repaid`) or written off (`forgiven`). */
+  | { type: 'reliefCredit'; debtor: SettlementId; creditor: SettlementId; credit: number; repaid: number; forgiven: number; owed: number }
+  | { type: 'contractAccepted'; id: number }
+  | { type: 'contractAbandoned'; id: number }
+  /** `was` / `now`: the town's posted prices just before and just after (a Famine re-posts them at once). */
+  | { type: 'macroStarted'; id: number; kind: MacroKind; settlement: SettlementId; endDay: number; was?: Prices; now?: Prices }
   | { type: 'macroEnded'; id: number; kind: MacroKind; settlement: SettlementId }
   | { type: 'relationChanged'; a: SettlementId; b: SettlementId; regard: number; stance: Stance; tariff: number; embargoUntil: number; reason: string }
   | { type: 'contractPosted'; contract: Contract }
   | { type: 'contractDone'; id: number; paid: number; standing: number }
   | { type: 'contractFailed'; id: number; reason: string; refunded: number }
-  | { type: 'newsArrived'; item: NewsItem; at: SettlementId; carrier: CaravanId; carrierKind: CaravanKind }
+  /** `heat`: crime heat the realm has ALREADY added in `at` for this item (a `stole_from` about the player); do not add it again. */
+  | { type: 'newsArrived'; item: NewsItem; at: SettlementId; carrier: CaravanId; carrierKind: CaravanKind; heat?: number }
+  /** A later carrier brought `at` something it had already heard: the story is confirmed, not new. */
+  | { type: 'newsRepeated'; item: NewsItem; at: SettlementId; carrier: CaravanId; carrierKind: CaravanKind }
   | { type: 'playerJurisdiction'; from: SettlementId; to: SettlementId; purse: Purse }
   | { type: 'settlementFounded'; id: SettlementId; name: string };
 
@@ -401,13 +610,17 @@ export type WorldReport =
   | { type: 'ambushOver'; id: number; repelled: boolean }
   /** A live foe (or the outlaw player, `by: 'player'`) took lots off a cart. */
   | { type: 'cargoGrabbed'; caravan: CaravanId; good: Good; qty: number; by: 'foe' | 'player'; camp?: CampId }
-  /** Grabbed lots were won back before they reached the camp. */
+  /** Grabbed lots were won back before they reached the camp. (When every foe of the party is reported slain, whatever is still grabbed goes back onto the cart by itself.) */
   | { type: 'cargoRecovered'; caravan: CaravanId; good: Good; qty: number; camp?: CampId }
   | { type: 'foeSlain'; camp: CampId; byPlayer: boolean; ambush?: number }
   /** The player is fighting at the camp itself. */
   | { type: 'campAssaulted'; camp: CampId }
   /** The player attacked a cart or its crew. */
-  | { type: 'caravanStruck'; id: CaravanId; by: 'player' | 'foe' };
+  | { type: 'caravanStruck'; id: CaravanId; by: 'player' | 'foe' }
+  /** The outlaw player broke open a cart's strongbox. */
+  | { type: 'purseGrabbed'; caravan: CaravanId; by: 'player' }
+  /** The bodies are gone (time skip, the player left): hand a live ambush back to the dice. */
+  | { type: 'ambushAbandon'; id: number };
 
 // ---------------------------------------------------------------------------- snapshot
 
@@ -458,6 +671,10 @@ export interface RealmCaravanRow {
   /** Minutes until it reaches the end of this leg (0 when not on the road). */
   etaMin: number;
   trips: number;
+  escort: number;
+  /** Id of the ambush holding it (0 = none). */
+  ambush: number;
+  robbed: number;
 }
 
 export interface RealmRelationRow {
@@ -469,6 +686,57 @@ export interface RealmRelationRow {
   tariff: number;
   embargo: boolean;
   incidents: { day: number; text: string; delta: number }[];
+  /** Minutes of embargo left (0 = none) and who declared it (-1 = nobody). */
+  embargoMin: number;
+  embargoBy: SettlementId;
+  /** What each gate actually charges the other town's carts (%), decrees included. */
+  tariffAtA: number;
+  tariffAtB: number;
+  /** Coin `a` owes `b` for food on credit (negative: `b` owes `a`). */
+  debt: number;
+}
+
+export interface RealmCampRow {
+  id: CampId;
+  kind: CampKind;
+  name: string;
+  x: number;
+  z: number;
+  /** Whose roads it troubles. */
+  road: RoadId;
+  jurisdiction: SettlementId;
+  strength: number;
+  cap: number;
+  cleared: boolean;
+  /** Days until it regroups (cleared camps). */
+  regroupInDays: number;
+  robbedDay: number;
+  /** Known only once the camp has been cleared: what was found there, and when. */
+  stashCoin: number;
+  stashGoods: Stock;
+  recovered: { day: number; by: 'player' | 'wardens'; coin: number; goods: Stock } | null;
+}
+
+export interface RealmContractRow extends Contract {
+  posterName: string;
+  payerName: string;
+  /** 'Escort Caravan' | 'Clear Roadside Bandits' | ... */
+  kindLabel: string;
+  /** Minutes left before it lapses (0 once settled). */
+  minutesLeft: number;
+  deadlineDay: number;
+  /** Voxels from the player to where the work is (the cart, the camp, the other town's gate). */
+  distance: number;
+  /** Where the work is. */
+  x: number;
+  z: number;
+}
+
+export interface RealmBoard {
+  settlement: SettlementId;
+  name: string;
+  /** Open and accepted contracts first, then the ones settled today. At most four are live. */
+  contracts: RealmContractRow[];
 }
 
 export interface RealmSnapshot {
@@ -479,10 +747,16 @@ export interface RealmSnapshot {
   caravans: RealmCaravanRow[];
   relations: RealmRelationRow[];
   roads: { id: RoadId; name: string; a: SettlementId; b: SettlementId; length: number; borderS: number }[];
-  camps: { id: CampId; kind: CampKind; name: string; strength: number; cap: number; stashCoin: number }[];
-  macro: { kind: MacroKind; settlement: SettlementId; name: string; endDay: number }[];
+  /** Camps the towns know of. */
+  camps: RealmCampRow[];
+  /** Famines and Feasts running now. */
+  macro: { kind: MacroKind; settlement: SettlementId; name: string; endDay: number; startDay?: number; daysLeft?: number }[];
   contracts: Contract[];
-  player: { settlement: SettlementId; name: string; pack: Stock };
+  /** The same contracts, per Notice Board. */
+  boards: RealmBoard[];
+  /** Carts stopped on the road right now. */
+  ambushes: { id: number; camp: CampId; campName: string; caravan: CaravanId; caravanName: string; x: number; z: number; live: boolean; harass: boolean; minutesLeft: number }[];
+  player: { settlement: SettlementId; name: string; pack: Stock; chiefOf?: SettlementId[]; accepted?: number[] };
   /** The realm's books, as the Ledger prints them. */
   audit: {
     w0: number;
@@ -501,4 +775,159 @@ export interface Settlement {
   readonly spec: SettlementSpec;
   readonly sim: VillageSim;
   readonly embodied: boolean;
+}
+
+// ---------------------------------------------------------------------------- rules
+
+/** Everything commit 8 tunes. Lives in `WorldState.rules`. */
+export interface RealmRules {
+  macro: {
+    /** Seasons turn on their own (off: only `triggerMacro`). */
+    auto: boolean;
+    /** The first Famine falls on a day in [first, first + span). */
+    firstFamineDay: number;
+    firstFamineSpan: number;
+    /** The first Feast (another town when there is one) falls in [first, first + span). */
+    firstFeastDay: number;
+    firstFeastSpan: number;
+    famineDays: [number, number];
+    feastDays: [number, number];
+    /** Quiet days between one event's end and the next one's start, per town. */
+    gapDays: [number, number];
+    /** Chance (%) that a town's next event is a Famine rather than a Feast. */
+    faminePct: number;
+    famineHarvest: number;
+    famineReserve: number;
+    feastHarvest: number;
+  };
+  diplomacy: {
+    startRegard: number;
+    /** Regard at or above which a pair is allied / cordial; below `feud` it is a feud. */
+    allied: number;
+    cordial: number;
+    feud: number;
+    tariff: Record<Stance, number>;
+    tariffMax: number;
+    /** A Chief's own temperament shifts the regard a pair settles at by up to this much either way. */
+    temperSpan: number;
+    /** Regard a day of trade adds to where a pair settles. */
+    tradeBonus: number;
+    /** Points a day regard drifts toward where it settles (twice that when more than 20 away). */
+    drift: number;
+    /** Regard at which an unprovoked Chief declares an embargo, its length, and the rest before the next. */
+    embargoAt: number;
+    embargoDays: number;
+    embargoRestDays: number;
+    /** A Chief lifts their embargo early once regard has climbed back to this. */
+    embargoLiftAt: number;
+    embargoRegard: number;
+    /** Regard lost when a cart is robbed on the other town's side of the border. */
+    robBlame: number;
+    sweepRegard: number;
+    reliefRegard: number;
+    gougeRegard: number;
+    feastRegard: number;
+    /** A gift buys one point of regard per this many coin, up to `giftMaxRegard`; it must be at least `giftMin`. */
+    giftCoinPerRegard: number;
+    giftMaxRegard: number;
+    giftMin: number;
+    /** A feuding Chief sends a peace gift of this much, at most once in `peaceGiftEveryDays`. */
+    peaceGift: number;
+    peaceGiftEveryDays: number;
+    incidentsKept: number;
+    couriersPerTown: number;
+  };
+  threats: {
+    /** The roads are quiet until this day. */
+    quietDays: number;
+    /** A camp further than this from every road troubles nobody. */
+    reachMax: number;
+    /** Chance (%) per pass, per fighter in the camp, that it comes down to the road. */
+    ambushPct: Record<CampKind, number>;
+    /** Cultists come down at dusk: the chance is scaled by these (%) by day and from `duskFrom` on. */
+    duskFrom: number;
+    cultDayPct: number;
+    cultDuskPct: number;
+    /** Each guard riding along scales the chance by this (%). */
+    escortPct: number;
+    /** The most fighters a camp sends to the road. */
+    partyMax: number;
+    ambushHeadlessMin: number;
+    ambushLiveMaxMin: number;
+    /** Extra minutes a cart loses when beasts get the better of it. */
+    harassDelayMin: number;
+    strikeDelayMin: number;
+    /** The most minutes ambushes and beasts may hold a cart on one leg. */
+    maxDelayMin: number;
+    /** Share (%) of the lots and of the purse a robbery takes; the purse share is capped. */
+    robLotsPct: number;
+    robCoinPct: number;
+    robCoinMax: number;
+    /** A camp holding this much coin takes no more. */
+    stashCoinMax: number;
+    /** A camp grows one fighter every `regrowDays`; a cleared one is back after `respawnDays`, `respawnStrength` strong, and unknown again. */
+    regrowDays: number;
+    respawnDays: number;
+    respawnStrength: number;
+    /** Each town's wardens ride every `sweepEveryDays` at `sweepAt`; dice: guards + bonus + d6 vs strength + d6. */
+    sweepEveryDays: number;
+    sweepAt: number;
+    sweepBonus: number;
+    alliedSweepBonus: number;
+    /** A town hires a road guard for this many days after its cart is robbed. */
+    escortDays: number;
+    /** The player counts as fighting at a camp for this long after `campAssaulted`. */
+    assaultMin: number;
+    /** Heat for robbing a cart, in the town whose law saw it and in the cart's home town when it hears. */
+    robHeat: number;
+    /** A town that has heard of the robbery buys nothing from the player's pack for this many days. */
+    fenceDays: number;
+    /** The player is "beside" a cart within this many voxels. */
+    nearDist: number;
+  };
+  contracts: {
+    perBoard: number;
+    /** Minute of day the boards are refreshed. */
+    postAt: number;
+    /** A town posts only while its spare coin (above the treasury floor) is this many times the reward. */
+    spareMult: number;
+    maxAccepted: number;
+    /** A treasury never has more than this much coin out in escrow at once. */
+    escrowMax: number;
+    reward: Record<ContractKind, number>;
+    standing: Record<ContractKind, number>;
+    /** Standing for work done for a town on tense or feuding terms is cut to this (%). */
+    tenseStandingPct: number;
+    /** Lifetime of a posted contract (escort: the trip). */
+    deadlineMin: { clear: number; hunt: number; deliver: number };
+    /** Posting thresholds. */
+    escortMinStrength: number;
+    clearMinStrength: number;
+    clearRobbedDays: number;
+    /** A delivery is posted when the other town holds less than this % of its reserve (or is in a Famine). */
+    deliverShortPct: number;
+    deliverLots: number;
+    /** Cave Threat: posted when this % of the cave is alive, or a raid stole food within `caveRaidDays`. */
+    caveCensusPct: number;
+    caveRaidDays: number;
+    caveKills: number;
+    /** Standing lost for walking away from accepted work, and heat for goods never delivered. */
+    abandonStanding: number;
+    undeliveredHeat: number;
+    /** The same job is not posted again for this many days after it lapses. */
+    repostDays: number;
+  };
+  relief: {
+    /** Food goes over on credit when the buyer cannot pay and holds less than this % of its food reserve, or is in a Famine. */
+    needPct: number;
+    /** The most one town may owe another. */
+    creditMax: number;
+    /** Below this % of its food reserve a town's granary is all but empty. */
+    direPct: number;
+    /** A debt still open after this many days is written off; so is one that leaves a town with an all-but-empty granary no room for another lot of bread. */
+    forgiveDays: number;
+    forgiveRegard: number;
+    /** An embargo is suspended while either town is this hungry. */
+    liftsEmbargo: boolean;
+  };
 }

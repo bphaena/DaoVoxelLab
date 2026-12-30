@@ -6,16 +6,18 @@
  * sim-minute, RNG in state, plain JSON state, same seed -> same bytes.
  *
  * Tick order, once per sim-minute (plan §6.12):
- *   1. macro events            (commit 8: famine / feast modifiers)
+ *   1. macro events            (Famine / Feast begin and end at midnight: `setModifiers`)
  *   2. every settlement ticks  (id order)
  *   3. reactions               (a town took stock -> its prices are re-posted)
  *   4. caravans
- *   5. threats                 (commit 8)
- *   6. contracts               (commit 8)
- *   7. diplomacy, daily        (commit 8)
+ *   5. threats                 (ambushes resolve, carts pass camps, camps regroup, wardens ride)
+ *   6. contracts               (deadlines; the boards at dawn)
+ *   7. diplomacy               (embargoes run out; the Chiefs' daily round)
  *   8. events are queued for `drainEvents()`
  *
  * The realm never drains a settlement's own events (the 3D layer needs them): it polls state.
+ * Its own events are also read, as they are emitted, by diplomacy and the contract board
+ * (`core.emit`), so a robbery sours a relation and fails an escort in the same minute.
  */
 import { createVillageSim, restoreVillageSimFromSave } from '../index';
 import type { VillageSim } from '../index';
@@ -25,8 +27,13 @@ import { emptyStock } from '../goods';
 import { rngFork } from '../rng';
 import type { Good, Purse } from '../types';
 import { createCaravan, dispatchCourier, ensureRelation, limpHome, relationOf, reportBlocked, tickCaravans } from './caravan';
+import { abandonContract, acceptContract, contractById, contractsOnEvent, deliverContract, tickContracts } from './contracts';
 import type { WorldCore } from './core';
-import { treasuryFloor, wageReserve } from './core';
+import { playerIsChief, treasuryFloor, wageReserve } from './core';
+import { adjustRegard, declareEmbargo, diplomacyOnEvent, liftEmbargo, sendGift, setTariff, tickDiplomacy } from './diplomacy';
+import { planFirstMacros, planMacroFor, tickMacro, triggerMacro } from './macro';
+import { defaultRealmRules } from './rules';
+import { addCamp, relinkCamps, sellPack, threatsOnReport, tickThreats } from './threats';
 import { moveGoods, movePlayer, worldAudit, worldTransfer } from './ledger';
 import { newsKnownAt, postNews } from './news';
 import type { NewsSpec } from './news';
@@ -37,21 +44,27 @@ import type { SavedSpec, WorldSave } from './serialize';
 import { realmSnapshot } from './snapshot';
 import { defaultWorldSpec } from './spec';
 import type {
-  Caravan, CaravanKind, CoinBucket, GoodsBucket, NewsItem, RealmSnapshot, Relation, Road, RoadSpec, Settlement, SettlementId,
-  SettlementRecord, SettlementSpec, TradeConfig, TradeTally, WorldAudit, WorldEvent, WorldReport, WorldSpec, WorldState,
+  ActionResult, Camp, CampSpec, Caravan, CaravanKind, CoinBucket, Contract, GoodsBucket, MacroKind, NewsItem, RealmRules, RealmSnapshot,
+  Relation, Road, RoadSpec, Settlement, SettlementId, SettlementRecord, SettlementSpec, TradeConfig, TradeTally, WorldAudit, WorldEvent,
+  WorldReport, WorldSpec, WorldState,
 } from './types';
 
 export * from './types';
-export { WORLD_SIZE, EMERALD_DEPLETED_VEINS, defaultWorldSpec, emeraldHollowSpec, redstoneGorgeSpec, tradeRoadSpec } from './spec';
+export { WORLD_SIZE, EMERALD_DEPLETED_VEINS, defaultCamps, defaultWorldSpec, emeraldHollowSpec, redstoneGorgeSpec, tradeRoadSpec } from './spec';
+export { defaultRealmRules } from './rules';
+export { activeMacro, famineAt, foodReserve, foodStock, hungry, playerIsChief } from './core';
+export { DIPLOMACY_AT, neighboursOf, settleRegard, temperOf } from './diplomacy';
+export { campJurisdiction, harasses, knownRobber } from './threats';
+export { liveOnBoard } from './contracts';
 export {
   BORDER_HYSTERESIS, TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS, endS, jurisdictionAt, makeRoad, otherEnd, pointAt, polylineLength,
   projectOnto, roadBetween, roadsOf, travelMinutesOn, waypointS,
 } from './road';
 export type { RoadPoint } from './road';
 export { TRADE_GOODS, defaultTradeConfig, isTradeGood, lotValue, priceFor, storeReserve, storeStock } from './prices';
-export { NEVER, inTransitTo, lotsOf, pickLotList, pickLots, worthCarrying } from './caravan';
+export { NEVER, debtOf, gateTariff, inTransitTo, lotsOf, pickLotList, pickLots, salePrice, stanceOf, worthCarrying } from './caravan';
 export type { LotPick } from './caravan';
-export { NEWS_CAP, NEWS_PER_CARRIER } from './news';
+export { NEWS_CAP, NEWS_PER_CARRIER, asWord } from './news';
 export type { NewsSpec } from './news';
 export type { SavedSpec, WorldSave } from './serialize';
 export type { WorldCore } from './core';
@@ -110,16 +123,51 @@ export interface WorldSim {
   addCaravan(kind: CaravanKind, name: string, home: SettlementId): number;
   /** Bring a caravan home through the ledger right now (debug / backstop). */
   recallCaravan(id: number, reason?: string): void;
+
+  /**
+   * Move the regard between two towns by `delta` for a reason the Ledger will remember (word of a
+   * Chief's deeds, a slight, a kindness). Clamped to -100 .. 100; the stance and customary tariff
+   * follow, and `relationChanged` is emitted as for every other incident. Returns the new regard,
+   * or null when no road joins the two (or `delta` rounds to nothing).
+   */
+  adjustRegard(a: SettlementId, b: SettlementId, delta: number, reason: string): number | null;
+
+  // ---- the Chief Desk: legal only while the player holds the Chief's seat of `s` ----
+  /** True while the player is Chief of `s`. */
+  playerIsChief(s: SettlementId): boolean;
+  /** What `s`'s gate takes from `other`'s carts: 0 .. `rules.diplomacy.tariffMax` % of their sales; -1 = back to custom. */
+  setTariff(s: SettlementId, other: SettlementId, pct: number): ActionResult;
+  /** Real treasury coin to `other` by courier; regard rises when it arrives. */
+  sendGift(s: SettlementId, other: SettlementId, amount: number): ActionResult & { courier: number };
+  declareEmbargo(s: SettlementId, other: SettlementId): ActionResult;
+  liftEmbargo(s: SettlementId, other: SettlementId): ActionResult;
+
+  // ---- the Notice Board ----
+  contract(id: number): Contract | null;
+  /** Take a notice (the player must stand in the posting town). A delivery's lots go into the pack. */
+  acceptContract(id: number): ActionResult;
+  /** Walk away from accepted work: costs Standing; the notice goes back up. */
+  abandonContract(id: number): ActionResult;
+  /** Hand a delivery to the receiving town's steward (the player must stand in that town). */
+  deliverContract(id: number): ActionResult & { delivered: number };
+
+  // ---- the roads ----
+  camp(id: number): Camp | null;
+  /** Put another camp beside a road. */
+  addCamp(spec: CampSpec): Camp;
+  /** Sell goods from the player's pack to the town they stand in (refused where word of a robbery has arrived). */
+  sellPack(good: Good, qty: number): ActionResult & { sold: number; paid: number };
+  /** Start a Famine or Feast by hand (tests, the playtest console). */
+  triggerMacro(kind: MacroKind, s: SettlementId, days?: number): ActionResult & { id: number };
 }
 
 function emptyTally(): TradeTally {
   return { imports: emptyStock(), exports: emptyStock(), earned: 0, spent: 0, tariffs: 0 };
 }
 
-function mergeTrade(base: TradeConfig, over: WorldSpec['trade']): TradeConfig {
+/** Overrides onto defaults: known keys only, objects and tuples merged key by key. */
+function mergeOver<T>(base: T, over: unknown): T {
   if (!over) return base;
-  const out = base as unknown as Record<string, unknown>;
-  const src = over as unknown as Record<string, unknown>;
   const merge = (into: Record<string, unknown>, from: Record<string, unknown>): void => {
     const keys = Object.keys(from);
     for (let i = 0; i < keys.length; i++) {
@@ -129,8 +177,16 @@ function mergeTrade(base: TradeConfig, over: WorldSpec['trade']): TradeConfig {
       else into[k] = v;
     }
   };
-  merge(out, src);
+  merge(base as unknown as Record<string, unknown>, over as Record<string, unknown>);
   return base;
+}
+
+function mergeTrade(base: TradeConfig, over: WorldSpec['trade']): TradeConfig {
+  return mergeOver(base, over);
+}
+
+function mergeRules(base: RealmRules, over: WorldSpec['rules']): RealmRules {
+  return mergeOver(base, over);
 }
 
 function savedSpec(spec: SettlementSpec): SavedSpec {
@@ -138,9 +194,23 @@ function savedSpec(spec: SettlementSpec): SavedSpec {
   return JSON.parse(JSON.stringify(rest)) as SavedSpec;
 }
 
-function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): WorldSim {
+interface Built {
+  world: WorldSim;
+  core: WorldCore;
+  addSettlement(spec: SettlementSpec): Settlement;
+}
+
+function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): Built {
   let events: WorldEvent[] = [];
-  const core: WorldCore = { state, sims, specs, emit: (e) => { events.push(e); } };
+  const core: WorldCore = {
+    state, sims, specs,
+    emit: (e) => {
+      events.push(e);
+      // The Chiefs and the Notice Boards hear of it in the same minute.
+      diplomacyOnEvent(core, e);
+      contractsOnEvent(core, e);
+    },
+  };
   const handles: Settlement[] = [];
 
   const handle = (id: SettlementId): Settlement => ({
@@ -171,6 +241,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
       prices: zeroPrices(), pricedDay: 0, priceSum: zeroPrices(), priceDays: 0,
       today: emptyTally(), todayDay: dayOf(state.minute), total: emptyTally(),
       seen: { bankedDay: sim.state.bankedDay, raidId: 0, chief: sim.state.office.holder },
+      nextMacro: null, sweepDay: 0, giftDay: 0, raidLossDay: 0,
     };
     state.settlements.push(rec);
     rec.prices = computePrices(core, id);
@@ -185,6 +256,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     const road = makeRoad(state.roads.length, spec);
     state.roads.push(road);
     ensureRelation(core, road.a, road.b);
+    relinkCamps(core);
     return road;
   };
 
@@ -221,7 +293,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     }
   };
 
-  return {
+  const world: WorldSim = {
     state,
     settlements: handles,
     settlement: (id) => {
@@ -230,7 +302,8 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     },
     tick(minutes = 1) {
       for (let n = 0; n < minutes; n++) {
-        // 1. macro events (commit 8)
+        // 1. macro events
+        tickMacro(core);
         // 2. every settlement, in id order
         for (let i = 0; i < sims.length; i++) sims[i].tick(1);
         state.minute++;
@@ -238,7 +311,12 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
         react();
         // 4. caravans
         tickCaravans(core);
-        // 5. threats, 6. contracts, 7. diplomacy (commit 8)
+        // 5. threats
+        tickThreats(core);
+        // 6. contracts
+        tickContracts(core);
+        // 7. diplomacy
+        tickDiplomacy(core);
       }
     },
     report(r) {
@@ -250,8 +328,9 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
           reportBlocked(core, r.id, r.blocked);
           break;
         default:
-          // ambushLive, ambushOver, cargoGrabbed, cargoRecovered, foeSlain, campAssaulted,
-          // caravanStruck: handled by threats / contracts (commit 8).
+          // ambushLive, ambushOver, ambushAbandon, cargoGrabbed, cargoRecovered, foeSlain,
+          // campAssaulted, caravanStruck, purseGrabbed
+          threatsOnReport(core, r);
           break;
       }
     },
@@ -279,6 +358,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     foundSettlement(spec, road) {
       const s = addSettlement(spec);
       if (road) addRoad(road);
+      planMacroFor(core, s.id);
       core.emit({ type: 'settlementFounded', id: s.id, name: s.spec.name });
       return s;
     },
@@ -303,7 +383,22 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
       const c = state.caravans.find((k) => k.id === id);
       if (c) limpHome(core, c, reason);
     },
+    playerIsChief: (s) => playerIsChief(core, s),
+    adjustRegard: (a, b, delta, reason) => adjustRegard(core, a, b, delta, reason),
+    setTariff: (s, other, pct) => setTariff(core, s, other, pct),
+    sendGift: (s, other, amount) => sendGift(core, s, other, amount),
+    declareEmbargo: (s, other) => declareEmbargo(core, s, other),
+    liftEmbargo: (s, other) => liftEmbargo(core, s, other),
+    contract: (id) => contractById(core, id),
+    acceptContract: (id) => acceptContract(core, id),
+    abandonContract: (id) => abandonContract(core, id),
+    deliverContract: (id) => deliverContract(core, id),
+    camp: (id) => state.camps.find((c) => c.id === id) ?? null,
+    addCamp: (spec) => addCamp(core, spec),
+    sellPack: (good, qty) => sellPack(core, good, qty),
+    triggerMacro: (kind, s, days) => triggerMacro(core, kind, s, days),
   };
+  return { world, core, addSettlement };
 }
 
 export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
@@ -328,14 +423,27 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
     contracts: [],
     nextContractId: 1,
     escrow: 0,
+    ambushes: [],
+    nextAmbushId: 1,
+    nextCampId: 0,
+    rules: mergeRules(defaultRealmRules(), spec.rules),
     news: [],
     nextNewsId: 1,
     player: { settlement: 0, x: 0, z: 0, pack: emptyStock() },
-    stats: { trips: 0, limps: 0, forcedLegs: 0, lotsMoved: 0, coinMoved: 0, newsDelivered: 0, playerCrossings: 0 },
+    stats: {
+      trips: 0, limps: 0, forcedLegs: 0, lotsMoved: 0, coinMoved: 0, newsDelivered: 0, playerCrossings: 0,
+      famines: 0, feasts: 0, ambushes: 0, ambushesLive: 0, robberies: 0, repelled: 0, harried: 0, sweeps: 0, campsCleared: 0,
+      stashedCoin: 0, stashedGoods: 0, returnedCoin: 0, returnedGoods: 0, playerRobberies: 0,
+      contractsPosted: 0, contractsDone: 0, contractsFailed: 0, contractsExpired: 0, escrowed: 0, escrowPaid: 0, escrowRefunded: 0,
+      embargoes: 0, gifts: 0, giftCoin: 0, creditGiven: 0, creditRepaid: 0, creditForgiven: 0, couriers: 0,
+    },
   };
-  const world = build(state, [], []);
-  for (let i = 0; i < spec.settlements.length; i++) world.foundSettlement(spec.settlements[i]);
+  const { world, core, addSettlement } = build(state, [], []);
+  for (let i = 0; i < spec.settlements.length; i++) addSettlement(spec.settlements[i]);
   for (let i = 0; i < spec.roads.length; i++) world.addRoad(spec.roads[i]);
+  const camps = spec.camps ?? [];
+  for (let i = 0; i < camps.length; i++) addCamp(core, camps[i]);
+  planFirstMacros(core);
   const plaza = world.settlements[0].sim.layout.gateRoad;
   state.player.x = plaza.x;
   state.player.z = plaza.z;
@@ -348,5 +456,5 @@ export function restoreWorldSim(json: string): WorldSim {
   const save = parseWorldSave(json);
   const sims = save.sims.map((f) => restoreVillageSimFromSave(f));
   const specs: SettlementSpec[] = save.specs.map((s, i) => ({ ...s, layout: sims[i].layout }));
-  return build(save.state, sims, specs);
+  return build(save.state, sims, specs).world;
 }

@@ -15,17 +15,40 @@
  *
  * The peddler is independent: it buys with its own purse, sells at the far end, stays there, and
  * moves on after a rest. A courier carries only news.
+ *
+ * RELIEF (the realm's safety valve). A town pays the far cart out of its treasury, but its
+ * villagers pay the treasury for bread only while there is bread, and a wage less the head tax is
+ * exactly two meals. So a town whose granary runs dry stops earning, its treasury drains into
+ * wallets, it can buy still less food, and it starves beside a neighbour whose barn is full. Two
+ * rules stop that spiral, and neither makes or destroys a coin:
+ *
+ *   - Relief price. A town's cart sells grain and bread to a HUNGRY town (in a Famine, or holding
+ *     under `relief.needPct` of its food reserve) at no more than the price they fetch at home.
+ *     The posted price still climbs, and the peddler and the player still sell at it.
+ *   - Relief credit. What a hungry town cannot pay for that food it owes (`Relation.debt`, a
+ *     promise, not a bucket): up to `relief.creditMax`, repaid out of spare coin once it is fed,
+ *     written off after `relief.forgiveDays`, or at once when the limit is reached and the granary
+ *     is all but empty (`relief.direPct`). A write-off costs the debtor regard.
+ *
+ * What relief cannot do is make grain. The default realm grows about a quarter more than it eats
+ * (16 700 grain a hundred days against 13 250 baked and eaten), and a Famine takes 65 % of one
+ * town's harvest: with Famine somewhere about three days in every five there is still bread for
+ * everyone (soak run (a)); with Famine somewhere EVERY day there is not enough grain in the realm
+ * and the gorge goes hungry whatever the carts do. Even then nothing halts: the books stay
+ * honest, the wage reserve refills, and the town is fed again within days of the harvest's return
+ * (`tests/worldRealm.test.ts`). The scheduler never does that by itself: `gapDays` keeps a town's
+ * events 9 - 16 days apart, and a Famine never starts while another town is in one.
  */
 import { dayOf, nextAt } from '../clock';
 import { GOODS, cloneStock, emptyStock } from '../goods';
 import type { Stock } from '../types';
 import type { WorldCore } from './core';
-import { treasuryFloor } from './core';
+import { famineAt, hungry, treasuryFloor } from './core';
 import { cargoOf, moveGoods, purseOf, townOf, treasuryOf, worldTransfer } from './ledger';
 import { deliverNews, pickUpNews } from './news';
 import { TRADE_GOODS, priceFor, storeReserve, storeStock } from './prices';
 import { endS, otherEnd, pointAt, roadBetween, roadsOf, travelMinutesOn } from './road';
-import type { Caravan, CaravanKind, Relation, Road, SettlementId, TradeConfig, TradeGood, WorldState } from './types';
+import type { Caravan, CaravanKind, Prices, RealmRules, Relation, Road, SettlementId, Stance, TradeConfig, TradeGood, WorldState } from './types';
 
 /** "No deadline" for a phase that only ends on an order (an idle courier). JSON-safe. */
 export const NEVER = Number.MAX_SAFE_INTEGER;
@@ -41,26 +64,56 @@ export function relationOf(state: WorldState, a: SettlementId, b: SettlementId):
   return null;
 }
 
-/** Two towns that share a road have a relation; it starts cordial with the standard tariff. */
+/** The stance a regard stands for (plan §6.9). */
+export function stanceOf(rules: RealmRules, regard: number): Stance {
+  const d = rules.diplomacy;
+  if (regard >= d.allied) return 'allied';
+  if (regard >= d.cordial) return 'cordial';
+  if (regard >= d.feud) return 'tense';
+  return 'feud';
+}
+
+/** Two towns that share a road have a relation; it starts cordial with the customary tariff. */
 export function ensureRelation(core: WorldCore, a: SettlementId, b: SettlementId): Relation {
   const found = relationOf(core.state, a, b);
   if (found) return found;
+  const rules = core.state.rules;
+  const regard = rules.diplomacy.startRegard;
+  const stance = stanceOf(rules, regard);
   const r: Relation = {
-    a: Math.min(a, b), b: Math.max(a, b), regard: 0, stance: 'cordial',
-    tariff: core.state.trade.tariffPct, embargoUntil: 0, incidents: [],
+    a: Math.min(a, b), b: Math.max(a, b), regard, stance,
+    tariff: rules.diplomacy.tariff[stance], embargoUntil: 0, incidents: [],
+    embargoBy: -1, embargoRestDay: 0, decreeA: -1, decreeB: -1,
+    debt: 0, debtDay: 0, tradedDay: 0, gougedDay: 0, reliefDay: 0,
   };
   core.state.relations.push(r);
   return r;
 }
 
-function tariffPct(core: WorldCore, a: SettlementId, b: SettlementId): number {
-  const r = relationOf(core.state, a, b);
-  return r ? r.tariff : core.state.trade.tariffPct;
+/** What the gate of `at` charges a cart from `from` (% of its sales): the Chief's decree, else the stance's custom. */
+export function gateTariff(state: WorldState, from: SettlementId, at: SettlementId): number {
+  const r = relationOf(state, from, at);
+  if (!r) return state.trade.tariffPct;
+  const decree = at === r.a ? r.decreeA : r.decreeB;
+  return decree >= 0 ? decree : r.tariff;
 }
 
-function embargoed(core: WorldCore, a: SettlementId, b: SettlementId): boolean {
+export function embargoed(core: WorldCore, a: SettlementId, b: SettlementId): boolean {
   const r = relationOf(core.state, a, b);
   return !!r && r.embargoUntil > core.state.minute;
+}
+
+/** Coin `debtor` owes `creditor` for food sent on credit. */
+export function debtOf(r: Relation, debtor: SettlementId): number {
+  return debtor === r.a ? Math.max(0, r.debt) : Math.max(0, -r.debt);
+}
+
+/** How much more a hungry town may run up with a neighbour (0 when it is not hungry). */
+function creditRoom(core: WorldCore, debtor: SettlementId, creditor: SettlementId): number {
+  const r = relationOf(core.state, debtor, creditor);
+  if (!r || !hungry(core, debtor)) return 0;
+  // A town that is owed does not borrow from its debtor: what it buys comes off the debt first.
+  return Math.max(0, core.state.rules.relief.creditMax - debtOf(r, debtor) + debtOf(r, creditor));
 }
 
 // ---------------------------------------------------------------------------- creation
@@ -76,8 +129,11 @@ export function createCaravan(core: WorldCore, kind: CaravanKind, name: string, 
     cargo: emptyStock(), own: emptyStock(), purse: 0,
     blocked: false, blockedMin: 0, news: [], escort: 0, floatOut: 0, restUntilDay: 0,
     trips: 0, limps: 0, sold: 0, bought: 0, tariffPaid: 0, dividends: 0,
+    escortUntilDay: 0, ambush: 0, heldUntil: 0, delayMin: 0, watchS: 0, watchLeg: -1, turned: false, gift: 0,
+    robbed: 0, lostCoin: 0, outlawDay: 0, boxTrip: -1,
   };
   S.caravans.push(c);
+  if (kind === 'courier') S.stats.couriers++;
   // An independent trader starts with a working purse, staked by the town it sets out from.
   if (kind === 'peddler') {
     const spare = Math.max(0, core.sims[home].state.treasury - treasuryFloor(core, home));
@@ -131,6 +187,8 @@ export function pickLotList(
   const taken: number[] = TRADE_GOODS.map(() => 0);
   const out: TradeGood[] = [];
   let spent = 0;
+  // A town in a Famine is sent food before anything else (plan §6.8).
+  const starving = famineAt(core.state, to);
   while (out.length < slots) {
     let best = -1, bestMargin = 0;
     for (let i = 0; i < TRADE_GOODS.length; i++) {
@@ -141,7 +199,7 @@ export function pickLotList(
       const landed = storeStock(simT, g) + inTransitTo(core, to, g, except) + taken[i] * tc.lot[g];
       const there = Math.min(pT[g], priceFor(tc, g, storeReserve(simT, g), landed));
       if (!worthCarrying(tc, pF[g], there)) continue;
-      const margin = (there - pF[g]) * tc.lot[g];
+      const margin = (there - pF[g]) * tc.lot[g] + (starving && (g === 'grain' || g === 'bread') ? 100000 : 0);
       if (margin > bestMargin) {
         bestMargin = margin;
         best = i;
@@ -185,6 +243,24 @@ function valueAt(core: WorldCore, s: SettlementId, list: TradeGood[]): number {
   return v;
 }
 
+/**
+ * What a cart from `from` is paid per unit of `g` at `at`: the posted price, except that food
+ * goes to a hungry town at no more than it fetches at home (the relief price).
+ */
+export function salePrice(core: WorldCore, from: SettlementId, at: SettlementId, g: TradeGood): number {
+  const S = core.state, p = S.settlements[at].prices[g];
+  if ((g !== 'grain' && g !== 'bread') || !hungry(core, at) || !relationOf(S, from, at)) return p;
+  return Math.min(p, S.settlements[from].prices[g]);
+}
+
+/** What `from`'s cart would be paid for these lots at `at`. */
+function saleValueAt(core: WorldCore, from: SettlementId, at: SettlementId, list: TradeGood[]): number {
+  const tc = core.state.trade;
+  let v = 0;
+  for (let i = 0; i < list.length; i++) v += tc.lot[list[i]] * salePrice(core, from, at, list[i]);
+  return v;
+}
+
 /** A traded good is short in a town when its posted price has climbed to `shortFactor` x base. */
 function shortOf(core: WorldCore, s: SettlementId, list: TradeGood[]): boolean {
   const tc = core.state.trade, p = core.state.settlements[s].prices;
@@ -200,6 +276,11 @@ function setPhase(core: WorldCore, c: Caravan, phase: Caravan['phase'], minutes:
   c.phaseDeadline = minutes >= NEVER ? NEVER : core.state.minute + minutes;
 }
 
+/** The carrier stands in `at` before a leg to `to`: the town's news can still be put aboard. */
+function standing(core: WorldCore, c: Caravan, at: SettlementId, to: SettlementId): void {
+  core.emit({ type: 'caravanLoading', id: c.id, kind: c.kind, name: c.name, at, to, leavesAt: c.phaseDeadline });
+}
+
 function goIdle(core: WorldCore, c: Caravan): void {
   const S = core.state;
   const gate = core.sims[c.home].layout.gateRoad;
@@ -210,6 +291,12 @@ function goIdle(core: WorldCore, c: Caravan): void {
   c.blocked = false;
   c.blockedMin = 0;
   c.floatOut = 0;
+  c.ambush = 0;
+  c.heldUntil = 0;
+  c.delayMin = 0;
+  c.turned = false;
+  c.gift = 0;
+  c.escort = 0;
   c.x = gate.x;
   c.z = gate.z;
   const road = S.roads[c.road];
@@ -226,7 +313,41 @@ function startLeg(core: WorldCore, c: Caravan, phase: 'outbound' | 'inbound'): v
   const tc = core.state.trade, road = core.state.roads[c.road];
   c.blocked = false;
   c.blockedMin = 0;
+  c.ambush = 0;
+  c.heldUntil = 0;
+  c.delayMin = 0;
   setPhase(core, c, phase, travelMinutesOn(road, tc.classes[c.kind].speed) + tc.maxBlockedMin + tc.legSlackMin);
+}
+
+/**
+ * The trip a chartered cart would make from its yard right now: every neighbour weighed, the one
+ * that moves the most lots. Null when no trip is worth making. Reads only (the Notice Board asks
+ * it before dawn whether today's cart will need an escort).
+ */
+export function cartTrip(core: WorldCore, c: Caravan): { road: Road; pick: LotPick[] } | null {
+  const S = core.state, tc = S.trade, cls = tc.classes[c.kind];
+  const roads = roadsOf(S.roads, c.home);
+  let bestRoad: Road | null = null, bestPick: LotPick[] = [], bestScore = 0;
+  for (let i = 0; i < roads.length; i++) {
+    const to = otherEnd(roads[i], c.home);
+    if (embargoed(core, c.home, to)) continue;
+    const out = pickLotList(core, c.home, to, cls.slots, NEVER, c.id);
+    const back = pickLotList(core, to, c.home, cls.slots, NEVER, c.id);
+    const urgent = (out.length > 0 && shortOf(core, to, out)) || (back.length > 0 && shortOf(core, c.home, back));
+    // Do not haul what the far town cannot pay for: its spare coin plus whatever it can give in barter.
+    // A hungry town is sent food it cannot pay for yet, on credit (`relief`).
+    const budget = Math.max(0, core.sims[to].state.treasury - treasuryFloor(core, to)) + valueAt(core, to, back)
+      + creditRoom(core, to, c.home);
+    while (out.length > 0 && saleValueAt(core, c.home, to, out) > budget) out.pop();
+    if (out.length < tc.minLots && !(urgent && out.length + back.length > 0)) continue;
+    const score = out.length + back.length;
+    if (score > bestScore) {
+      bestScore = score;
+      bestRoad = roads[i];
+      bestPick = tallyLots(out);
+    }
+  }
+  return bestRoad ? { road: bestRoad, pick: bestPick } : null;
 }
 
 /** Morning in the yard: is there a trip worth making, and to whom? */
@@ -271,28 +392,13 @@ function decide(core: WorldCore, c: Caravan): void {
       }
     }
     setPhase(core, c, 'loading', tc.loadMin);
+    standing(core, c, c.home, c.dest);
     return;
   }
 
   // A chartered cart: weigh every neighbour, take the trip that moves the most.
-  let bestRoad: Road | null = null, bestPick: LotPick[] = [], bestScore = 0;
-  for (let i = 0; i < roads.length; i++) {
-    const to = otherEnd(roads[i], c.home);
-    if (embargoed(core, c.home, to)) continue;
-    const out = pickLotList(core, c.home, to, cls.slots, NEVER, c.id);
-    const back = pickLotList(core, to, c.home, cls.slots, NEVER, c.id);
-    const urgent = (out.length > 0 && shortOf(core, to, out)) || (back.length > 0 && shortOf(core, c.home, back));
-    // Do not haul what the far town cannot pay for: its spare coin plus whatever it can give in barter.
-    const budget = Math.max(0, core.sims[to].state.treasury - treasuryFloor(core, to)) + valueAt(core, to, back);
-    while (out.length > 0 && valueAt(core, to, out) > budget) out.pop();
-    if (out.length < tc.minLots && !(urgent && out.length + back.length > 0)) continue;
-    const score = out.length + back.length;
-    if (score > bestScore) {
-      bestScore = score;
-      bestRoad = roads[i];
-      bestPick = tallyLots(out);
-    }
-  }
+  const trip = cartTrip(core, c);
+  const bestRoad = trip ? trip.road : null, bestPick = trip ? trip.pick : [];
   if (!bestRoad) return wait();
   c.dest = otherEnd(bestRoad, c.home);
   c.road = bestRoad.id;
@@ -301,6 +407,8 @@ function decide(core: WorldCore, c: Caravan): void {
   // The float: working coin for the far end, never taken out of the wage money.
   const spare = Math.max(0, core.sims[c.home].state.treasury - treasuryFloor(core, c.home));
   c.floatOut = worldTransfer(core, treasuryOf(c.home), purseOf(c.id), Math.min(Math.max(0, cls.float - c.purse), spare), 'caravan float');
+  // After a robbery the Guard Captain details a guard to ride along for a few days.
+  c.escort = dayOf(now) <= c.escortUntilDay ? 1 : 0;
   // The town's own surplus goes aboard.
   for (let i = 0; i < bestPick.length; i++) {
     const g = bestPick[i].good;
@@ -308,11 +416,14 @@ function decide(core: WorldCore, c: Caravan): void {
     c.own[g] += got;
   }
   setPhase(core, c, 'loading', tc.loadMin);
+  standing(core, c, c.home, c.dest);
 }
 
 function depart(core: WorldCore, c: Caravan): void {
   const S = core.state, road = S.roads[c.road];
   if (!road) return limpHome(core, c, 'no road');
+  // An embargo declared while the cart was loading: it never leaves the yard.
+  if (c.kind === 'cart' && embargoed(core, c.home, c.dest)) return limpHome(core, c, 'embargo');
   pickUpNews(core, c, c.home, c.dest);
   startLeg(core, c, 'outbound');
   c.restUntilDay = dayOf(S.minute) + (c.kind === 'peddler' ? S.trade.peddlerRestDays : 0);
@@ -332,6 +443,8 @@ function travel(core: WorldCore, c: Caravan): void {
   if (S.minute >= c.phaseDeadline) {
     forced = true;
   } else {
+    // Stopped by an ambush, or still shaking off the beasts that harried it.
+    if (c.ambush !== 0 || S.minute < c.heldUntil) return;
     if (c.blocked && c.blockedMin < tc.maxBlockedMin) {
       c.blockedMin++;
       // The crew lay planks: after `maxBlockedMin` on one leg nothing holds the cart any longer.
@@ -352,6 +465,8 @@ function travel(core: WorldCore, c: Caravan): void {
   c.s = target;
   place(c, road);
   c.blocked = false;
+  c.ambush = 0;
+  c.heldUntil = 0;
   if (c.phase === 'outbound') arriveOut(core, c, forced);
   else arriveHome(core, c, forced);
 }
@@ -359,14 +474,29 @@ function travel(core: WorldCore, c: Caravan): void {
 function arriveOut(core: WorldCore, c: Caravan, forced: boolean): void {
   const tc = core.state.trade;
   const turnedBack = c.kind === 'cart' && embargoed(core, c.home, c.dest);
+  c.turned = turnedBack;
   core.emit({ type: 'caravanArrived', id: c.id, at: c.dest, forced, turnedBack });
   deliverNews(core, c, c.dest);
   if (c.kind === 'peddler') {
     peddle(core, c);
     return;
   }
+  if (c.kind === 'courier' && c.gift > 0) {
+    // A Chief's gift: real coin, from one treasury to the other, by way of the rider's purse.
+    const d = core.state.rules.diplomacy;
+    const amount = worldTransfer(core, purseOf(c.id), treasuryOf(c.dest), c.gift, 'gift');
+    c.gift = 0;
+    core.state.stats.gifts++;
+    core.state.stats.giftCoin += amount;
+    core.emit({
+      type: 'giftDelivered', from: c.home, to: c.dest, amount,
+      regard: Math.min(d.giftMaxRegard, Math.floor(amount / Math.max(1, d.giftCoinPerRegard))),
+    });
+  }
   if (c.kind === 'cart' && !turnedBack) trade(core, c);
-  setPhase(core, c, 'trading', c.kind === 'courier' ? tc.courierRestMin : tc.tradeMin);
+  // A cart turned back at an embargoed gate does not wait: it walks its load home.
+  setPhase(core, c, 'trading', c.kind === 'courier' ? tc.courierRestMin : turnedBack ? 0 : tc.tradeMin);
+  standing(core, c, c.dest, c.home);
 }
 
 function arriveHome(core: WorldCore, c: Caravan, forced: boolean): void {
@@ -400,19 +530,35 @@ function trade(core: WorldCore, c: Caravan): void {
   const picks = pickLots(core, at, c.home, cls.slots, NEVER, c.id);
   for (let i = 0; i < picks.length; i++) for (let k = 0; k < picks[i].lots; k++) buys.push(picks[i].good);
   const carried = sells.length;
-  const value = (list: TradeGood[]): number => {
+  // What the cart is paid per good (food goes to a hungry town at the relief price).
+  const paid = emptyStock();
+  let relief = false;
+  for (let i = 0; i < TRADE_GOODS.length; i++) {
+    paid[TRADE_GOODS[i]] = salePrice(core, c.home, at, TRADE_GOODS[i]);
+    if (paid[TRADE_GOODS[i]] < prices[TRADE_GOODS[i]]) relief = true;
+  }
+  const value = (list: TradeGood[], p: Prices): number => {
     let v = 0;
-    for (let i = 0; i < list.length; i++) v += tc.lot[list[i]] * prices[list[i]];
+    for (let i = 0; i < list.length; i++) v += tc.lot[list[i]] * p[list[i]];
     return v;
   };
-  const pct = tariffPct(core, c.home, at);
-  const payable = Math.max(0, core.sims[at].state.treasury - treasuryFloor(core, at));
+  const pct = gateTariff(S, c.home, at);
+  const cash = Math.max(0, core.sims[at].state.treasury - treasuryFloor(core, at));
+  // Relief: a hungry host that cannot pay takes the food now and owes the rest (no coin is made).
+  const credit = creditRoom(core, at, c.home);
+  // Only food is sold on credit: the promise never covers more than the grain and bread in the sale.
+  const foodValue = (list: TradeGood[]): number => {
+    let v = 0;
+    for (let i = 0; i < list.length; i++) if (list[i] === 'grain' || list[i] === 'bread') v += tc.lot[list[i]] * paid[list[i]];
+    return v;
+  };
   let sale = 0, buy = 0, tariff = 0;
   for (let guard = 0; guard < 64; guard++) {
-    sale = value(sells);
-    buy = value(buys);
+    sale = value(sells, paid);
+    buy = value(buys, prices);
     tariff = Math.round((sale * pct) / 100);
     const unsold = carried - sells.length;
+    const payable = cash + Math.min(credit, foodValue(sells));
     if (unsold + buys.length > cls.slots && buys.length > 0) buys.pop();
     else if (sale - buy > payable && sells.length > 0) sells.pop(); // the host cannot pay for this lot
     else if (c.purse + sale - buy - tariff < 0 && buys.length > 0) buys.pop(); // the cart cannot pay for this one
@@ -437,12 +583,17 @@ function trade(core: WorldCore, c: Caravan): void {
   sale = 0;
   buy = 0;
   for (let i = 0; i < TRADE_GOODS.length; i++) {
-    sale += sold[TRADE_GOODS[i]] * prices[TRADE_GOODS[i]];
+    sale += sold[TRADE_GOODS[i]] * paid[TRADE_GOODS[i]];
     buy += bought[TRADE_GOODS[i]] * prices[TRADE_GOODS[i]];
   }
   let net = 0;
-  if (sale >= buy) net = worldTransfer(core, treasuryOf(at), purseOf(c.id), sale - buy, 'caravan settlement');
-  else net = -worldTransfer(core, purseOf(c.id), treasuryOf(at), buy - sale, 'caravan settlement');
+  if (sale >= buy) {
+    const due = sale - buy;
+    net = worldTransfer(core, treasuryOf(at), purseOf(c.id), credit > 0 ? Math.min(due, cash) : due, 'caravan settlement');
+    if (credit > 0 && due > net) owe(core, at, c.home, due - net);
+  } else {
+    net = -worldTransfer(core, purseOf(c.id), treasuryOf(at), buy - sale, 'caravan settlement');
+  }
   tariff = worldTransfer(core, purseOf(c.id), treasuryOf(at), Math.round((sale * pct) / 100), 'tariff');
   const host = S.settlements[at];
   host.today.spent += sale; host.total.spent += sale;
@@ -455,14 +606,14 @@ function trade(core: WorldCore, c: Caravan): void {
   c.bought += buy;
   c.tariffPaid += tariff;
   S.stats.lotsMoved += sells.length + buys.length;
-  core.emit({ type: 'caravanTraded', id: c.id, at, sold, bought, saleValue: sale, buyValue: buy, tariff, net });
+  core.emit({ type: 'caravanTraded', id: c.id, at, sold, bought, saleValue: sale, buyValue: buy, tariff, net, relief: relief && sold.grain + sold.bread > 0 });
 }
 
 /** The peddler at a new town: sell what the town can pay for, pay the gate, settle in. */
 function peddle(core: WorldCore, c: Caravan): void {
   const S = core.state, tc = S.trade, at = c.dest, from = c.home;
   const prices = S.settlements[at].prices;
-  const pct = tariffPct(core, from, at);
+  const pct = gateTariff(S, from, at);
   const sold = emptyStock();
   let sale = 0;
   for (let i = 0; i < TRADE_GOODS.length; i++) {
@@ -513,7 +664,10 @@ function unload(core: WorldCore, c: Caravan): void {
   c.dividends += returned - floatOut;
   c.trips++;
   S.stats.trips++;
-  core.emit({ type: 'caravanReturned', id: c.id, home: c.home, imports, returned, dividend: returned - floatOut, limped: false, reason: 'home' });
+  core.emit({
+    type: 'caravanReturned', id: c.id, home: c.home, imports, returned, dividend: returned - floatOut, limped: false,
+    reason: c.turned ? 'turned back' : 'home',
+  });
   goIdle(core, c);
 }
 
@@ -586,6 +740,16 @@ function tickCaravan(core: WorldCore, c: Caravan): void {
   }
 }
 
+/** Record that `debtor` owes `creditor` `amount` more for food it could not pay for. */
+function owe(core: WorldCore, debtor: SettlementId, creditor: SettlementId, amount: number): void {
+  const r = relationOf(core.state, debtor, creditor);
+  if (!r || amount <= 0) return;
+  r.debt += debtor === r.a ? amount : -amount;
+  if (r.debtDay === 0) r.debtDay = dayOf(core.state.minute);
+  core.state.stats.creditGiven += amount;
+  core.emit({ type: 'reliefCredit', debtor, creditor, credit: amount, repaid: 0, forgiven: 0, owed: debtOf(r, debtor) });
+}
+
 /** One sim-minute for every caravan, in id order. */
 export function tickCaravans(core: WorldCore): void {
   const list = core.state.caravans;
@@ -594,9 +758,10 @@ export function tickCaravans(core: WorldCore): void {
 
 /**
  * Send a rider with the news from one town to a neighbour. Reuses an idle courier stabled at
- * `from`, or hires one. Returns null when no road joins the two.
+ * `from`, or hires one (with `cap` > 0: only while the town keeps fewer riders than that).
+ * Returns null when no road joins the two or no rider can be spared.
  */
-export function dispatchCourier(core: WorldCore, from: SettlementId, to: SettlementId): Caravan | null {
+export function dispatchCourier(core: WorldCore, from: SettlementId, to: SettlementId, cap = 0): Caravan | null {
   const S = core.state;
   if (!core.sims[from] || !core.sims[to]) return null;
   const road = roadBetween(S.roads, from, to);
@@ -609,11 +774,16 @@ export function dispatchCourier(core: WorldCore, from: SettlementId, to: Settlem
       break;
     }
   }
-  if (!c) c = createCaravan(core, 'courier', `${S.settlements[from].name} Courier`, from);
+  if (!c) {
+    if (cap > 0 && S.caravans.filter((k) => k.kind === 'courier' && k.home === from).length >= cap) return null;
+    c = createCaravan(core, 'courier', `${S.settlements[from].name} Courier`, from);
+  }
   c.dest = to;
   c.road = road.id;
   c.s = endS(road, from);
   c.tripStart = S.minute;
+  // A rider is gone the minute he is sent: his saddlebag holds what the town knows right now.
+  core.emit({ type: 'caravanLoading', id: c.id, kind: c.kind, name: c.name, at: from, to, leavesAt: S.minute });
   depart(core, c);
   return c;
 }

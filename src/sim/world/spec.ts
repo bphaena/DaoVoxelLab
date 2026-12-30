@@ -10,7 +10,7 @@ import { REDSTONE_GORGE_CAST } from '../casts/redstoneGorge';
 import { emeraldHollowLayout } from '../layouts/emeraldHollow';
 import { redstoneGorgeLayout } from '../layouts/redstoneGorge';
 import { TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS } from './road';
-import type { RoadSpec, SettlementSpec, WorldSpec } from './types';
+import type { CampSpec, RoadSpec, SettlementSpec, WorldSpec } from './types';
 
 /** The voxel world the realm is laid out in. */
 export const WORLD_SIZE = { x: 768, y: 64, z: 384 } as const;
@@ -80,11 +80,26 @@ export function tradeRoadSpec(): RoadSpec {
   };
 }
 
+/**
+ * What lives beside the Trade Road (plan §6.10): bandits in the pass south of the border, a
+ * cult's shrine in the hills north of the road, wolves in the Emerald woods and the spirit boar
+ * in a thicket on the Redstone side.
+ */
+export function defaultCamps(): CampSpec[] {
+  return [
+    { kind: 'bandits', name: 'Broken Axle Camp', site: { x: 430, z: 300 }, strength: 3, cap: 4 },
+    { kind: 'cultists', name: 'Hollow Moon Shrine', site: { x: 330, z: 110 }, strength: 3, cap: 4, elder: true },
+    { kind: 'wolves', name: 'Wolf Den', site: { x: 300, z: 320 }, strength: 3, cap: 4 },
+    { kind: 'boar', name: 'Boar Thicket', site: { x: 460, z: 130 }, strength: 1, cap: 1 },
+  ];
+}
+
 export function defaultWorldSpec(): WorldSpec {
   return {
     size: { ...WORLD_SIZE },
     settlements: [emeraldHollowSpec(), redstoneGorgeSpec()],
     roads: [tradeRoadSpec()],
     peddler: { name: 'Old Pan the Peddler', home: 0 },
+    camps: defaultCamps(),
   };
 }

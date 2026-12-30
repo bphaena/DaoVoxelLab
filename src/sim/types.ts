@@ -793,7 +793,8 @@ export type SimEvent =
   | { type: 'ordersIssued'; day: number; byChief: boolean }
   | { type: 'surplusBanked'; day: number; byScribe: boolean }
   | { type: 'raidStarted'; id: number; target: PlaceId; goblins: number; slimes: number; x: number; z: number }
-  | { type: 'raidEnded'; id: number; target: PlaceId; size: number; slain: number; stolen: number; repelled: boolean; live: boolean }
+  /** `stolen` = `stolenBread + stolenGrain`: what the pack got away with (already out of the books). */
+  | { type: 'raidEnded'; id: number; target: PlaceId; size: number; slain: number; stolen: number; stolenBread: number; stolenGrain: number; repelled: boolean; live: boolean }
   | { type: 'chamberCleared'; chamber: ChamberId }
   | { type: 'caveRespawn'; chamber: ChamberId }
   | { type: 'xpGained'; amount: number; reason: string; level: number; leveled: boolean }
