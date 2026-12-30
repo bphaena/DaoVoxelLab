@@ -18,6 +18,13 @@ Detailed engineering for Phase 1 Steps 1–2 lives in [`MILESTONE1_PLAN.md`](./M
 - **Dojo Master**: spar with him; he teaches Skill #1 first and Skill #2 at a higher level.
 - Blacksmith forging better swords from monster and cave materials.
 
+### Step 2.5 — Combat feel, scale and guard pursuit (after Playtest Stop #2)
+- Destruction tiers: sword combo and starter Qi skills carve nothing; only the Qi Rocket and the Stone Guardian crater.
+- `C` Shockwave Slam buffed (wider, harder, pops enemies up and out, floor stays whole).
+- Guards chain roof-to-roof leaps and blitz; combat NPCs hop pits and gaps in torn-up ground.
+- Guardian's Hall at twice the floor with a 13-voxel vault; bigger grotto, camp and tunnels; four flat meadows.
+- The three prefab packs merged into one 40-building catalog.
+
 ### Step 3 — `WORDS TO ME`
 - **3A**: Fact-Graph, Personalities and Lego Building-Block Dialogue.
 - **3B**: Autonomous NPC Brains, Romance, Rivalries, Schemes and Local Succession.

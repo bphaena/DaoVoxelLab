@@ -1,5 +1,6 @@
 /**
- * Milestone 1 · Step 2 ("Put 'em up") screenshots + perf probe.
+ * Milestone 1 · Step 2 ("Put 'em up") + Step 2.5 (combat feel, scale, guard pursuit) screenshots
+ * + perf probe.
  *
  *   npm run dev                                   # in one terminal
  *   node scripts/combat-shots.cjs                 # all scenes -> docs/screenshots/combat/
@@ -198,6 +199,77 @@ const HELPERS = () => {
     /** Day guards only (the night guard is asleep by day). */
     awakeGuards() { return H.guards().filter((r) => !['sleep', 'ko'].includes(H.S.villagers[r.actor.vid].action)); },
     unlock() { ctx.tuning.unlockAllSkills = 1; __dao.step(1 / 60); },
+    /** A duel for the camera: every guard but `rig` sits this one out (knocked down, off the roofs). */
+    onlyGuard(rig) {
+      for (const r of H.guards()) if (r !== rig) H.S.villagers[r.actor.vid].koMinutes = 600;
+      __dao.step(1 / 60);
+    },
+    /** Solid voxels in the box of half-size `r` around `c`: the proof that a move carved nothing. */
+    solids(c, r = 8, ry = r) {
+      let n = 0;
+      const cx = Math.floor(c.x), cy = Math.floor(c.y), cz = Math.floor(c.z);
+      for (let y = cy - ry; y <= cy + ry; y++) for (let z = cz - r; z <= cz + r; z++) for (let x = cx - r; x <= cx + r; x++)
+        if (ctx.world.isSolid(x, y, z)) n++;
+      return n;
+    },
+    /**
+     * Stand `dist` from the inn's street wall, squared up to a plain stretch of it (no post, no
+     * door in the way). Returns the point on the wall the blade will meet.
+     */
+    faceWall(dist = 2.2) {
+      const pl = H.place('inn');
+      let z = pl.z;
+      while (z < pl.z + 14 && ctx.world.isSolid(pl.x, 11, z + 1) === ctx.world.isSolid(pl.x, 11, z)) z++;
+      let best = null;
+      for (const dx of [0, 2, -2, 3, -3, 4, -4, 5, -5, 1, -1, 6, -6, 7, -7]) {
+        const x = pl.x + dx + 0.5;
+        const g = dbg.runtime.ground(x, z + 7);
+        const hit = ctx.world.raycast(x, g.y + 1.15, g.z + 0.5, 0, 0, -1, 14);
+        if (!hit) continue;
+        // A wall, not a lamp post: solid all round the hit, and open ground between it and us.
+        let wall = true;
+        for (const ox of [-1, 0, 1]) for (const oy of [-1, 0, 1, 2]) if (!ctx.world.isSolid(hit.x + ox, hit.y + oy, hit.z)) wall = false;
+        // ...with nothing standing beside the fighter that would fill the picture.
+        const open = H.roomy(V(x + 3, g.y + 2.5, hit.pz + dist + 1.5), 1) && H.roomy(V(x - 3, g.y + 2.5, hit.pz + dist + 1.5), 1);
+        if (!wall) continue;
+        const score = (open ? 100 : 0) - hit.pz;
+        if (!best || score > best.score) best = { x, hit, y: g.y, score, open };
+      }
+      if (!best) return null;
+      const wall = V(best.x, best.y + 1.25, best.hit.pz);
+      H.stand(V(best.x, best.y, best.hit.pz + dist), wall);
+      return wall;
+    },
+    /** Two flat rooftops with a real street between them: Roof A to draw a guard up, Roof B to run to. */
+    roofPair() {
+      const roofs = H.roofs();
+      let pair = null;
+      const street = (a, b, d) => {
+        let n = 0;
+        for (let k = 1; k < d; k++) if (ctx.world.surfaceY(Math.round(a.x + ((b.x - a.x) * k) / d), Math.round(a.z + ((b.z - a.z) * k) / d)) <= 10) n++;
+        return n;
+      };
+      for (const a of roofs) for (const b of roofs) {
+        const d = Math.hypot(a.x - b.x, a.z - b.z);
+        if (d < 10 || d > 16.5 || Math.abs(a.y - b.y) > 3) continue;
+        const gap = street(a, b, Math.round(d));
+        // Widest street first, then the shortest hop across it (both standing near their eaves).
+        if (gap >= 5 && (!pair || gap > pair.street || (gap === pair.street && d < pair.d))) pair = { a, b, d, street: gap };
+      }
+      return pair;
+    },
+    /** Flat rooftops (a 3x3 of level cells well above the street), for rooftop chases. */
+    roofs(x0 = 104, x1 = 154, z0 = 104, z1 = 154) {
+      const out = [];
+      for (let x = x0; x < x1; x++) for (let z = z0; z < z1; z++) {
+        const y = ctx.world.surfaceY(x, z);
+        if (y < 14 || y > 22) continue;
+        let flat = true;
+        for (let dz = -1; dz <= 1 && flat; dz++) for (let dx = -1; dx <= 1 && flat; dx++) if (Math.abs(ctx.world.surfaceY(x + dx, z + dz) - y) > 1) flat = false;
+        if (flat) out.push({ x, y, z });
+      }
+      return out;
+    },
     hud() {
       const h = ctx.village.hud;
       return { clock: h.clock, alarm: H.S.crime.level, raid: h.raid, gear: h.gear, prompt: h.prompt, hp: Math.round(ctx.player.state.hp) };
@@ -644,19 +716,31 @@ const SCENES = {
     const slimes = () => H.mobs('slime');
     H.run(0.4);
     // A ring of slimes closing in, none of them on top of the player yet (they would hide the caster).
-    const ringed = () => { const d = slimes().map((s) => s.position.distanceTo(H.me)); return d.filter((x) => x < 5.5).length >= 3 && Math.min(...d) > 2.4; };
-    if (H.until(ringed, 12) < 0) H.until(() => slimes().filter((s) => s.position.distanceTo(H.me) < 5).length >= 3, 20);
+    const ringed = () => { const d = slimes().map((s) => s.position.distanceTo(H.me)); return d.filter((x) => x < 6.5).length >= 3 && Math.min(...d) > 2.4; };
+    if (H.until(ringed, 12) < 0) H.until(() => slimes().filter((s) => s.position.distanceTo(H.me) < 6).length >= 3, 20);
     H.until(() => ctx.player.state.onGround, 2);
     const y0 = H.me.y;
+    const at = H.me.clone();
+    const solidBefore = H.solids(at, 10, 5);
+    let carved = 0;
+    const off = ctx.events.on('explosion', (e) => { carved += e.removed; });
+    const hpBefore = slimes().concat(H.mobs('mini')).reduce((a, m) => a + m.hp, 0);
     const cast = ctx.combat.castSkill(0);
     let peak = y0;
     H.until(() => { peak = Math.max(peak, H.me.y); return peak > y0 + 0.8 && H.me.y <= y0 + 0.08; }, 3);
-    H.run(0.15); // the ring is racing outward, the dust is thrown clear of the caster
+    H.run(0.34); // past the hit-stop: the ground wave is near its edge, the cracks glow, the slimes are in the air
+    if (typeof off === 'function') off();
     const c = H.me.clone();
-    const target = c.clone().add(H.V(0, 0.9, 0));
-    const eye = H.clearEye([target, c.clone().add(H.V(0, 1.6, 0))], H.ring(c, [5.5, 6.5, 4.8], [6.8, 7.8, 6], 16, 0.6));
+    const lifted = H.mobs().filter((m) => m.position.distanceTo(c) < 12 && m.position.y > c.y + 0.6).length;
+    const target = c.clone().add(H.V(0, 1.1, 0));
+    // Low enough that a slime in the air is seen above the floor, high enough to read the ring.
+    const eye = H.clearEye([target, c.clone().add(H.V(0, 1.6, 0))], H.ring(c, [10.5, 9.5, 11.5, 8.5], [4.6, 5.4, 3.8, 6.2], 16, 0.6));
     H.cam(eye, target);
-    return { cast, nearest: H.r1(Math.min(...slimes().concat(H.mobs('mini')).map((s) => s.position.distanceTo(c)))), meY: H.r1(c.y), y0: H.r1(y0), peak: H.r1(peak - y0), slimes: slimes().length, minis: H.mobs('mini').length, cooldown: H.r1(ctx.game.skills.cooldown[0]), eye: eye.toArray().map(H.r1) };
+    return {
+      cast, floorVoxelsBefore: solidBefore, floorVoxelsAfter: H.solids(at, 10, 5), carved, lifted,
+      damageDealt: Math.round(hpBefore - H.mobs().filter((m) => m.kind === 'slime' || m.kind === 'mini').reduce((a, m) => a + m.hp, 0)),
+      meY: H.r1(c.y), y0: H.r1(y0), peak: H.r1(peak - y0), slimes: slimes().length, minis: H.mobs('mini').length, cooldown: H.r1(ctx.game.skills.cooldown[0]), eye: eye.toArray().map(H.r1),
+    };
   },
   'c24-skill-crescent-sword-wave': () => {
     const { ctx } = __dao;
@@ -683,6 +767,227 @@ const SCENES = {
     const cast = ctx.combat.castSkill(2);
     H.run(0.07, aim);
     return { waited: t, cast, cooldown: H.r1(ctx.game.skills.cooldown[2]), ...H.hud() };
+  },
+
+  // ------------------------------------------------------------------ step 2.5: feel, scale, pursuit
+  'c28-sword-finisher-sparks-off-the-wall': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    // The inn's street wall at arm's length: the whole 3-hit combo lands on it.
+    const wall = H.faceWall(2.3);
+    if (!wall) return { error: 'no plain wall found' };
+    const home = H.me.clone();
+    const aim = () => { ctx.player.teleport(home, ctx.player.state.yaw, ctx.player.state.pitch); H.look(wall, 0.0); };
+    H.run(0.3, aim);
+    const before = H.solids(wall, 7);
+    let carved = 0, blasts = 0;
+    const off = ctx.events.on('explosion', (e) => { carved += e.removed; blasts++; });
+    const fired = [];
+    for (let i = 0; i < 3; i++) {
+      fired.push(ctx.combat.primaryFire() !== false);
+      H.run(i < 2 ? 0.3 : 0.13, aim); // the finisher: its cut glowing on the stone, sparks still flying
+    }
+    if (typeof off === 'function') off();
+    // Along the wall, close to it: the swordsman side-on, and the cut he left lying on the face of the stone.
+    const me = H.me.clone();
+    const cands = [];
+    for (const dx of [4.6, -4.6, 5.6, -5.6, 3.8, -3.8]) for (const h of [1.9, 2.5, 1.4]) for (const dz of [1.3, 1.7, 1.0, 2.1]) cands.push(H.V(wall.x + dx, me.y + h, wall.z + dz));
+    const eye = H.clearEye([wall.clone().add(H.V(0, 0, 0.15)), me.clone().add(H.V(0, 1.3, 0)), wall.clone().add(H.V(0, -1, 0.15)), me.clone().add(H.V(0, 0.3, 0))], cands, 0.2);
+    H.cam(eye, H.V(wall.x, me.y + 1.25, wall.z + 0.9));
+    return { wallAt: wall.toArray().map(H.r1), dist: H.r1(H.me.z - wall.z), fired, eye: eye.toArray().map(H.r1), wallVoxelsBefore: before, wallVoxelsAtImpact: H.solids(wall, 7), carved, blasts, alarm: H.S.crime.level, ...H.hud() };
+  },
+  'c29-sword-combo-wall-still-whole': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    const wall = H.faceWall(2.3);
+    if (!wall) return { error: 'no plain wall found' };
+    const home = H.me.clone();
+    const aim = () => { ctx.player.teleport(home, ctx.player.state.yaw, ctx.player.state.pitch); H.look(wall, 0.0); };
+    const before = H.solids(wall, 7);
+    let carved = 0;
+    const off = ctx.events.on('explosion', (e) => { carved += e.removed; });
+    // Four full combos (12 swings, 4 finishers and their waves), then V and Q, into the same wall.
+    let swings = 0;
+    for (let i = 0; i < 12; i++) { ctx.combat.primaryFire(); swings++; H.run(0.3, aim); }
+    H.unlock();
+    ctx.combat.castSkill(1); // V crescent wave, point blank
+    H.run(0.6, aim);
+    ctx.combat.castSkill(2); // Q thunder palm
+    H.run(0.5, aim);
+    ctx.combat.primaryFire();
+    H.run(0.08, aim); // one more cut for the picture
+    if (typeof off === 'function') off();
+    const after = H.solids(wall, 7);
+    // Side-on and close: the swordsman, the blade's arc, and the wall he has been hacking at.
+    const me = H.me.clone();
+    const mid = H.V(me.x, me.y + 1.3, (me.z + wall.z) / 2);
+    const cands = [];
+    for (const dx of [5.5, -5.5, 4.5, -4.5, 6.5, -6.5]) for (const h of [1.2, 2, 0.6]) for (const dz of [1.6, 2.6, 0.6]) cands.push(H.V(me.x + dx, me.y + 1.3 + h, me.z + dz));
+    const eye = H.clearEye([mid, me.clone().add(H.V(0, 1.3, 0)), wall], cands, 0.6);
+    H.cam(eye, mid);
+    return { swings, skills: ['V', 'Q'], wallVoxelsBefore: before, wallVoxelsAfter: after, carved, alarm: H.S.crime.level, eye: eye.toArray().map(H.r1) };
+  },
+  'c30-guard-roof-to-roof-blitz': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    H.stand(H.V(128.5, 9, 140.5));
+    const crime = H.wanted();
+    H.run(3);
+    const pair = H.roofPair();
+    if (!pair) return { error: 'no roof pair' };
+    const A = H.V(pair.a.x + 0.5, pair.a.y + 1, pair.a.z + 0.5), B = H.V(pair.b.x + 0.5, pair.b.y + 1, pair.b.z + 0.5);
+    H.stand(A);
+    // A guard makes it onto Roof A beside the player.
+    let rig = null;
+    const up = H.until(() => {
+      rig = H.awakeGuards().find((r) => !r.actor.body.hopping && Math.abs(r.actor.body.position.y - H.me.y) < 1.6 && H.gpos(r).distanceTo(H.me) < 7);
+      return !!rig;
+    }, 60);
+    if (!rig) return { error: 'no guard reached roof A', crime, A: A.toArray().map(H.r1) };
+    H.onlyGuard(rig);
+    // "They can't follow me over there": hop to Roof B.
+    H.stand(B, H.gpos(rig).add(H.V(0, 1, 0)));
+    const leapsBefore = rig.pursuit.leaps;
+    const b = rig.actor.body;
+    let t = 0, launched = -1, from = null, air = null;
+    while (t < 8 && !air) {
+      H.top();
+      H.look(H.gpos(rig).add(H.V(0, 1, 0)));
+      __dao.step(1 / 60);
+      t += 1 / 60;
+      if (launched < 0 && rig.pursuit.leaps > leapsBefore) { launched = t; from = H.V(b.hopFrom.x, b.hopFrom.y, b.hopFrom.z); }
+      // Freeze at the top of the arc, over the street.
+      if (launched >= 0 && b.hopT / b.hopDur >= 0.5) air = H.V(b.renderPosition.x, b.renderPosition.y, b.renderPosition.z);
+    }
+    const to = H.V(b.position.x, b.position.y, b.position.z);
+    // (the body is already at its landing spot; the arc is what is still being drawn)
+    const lands = launched >= 0 ? H.r1(launched + b.hopDur) : -1;
+    const res = { secondsFromPlayersHopToGuardOnRoofB: lands, crime, roofA: pair.a, roofB: pair.b, gap: H.r1(pair.d), streetWidth: pair.street, guardOnRoofAAfter: up, launchedAfter: H.r1(launched), from: from?.toArray().map(H.r1), landsAt: to.toArray().map(H.r1), landsFromPlayer: H.r1(to.distanceTo(H.me)) };
+    if (!air) return { ...res, error: 'no leap within 8 s' };
+    // Search all round for a lens that sees the whole story: the guard head to toe, open air under
+    // him, the roof he left, and the player waiting on the other one. Side-on views first.
+    const along = H.V(to.x - from.x, 0, to.z - from.z).normalize();
+    const base = Math.atan2(along.x, along.z) + Math.PI / 2;
+    const need = [
+      air.clone().add(H.V(0, 1.5, 0)), air.clone().add(H.V(0, 0.1, 0)), air.clone().add(H.V(0, -2.5, 0)), air.clone().add(H.V(0, -5, 0)),
+      H.me.clone().add(H.V(0, 1.4, 0)), H.me.clone().add(H.V(0, 0.2, 0)), from.clone().add(H.V(0, 0.3, 0)), to.clone().add(H.V(0, 0.3, 0)),
+    ];
+    let eye = null, bestSeen = -1;
+    for (const el of [0.12, 0.25, 0.02, 0.4, 0.55]) for (const r of [10, 12, 14, 17]) for (const da of [0, Math.PI, 0.3, -0.3, Math.PI + 0.3, Math.PI - 0.3, 0.6, -0.6, Math.PI + 0.6, Math.PI - 0.6, 0.9, -0.9, Math.PI + 0.9, Math.PI - 0.9]) {
+      const a = base + da;
+      const c = H.V(air.x + Math.sin(a) * Math.cos(el) * r, air.y - 1 + Math.sin(el) * r, air.z + Math.cos(a) * Math.cos(el) * r);
+      if (!H.roomy(c, 1)) continue;
+      const seen = need.filter((q) => H.sees(c, q, 0.3)).length;
+      if (seen > bestSeen) (bestSeen = seen), (eye = c);
+    }
+    H.cam(eye, H.V((air.x + H.me.x) / 2, air.y - 2, (air.z + H.me.z) / 2));
+    res.cameraSees = bestSeen + '/' + need.length;
+    return { ...res, air: air.toArray().map(H.r1), aboveStreet: H.r1(air.y - ctx.world.surfaceY(Math.floor(air.x), Math.floor(air.z))), eye: eye.toArray().map(H.r1), ...H.hud() };
+  },
+  'c31-guardian-hall-vaulted-vista': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    const centre = H.enter('hall', 0.5);
+    const c = H.chamber('hall');
+    const boss = H.mobs('guardian')[0];
+    // Measure the room as built: floor run through the centre both ways, and the vault above it.
+    const air = (x, y, z) => !ctx.world.isSolid(Math.floor(x), Math.floor(y), Math.floor(z));
+    const fy = c.center.y + 1.5;
+    const span = (dx, dz) => { let n = 0; while (n < 80 && air(centre.x + dx * (n + 1), fy, centre.z + dz * (n + 1))) n++; return n; };
+    // Clear height over the arena, measured away from the skylight shaft.
+    let vault = 99;
+    for (const [ox, oz] of [[3, 4], [-3, 4], [4, -6], [-4, -6], [0, 5]]) {
+      let n = 0;
+      while (n < 40 && air(centre.x + ox, c.center.y + 0.5 + n, centre.z + oz)) n++;
+      vault = Math.min(vault, n);
+    }
+    const size = { floorX: span(1, 0) + span(-1, 0) + 1, floorZ: span(0, 1) + span(0, -1) + 1, vault, rx: c.rx, rz: c.rz };
+    // The player on the arena, the Guardian just woken on its dais at the far end.
+    const b0 = boss.position.clone();
+    const away = H.V(centre.x - b0.x, 0, centre.z - b0.z).normalize();
+    const me = H.V(Math.floor(b0.x + away.x * 21.5) + 0.5, c.center.y, Math.floor(b0.z + away.z * 21.5) + 0.5);
+    H.stand(me, b0.clone().add(H.V(0, 2, 0)));
+    const aim = () => { ctx.player.teleport(me, ctx.player.state.yaw, 0); H.look(boss.position.clone().add(H.V(0, 2, 0))); };
+    const woke = H.until(() => boss.guardian.state !== 'dormant', 4, aim);
+    H.run(0.7, aim);
+    // From the back of the hall, a little above head height: floor, pillars, dais, vault.
+    const side = H.V(-away.z, 0, away.x);
+    const cands = [];
+    for (const k of [10, 8.5, 11.5, 7, 13]) for (const h of [3.4, 4.2, 2.6, 5]) for (const sx of [2.5, -2.5, 4, -4, 0])
+      cands.push(me.clone().addScaledVector(away, k).addScaledVector(side, sx).add(H.V(0, h, 0)));
+    const tgt = me.clone().add(boss.position).multiplyScalar(0.5).add(H.V(0, 4.4, 0));
+    const eye = H.clearEye([tgt, me.clone().add(H.V(0, 1.4, 0)), me.clone().add(H.V(0, 0.3, 0)), boss.position.clone().add(H.V(0, 2, 0))], cands, 0.4);
+    H.cam(eye, tgt);
+    return { size, centre: centre.toArray().map(H.r1), player: me.toArray().map(H.r1), boss: boss.position.toArray().map(H.r1), bossToPlayer: H.r1(boss.position.distanceTo(me)), woke, bossState: boss.guardian.state, eye: eye.toArray().map(H.r1) };
+  },
+  'c32-guardian-hall-from-the-vault': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    const centre = H.enter('hall', 0.5);
+    const c = H.chamber('hall');
+    const boss = H.mobs('guardian')[0];
+    // The player on the medallion's edge, squared up to the Guardian.
+    const me = H.V(centre.x - 3, c.center.y, centre.z + 4);
+    H.stand(me, boss.position.clone().add(H.V(0, 2, 0)));
+    const aim = () => { ctx.player.teleport(me, ctx.player.state.yaw, 0); H.look(boss.position.clone().add(H.V(0, 2, 0))); };
+    H.run(0.5, aim);
+    // High under the ceiling on the south side, looking down the hall at both of them.
+    const tgt = centre.clone().add(H.V(0, 0.5, -3));
+    const cands = [];
+    for (const h of [10.5, 9.5, 8.5, 7.5, 6.5]) for (const f of [0.62, 0.5, 0.72, 0.4]) for (const a of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05])
+      cands.push(H.V(centre.x + Math.sin(a) * c.rx * f, c.center.y + h, centre.z + Math.cos(a) * c.rz * f));
+    const eye = H.clearEye([tgt, me.clone().add(H.V(0, 1.2, 0)), me.clone().add(H.V(0, 0.3, 0)), boss.position.clone().add(H.V(0, 2, 0))], cands, 0.4);
+    H.cam(eye, tgt);
+    return { rx: c.rx, rz: c.rz, eyeAboveFloor: H.r1(eye.y - c.center.y), bossToPlayer: H.r1(boss.position.distanceTo(H.me)), bossState: boss.guardian.state, eye: eye.toArray().map(H.r1) };
+  },
+  'c33-guards-cross-torn-up-ground': () => {
+    const { ctx } = __dao;
+    H.time(10 * 60);
+    H.stand(H.V(128.5, 9, 140.5));
+    H.wanted();
+    H.run(2.5);
+    // The guards are hunting the player across open ground; three rocket craters are torn in their way.
+    const rig = H.nearest(H.awakeGuards().map((r) => ({ r, position: H.gpos(r) })))?.r;
+    if (!rig) return { error: 'no guard awake' };
+    const g = H.gpos(rig);
+    const dir = H.V(H.me.x - g.x, 0, H.me.z - g.z);
+    const d0 = dir.length();
+    dir.normalize();
+    const perp = H.V(-dir.z, 0, dir.x);
+    const holes = [];
+    for (const sx of [0, 6.5, -6.5]) {
+      const x = g.x + dir.x * d0 * 0.5 + perp.x * sx, z = g.z + dir.z * d0 * 0.5 + perp.z * sx;
+      const y = ctx.world.surfaceY(Math.floor(x), Math.floor(z));
+      if (y > 12) continue; // not through a house
+      ctx.voxel.explode(H.V(x, y + 0.3, z), 3.6, {});
+      holes.push([x, y, z].map(H.r1));
+    }
+    const hunters = H.awakeGuards();
+    const hops0 = hunters.map((r) => r.actor.body.stats.combatHops), leaps0 = hunters.map((r) => r.pursuit.leaps);
+    const home = H.me.clone();
+    let worst = 0, still = 0, last = H.gpos(rig);
+    const hold = () => {
+      ctx.player.teleport(home, ctx.player.state.yaw, 0);
+      const p = H.gpos(rig);
+      if (p.distanceTo(last) < 0.01 && !rig.actor.body.hopping && rig.brain.state === 'approach') still += 1 / 60; else still = 0;
+      worst = Math.max(worst, still);
+      last = p;
+    };
+    const t = H.until(() => H.gpos(rig).distanceTo(H.me) < 3, 14, hold);
+    // Give the rest of the watch a moment to arrive as well.
+    const all = H.until(() => hunters.every((r) => H.gpos(r).distanceTo(H.me) < 5), 5, hold);
+    const mid = H.V(holes[0]?.[0] ?? g.x, (holes[0]?.[1] ?? g.y) - 0.5, holes[0]?.[2] ?? g.z);
+    // From behind the player: the fight in front, the craters they came across behind it.
+    const tgt = home.clone().add(mid).multiplyScalar(0.5).add(H.V(0, 0.6, 0));
+    const cands = [];
+    for (const k of [8, 10, 6.5, 12]) for (const h of [6.5, 8, 5, 9.5]) for (const sx of [0, 3, -3, 5, -5]) cands.push(home.clone().addScaledVector(dir, k).addScaledVector(perp, sx).add(H.V(0, h, 0)));
+    const eye = H.clearEye([tgt, home.clone().add(H.V(0, 1.2, 0)), mid, H.gpos(rig).add(H.V(0, 1.2, 0))], cands, 0.5);
+    H.cam(eye, tgt);
+    return {
+      start: H.r1(d0), holes, firstGuardReachedPlayerAfter: t, allReachedAfter: all, longestStandstill: H.r1(worst),
+      guards: hunters.map((r, i) => ({ dist: H.r1(H.gpos(r).distanceTo(H.me)), combatHops: r.actor.body.stats.combatHops - hops0[i], leaps: r.pursuit.leaps - leaps0[i] })),
+      eye: eye.toArray().map(H.r1),
+    };
   },
 
   // ------------------------------------------------------------------ forge + tuner
@@ -770,7 +1075,7 @@ const PERF = () => {
   const boss = H.mobs('guardian')[0];
   if (boss) H.stand(H.feet(boss.position.x + 0.5, boss.position.z + 8), boss.position.clone().add(H.V(0, 2, 0)));
   H.run(1);
-  out.push(measure('Stone Guardian: slams (voxel craters), orb volleys, charges', 900));
+  out.push(measure('Stone Guardian in the 2x hall: slams (voxel craters), orb volleys, charges', 900));
   return {
     note: 'stepMs* = full game step on the CPU (player + combat + monsters + guards + village sim + pathfinding + voxel upkeep), measured headless at 60 Hz. GPU frame time is not measured here (the probe runs on a software renderer); drawCalls/triangles are the portable scene-weight numbers.',
     world: [ctx.world.sizeX, ctx.world.sizeY, ctx.world.sizeZ], villagers: dbg.avatars.length, runs: out,

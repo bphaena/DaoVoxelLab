@@ -660,6 +660,28 @@ raid every 2–3 days plus an alarm every day: nobody starves, stolen food balan
 `tests/villageRuntime.test.ts` (hit a villager, live raid hand-off). Screenshots and the combat perf probe:
 `scripts/combat-shots.cjs` → `docs/screenshots/combat/`.
 
+### 4.7 Step 2.5 — what the owner's Playtest #2 notes changed
+
+| Note from the playtest | Before | Now | Where |
+|---|---|---|---|
+| "Why does every third sword slash tear a wall down??" | the finisher's wave carved a 1.6 crater | LMB combo, `C`, `V`, `Q` carve **nothing**: sparks, dust, rings, and a fading cut of light where the blade met stone. Only the Qi Rocket and the Stone Guardian's slam and charge crater. Guard bolts and the practice masters' orbs are 0 as well | `CRATER` in `combatMath.ts`; `Slash.strikeWall`; `Projectile.splashRadius` |
+| "The slam ability is underwhelming" | radius 6, 45 damage, a radius-2 crater under the caster | radius **7**, **60** damage, faster rise and dive, hit-stop and shake on every landing, radial knock-back with an upward pop (`slamKnock`), a bright ground wave out to the edge of the blast, glowing floor cracks that fade, floor intact | `Skills.ts` |
+| "The guards jump up on a roof and then I move roofs and they just stay there" | a guard leapt only at a target **above** him | he leaps whenever there is **no walking route** (or only a long way round): level, down, up, chained every 2.2 s over 19 voxels, landing a spear's length short and never on a comrade. A sprint **blitz** closes 4.5–18 voxels on the flat. On foot he bolts only from beyond 12 voxels | `GuardBrain.ts`, `guardPursuit.ts` |
+| "NPC combat pathfinding isn't great especially when the ground gets torn up" | a chaser re-aimed every 0.5 s, which reset the stuck watchdog: in a 2-deep pit he stood for ever | **Rule C** for combat bodies (`agile`): hop out of a pit or across a 1–2 voxel gap at once when the goal is unreachable, and hop a hole when the detour is long. The arc is checked for head room first | `NpcBody.ts` |
+| "the cave feels WAY too small (especially with a boss)" | hall 17 × 14, vault 14 over a small centre, a chasm and bridge through the middle | hall **24 × 20** (2.0× floor) one storey up, vault 13–14, flat empty arena of radius 12, eight pillars at the rim, crevasse moved to the east wall; grotto 13 × 10, camp 14 × 11, tunnels 6–7 wide, a 7-wide ramp up to the hall | `CaveGenerator.ts` |
+| "Bigger more open maps and more flat lands" | hills ran up to the walls | four flat meadows (`MEADOWS` in `Terrain.ts`): North 101 × 37, Pilgrim's Green 19 × 31, East 23 × 45 (the ridge foot pushed back 8), South 105 × 23 | `Terrain.ts`, `RegionGenerator.ts` |
+
+Not done, on purpose: the Dojo ring and main courtyard are not widened (walls, cover and the masters' marks are
+hard-coded; not a clean change), and there is no apron straight outside the West and South gates (the Woods and the
+wheat plots are there).
+
+Verification added: `tests/combat.test.ts` (guard on Roof A reaches Roof B inside 3 s; drop to the street; a three-roof
+chain; the destruction table and a source scan of `Slash.ts` / `Skills.ts` for carve calls; slam knock-back),
+`tests/pathfinder.test.ts` (pit escape, trench hops, a chaser across a rocket crater with no stall over 1.2 s, a
+cratered strip a walking body cannot cross), `tests/worldgen.test.ts` and `tests/cave.test.ts` (hall footprint and
+vault, arena fit for the boss, pillars, corridor widths, the walk from the camp to the boss, meadows flat and
+reachable), `tests/prefabs.test.ts` (the 40-building catalog).
+
 ---
 
 ## 5. Build order (each line = one reviewable commit, tests green at every step)
