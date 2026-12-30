@@ -6,23 +6,20 @@ export const teaTableSet = defineProp({
   id: 'tea_table_set',
   name: 'Tea Table',
   category: 'tavern',
-  dims: { x: 9, y: 5, z: 6 },
+  dims: { x: 9, y: 5, z: 7 },
   build(g) {
-    for (const x of [0, 8]) for (const z of [0, 5]) g.set(x, 0, z, C.EBONY);
-    g.box(0, 1, 0, 8, 1, 5, C.TIMBER).box(1, 1, 1, 7, 1, 4, C.WALNUT);
-    for (const x of [0, 8]) for (const z of [0, 5]) g.set(x, 1, z, C.GOLD);
-    for (const x of [2, 4, 6]) g.face(x, 1, 5, '+z', C.GOLD);
-    // Bamboo tray, inlaid flush with the table top.
-    for (let x = 2; x <= 7; x++) for (let z = 1; z <= 3; z++) g.face(x, 1, z, '+y', (x + z) % 2 ? C.STRAW : C.STRAW_DARK);
-    // Teapot: round body, lid with a gold knob, spout to the right, handle to the left.
-    g.box(4, 2, 1, 5, 2, 2, C.PORCELAIN);
-    g.face(4, 2, 2, '+z', C.COBALT).face(5, 2, 2, '+z', C.COBALT).face(4, 2, 1, '-z', C.COBALT);
-    g.box(4, 3, 1, 5, 3, 2, C.PORCELAIN);
+    for (const x of [0, 8]) for (const z of [0, 6]) g.set(x, 0, z, C.EBONY);
+    g.box(0, 1, 0, 8, 1, 6, C.TIMBER).box(1, 1, 1, 7, 1, 5, C.WALNUT);
+    // Teapot: squat porcelain belly with a cobalt band, lid knob, spout right, handle left.
+    g.box(3, 2, 1, 5, 2, 3, C.PORCELAIN);
+    for (let x = 3; x <= 5; x++) g.face(x, 2, 3, '+z', C.COBALT).face(x, 2, 1, '-z', C.COBALT);
+    for (let z = 1; z <= 3; z++) g.face(3, 2, z, '-x', C.COBALT);
+    g.plan(3, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.PORCELAIN });
     g.set(4, 4, 2, C.COBALT);
-    g.set(6, 3, 2, C.PORCELAIN);
-    g.set(3, 3, 1, C.COBALT);
+    g.set(6, 2, 2, C.PORCELAIN).set(7, 3, 2, C.PORCELAIN).face(7, 3, 2, '+x', C.STONE_LIGHT);
+    g.set(2, 3, 2, C.COBALT);
     // Two cups of tea.
-    for (const [x, z] of [[2, 4], [7, 4]]) g.set(x, 2, z, C.CELADON).face(x, 2, z, '+y', C.TEA);
+    for (const x of [2, 6]) g.set(x, 2, 5, C.PORCELAIN).face(x, 2, 5, '+y', C.TEA);
   },
 });
 
@@ -48,33 +45,30 @@ export const tavernBanquetTable = defineProp({
       stool(g, x, 0);
       stool(g, x, 8);
     }
-    // Red runner under the centre dishes.
-    for (let x = 4; x <= 9; x++) for (const z of [4, 5]) g.face(x, 2, z, '+y', C.SILK_RED);
-    // Roast fowl on a porcelain platter.
-    g.box(5, 3, 4, 8, 3, 5, C.PORCELAIN);
-    g.box(6, 4, 4, 7, 4, 5, C.CRUST).set(6, 5, 4, C.CRUST).set(8, 4, 5, C.CRUST_DARK).set(5, 4, 4, C.CRUST_DARK);
-    // Bowls: rice, broth, greens.
-    bowl(g, 2, 3, 3, C.PORCELAIN, C.RICE);
-    bowl(g, 2, 3, 6, C.COBALT, C.RICE);
-    bowl(g, 7, 3, 6, C.CELADON, C.BROTH);
-    bowl(g, 11, 3, 6, C.COBALT, C.RICE);
-    bowl(g, 12, 3, 4, C.PORCELAIN, C.JADE);
-    // Clay wine flagon with a red stopper.
-    g.set(10, 3, 4, C.CLAY).set(10, 4, 4, C.CLAY_DARK).set(10, 5, 4, C.SILK_RED);
-    g.face(10, 3, 4, '+z', C.PARCHMENT);
-    // Chopsticks beside the front bowls.
-    g.face(3, 2, 6, '+y', C.EBONY).face(12, 2, 6, '+y', C.EBONY);
+    // Roast duck on a white platter: glazed body, a paler drumstick at each end.
+    g.box(2, 3, 4, 5, 3, 5, C.PORCELAIN);
+    g.box(3, 4, 4, 4, 4, 5, C.CRUST_DARK).set(5, 4, 5, C.CRUST_LIGHT).set(2, 4, 4, C.CRUST_LIGHT);
+    // A flat dish of greens and one of steamed buns.
+    g.box(7, 3, 5, 8, 3, 6, C.COBALT);
+    for (const x of [7, 8]) for (const z of [5, 6]) g.face(x, 3, z, '+y', C.JADE);
+    g.set(7, 3, 3, C.RICE).set(9, 3, 3, C.RICE);
+    // Rice bowls at the places.
+    bowl(g, 1, 3, 6, C.CELADON, C.RICE);
+    bowl(g, 12, 3, 6, C.CELADON, C.RICE);
+    bowl(g, 1, 3, 3, C.CELADON, C.BROTH);
+    // Wine flagon: wide clay belly, narrow neck, red stopper.
+    g.box(10, 3, 4, 11, 3, 5, C.CLAY).set(11, 4, 4, C.CLAY).set(11, 5, 4, C.SILK_RED);
   },
 });
 
-/** Rice-wine amphora: 3 across, 3 tall plus the red cloth seal. */
-const wineJar = (g: MicroGrid, x: number, y: number, body: number, shade: number): void => {
-  g.plan(y, x, 1, ['.b.', 'bbb', '.b.'], { b: shade });
-  g.box(x, y + 1, 1, x + 2, y + 1, 3, body);
-  g.plan(y + 2, x, 1, ['.r.', 'rrr', '.r.'], { r: C.SILK_RED });
-  g.face(x + 1, y + 2, 2, '+y', C.SILK_DEEP);
-  // Paper label with a brushed character.
-  g.face(x + 1, y + 1, 3, '+z', C.PARCHMENT).face(x + 1, y, 3, '+z', C.INK);
+/** Rice-wine jar: 3 across and 3 tall, red cloth tied over the mouth, a paper label on the belly. */
+const wineJar = (g: MicroGrid, x: number, y: number, glaze: number): void => {
+  g.box(x, y, 1, x + 2, y, 3, glaze);
+  g.plan(y + 1, x, 1, ['.b.', 'bbb', '.b.'], { b: glaze });
+  // The cloth drapes from the stopper over the shoulders.
+  for (const [dx, z] of [[1, 1], [0, 2], [2, 2], [1, 3]]) g.face(x + dx, y + 1, z, '+y', C.SILK_RED);
+  g.set(x + 1, y + 2, 2, C.SILK_RED);
+  g.face(x + 1, y, 3, '+z', C.PARCHMENT);
 };
 
 export const wineJarRack = defineProp({
@@ -84,13 +78,12 @@ export const wineJarRack = defineProp({
   dims: { x: 13, y: 9, z: 5 },
   build(g) {
     for (const x of [0, 12]) for (const z of [0, 4]) g.box(x, 0, z, x, 8, z, C.TIMBER);
-    for (const y of [0, 4]) g.box(0, y, 0, 12, y, 4, (_x, _y, z) => (z === 4 || z === 0 ? C.WALNUT : C.PLANK));
-    for (const x of [0, 12]) for (const z of [0, 4]) g.set(x, 0, z, C.EBONY).set(x, 8, z, C.EBONY);
+    for (const y of [0, 4]) g.box(0, y, 0, 12, y, 4, (_x, _y, z) => (z === 4 || z === 0 ? C.OAK : C.PLANK));
     g.box(1, 8, 0, 11, 8, 0, C.TIMBER);
     for (const x of [0, 12]) g.box(x, 8, 1, x, 8, 3, C.TIMBER);
     [1, 5, 9].forEach((x, i) => {
-      wineJar(g, x, 1, i === 1 ? 0x8c5a3c : C.CLAY, C.CLAY_DARK);
-      wineJar(g, x, 5, i === 1 ? C.CLAY : 0x8c5a3c, C.CLAY_DARK);
+      wineJar(g, x, 1, i === 1 ? C.CLAY : C.CLAY_DARK);
+      wineJar(g, x, 5, i === 1 ? C.CLAY_DARK : C.CLAY);
     });
   },
 });
@@ -117,12 +110,13 @@ export const bakeryBreadRack = defineProp({
     loaf(1, 2, 2, 3);
     loaf(5, 2, 2, 5);
     g.box(6, 3, 2, 8, 3, 3, C.CRUST).face(7, 3, 2, '+y', C.CRUST_LIGHT).face(7, 3, 3, '+y', C.CRUST_LIGHT).face(7, 3, 3, '+z', C.CRUST_LIGHT);
-    // Middle: long loaves on a white cloth.
-    for (let x = 1; x <= 9; x++) g.face(x, 4, 3, '+z', x % 3 ? C.LINEN : C.SILK_RED);
+    // Middle: long loaves.
     loaf(1, 5, 1, 4);
     loaf(6, 5, 1, 4);
-    // Top: a row of round sesame buns.
-    for (const x of [1, 3, 5, 7, 9]) g.set(x, 8, 1, C.CRUST).face(x, 8, 1, '+y', C.CRUST_LIGHT);
+    // Top: two scored rounds with a bun between them.
+    loaf(1, 8, 0, 3);
+    loaf(7, 8, 0, 3);
+    loaf(5, 8, 0, 1);
   },
 });
 
@@ -130,26 +124,29 @@ export const steamingHearthPot = defineProp({
   id: 'steaming_hearth_pot',
   name: 'Hearth Cauldron',
   category: 'tavern',
-  dims: { x: 10, y: 10, z: 8 },
+  dims: { x: 9, y: 8, z: 7 },
   emissive: true,
   build(g) {
-    // Ring of hearth stones around burning logs.
-    g.disc(1, 0, 0, 0, 8, (x, _y, z) => ((x * 3 + z) % 3 ? C.STONE_DARK : C.STONE));
-    g.disc(2, 1, 0, 0, 6, (x, _y, z) => ((x + z * 2) % 3 === 0 ? C.EMBER_DEEP : C.EMBER));
-    g.box(3, 0, 4, 6, 0, 4, C.EBONY).box(5, 0, 2, 5, 0, 5, C.EBONY);
-    g.set(3, 1, 2, C.FLAME).set(6, 1, 4, C.FLAME).set(4, 1, 5, C.EMBER).set(6, 1, 2, C.EMBER);
-    // Timber gantry with an iron hook.
-    for (const x of [0, 9]) g.box(x, 0, 3, x, 9, 3, C.TIMBER).set(x, 0, 2, C.TIMBER).set(x, 0, 4, C.TIMBER);
-    g.box(0, 9, 3, 9, 9, 3, C.WALNUT);
-    // Round-bellied iron pot, brim-full of stew, hanging by its bail.
-    g.disc(3, 2, 2, 2, 4, C.IRON_DARK);
-    g.disc(2, 1, 3, 4, 6, C.IRON);
-    for (let x = 2; x <= 7; x++) g.face(x, 4, x === 2 || x === 7 ? 5 : 6, '+z', C.IRON_LIGHT);
-    for (let x = 3; x <= 6; x++) for (let z = 2; z <= 5; z++) g.face(x, 4, z, '+y', (x + z) % 4 === 0 ? C.JADE : (x * 2 + z) % 5 === 0 ? C.CRUST_LIGHT : C.BROTH);
-    g.set(2, 5, 3, C.IRON_DARK).set(7, 5, 3, C.IRON_DARK).set(2, 6, 3, C.IRON_DARK).set(7, 6, 3, C.IRON_DARK);
-    g.box(3, 7, 3, 6, 7, 3, C.IRON_DARK).set(4, 8, 3, C.IRON);
+    // Ring of hearth stones around a bed of embers and two charred logs.
+    g.disc(1, 0, 0, 0, 7, (x, _y, z) => ((x * 3 + z) % 3 ? C.STONE : C.STONE_LIGHT));
+    g.disc(2, 1, 0, 0, 5, (x, _y, z) => ((x + z * 2) % 3 === 0 ? C.EMBER_DEEP : C.EMBER));
+    g.box(3, 0, 4, 5, 0, 4, C.EBONY);
+    g.set(3, 1, 4, C.FLAME).set(5, 1, 4, C.EMBER).set(5, 1, 2, C.FLAME);
+    // Timber gantry.
+    for (const x of [0, 8]) g.box(x, 0, 3, x, 7, 3, C.WALNUT).set(x, 0, 2, C.WALNUT).set(x, 0, 4, C.WALNUT);
+    g.box(0, 7, 3, 8, 7, 3, C.OAK);
+    // Iron pot hung from the beam by one simple bail, brim-full of broth.
+    g.box(3, 2, 2, 5, 2, 4, C.IRON_DARK);
+    g.disc(2, 1, 3, 4, 5, C.IRON_DARK);
+    for (let x = 3; x <= 5; x++) {
+      g.face(x, 4, 5, '+z', C.IRON_LIGHT).face(x, 4, 1, '-z', C.IRON_LIGHT);
+      for (let z = 2; z <= 4; z++) g.face(x, 4, z, '+y', C.BROTH);
+    }
+    g.face(3, 4, 4, '+y', C.CRUST_LIGHT).face(5, 4, 3, '+y', C.JADE);
+    for (const x of [2, 6]) g.set(x, 5, 3, C.IRON);
+    g.box(2, 6, 3, 6, 6, 3, C.IRON);
     // Steam.
-    g.set(4, 5, 4, C.STEAM).set(5, 6, 4, C.STEAM).set(5, 7, 5, C.STEAM_THIN).set(3, 6, 4, C.STEAM_THIN).set(6, 8, 5, C.STEAM_THIN);
+    g.set(4, 5, 4, C.STEAM).set(4, 6, 4, C.STEAM).set(5, 7, 4, C.STEAM_THIN);
   },
 });
 

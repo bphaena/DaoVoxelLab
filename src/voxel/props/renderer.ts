@@ -22,7 +22,7 @@ export interface PropRendererOptions {
   uniforms?: PropUniforms;
   /** Props further than this from the camera are skipped. Default 90. */
   maxDistance?: number;
-  /** Real point lights handed to the nearest glowing props. Fixed for the renderer's life. Default 4. */
+  /** Real point lights handed to the nearest glowing props. Fixed for the renderer's life. Default 6. */
   lights?: number;
 }
 
@@ -68,9 +68,10 @@ uniform float uLantern;
 
 const COLOR_FRAGMENT = /* glsl */ `
 {
-  diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.86));
+  // Dark lacquer and iron are lifted further at night, or small props sink into the floor.
+  diffuseColor.rgb = pow(diffuseColor.rgb, vec3(mix(0.86, 0.72, uNight)));
   float propLum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
-  diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * smoothstep(0.22, 0.6, propLum) * (1.0 - step(0.2, vPropGlow)));
+  diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * 0.6 * smoothstep(0.22, 0.6, propLum) * (1.0 - step(0.2, vPropGlow)));
   vec3 propF = fract(vPropPos);
   vec3 propN = abs(vPropNormal);
   vec2 propUv = propN.x > 0.5 ? propF.yz : (propN.y > 0.5 ? propF.xz : propF.xy);
@@ -221,8 +222,8 @@ export class PropRenderer {
     this.maxDistance = options.maxDistance ?? 90;
     this.material = createPropMaterial(this.uniforms, this.time);
     this.group.name = 'micro-props';
-    for (let i = 0; i < (options.lights ?? 4); i++) {
-      const light = new THREE.PointLight(0xffffff, 0, 7, 2);
+    for (let i = 0; i < (options.lights ?? 6); i++) {
+      const light = new THREE.PointLight(0xffffff, 0, 9, 2);
       this.lights.push(light);
       this.group.add(light);
     }
@@ -268,7 +269,7 @@ export class PropRenderer {
       for (const batch of this.batches.values()) this.fill(batch);
       this.assignLights();
     }
-    const strength = 1.2 + this.uniforms.uNight.value * 3.6;
+    const strength = 1.5 + this.uniforms.uNight.value * 9;
     for (const light of this.lights) {
       const power = (light.userData.power as number | undefined) ?? 0;
       light.intensity = power * strength * (0.94 + 0.06 * Math.sin(this.time.value * 6.3 + light.position.x * 2.1 + light.position.z));

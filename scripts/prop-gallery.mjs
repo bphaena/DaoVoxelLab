@@ -107,11 +107,16 @@ function terrace() {
   stage = 'terrace';
   world.restore(meadow);
   world.fill(MID - 7, GROUND, MID - 7, MID + 7, GROUND, MID + 7, B.TILE);
+  // Lantern posts just out of frame, as on any street in the town.
+  for (const [x, z] of [[MID - 5, MID + 3], [MID + 5, MID + 2], [MID + 1, MID - 6]]) {
+    world.fill(x, FLOOR, z, x, FLOOR + 1, z, B.TIMBER);
+    world.setBlock(x, FLOOR + 2, z, B.LANTERN);
+  }
   env.lanterns.rescan();
   chunks.flush();
 }
 
-const HALL = { x0: MID - 11, z0: MID - 7, x1: MID + 11, z1: MID + 6, h: 5 };
+const HALL = { x0: MID - 11, z0: MID - 7, x1: MID + 11, z1: MID + 7, h: 6 };
 /** A plaster hall with a plank floor, open to the south and to the sky. */
 function hall() {
   if (stage === 'hall') return;
@@ -125,7 +130,7 @@ function hall() {
   for (let x = x0; x <= x1; x += 11) world.fill(x, FLOOR, z0, x, FLOOR + h, z0, B.LACQUER);
   world.fill(x0, FLOOR + h, z0, x1, FLOOR + h, z0, B.TIMBER);
   // A beam to hang the lanterns from.
-  world.fill(x0, FLOOR + h, z0 + 5, x1, FLOOR + h, z0 + 5, B.TIMBER);
+  world.fill(x0, FLOOR + h, z0 + 4, x1, FLOOR + h, z0 + 4, B.TIMBER);
   env.lanterns.rescan();
   chunks.flush();
 }
@@ -165,10 +170,14 @@ function frame(min, max, azimuth, elevation, night, margin = 1.12, fov = 30) {
 /** Put one prop in the middle of the stage; hanging ones float at lantern height. */
 function solo(id, variant) {
   const def = getProp(id), { w, d } = def.footprintVoxels;
-  const p = { propId: id, variant, x: MID - w / 2, y: def.mount === 'ceiling' ? FLOOR + 0.5 : FLOOR, z: MID - d / 2, rot: 0 };
-  props.setProps([p]);
+  const at = (dx, v) => ({ propId: id, variant: v, x: MID - w / 2 + dx, y: def.mount === 'ceiling' ? FLOOR + 0.5 : FLOOR, z: MID - d / 2, rot: 0 });
+  const p = at(0, variant), run = [p];
+  // One panel of bars is not a cell: show it as a wall of three, the way it is built.
+  if (id === 'iron_jail_bars_panel') run.push(at(-w, 'plain'), at(w, 'plain'));
+  props.setProps(run);
   cultivator.visible = false;
-  return propBounds(def, p);
+  const b = propBounds(def, p);
+  return { min: { ...b.min, x: b.min.x - w * (run.length - 1) / 2 }, max: { ...b.max, x: b.max.x + w * (run.length - 1) / 2 } };
 }
 
 /** The states worth a tile: every prop, plus its variants. */
@@ -208,9 +217,7 @@ function beside(s) {
   hall();
   const b = solo(s.def.id, s.variant), w = b.max.x - b.min.x;
   const gap = 0.55, total = w + gap + 0.8, shift = MID - total / 2 - b.min.x;
-  const p = { ...props.props[0], x: props.props[0].x + shift, z: HALL.z0 + 4 };
-  if (s.def.mount === 'ceiling') p.y = FLOOR + 2;
-  props.setProps([p]);
+  props.setProps(props.props.map((p) => ({ ...p, x: p.x + shift, z: HALL.z0 + 4, y: s.def.mount === 'ceiling' ? FLOOR + 2 : p.y })));
   cultivator.visible = true;
   cultivator.position.set(MID + total / 2 - 0.4, FLOOR, HALL.z0 + 4 + s.def.footprintVoxels.d / 2);
   const target = new THREE.Vector3(MID, FLOOR + 1.45, HALL.z0 + 5);
@@ -221,21 +228,33 @@ function beside(s) {
 function furnish() {
   hall();
   const at = (propId, x, z, rot = 0, extra = {}) => ({ propId, x: HALL.x0 + x, y: FLOOR, z: HALL.z0 + z, rot, ...extra });
-  const lantern = (x) => ({ propId: 'hanging_paper_lantern', x: HALL.x0 + x, y: hangingY(getProp('hanging_paper_lantern'), FLOOR + HALL.h), z: HALL.z0 + 4.5, rot: 0 });
-  props.setProps([
-    at('wooden_wardrobe', 1, 1), at('carved_bed', 4.4, 1.2), at('privacy_screen', 1.2, 4.6), at('tea_table_set', 2, 8), at('meditation_mat', 5.4, 8.2), at('bonsai_stand', 7.2, 1),
-    at('imperial_throne', 9.5, 1), at('magistrate_desk', 9.2, 6), at('treasury_chest', 14, 1.2, 0, { variant: 'open' }), at('treasury_chest', 14, 3.6),
-    at('scroll_bookshelf', 16.2, 1), at('weapon_rack', 19, 1), at('alchemy_cauldron', 19, 3), at('blacksmith_anvil', 16, 5.4), at('training_dummy', 19.6, 6.4),
-    at('spirit_crystal_cluster', 13.4, 8), at('tavern_banquet_table', 8.4, 10), at('wine_jar_rack', 1, 11, 0), at('crate_and_barrel_stack', 18.4, 9.4), at('steaming_hearth_pot', 15.6, 10), at('bakery_bread_rack', 5, 11),
-    lantern(4), lantern(8.4), lantern(13), lantern(17.6),
-  ]);
+  const lantern = (x) => ({ propId: 'hanging_paper_lantern', x: HALL.x0 + x, y: hangingY(getProp('hanging_paper_lantern'), FLOOR + HALL.h), z: HALL.z0 + 3.5, rot: 0 });
+  const list = [
+    // Bedroom, screened off from the court.
+    at('wooden_wardrobe', 1, 1), at('carved_bed', 4.3, 1.1), at('bonsai_stand', 6.3, 1), at('privacy_screen', 8.3, 1, 1),
+    at('tea_table_set', 4.4, 5.6), at('meditation_mat', 4.4, 9),
+    // Along the west wall: wine and bread.
+    at('wine_jar_rack', 1, 4.6, 3), at('bakery_bread_rack', 1, 9.4, 3),
+    // Court.
+    at('imperial_throne', 9.6, 1), at('magistrate_desk', 9.6, 5.6), at('treasury_chest', 14, 1.2, 0, { variant: 'open' }), at('tavern_banquet_table', 9, 10),
+    // Library and workshop.
+    at('scroll_bookshelf', 16.4, 1), at('weapon_rack', 21, 1.2, 1), at('alchemy_cauldron', 17, 3.4), at('spirit_crystal_cluster', 14.6, 4.6),
+    at('blacksmith_anvil', 18.6, 6.6), at('training_dummy', 15.2, 7.8), at('steaming_hearth_pot', 18.6, 10.4), at('crate_and_barrel_stack', 14.4, 11),
+    lantern(3.4), lantern(8.6), lantern(13.8), lantern(18.8),
+  ];
+  // Furniture must not grow into other furniture.
+  const boxes = list.map((p) => [p.propId, propBounds(getProp(p.propId), p)]);
+  boxes.forEach(([a, m], i) => boxes.slice(i + 1).forEach(([b, n]) => {
+    if (['x', 'y', 'z'].every((k) => m.min[k] < n.max[k] && n.min[k] < m.max[k])) throw new Error(a + ' overlaps ' + b);
+  }));
+  props.setProps(list);
   cultivator.visible = true;
-  cultivator.position.set(HALL.x0 + 7.8, FLOOR, HALL.z0 + 6.4);
+  cultivator.position.set(HALL.x0 + 8.3, FLOOR, HALL.z0 + 7.6);
 }
 
 function hallView(night, settle) {
   const target = new THREE.Vector3(MID, FLOOR + 0.6, MID - 0.4);
-  return shoot(target.clone().addScaledVector(dirOf(-0.28, 0.62), 27), target, night, 36, settle);
+  return shoot(target.clone().addScaledVector(dirOf(-0.2, 0.68), 27), target, night, 36, settle);
 }
 
 const SHEETS = {
@@ -250,7 +269,7 @@ const SHEETS = {
       caption: i === 0 ? 'Before the rocket' : until.toFixed(2) + ' s after the blast',
       draw: () => {
         if (i === 0) furnish();
-        if (i === 1) debris.spawn(props.shatter({ x: HALL.x0 + 10, y: FLOOR + 1, z: HALL.z0 + 7.4 }, 3).debris);
+        if (i === 1) debris.spawn(props.shatter({ x: HALL.x0 + 11.6, y: FLOOR + 1, z: HALL.z0 + 7.8 }, 3).debris);
         for (; t < until; t += 1 / 60) debris.update(1 / 60);
         return hallView(false, i === 0);
       },
