@@ -1,0 +1,77 @@
+{
+  "note": "stepMs* = full game step on the CPU (player + combat + monsters + guards + village sim + pathfinding + voxel upkeep), measured headless at 60 Hz. GPU frame time is not measured here (the probe runs on a software renderer); drawCalls/triangles are the portable scene-weight numbers.",
+  "world": [
+    256,
+    64,
+    256
+  ],
+  "villagers": 17,
+  "runs": [
+    {
+      "label": "plaza, calm (baseline: village + 12 idle cave monsters)",
+      "stepMsAvg": 0.157,
+      "stepMsP95": 0.4,
+      "stepMsMax": 1.5,
+      "drawCalls": 577,
+      "triangles": 223554,
+      "monsters": 12,
+      "raiders": 0,
+      "guardsFighting": 0
+    },
+    {
+      "label": "live food raid: pack vs guards at the gate",
+      "stepMsAvg": 0.173,
+      "stepMsP95": 0.5,
+      "stepMsMax": 1.9,
+      "drawCalls": 625,
+      "triangles": 198500,
+      "monsters": 15,
+      "raiders": 3,
+      "guardsFighting": 1
+    },
+    {
+      "label": "WANTED: guards chasing the player (thrusts, bolts, leaps)",
+      "stepMsAvg": 0.236,
+      "stepMsP95": 0.6,
+      "stepMsMax": 4,
+      "drawCalls": 603,
+      "triangles": 226698,
+      "monsters": 13,
+      "raiders": 1,
+      "guardsFighting": 3
+    },
+    {
+      "label": "slime grotto: 6 slimes hopping on the player",
+      "stepMsAvg": 0.188,
+      "stepMsP95": 0.4,
+      "stepMsMax": 5,
+      "drawCalls": 323,
+      "triangles": 149492,
+      "monsters": 12,
+      "raiders": 0,
+      "guardsFighting": 0
+    },
+    {
+      "label": "raider camp: cleavers + ledge slingers",
+      "stepMsAvg": 0.154,
+      "stepMsP95": 0.3,
+      "stepMsMax": 4.2,
+      "drawCalls": 289,
+      "triangles": 148990,
+      "monsters": 12,
+      "raiders": 0,
+      "guardsFighting": 0
+    },
+    {
+      "label": "Stone Guardian: slams (voxel craters), orb volleys, charges",
+      "stepMsAvg": 0.117,
+      "stepMsP95": 0.3,
+      "stepMsMax": 2.7,
+      "drawCalls": 262,
+      "triangles": 137194,
+      "monsters": 12,
+      "raiders": 0,
+      "guardsFighting": 0
+    }
+  ]
+}

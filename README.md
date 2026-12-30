@@ -31,6 +31,15 @@ Runs in any desktop browser with WebGL2. No engine install.
 | ![Builders repairing a rocket crater](docs/screenshots/village/v09-builders-repair-rocket-crater.jpg) | ![The Chief's job board](docs/screenshots/village/v11-chief-job-board.jpg) |
 | ![Village Ledger](docs/screenshots/village/v14-village-ledger.jpg) | ![The cliff cave](docs/screenshots/village/v15-cave-entrance.jpg) |
 
+### Put 'em up: guards, the monster cave, raids and the Dojo Master
+
+| | |
+| --- | --- |
+| ![Guards answer a wanted player](docs/screenshots/combat/c01-guards-wanted-spear-thrust.jpg) | ![A gold parry staggers the guard](docs/screenshots/combat/c04-gold-parry-staggers-the-guard.jpg) |
+| ![Guards defend the food from a raid](docs/screenshots/combat/c06-raid-guards-defend-the-food.jpg) | ![Slimes in the cave grotto](docs/screenshots/combat/c09-cave-grotto-slimes.jpg) |
+| ![Ledge slingers in the raider camp](docs/screenshots/combat/c13-ledge-slingers-lob-stones.jpg) | ![Stone Guardian slam telegraph](docs/screenshots/combat/c14-stone-guardian-slam-telegraph.jpg) |
+| ![Sparring with Master Shen](docs/screenshots/combat/c22-dojo-master-sparring.jpg) | ![Thunder Palm](docs/screenshots/combat/c25-skill-thunder-palm.jpg) |
+
 ## Quick start
 
 ```bash
@@ -43,7 +52,7 @@ Then open the URL Vite prints (default **http://localhost:5173**) and click the 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the Vite dev server with hot reload |
-| `npm test` | Run the Vitest suites (voxel engine, world generation, headless village sim + 100-day soaks, pathfinder + rocket fuzz, embodied village, movement, combat) |
+| `npm test` | Run the Vitest suites (voxel engine, world generation, headless village sim + 100-day soaks with raids and alarms, cave + monster brains, pathfinder + rocket fuzz, embodied village, movement, combat + parry gate + guard brain) |
 | `npm run build` | Type-check (`tsc --noEmit`) and build a production bundle into `dist/` |
 | `npm run preview` | Serve the production build locally |
 
@@ -56,11 +65,15 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (Chief, Needs Board, wheat, tree, ore, Harvest Barn, Inn) — otherwise **Qi grappling hook** (quick-cast) |
-| `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `C` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
+| `E` | **Talk / work** when a prompt shows (Chief, Needs Board, **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn) — otherwise **Qi grappling hook** (quick-cast) |
+| `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
 | `1`–`5` / scroll | Hotbar |
 | `LMB` | Use the active slot |
-| `RMB` | **Qi Shield** — tap it right as a projectile lands for a **GOLD parry** that reflects it |
+| `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a **GOLD parry** that reflects it. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal Qi-draining block) |
+| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, a shallow crater (taught by the Dojo Master) |
+| `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
+| `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
+| `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
 | `L` | **Village Ledger** — stock, coin, wants, repair jobs, and what every villager is doing |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
@@ -85,6 +98,37 @@ and they hold their fire; hit one from outside and that master answers back for 
 - **T-Posing Fire Master** — telegraphs, then slings fireballs *at* you. Practise the gold parry and dashing around cover.
 - **T-Posing Sky Master** — lobs high-arc orb barrages *near / above* you. Practise flying, grappling and air dodges.
 
+## Put 'em up (Milestone 1 · Step 2)
+
+- **The village fights back.** Villagers and guards can be hit and knocked about — and they remember it. Vandalism
+  or assault that somebody *sees* raises the village's heat: **calm → guards wary → WANTED**. Wanted, the neighbours run
+  indoors and the guards come for you with telegraphed **spear thrusts** (parry them gold and the guard staggers),
+  **qinggong leaps** onto whatever roof you thought was safe, and **led Qi bolts** that never leave a crater in their
+  own village (reflect those too). Break line of sight and the heat cools; being knocked down settles the debt.
+  Standing earned by helping the village makes it forgive faster.
+- **The cave has tenants.** In the north-east cliff: a grotto of **Cave Slimes** (ballistic hops, squash and stretch,
+  each splits once), a **Goblin Raider** camp (cleaver runners on the floor, slingers on the ledges lobbing parryable
+  stones) and, in the Great Hall, the **Stone Guardian** — a crystal golem with an **unblockable** red-gold ground slam
+  that carves a real crater, 3-orb volleys (5 in phase two) that crack its core open for a few seconds if you reflect
+  every orb, and a charge that goes straight through walls. Cleared chambers refill after 2 in-game days (the boss
+  after 4), never while you are inside.
+- **Food raids.** Every two or three days, while the cave is occupied, a pack leaves the cliff for the **Harvest
+  Barn** or the **Bakery**. Raiders that reach the bins carry off real bread and grain (the Ledger shows it, the Chief
+  starts wanting it), and the guards turn out to fight them in the street. Watch, or join in: raid kills pay bonus XP
+  and Standing. The **Summon Raid Now** button in the Feel Tuner starts one on demand.
+- **Master Shen, the Dojo Master,** stands in the Dojo courtyard. `E` to talk: he will **spar** (break his poise before
+  he lands four touches; it costs you nothing but pride) and he teaches the three Qi skills as your **Combat Level**
+  rises — the Slam at once, the Crescent Wave at level 2, the Thunder Palm at level 3. XP comes from sparring, cave
+  kills and raid defence. The Feel Tuner's **Unlock All Skills** switch skips the grind for sandbox testing.
+- **Drops and the forge.** Monsters drop voxel pickups — iron ore, spirit shards, the Guardian's Core. Take them to
+  the Iron Crane Forge while Tie Dachui is at work: `T` **tempers** your sword (three tiers, ×1.25 / ×1.5 / ×1.8
+  damage) using your shards and **real iron bars from the village store**, `Y` **donates** your ore and shards to the
+  village for Standing.
+
+Scenes and the combat perf probe are regenerated by `scripts/combat-shots.cjs` (`docs/screenshots/combat/`). With
+monsters, guards and a live raid in play the whole game step still averages about **0.2 ms** (p95 0.6 ms, worst
+frame 5 ms).
+
 ## The living village (Milestone 1 · Step 1)
 
 - **One clock, one economy.** A day is 12 real minutes at ×1. Farmers sow, tend and scythe wheat; woodcutters fell and
@@ -107,7 +151,6 @@ and they hold their fire; hit one from outside and that master answers back for 
   | Patrol | walk the guard round, gold beacon to gold beacon; collect at the Chief or Board | 5 coin per loop |
 
   Goods the Chief currently **wants** pay ×1.5. Bread at the Inn costs 2 coin and heals you.
-- **The cave** in the north-east cliff is carved, lit and fully destructible — and still empty. Its tenants arrive in Step 2.
 
 The economy lives in `src/sim/` as a pure, deterministic, headless simulation (no Three.js, no DOM, seeded RNG),
 soak-tested for 100 in-game days in well under a second; `src/npc/` embodies it with walking, pathfinding bodies.
@@ -121,7 +164,8 @@ The 256² region draws in roughly 540–660 draw calls and ~230–245 k triangle
 
 Press `Tab` to release the mouse and open the drawer. Every slider writes straight into the running game:
 gravity, run speed, dash impulse, dash-jump boost, stamina regen, wall-run duration, grapple pull speed,
-flying sword speed and turn rate, rocket blast radius, rocket-jump force and more.
+flying sword speed and turn rate, rocket blast radius, rocket-jump force, the parry window and its
+**re-arm cooldown**, and more. The Combat group also holds the **Unlock All Skills** switch and **Summon Raid Now**.
 **Copy Tuned Numbers** puts the full tuning object on your clipboard as JSON — paste it into
 `DEFAULT_TUNING` in `src/tuning.ts` to make it permanent.
 
@@ -134,15 +178,18 @@ src/
   tuning.ts          live-tunable numbers + slider metadata
   core/              Input (keyboard / mouse / pointer lock), procedural WebAudio SFX, event bus
   sim/               the village economy: pure, headless, deterministic (clock, goods, coin, planner,
-                     wants, repair jobs, player jobs, layout) — no Three.js or DOM imports
+                     wants, repair jobs, player jobs, crime heat, cave census + raids, XP + tempering,
+                     layout) — no Three.js or DOM imports
   npc/               embodiment: 3D pathfinder, walking bodies, hinged voxel villager avatars,
-                     VillageRuntime (sim <-> world), player step-in jobs
+                     VillageRuntime (sim <-> world), player step-in jobs, guards (GuardBrain),
+                     the Dojo Master, loot pickups, and monsters/ (pure brains, views, Monsters)
   voxel/             VoxelWorld data store, greedy mesher with ambient occlusion, region generator
                      (terrain, town, farms, woods, quarry, cave), resource nodes, prefab blueprints +
                      hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
                      collision with step-up, third-person camera, avatar
-  combat/            hotbar, slash, Qi shield + parry, rocket, hammer, projectiles, training masters
+  combat/            hotbar, slash, Qi shield + parry gate, rocket, hammer, projectiles, Qi skills,
+                     the CombatTarget registry, training masters
   ui/                HUD (crosshair, stamina pips, HP / Qi, hotbar, damage numbers), village plate,
                      job board, Village Ledger, and the Feel Tuner
 tests/               Vitest suites
@@ -165,4 +212,5 @@ The six screenshots above are regenerated with headless Chromium (Playwright mus
 npm run dev                    # in one terminal
 node scripts/screenshots.cjs   # in another; writes docs/screenshots/*.jpg
 node scripts/village-shots.cjs # the village scenes + perf probe -> docs/screenshots/village/
+node scripts/combat-shots.cjs  # guards, raids, cave, boss, dojo, skills + perf -> docs/screenshots/combat/
 ```

@@ -13,6 +13,7 @@ import type { CombatTarget, GameContext, ICombat, ProjectileSpec } from '../type
 import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
 import { Hammer } from './Hammer';
+import { setLabelSight } from './gfx';
 import { HeldItems } from './HeldItems';
 import { Hotbar, SLOT_FLY, SLOT_GRAPPLE, SLOT_HAMMER, SLOT_ROCKET, SLOT_SWORD } from './Hotbar';
 import { MasterManager } from './Masters';
@@ -24,6 +25,14 @@ import { Slash } from './Slash';
 import type { CombatKit } from './kit';
 
 export function createCombat(ctx: GameContext): ICombat {
+  // Name plates draw over the world; this is how each one knows whether the lens can see its owner.
+  setLabelSight((x, y, z) => {
+    const e = ctx.voxel.viewPosition;
+    const dx = x - e.x, dy = y - e.y, dz = z - e.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1.5) return true;
+    return ctx.world.raycast(e.x, e.y, e.z, dx / len, dy / len, dz / len, len - 0.8) === null;
+  });
   const projectiles = new ProjectileSystem(ctx);
   const masters = new MasterManager(ctx, projectiles);
   const kit: CombatKit = {

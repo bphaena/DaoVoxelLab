@@ -48,6 +48,36 @@ export function glowTexture(): THREE.Texture {
   return glowTex;
 }
 
+let labelSight: ((x: number, y: number, z: number) => boolean) | null = null;
+let labelSeed = 0;
+const SIGHT_EVERY = 8;
+
+/** Install the "can the lens see this point?" test every floating label uses. */
+export function setLabelSight(fn: ((x: number, y: number, z: number) => boolean) | null): void {
+  labelSight = fn;
+}
+
+/**
+ * Floating labels are drawn over the world (no depth test), so a pillar or crystal in front of
+ * someone never slices their name in half. Instead each label asks, a few times a second, whether
+ * the lens can see its owner's head at all, and fades out when it cannot: no names through walls.
+ */
+export class LabelSight {
+  private clear = true;
+  private tick = (labelSeed++ * 3) % SIGHT_EVERY;
+  private k = 1;
+
+  /** 0..1 visibility of a label whose owner's head is at this world point. Call once a frame. */
+  at(x: number, y: number, z: number): number {
+    if (++this.tick >= SIGHT_EVERY) {
+      this.tick = 0;
+      this.clear = labelSight ? labelSight(x, y, z) : true;
+    }
+    this.k += ((this.clear ? 1 : 0) - this.k) * 0.3;
+    return this.k < 0.02 ? 0 : this.k;
+  }
+}
+
 /** Additive glow sprite (halo). */
 export function makeGlowSprite(hex: number, scale: number, opacity = 1): THREE.Sprite {
   const mat = new THREE.SpriteMaterial({
@@ -161,6 +191,7 @@ const PLATE_CANVAS_W = 200;
 const PLATE_CANVAS_H = 56;
 const PLATE_H = (PLATE_W * PLATE_CANVAS_H) / PLATE_CANVAS_W;
 const PLATE_REF_DIST = 14;
+const PLATE_AT = new THREE.Vector3();
 
 /**
  * Billboarded name + HP bar plate (canvas texture). The canvas is only redrawn when the
@@ -172,6 +203,7 @@ export class NamePlate {
   private g: CanvasRenderingContext2D | null;
   private texture: THREE.CanvasTexture;
   private lastFrac = -1;
+  private readonly sight = new LabelSight();
 
   constructor(
     private readonly label: string,
@@ -183,7 +215,7 @@ export class NamePlate {
     this.g = this.canvas.getContext('2d');
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthWrite: false, fog: false });
+    const mat = new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false, fog: false });
     this.sprite = new THREE.Sprite(mat);
     // Anchored at its bottom edge so it can sit tight above a head at any size.
     this.sprite.center.set(0.5, 0);
@@ -199,7 +231,11 @@ export class NamePlate {
   view(distance: number): void {
     const k = Math.max(0.3, Math.min(1.5, distance / PLATE_REF_DIST));
     this.sprite.scale.set(PLATE_W * k, PLATE_H * k, 1);
-    const fade = Math.max(0, Math.min(1, (75 - distance) / 30));
+    let fade = Math.max(0, Math.min(1, (75 - distance) / 30));
+    if (fade > 0.01) {
+      const p = this.sprite.getWorldPosition(PLATE_AT);
+      fade *= this.sight.at(p.x, p.y - 0.35, p.z);
+    }
     this.sprite.material.opacity = fade;
     this.sprite.visible = fade > 0.01;
   }
@@ -214,6 +250,9 @@ export class NamePlate {
     g.clearRect(0, 0, W, PLATE_CANVAS_H);
     // Name with an ink outline so it reads against sky and walls alike.
     g.font = '700 26px "Segoe UI", system-ui, sans-serif';
+    // Long names shrink to fit instead of being cut off at the canvas edge.
+    const wide = g.measureText(this.label).width;
+    if (wide > W - 14) g.font = `700 ${Math.max(14, Math.floor((26 * (W - 14)) / wide))}px "Segoe UI", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineWidth = 5;

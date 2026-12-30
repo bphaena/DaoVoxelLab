@@ -25,6 +25,8 @@ const RUNNER_FIGHT_RANGE = 1.7; // a runner only turns on what is right on top o
 const STONE_COLOR = 0xb8b0a0;
 const ORB_COLOR = 0xa890ff;
 const SLAM_COLOR = 0xff7a1a;
+const SLAM_RING = 0xff2a12; // the danger edge: red
+const SLAM_FILL = 0xffb52e; // the filling disc: gold
 
 const NAMES: Record<MonsterKind, string> = {
   slime: 'Cave Slime', mini: 'Slimelet', goblin: 'Goblin Raider', slinger: 'Goblin Slinger', guardian: 'Stone Guardian',
@@ -48,7 +50,7 @@ export class Mob implements CombatTarget {
   readonly guardian: GuardianBrain | null = null;
   readonly vs: ViewState = {
     dt: 0, time: 0, speed: 0, squash: 0, telegraph: 0, telegraphKind: 'none', sinceStrike: 9, hitFlash: 0,
-    exposed: false, stunned: false, phase: 1, loot: false, orbs: 0,
+    exposed: false, stunned: false, phase: 1, charging: false, loot: false, orbs: 0,
   };
   /** Chamber it is counted in (null for raiders and split-off slimelets). */
   chamber: ChamberId | null = null;
@@ -175,8 +177,10 @@ export class Monsters implements RaidHost {
     const mat = () => new THREE.MeshBasicMaterial({
       color: SLAM_COLOR, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
     });
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 56), mat());
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 56), mat());
     this.disc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), mat());
+    this.ring.material.color.setHex(SLAM_RING);
+    this.disc.material.color.setHex(SLAM_FILL);
     for (const o of [this.ring, this.disc]) {
       o.rotation.x = -Math.PI / 2;
       o.visible = false;
@@ -455,6 +459,7 @@ export class Monsters implements RaidHost {
       }
     }
     if (!ringShown) this.ring.visible = this.disc.visible = false;
+    this.separate();
 
     // The last raider is dead or gone: the raid is over.
     if (this.raidId > 0 && !this.mobs.some((m) => m.raid && m.alive)) {
@@ -528,6 +533,50 @@ export class Monsters implements RaidHost {
     s.dy = t.y - p.y;
     s.visible = this.ctx.world.lineOfSight(p.x, p.y + eye, p.z, t.x, t.y + 1, t.z);
     return s;
+  }
+
+  /** Height of the first floor at or below `y` in this column (falls back to `y` over a void). */
+  private floorUnder(x: number, y: number, z: number): number {
+    const world = this.ctx.world;
+    const top = Math.floor(y);
+    for (let yy = top; yy > top - 8; yy--) if (world.isSolidAt(x, yy - 0.5, z) && !world.isSolidAt(x, yy + 0.5, z)) return yy;
+    return y;
+  }
+
+  /** The floor height most of a circle of radius `r` runs over (median of eight rim samples). */
+  private rimFloor(x: number, y: number, z: number, r: number): number {
+    const hs = this.rimHeights;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      hs[i] = this.floorUnder(x + Math.cos(a) * r, y + 1.5, z + Math.sin(a) * r);
+    }
+    hs.sort();
+    return hs[4];
+  }
+  private readonly rimHeights = new Float32Array(8);
+
+  /** Walkers on the ground shoulder each other apart instead of standing inside one another. */
+  private separate(): void {
+    const mobs = this.mobs;
+    for (let i = 0; i < mobs.length; i++) {
+      const a = mobs[i];
+      if (!a.alive || !a.awake || a.guardian || !a.body.onGround) continue;
+      for (let j = i + 1; j < mobs.length; j++) {
+        const b = mobs[j];
+        if (!b.alive || !b.awake || b.guardian || !b.body.onGround) continue;
+        const dx = b.body.position.x - a.body.position.x, dz = b.body.position.z - a.body.position.z;
+        if (Math.abs(b.body.position.y - a.body.position.y) > 1.2) continue;
+        const want = (a.hitRadius + b.hitRadius) * 0.95;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= want * want) continue;
+        const d = Math.sqrt(d2);
+        // Dead centre on each other: pick a side from the ids so it is stable.
+        const nx = d > 1e-3 ? dx / d : Math.cos(a.id * 2.4), nz = d > 1e-3 ? dz / d : Math.sin(a.id * 2.4);
+        const push = Math.min(1.2, (want - d) * 3);
+        a.body.impulse(-nx * push, 0, -nz * push);
+        b.body.impulse(nx * push, 0, nz * push);
+      }
+    }
   }
 
   private face(m: Mob, x: number, z: number): void {
@@ -747,6 +796,7 @@ export class Monsters implements RaidHost {
     vs.telegraphKind = it.telegraph;
     vs.telegraph = it.telegraphFrac;
     vs.exposed = it.exposed;
+    vs.charging = m.charging;
     vs.stunned = it.stunned;
     vs.phase = it.phase;
     vs.orbs = it.telegraph === 'orbs' ? brain.volley : brain.state === 'volley' ? Math.max(0, brain.volley - 1) : 0;
@@ -778,6 +828,11 @@ export class Monsters implements RaidHost {
       }
       const d = m.chargeDir;
       body.yaw = Math.atan2(-d.x, -d.z);
+      // Rubble and embers kicked up behind it: the charge reads from across the hall.
+      this.v1.set(p.x - d.x * 1.2, p.y + 0.3, p.z - d.z * 1.2);
+      ctx.voxel.fx.burst({ position: this.v1, color: 0x8a8690, count: 3, speed: 3.5, life: 0.6, size: 0.34, gravity: 0.25, glow: false });
+      this.v1.y = p.y + 1.6;
+      ctx.voxel.fx.burst({ position: this.v1, color: brain.phase === 2 ? 0xff5a2a : 0x7fd8ff, count: 2, speed: 2, life: 0.45, size: 0.2, gravity: 0 });
       // Keep it at charge speed (the body's own friction bleeds knock-back away each frame).
       body.impulse(d.x * GUARDIAN.chargeSpeed - body.velocity.x, 0, d.z * GUARDIAN.chargeSpeed - body.velocity.z);
       let impact = false;
@@ -834,21 +889,32 @@ export class Monsters implements RaidHost {
     let ring = false;
     if (it.telegraph === 'slam') {
       ring = true;
-      const y = p.y + 0.12;
+      // Painted on the floor the ring actually crosses (the Guardian may be up on its dais, and a
+      // ring at its own feet would hang in the air over everyone standing below).
+      const y = this.rimFloor(p.x, p.y, p.z, GUARDIAN.slamRadius * 0.95) + 0.12;
       const pulse = 0.65 + 0.35 * Math.sin(this.time * 22);
       this.ring.visible = this.disc.visible = true;
       this.ring.position.set(p.x, y, p.z);
       this.ring.scale.setScalar(GUARDIAN.slamRadius);
-      this.ring.material.opacity = 0.55 + 0.4 * pulse;
+      this.ring.material.opacity = 0.7 + 0.3 * pulse;
       this.disc.position.set(p.x, y - 0.03, p.z);
       this.disc.scale.setScalar(Math.max(0.05, GUARDIAN.slamRadius * it.telegraphFrac));
-      this.disc.material.opacity = 0.12 + 0.3 * it.telegraphFrac;
+      this.disc.material.opacity = 0.1 + 0.2 * it.telegraphFrac;
     }
     if (it.slam) {
       vs.sinceStrike = 0;
+      // Shallow craters where the two fists land, in front of it — never under its own feet (it
+      // would dig itself into a pit). Each blast is centred above the floor: a voxel deep, no more.
+      const fx0 = -Math.sin(body.yaw), fz0 = -Math.cos(body.yaw);
       const at = this.v1.set(p.x, p.y + 0.9, p.z);
-      // Shallow crater: the blast is centred above the floor so it only bites a voxel or so deep.
-      const removed = ctx.voxel.explode(at, it.slam.crater, { color: SLAM_COLOR, debrisForce: 10 }).length;
+      let removed = 0;
+      for (const side of [-1, 1]) {
+        at.set(p.x + fx0 * 2.5 - fz0 * 1.5 * side, 0, p.z + fz0 * 2.5 + fx0 * 1.5 * side);
+        at.y = this.floorUnder(at.x, p.y + 1.5, at.z) + 1.05;
+        removed += ctx.voxel.explode(at, it.slam.crater, { color: SLAM_COLOR, debrisForce: 10 }).length;
+        ctx.voxel.fx.burst({ position: at, color: 0x8a8690, count: 16, speed: 6, life: 0.7, size: 0.3, gravity: 0.5, glow: false });
+      }
+      at.set(p.x + fx0 * 2.5, p.y + 0.9, p.z + fz0 * 2.5);
       ctx.events.emit('explosion', { position: at.clone(), radius: it.slam.crater, removed, source: 'enemy' });
       ctx.voxel.fx.shockwave(this.v2.set(p.x, p.y + 0.3, p.z), SLAM_COLOR, it.slam.radius + 1, 0.45);
       ctx.voxel.fx.shockwave(this.v2, 0xffd76a, it.slam.radius * 0.6, 0.3);

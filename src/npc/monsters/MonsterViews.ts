@@ -23,6 +23,8 @@ export interface ViewState {
   exposed: boolean;
   stunned: boolean;
   phase: 1 | 2;
+  /** Guardian: mid-charge (head down, shoulders forward). */
+  charging: boolean;
   /** Carrying a stolen food sack. */
   loot: boolean;
   orbs: number;
@@ -41,7 +43,8 @@ const glowVC = vertexGlowMaterial();
 
 function flashOf(mat: THREE.MeshLambertMaterial, base: number, f: number): void {
   mat.emissive.setHex(base);
-  if (f > 0) mat.emissive.lerp(WHITE, Math.min(1, f));
+  // (Capped well short of pure white: at full strength the bloom pass erased the whole figure.)
+  if (f > 0) mat.emissive.lerp(WHITE, Math.min(1, f) * 0.55);
 }
 const WHITE = new THREE.Color(0xffffff);
 
@@ -285,6 +288,10 @@ export class GuardianView implements MobView {
       else if (s.sinceStrike < 0.8) arms = -0.7 * (1 - (s.sinceStrike - 0.3) / 0.5);
     }
     if (s.telegraphKind === 'charge') lean = -0.3 * Math.max(0.3, s.telegraph);
+    if (s.charging) {
+      lean = -0.5;
+      arms = -0.9; // fists trailing behind the shoulders
+    }
     if (s.exposed) lean = -0.42; // slumped forward, core open
     else if (s.stunned) lean = -0.2;
     this.armL.rotation.x = this.armR.rotation.x = arms;
@@ -300,11 +307,13 @@ export class GuardianView implements MobView {
     this.core.scale.setScalar((s.exposed ? 1.7 : 1) * (0.92 + pulse * 0.12));
     this.core.rotation.y = s.time * 1.6;
     this.halo.material.color.setHex(base);
-    this.halo.material.opacity = s.exposed ? 0.95 : 0.4 + 0.2 * pulse;
-    this.halo.scale.setScalar(s.exposed ? 5.5 : 3.2);
+    // (Kept tight even when exposed: a bigger halo blooms the whole golem out of sight.)
+    this.halo.material.opacity = s.exposed ? 0.7 : 0.4 + 0.2 * pulse;
+    this.halo.scale.setScalar(s.exposed ? 3.9 : 3.2);
     this.tint.setHex(s.phase === 2 ? CRYSTAL_RAGE : CRYSTAL).multiplyScalar(s.telegraphKind === 'slam' ? 1.5 + s.telegraph * 2 : 1.5);
     this.spikes.material.color.copy(this.tint);
-    flashOf(this.mat, 0x000000, s.hitFlash * 0.7);
+    // Phase two: the stone itself smoulders.
+    flashOf(this.mat, s.phase === 2 ? 0x5c1608 : 0x000000, s.hitFlash * 0.7);
 
     // Crystal orbs gather over the shoulders through the volley telegraph.
     for (let i = 0; i < this.orbs.length; i++) {

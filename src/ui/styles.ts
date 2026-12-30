@@ -151,7 +151,7 @@ const CSS = /* css */ `
 .dv-speed-unit{font-size:9px;font-weight:700;letter-spacing:.14em;color:var(--dim);margin-left:4px}
 .dv-speed-bar{margin-top:5px;height:3px;background:rgba(0,0,0,.55);overflow:hidden}
 .dv-speed-bar>i{display:block;height:100%;transform-origin:0 50%;transform:scaleX(0);background:linear-gradient(90deg,var(--qi),var(--gold));transition:transform .1s linear}
-.dv-root.is-tuner .dv-speed{transform:translateX(calc(-${TUNER_WIDTH}px / var(--dv-k)))}
+.dv-root.is-tuner .dv-speed{transform:translate(calc(-${TUNER_WIDTH}px / var(--dv-k)),-96px)}
 
 /* ------------------------------------------------------------------ repair plate + toasts (top centre) */
 .dv-top{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
@@ -324,6 +324,7 @@ const CSS = /* css */ `
 .dv-board-name{font-size:14px;font-weight:800;display:flex;align-items:center;gap:7px}
 .dv-board-tag{padding:1px 5px;border-radius:2px;font-size:8.5px;font-weight:800;letter-spacing:.1em;background:rgba(255,211,107,.2);color:var(--gold)}
 .dv-board-tag.is-wanted{background:rgba(216,67,46,.28);color:#ffb4a3}
+.dv-board-tag.is-locked{background:rgba(255,255,255,.1);color:var(--dim)}
 .dv-board-detail{margin-top:1px;font-size:11.5px;color:var(--dim)}
 .dv-board-pay{flex:none;font-size:12px;font-weight:700;color:var(--gold);text-align:right;white-space:nowrap}
 .dv-board-foot{margin-top:11px;font-size:11px;color:var(--dim)}

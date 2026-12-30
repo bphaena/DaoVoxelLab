@@ -57,6 +57,8 @@ export interface AvatarFrame {
   fade: number;
   /** Player is attacking / blocking: face the look direction. */
   facingLook: boolean;
+  /** The player is steering (move input held): only then does the body turn to face its velocity. */
+  steering: boolean;
   /** Camera bank, so the rider leans with the turn. */
   cameraRoll: number;
 }
@@ -274,7 +276,8 @@ export class PlayerAvatar {
     } else if (s.mode === 'dash') {
       yawTarget = yawOf(s.dashDirection.x, s.dashDirection.z);
       yawRate = 30;
-    } else if (hs > 0.6) {
+    } else if (hs > 0.6 && f.steering) {
+      // (Not when merely shoved: a knock-back must not turn your back on whoever hit you.)
       yawTarget = yawOf(v.x, v.z);
       yawRate = s.onGround ? 16 : 10;
     }

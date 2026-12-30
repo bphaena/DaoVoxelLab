@@ -64,12 +64,14 @@ export class DojoMaster implements CombatTarget {
 
   constructor(private readonly ctx: GameContext, private readonly runtime: VillageRuntime, private readonly hud: VillageHudState) {
     const c = ctx.voxel.landmarks.dojoCenter;
-    this.spot = nearestStandable(ctx.world, Math.round(c.x) - 7, Math.round(c.y), Math.round(c.z) + 7, 4) ?? { x: Math.round(c.x) - 7, y: Math.round(c.y), z: Math.round(c.z) + 7 };
+    // Out on the open tiles west of the centre orb (the Fire Master has the east side): room to
+    // circle him, and nothing between the lens and the bout.
+    this.spot = nearestStandable(ctx.world, Math.round(c.x) - 8, Math.round(c.y), Math.round(c.z) + 1, 4) ?? { x: Math.round(c.x) - 8, y: Math.round(c.y), z: Math.round(c.z) + 1 };
     this.body = new NpcBody(ctx.world, runtime.paths, { speed: 4.6 });
     this.body.placeAt(this.spot);
     this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', tool: 'staff' });
     ctx.scene.add(this.avatar.root);
-    this.plate = new NamePlate('Master Shen · poise', '#ffd76a');
+    this.plate = new NamePlate('POISE', '#ffd76a');
     this.plate.sprite.visible = false;
     ctx.scene.add(this.plate.sprite);
     ctx.combat.registerTarget(this);

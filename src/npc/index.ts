@@ -148,7 +148,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       pose.z = rp.z;
       pose.yaw = body.yaw;
       pose.walkSpeed = body.walkSpeed / Math.max(1, runtime.speed);
-      pose.onGround = body.onGround;
+      pose.onGround = body.onGround && !body.hopping;
       avatar.update(dt, pose, ctx.camera, dist);
 
       // Ambient emotes: what the Ledger says about them, floating over their head.

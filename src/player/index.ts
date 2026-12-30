@@ -287,6 +287,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
         visualYOffset: motion.visualYOffset,
         fade: rig.avatarFade,
         facingLook: state.shieldActive || attackFacing > 0,
+        steering: cmd.moveX !== 0 || cmd.moveY !== 0,
         cameraRoll: rig.roll,
       });
       tether.update(dt, time, avatar.handWorld);
@@ -339,6 +340,10 @@ export function createPlayer(ctx: GameContext): IPlayer {
       resetMotion(state);
       physicsUnstuck(state, ctx.world);
       snapVisuals();
+    },
+
+    faceLook(seconds = 0.45): void {
+      attackFacing = Math.max(attackFacing, seconds);
     },
 
     setLook(yaw: number, pitch: number): void {

@@ -35,6 +35,24 @@ export const PALM_RANGE = 6;
 export const PALM_DAMAGE = 15;
 const PALM_COS = Math.cos((70 / 2) * (Math.PI / 180));
 const THUNDER = 0xb9a4ff;
+const FORKS = 6;
+const FORK_SEGS = 7;
+const FORK_LIFE = 0.22;
+
+/** One flat quad (two triangles) from P to N, `w0`/`w1` half-wide along `ax`, written at vertex `k`. */
+function ribbon(
+  attr: THREE.BufferAttribute, k: number,
+  px: number, py: number, pz: number, nx: number, ny: number, nz: number,
+  ax: THREE.Vector3, w0: number, w1: number,
+): void {
+  const ax0 = ax.x * w0, ay0 = ax.y * w0, az0 = ax.z * w0, ax1 = ax.x * w1, ay1 = ax.y * w1, az1 = ax.z * w1;
+  attr.setXYZ(k, px - ax0, py - ay0, pz - az0);
+  attr.setXYZ(k + 1, px + ax0, py + ay0, pz + az0);
+  attr.setXYZ(k + 2, nx + ax1, ny + ay1, nz + az1);
+  attr.setXYZ(k + 3, px - ax0, py - ay0, pz - az0);
+  attr.setXYZ(k + 4, nx + ax1, ny + ay1, nz + az1);
+  attr.setXYZ(k + 5, nx - ax1, ny - ay1, nz - az1);
+}
 
 export class Skills {
   private readonly cd = [0, 0, 0];
@@ -50,6 +68,13 @@ export class Skills {
   private readonly v2 = new THREE.Vector3();
   private readonly chest = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly forks: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly forkGlow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private readonly forkFrom = new THREE.Vector3();
+  private readonly forkDir = new THREE.Vector3();
+  private readonly forkSide = new THREE.Vector3();
+  private readonly forkRise = new THREE.Vector3();
+  private forkLife = 0;
 
   constructor(private readonly kit: CombatKit) {
     this.waveMesh = new THREE.Mesh(kit.arcs.crescent, makeArcMaterial(QI_CYAN));
@@ -58,6 +83,63 @@ export class Skills {
     this.waveMesh.renderOrder = 7;
     this.waveMesh.material.uniforms.uProgress.value = 0.6;
     kit.ctx.scene.add(this.waveMesh);
+
+    // Each bolt segment is two crossed ribbons (a + in cross-section), so it has real thickness
+    // from any angle: a white-hot core inside a wider violet sheath.
+    const forkMesh = (hex: number) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FORKS * FORK_SEGS * 12 * 3), 3));
+      return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: hex, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      }));
+    };
+    this.forks = forkMesh(0xffffff);
+    this.forkGlow = forkMesh(THUNDER);
+    for (const o of [this.forks, this.forkGlow]) {
+      o.visible = false;
+      o.frustumCulled = false;
+      o.renderOrder = 7;
+      kit.ctx.scene.add(o);
+    }
+  }
+
+  /** Jagged bolts from the palm out through the cone; re-rolled every frame while they live. */
+  private rollForks(): void {
+    const core = this.forks.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const glow = this.forkGlow.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const a = this.forkFrom, d = this.forkDir;
+    const side = this.forkSide.crossVectors(d, this.up);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const rise = this.forkRise.crossVectors(side, d).normalize();
+    let k = 0;
+    for (let f = 0; f < FORKS; f++) {
+      // Each fork fans out to its own point on the far rim of the cone.
+      const ang = (f / FORKS) * Math.PI * 2 + Math.random() * 0.8;
+      const spread = f === 0 ? 0 : 0.42 + Math.random() * 0.25;
+      const len = PALM_RANGE * (f === 0 ? 1 : 0.6 + Math.random() * 0.4);
+      const ex = Math.cos(ang) * spread * len, ey = Math.sin(ang) * spread * len * 0.6;
+      let px = a.x, py = a.y, pz = a.z;
+      for (let s = 1; s <= FORK_SEGS; s++) {
+        const t = s / FORK_SEGS;
+        const jx = s === FORK_SEGS ? 0 : (Math.random() - 0.5) * 0.9, jy = s === FORK_SEGS ? 0 : (Math.random() - 0.5) * 0.7;
+        const ox = ex * t + jx, oy = ey * t + jy;
+        const nx = a.x + d.x * len * t + side.x * ox + rise.x * oy;
+        const ny = a.y + d.y * len * t + side.y * ox + rise.y * oy;
+        const nz = a.z + d.z * len * t + side.z * ox + rise.z * oy;
+        // Tapering: fat at the palm, a needle at the tip; side forks thinner than the main bolt.
+        const thick = f === 0 ? 1 : 0.6;
+        const w0 = thick * (1 - 0.75 * ((s - 1) / FORK_SEGS)), w1 = thick * (1 - 0.75 * t);
+        for (const ax of [side, rise]) {
+          ribbon(core, k, px, py, pz, nx, ny, nz, ax, 0.05 * w0, 0.05 * w1);
+          ribbon(glow, k, px, py, pz, nx, ny, nz, ax, 0.17 * w0, 0.17 * w1);
+          k += 6;
+        }
+        px = nx; py = ny; pz = nz;
+      }
+    }
+    core.needsUpdate = true;
+    glow.needsUpdate = true;
   }
 
   unlocked(i: number): boolean {
@@ -88,6 +170,7 @@ export class Skills {
     state.qi -= SKILL_COST[i];
     state.qiRegenCooldown = 0.8;
     this.cd[i] = SKILL_COOLDOWN[i];
+    ctx.player.faceLook(i === 0 ? 0.3 : 0.5);
     if (i === 0) this.startSlam();
     else if (i === 1) this.fireWave();
     else this.firePalm();
@@ -183,9 +266,17 @@ export class Skills {
     const fx = ctx.voxel.fx;
     fx.shockwave(at, QI_CYAN, radius * 1.15, 0.5);
     fx.shockwave(at, WHITE_HOT, radius * 0.6, 0.3);
-    fx.flash(at, QI_CYAN, radius * 0.7, 0.2);
-    projectiles.emitBurst(at, 0xcdbf9a, 26, 9, 0.7, 0.24, 0.9, this.up, 1);
-    projectiles.emitBurst(at, QI_CYAN, 22, 12, 0.5, 0.2, 0.2, this.up, 1);
+    // (A small, short flash: a bigger one swallowed the caster whole for a fifth of a second.)
+    fx.flash(at, QI_CYAN, radius * 0.38, 0.13);
+    // Dust is thrown up in a ring around the caster and blown outward, not dumped on their head
+    // (the caster has to stay readable in the middle of their own blast).
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const out = this.v.set(Math.cos(a), 0.35, Math.sin(a)).normalize();
+      this.dir.set(at.x + Math.cos(a) * 1.9, at.y, at.z + Math.sin(a) * 1.9);
+      projectiles.emitBurst(this.dir, 0xcdbf9a, 4, 9, 0.7, 0.24, 0.9, out, 0.45);
+      projectiles.emitBurst(this.dir, QI_CYAN, 3, 12, 0.5, 0.2, 0.2, out, 0.45);
+    }
     ctx.audio.play('explosion', 0.9, meteor ? 0.8 : 1.15);
     ctx.audio.play('land', 1, 0.6);
     ctx.player.addShake(meteor ? 1 : 0.75);
@@ -251,6 +342,11 @@ export class Skills {
     held.swing('slash', 1, 0.25);
     const palm = this.v.copy(this.chest).addScaledVector(this.dir, 1.1);
     const fx = ctx.voxel.fx;
+    this.forkFrom.copy(this.chest).addScaledVector(this.dir, 0.7); // from the hand itself
+    this.forkDir.copy(this.dir);
+    this.forkLife = FORK_LIFE;
+    this.rollForks();
+    this.forks.visible = this.forkGlow.visible = true;
     fx.flash(palm, THUNDER, 2.6, 0.16);
     fx.shockwave(palm, THUNDER, 3.2, 0.28);
     fx.shockwave(this.v2.copy(this.chest).addScaledVector(this.dir, 3.4), QI_GOLD, 2.4, 0.34);
@@ -278,6 +374,17 @@ export class Skills {
     if (allowInput) for (let i = 0; i < 3; i++) if (ctx.input.pressed(SKILL_KEYS[i])) this.cast(i);
     this.updateSlam(dt);
 
+    if (this.forkLife > 0) {
+      this.forkLife -= dt;
+      if (this.forkLife <= 0) this.forks.visible = this.forkGlow.visible = false;
+      else {
+        if (dt > 0) this.rollForks();
+        const k = this.forkLife / FORK_LIFE;
+        this.forks.material.opacity = Math.min(1, k * 1.6);
+        this.forkGlow.material.opacity = Math.min(0.75, k * 1.1);
+      }
+    }
+
     const w = this.wave;
     if (w && w.active && w.serial === this.waveSerial) {
       this.v.copy(w.velocity);
@@ -295,5 +402,7 @@ export class Skills {
     this.slam = 'none';
     this.waveMesh.visible = false;
     this.wave = null;
+    this.forkLife = 0;
+    this.forks.visible = this.forkGlow.visible = false;
   }
 }

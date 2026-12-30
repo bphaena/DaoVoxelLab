@@ -251,6 +251,11 @@ export class Guards {
         ctx.audio.play('fireball', 0.35, 1.9);
       }
 
+      if (body.hopping) {
+        const rp = body.renderPosition;
+        ctx.voxel.fx.burst({ position: this.v1.set(rp.x, rp.y + 0.9, rp.z), color: BOLT_COLOR, count: 3, speed: 1.2, life: 0.45, size: 0.16, gravity: 0 });
+      }
+
       // ---- qinggong: up to where the target stands
       if (it.leap) {
         const c = nearestStandable(ctx.world, Math.round(t.x), Math.round(t.y), Math.round(t.z), 3);

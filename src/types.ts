@@ -285,6 +285,8 @@ export interface IPlayer {
   /** Teleport feet to position, zero velocity, optionally set look angles. */
   teleport(position: Vector3, yaw?: number, pitch?: number): void;
   setLook(yaw: number, pitch: number): void;
+  /** Turn the body to the look direction for a moment (an attack or cast that is not a mouse button). */
+  faceLook(seconds?: number): void;
   /** Fire the Qi grapple along the aim ray. Returns true if it latched. */
   fireGrapple(): boolean;
   releaseGrapple(): void;

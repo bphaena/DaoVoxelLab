@@ -12,6 +12,7 @@
  * drawn, so gameplay driven by strikes never depends on the camera.
  */
 import { type Camera, Group, Mesh, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three';
+import { LabelSight } from '../combat/gfx';
 import type { Action, Good, Role } from '../sim/types';
 import {
   CARRY_Y, CARRY_Z, HAND_Y, HAT_TOP, HIP_X, HIP_Y, NECK_Y, PLATE_ASPECT, ROLE_TOOL, SHOULDER_X, SHOULDER_Y, WAIST_Y,
@@ -129,6 +130,8 @@ export class VillagerAvatar {
   private readonly carryMesh: Mesh;
   private readonly plate: Sprite | null = null;
   private readonly plateMat: SpriteMaterial | null = null;
+  /** Labels draw over the world, so they hide themselves when the lens cannot see the head. */
+  private readonly sight = new LabelSight();
   private readonly emoteSprite: Sprite | null = null;
   private readonly emoteMat: SpriteMaterial | null = null;
 
@@ -223,7 +226,7 @@ export class VillagerAvatar {
     const plateTex = plateTexture(look.name, role, look.title);
     if (plateTex) {
       this.plateMat = new SpriteMaterial({
-        map: plateTex, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false, opacity: 0,
+        map: plateTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false, opacity: 0,
       });
       this.plate = new Sprite(this.plateMat);
       this.plate.scale.set(PLATE_H * PLATE_ASPECT, PLATE_H, 1);
@@ -233,7 +236,7 @@ export class VillagerAvatar {
       this.root.add(this.plate);
 
       this.emoteMat = new SpriteMaterial({
-        transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false,
+        transparent: true, depthTest: false, depthWrite: false, toneMapped: false, fog: false,
       });
       this.emoteSprite = new Sprite(this.emoteMat);
       this.emoteSprite.scale.set(EMOTE_SIZE, EMOTE_SIZE, 1);
@@ -744,7 +747,10 @@ export class VillagerAvatar {
     // scale with distance (small up close, larger far away) so the name stays one legible size, then fade out
     const grow = clamp(dist / 9, 0.5, 2.4);
     const baseY = this.plateY * (1 - 0.62 * lie) + (grow - 1) * 0.22;
-    const fade = dist <= PLATE_NEAR ? 1 : dist >= PLATE_FAR ? 0 : 1 - (dist - PLATE_NEAR) / (PLATE_FAR - PLATE_NEAR);
+    let fade = dist <= PLATE_NEAR ? 1 : dist >= PLATE_FAR ? 0 : 1 - (dist - PLATE_NEAR) / (PLATE_FAR - PLATE_NEAR);
+    const rp = this.root.position;
+    const seen = fade > 0.01 || this.emoteLeft > 0 ? this.sight.at(rp.x, rp.y + baseY - 0.3, rp.z) : 1;
+    fade *= seen;
     plate.visible = fade > 0.01;
     if (plate.visible) {
       plateMat.opacity = fade;
@@ -757,14 +763,14 @@ export class VillagerAvatar {
     if (this.emoteLeft > 0) {
       this.emoteLeft -= dt;
       this.emoteAge += dt;
-      const show = this.emoteLeft > 0 && dist < EMOTE_FAR;
+      const show = this.emoteLeft > 0 && dist < EMOTE_FAR && seen > 0;
       emote.visible = show;
       if (show) {
         const pop = Math.min(1, this.emoteAge / 0.16);
         const out = Math.min(1, this.emoteLeft / 0.25);
         const s = EMOTE_SIZE * clamp(dist / 9, 1, 2.6) * (0.6 + 0.4 * pop * (2 - pop));
         emote.scale.set(s, s, 1);
-        emoteMat.opacity = out;
+        emoteMat.opacity = out * seen;
         emote.position.y = baseY + PLATE_H * grow * 0.5 + s * 0.55 + Math.sin(this.emoteAge * 4) * 0.04;
       }
     } else if (emote.visible) {

@@ -155,7 +155,7 @@ export class JobBoard {
     setText(this.title, b.title);
     setText(this.sub, b.subtitle);
     setText(this.footer, b.footer);
-    const key = b.options.map((o) => `${o.key}${o.title}${o.detail}${o.pay}${o.wanted}${o.active}`).join('|');
+    const key = b.options.map((o) => `${o.key}${o.title}${o.detail}${o.pay}${o.wanted}${o.active}${o.tag ?? ''}`).join('|');
     if (key === this.key) return;
     this.key = key;
     this.list.textContent = '';
@@ -164,7 +164,8 @@ export class JobBoard {
       el('span', 'dv-board-key', row, o.key);
       const mid = el('div', 'dv-board-mid', row);
       const t = el('div', 'dv-board-name', mid, o.title);
-      if (o.active) el('span', 'dv-board-tag', t, 'YOUR JOB');
+      if (o.tag) el('span', `dv-board-tag${o.active ? '' : ' is-locked'}`, t, o.tag);
+      else if (o.active) el('span', 'dv-board-tag', t, 'YOUR JOB');
       if (o.wanted) el('span', 'dv-board-tag is-wanted', t, 'WANTED ×1.5');
       el('div', 'dv-board-detail', mid, o.detail);
       el('div', 'dv-board-pay', row, o.pay);

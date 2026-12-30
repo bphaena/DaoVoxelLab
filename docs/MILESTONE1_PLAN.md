@@ -1,7 +1,8 @@
 # Milestone 1 Plan — One Living, Self-Feeding Voxel Village + Monster Cave + Guard/Combat Loop
 
-**Status: APPROVED. All 14 picks in §7 accepted. Building Phase 1 Step 1 ("IT'S ALIVE!" = Pieces 1 + 2).**
-Master sequence: [`ROADMAP.md`](./ROADMAP.md). Piece 3 (Step 2, "PUT 'EM UP") is not built until the owner has played Step 1.
+**Status: Step 1 ("IT'S ALIVE!" = Pieces 1 + 2) played and approved at Playtest Stop #1. Step 2 ("PUT 'EM UP" =
+Piece 3) is BUILT and waiting at Playtest Stop #2** — see §4.6 for what shipped and where it differs from the plan.
+Master sequence: [`ROADMAP.md`](./ROADMAP.md).
 
 Three pieces, two playtest stops:
 
@@ -633,6 +634,31 @@ Each gets a cast pose on the avatar, a distinct sound, hit-stop on connect, and 
 Additions to `tests/villageSim.test.ts`: crime heat levels and decay; a 100-day soak with daily alarms (civilians fleeing) still self-feeds; a 100-day soak with food raids still self-feeds and the `stolen` audit balances; martial XP → level → skill unlock table.
 
 **Final verification for the milestone**: all Vitest suites, `npm run build`, then `scripts/screenshots.cjs` extended with staged scenes — region overview (day + night), farmers in the wheat, baker and smith at work, builders hammer-repairing a crater, Ledger open, guards responding (bolt in flight + leap), cave mouth, grotto with slimes, raider camp, Guardian slam telegraph, each skill. A **Sonnet sub-agent** reviews every image against a written checklist (readable silhouettes, no floating or buried figures, no z-fighting, no missing textures, UI legible at 1280×720, cave neither black nor flat-lit); I fix what it flags and re-shoot before each playtest stop.
+
+### 4.6 As built (Playtest Stop #2) — where Step 2 differs from the plan above
+
+Everything in §4.1–§4.5 shipped. The differences, all deliberate:
+
+| Topic | Plan | As built | Why |
+|---|---|---|---|
+| GOLD parry | tap RMB any time | **re-arm cooldown** `parryCooldown` 0.45 s after the shield drops (Feel Tuner); an early raise is a normal block | Playtest #1: mashing RMB gave free gold parries |
+| Skill gates | Wave at martial level 3, Palm at 5 | Wave at **Combat Level 2** (40 XP), Palm at **Level 3** (120 XP) | owner's call for Step 2 |
+| Crime heat | warned ≥ 25, −1 heat per sim-minute | warned ≥ **15**, −1 heat per **2** sim-minutes (`crimeCoolEvery`), frozen while a guard can see a wanted player | at 2 sim-minutes per real second a single blast was forgiven before a guard could turn round |
+| Fly descend | `Ctrl` only | `Ctrl` or **`Z`** | `C` is the Slam; `Ctrl`+`W` closes the tab |
+| Dojo spar | three-strike combo, palm push, leap; first to 0 HP kneels | Master Shen fights with the guard move-set (staff thrust, Qi bolt, leap); win by breaking his **poise** (220), lose after **4 touches**; HP lost is given back | one tested brain for every armed villager; sparring is practice for the guards |
+| Raids | pack walks to the bin | every other goblin is a **runner** that ignores the guards and goes for the food; guards deal half damage to monsters (12 thrust / 7 bolt) and spread over the pack | with full damage the guards deleted every raid and nothing was ever stolen |
+| Raid rewards | — | raid kills pay +6 XP each; a repelled raid pays +20 XP and Standing (+4 if the player fought) | makes "jump in to help" worth doing |
+| Sandbox | Unlock-all toggle | plus a **Summon Raid Now** button in the Feel Tuner | a raid every 2–3 sim-days is a long wait for a playtest |
+| Guardian slam | crater under the boss | two shallow bowls where the fists land, in front of it; the warning ring is painted on the floor the ring crosses, not at the boss's feet | a crater under itself dug the boss into a pit; on its dais the ring hung in the air |
+| Name plates | depth-tested sprites | drawn over the world, faded out when the lens cannot see the owner's head | a pillar or crystal in front sliced names in half |
+| Player facing | body turns to its velocity | only while steering; casting `C`/`V`/`Q` squares the body to the aim | a knock-back spun the player's back to whoever hit them |
+| Master Shen | south-west corner by the racks | open tiles west of the centre orb | racks, a pillar and a low wall boxed in both the bout and the camera |
+
+Verification: `tests/cave.test.ts` (brains, census, respawn, loot, XP, tempering, raids, cave geometry),
+`tests/combat.test.ts` (parry gate, guard brain), `tests/villageSim.test.ts` (crime heat, and a 100-day soak with a
+raid every 2–3 days plus an alarm every day: nobody starves, stolen food balances the audit, coin stays 436),
+`tests/villageRuntime.test.ts` (hit a villager, live raid hand-off). Screenshots and the combat perf probe:
+`scripts/combat-shots.cjs` → `docs/screenshots/combat/`.
 
 ---
 
