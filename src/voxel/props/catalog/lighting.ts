@@ -2,7 +2,7 @@
 import { defineProp, mix, type Paint } from '../schema';
 import * as C from '../palette';
 
-const BURLAP = mix(0xb59c72, 0xa58c64, 0.35, 6);
+const BURLAP = mix(0xa89a78, 0x988a6a, 0.35, 6);
 
 export const hangingPaperLantern = defineProp({
   id: 'hanging_paper_lantern',
@@ -60,9 +60,11 @@ export const crateAndBarrelStack = defineProp({
     g.disc(6, 0, 0, 4, 5, staves);
     g.disc(6, 0, 1, 1, 5, C.IRON).disc(6, 0, 3, 3, 5, C.IRON);
     for (let x = 6; x <= 10; x++) for (let z = 0; z <= 4; z++) if (g.has(x, 4, z)) g.face(x, 4, z, '+y', x === 6 || x === 10 || z === 0 || z === 4 ? C.WALNUT : x % 2 ? C.OAK : C.PALE_WOOD);
-    // Plump grain sack in front, neck tied with twine, the gathered corners sticking up.
-    g.box(4, 0, 5, 7, 1, 7, BURLAP).plan(2, 4, 5, ['.bb.', 'bbbb', '.bb.'], { b: BURLAP });
-    g.box(5, 3, 6, 6, 3, 6, C.BARK).set(4, 4, 6, BURLAP).set(7, 4, 6, BURLAP);
+    // Plump grain sack in front: full bag, neck pinched to one rope-tied tuft, a red stamp.
+    g.box(4, 0, 5, 6, 1, 7, BURLAP).plan(2, 4, 5, ['.b.', 'bbb', '.b.'], { b: BURLAP });
+    g.set(5, 3, 6, BURLAP);
+    for (const [x, z] of [[4, 6], [6, 6], [5, 5], [5, 7]]) g.face(x, 2, z, '+y', C.BARK);
+    g.face(5, 1, 7, '+z', C.SILK_RED);
   },
 });
 

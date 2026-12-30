@@ -6,14 +6,15 @@ export const teaTableSet = defineProp({
   id: 'tea_table_set',
   name: 'Tea Table',
   category: 'tavern',
-  dims: { x: 9, y: 5, z: 7 },
+  dims: { x: 9, y: 6, z: 7 },
   build(g) {
     for (const x of [0, 8]) for (const z of [0, 6]) g.set(x, 0, z, C.EBONY);
     g.box(0, 1, 0, 8, 1, 6, C.TIMBER).box(1, 1, 1, 7, 1, 5, C.WALNUT);
-    // Celadon teapot: round belly, blue lid knob, stepped spout right, blue loop handle left.
-    g.box(3, 2, 1, 5, 2, 3, C.CELADON).plan(3, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.CELADON }).set(4, 4, 2, C.COBALT);
-    g.box(6, 2, 2, 7, 2, 2, C.CELADON).set(7, 3, 2, C.CELADON);
-    g.box(1, 3, 2, 2, 3, 2, C.COBALT).set(1, 2, 2, C.COBALT);
+    // Porcelain teapot: tall belly with a cut-cornered lid, blue knob, spout rising right, open loop handle left.
+    g.box(3, 2, 1, 5, 3, 3, C.PORCELAIN).plan(4, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.PORCELAIN }).set(4, 5, 2, C.COBALT);
+    g.set(6, 3, 2, C.PORCELAIN).box(7, 3, 2, 7, 4, 2, C.PORCELAIN);
+    g.box(1, 2, 2, 1, 4, 2, C.PORCELAIN).set(2, 4, 2, C.PORCELAIN).set(2, 2, 2, C.PORCELAIN);
+    for (const x of [3, 4, 5]) g.face(x, 2, 3, '+z', C.COBALT).face(x, 2, 1, '-z', C.COBALT);
     // Two cups of tea.
     for (const x of [2, 6]) g.set(x, 2, 5, C.PORCELAIN).face(x, 2, 5, '+y', C.TEA);
   },
@@ -119,7 +120,7 @@ export const steamingHearthPot = defineProp({
   id: 'steaming_hearth_pot',
   name: 'Hearth Cauldron',
   category: 'tavern',
-  dims: { x: 9, y: 9, z: 7 },
+  dims: { x: 9, y: 8, z: 7 },
   emissive: true,
   build(g) {
     // Ring of hearth stones around a bed of embers and two charred logs.
@@ -136,8 +137,8 @@ export const steamingHearthPot = defineProp({
     g.face(3, 4, 4, '+y', C.CRUST_LIGHT).face(5, 4, 3, '+y', C.JADE);
     for (const x of [2, 6]) g.set(x, 5, 3, C.IRON);
     g.box(2, 6, 3, 6, 6, 3, C.IRON);
-    // One unbroken curl of steam, clearing the beam.
-    g.box(5, 5, 4, 5, 7, 4, C.STEAM).set(5, 8, 4, C.STEAM_THIN).set(4, 8, 4, C.STEAM_THIN);
+    // Three puffs of steam zigzagging up from the broth, in front of the beam.
+    g.set(4, 5, 4, C.STEAM).set(5, 6, 4, C.STEAM).set(4, 7, 4, C.STEAM_THIN);
   },
 });
 

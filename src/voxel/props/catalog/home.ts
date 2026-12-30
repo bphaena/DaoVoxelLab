@@ -101,7 +101,7 @@ export const meditationMat = defineProp({
   id: 'meditation_mat',
   name: 'Meditation Mat & Incense',
   category: 'home',
-  dims: { x: 11, y: 6, z: 7 },
+  dims: { x: 11, y: 5, z: 7 },
   emissive: true,
   solid: false,
   build(g) {
@@ -113,10 +113,11 @@ export const meditationMat = defineProp({
     g.face(3, 1, 3, '+y', C.GOLD);
     for (const x of [2, 3, 4]) g.face(x, 1, 5, '+z', C.GOLD).face(x, 1, 1, '-z', C.GOLD);
     for (const z of [2, 3, 4]) g.face(1, 1, z, '-x', C.GOLD).face(5, 1, z, '+x', C.GOLD);
-    // Bronze censer: narrow foot, wide bowl, one lit incense stick, a wisp of smoke.
-    g.set(8, 1, 2, C.BRONZE_DARK).plan(2, 7, 1, ['dbd', 'bbb', 'dbd'], { b: C.BRONZE, d: C.BRONZE_DARK });
-    g.set(8, 3, 2, C.PALE_WOOD).set(8, 4, 2, glow(0xff6a24, 1.5));
-    g.set(8, 5, 1, C.STEAM_THIN);
+    // Bronze censer: three legs, a square bowl with two raised ears, a glowing ember and thin smoke.
+    for (const [x, z] of [[7, 1], [9, 1], [8, 3]]) g.set(x, 1, z, C.BRONZE_DARK);
+    g.box(7, 2, 1, 9, 2, 3, C.BRONZE).set(8, 2, 2, glow(0xff6a24, 1.5));
+    for (const x of [7, 9]) g.set(x, 3, 2, C.BRONZE_LIGHT);
+    g.set(8, 3, 1, C.STEAM_THIN).set(8, 4, 2, C.STEAM_THIN);
   },
 });
 

@@ -6,7 +6,7 @@ export const blacksmithAnvil = defineProp({
   id: 'blacksmith_anvil',
   name: 'Anvil on Stump',
   category: 'craft',
-  dims: { x: 10, y: 6, z: 6 },
+  dims: { x: 10, y: 6, z: 9 },
   emissive: true,
   build(g) {
     // Tree stump: striped bark, growth rings on the cut.
@@ -19,9 +19,10 @@ export const blacksmithAnvil = defineProp({
     for (let x = 1; x <= 6; x++) for (const z of [1, 4]) g.face(x, 4, z, '+y', C.IRON_LIGHT);
     g.box(7, 4, 2, 7, 4, 3, C.IRON).box(8, 4, 2, 9, 4, 2, C.IRON);
     for (const x of [8, 9]) g.face(x, 4, 2, '+y', C.IRON_LIGHT);
-    // Hot ingot, gripped by steel tongs whose arms spread out past the heel.
-    g.set(4, 5, 2, C.HOT_METAL).set(5, 5, 2, C.HOT_METAL).set(6, 5, 2, C.EMBER);
-    g.set(3, 5, 2, C.STEEL).box(0, 5, 1, 2, 5, 1, C.STEEL).box(0, 5, 3, 2, 5, 3, C.STEEL);
+    // Short hot ingot mid-face.
+    g.set(4, 5, 2, C.HOT_METAL).set(5, 5, 2, C.HOT_METAL);
+    // Small tongs lying in front of the stump: long handles, a pivot, short open jaws.
+    g.plan(0, 0, 6, ['tt...t', '..ttt.', 'tt...t'], { t: C.IRON_LIGHT });
   },
 });
 
@@ -40,10 +41,8 @@ export const weaponRack = defineProp({
     g.set(1, 6, 2, C.GOLD).set(3, 6, 2, C.GOLD);
     stand(8, [C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.JADE, C.EBONY, C.JADE]);
     g.set(7, 6, 2, C.JADE).set(9, 6, 2, C.JADE);
-    // Katana: black scabbard curving to one side, small gold guard, pale grip.
+    // Katana: straight black scabbard, small gold guard, pale grip.
     stand(5, [C.INK, C.INK, C.INK, C.INK, C.INK, C.GOLD, C.LINEN, C.LINEN]);
-    for (const y of [1, 2]) g.clear(5, y, 2);
-    g.box(4, 1, 2, 4, 3, 2, C.INK);
     // Spear: half as long again, steel point, horsehair tassel drooping around the shaft.
     stand(11, [C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.SILK_RED, C.SILK_RED, C.STEEL, C.STEEL]);
     for (const x of [10, 12]) g.set(x, 8, 2, C.SILK_RED).set(x, 7, 2, C.SILK_DEEP);
@@ -57,19 +56,17 @@ export const alchemyCauldron = defineProp({
   dims: { x: 7, y: 10, z: 7 },
   emissive: true,
   build(g) {
-    // Three short splayed legs on gold claws, one in front and two behind.
-    g.set(3, 0, 6, C.GOLD).set(1, 0, 1, C.GOLD).set(5, 0, 1, C.GOLD);
-    g.set(3, 1, 5, C.BRONZE_DARK);
-    for (const [x0, x1] of [[1, 2], [4, 5]]) g.box(x0, 1, 1, x1, 1, 1, C.BRONZE_DARK);
-    // Great bronze belly, pinched at the neck by a gold band.
-    g.disc(1, 1, 2, 2, 5, C.BRONZE_DARK).disc(0, 0, 3, 5, 7, C.BRONZE).disc(1, 1, 6, 6, 5, C.GOLD);
-    // Recessed arched mouth: gold flames with tongues of cyan Qi, dark all round.
-    for (let x = 2; x <= 4; x++) for (let y = 3; y <= 5; y++) g.clear(x, y, 6);
-    g.front(5, 1, 3, ['dkckd', 'dcgcd', 'dgggd'], { d: C.BRONZE_DARK, k: C.INK, c: C.QI_CYAN, g: C.QI_GOLD });
-    // Loop handles standing on the shoulders.
-    for (const x of [0, 6]) g.box(x, 6, 2, x, 8, 4, C.BRONZE_LIGHT).clear(x, 6, 3).clear(x, 7, 3);
-    // Lid stepping in to a gold gourd finial.
-    g.disc(1, 1, 7, 7, 5, C.BRONZE).box(2, 8, 2, 4, 8, 4, C.BRONZE_LIGHT).set(3, 9, 3, C.GOLD_LIGHT);
+    // Three stubby dark-bronze legs, one in front and two behind.
+    for (const [x, z] of [[1, 1], [5, 1], [3, 6]]) g.box(x, 0, z, x, 2, z, C.BRONZE_DARK);
+    // Fat bronze belly with rounded corners.
+    g.disc(1, 1, 2, 2, 5, C.BRONZE_DARK);
+    for (let y = 3; y <= 5; y++) g.plan(y, 0, 0, ['.bbbbb.', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', '.bbbbb.'], { b: C.BRONZE });
+    // Dark arched mouth holding one flame: gold core, cyan tip and edges.
+    g.front(6, 1, 3, ['.kck.', 'kkggk', 'kgggk'], { k: C.INK, c: C.QI_CYAN, g: C.QI_GOLD });
+    // Stepped lid with a gold finial.
+    g.disc(1, 1, 6, 6, 5, C.GOLD).box(2, 7, 2, 4, 7, 4, C.BRONZE).set(3, 8, 3, C.BRONZE_LIGHT).set(3, 9, 3, C.GOLD_LIGHT);
+    // Loop handles standing up from the shoulders, open beside the lid.
+    for (const [x, y] of [[0, 6], [0, 7], [0, 8], [1, 8]]) g.pair(x, y, 3, C.BRONZE_LIGHT);
   },
 });
 
