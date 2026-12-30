@@ -194,7 +194,7 @@ export const BANTER: Record<Cue, Lines> = {
     ],
     sly: [
       'Everyone looks so innocent over a rack of tiles.', 'Someone at this table owes someone else at this table. I say no more.', 'You can hide a hand. You cannot hide an ear going red.', 'I never cheat. It takes all the fun out of winning.',
-      'Funny who comes in by the back door these days.', 'Walls have ears. This one has a hundred and twenty tiles as well.',
+      'Funny who comes in by the back door these days.', 'Walls have ears. This one has a hundred and forty-four tiles as well.',
     ],
     pious: [
       'I swept the shrine today. The dust was already back by noon.', 'We are all but tiles in a larger wall.', 'I asked the oracle sticks about tonight. They said "perhaps".', 'My mother played this for beans. We ate the winnings.',

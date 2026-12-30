@@ -333,25 +333,13 @@ async function renderSheets(names) {
 
 // ============================================================================ the playable table
 
-/** Let the table play itself, very fast, until `when(match, view, M)` (source text) is true on your move. */
+/** Play on until `when(match, view, M)` (source text) is true on your move. */
 const playUntil = async (page, when) => {
-  await page.evaluate((code) => {
-    const { ui, M, dealHand, move, view } = window.__mahjong;
-    const test = new Function('m', 'v', 'M', code), stop = () => test(ui.table.match, view(), M);
-    const style = M.styleOf({ greed: 20, honor: 0, boldness: 30, warmth: 0, cunning: 50 });
-    ui.auto = true;
-    ui.stopWhen = stop;
-    const kick = () => {
-      if (!ui.auto || ui.sheet === 'end') { ui.auto = false; return; }
-      if (!ui.busy) {
-        if (ui.over) dealHand();
-        else if (stop()) { ui.auto = false; ui.stopWhen = null; return; } else move(M.chooseMove(view(), style, { rng: 1 }));
-      }
-      setTimeout(kick, 15);
-    };
-    kick();
+  const found = await page.evaluate((code) => {
+    const { ui, M, view, skipTo } = window.__mahjong, test = new Function('m', 'v', 'M', code);
+    return skipTo(() => test(ui.table.match, view(), M), M.styleOf({ greed: 20, honor: 0, boldness: 30, warmth: 0, cunning: 50 }));
   }, when);
-  await page.waitForFunction(() => !window.__mahjong.ui.auto && !window.__mahjong.ui.busy, null, { timeout: 60000 });
+  if (!found) throw new Error(`the game ended before: ${when}`);
 };
 
 async function photographTable() {
@@ -372,7 +360,7 @@ async function photographTable() {
     await page.close();
   };
   const quiet = (page) => page.evaluate(() => { __mahjong.ui.bubbles = {}; __mahjong.render(); });
-  const LATE = "return v.phase === 'act' && m.turnNo > 34 && v.drawn !== null && m.seats.some((s, i) => i && s.melds.length)";
+  const LATE = "return v.phase === 'act' && m.turnNo > 40 && m.seats[0].bonus.length > 0 && v.drawn !== null && m.seats.some((s, i) => i && s.melds.length)";
   const SHOTS = {
     opening: async () => { const p = await open(''); await p.waitForTimeout(400); await save(p, 'opening'); },
     talk: async () => {
@@ -394,7 +382,7 @@ async function photographTable() {
     },
     win: async () => {
       const p = await open('#seed=5&sit=1');
-      await playUntil(p, "return v.legal.some((x) => x.type === 'hu') && M.winScore(m, 0).fan >= 3");
+      await playUntil(p, "return v.legal.some((x) => x.type === 'hu') && v.score.faan >= 5");
       await quiet(p);
       await p.click('.call.hu');
       await p.waitForTimeout(620);
@@ -411,6 +399,16 @@ async function photographTable() {
       await p.hover('.hand-tile');
       await p.waitForTimeout(300);
       await save(p, 'people');
+    },
+    rules: async () => {
+      const p = await open('#seed=11&sit=1');
+      for (const [tab, name] of [['faan', 'rules-faan'], ['pay', 'rules-payouts']]) {
+        await p.evaluate((t) => { const { ui, render } = __mahjong; ui.sheet = 'rules'; ui.rules = t; render(); }, tab);
+        await p.waitForTimeout(400);
+        await p.screenshot({ path: path.join(OUT, `mahjong-ui-${name}.png`) });
+        console.log(`saved tmp/mahjong-ui-${name}.png`);
+      }
+      await p.close();
     },
     phone: async () => {
       const p = await open('#seed=11&sit=1', devices['iPhone 13']);

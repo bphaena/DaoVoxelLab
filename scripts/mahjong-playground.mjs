@@ -44,13 +44,12 @@ function playgroundUI() {
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const YOU = 0, POS = ['south', 'east', 'north', 'west'], REGULARS = ['Madam Hu', 'Steward Wen Zhu', 'Lin Fu'];
-  const SPEEDS = [['Relaxed', 1250], ['Normal', 820], ['Fast', 380]];
+  const SPEEDS = [['Relaxed', 1250], ['Normal', 820], ['Fast', 380]], PURSE = 500;
 
   const ui = {
     epoch: 0, busy: false, table: null, village: null, people: [], seed: Number(opt.seed) || 0, stake: Number(opt.stake) || 1, tables: 0,
     hints: true, speed: 1, sound: true, tab: 'talk', sel: null, last: null, log: [], bubbles: {}, mood: {}, over: false, sheet: null,
-    newsTurn: -99, nudged: false, start: [], hands: 0,
-    auto: false, stopWhen: null, // the gallery script lets the table play itself up to an interesting moment
+    newsTurn: -99, rules: 'play', nudged: false, start: [], hands: 0,
   };
   let acts = [];
   const act = (fn) => { acts.push(fn); return `data-a="${acts.length - 1}"`; };
@@ -66,7 +65,7 @@ function playgroundUI() {
   function sprites() {
     const inner = (k) => M.tileSvg(k).replace(/^<svg[^>]*>|<\/svg>$/g, '');
     let s = '';
-    for (let k = 0; k < M.KINDS; k++) s += `<symbol id="k${k}" viewBox="0 0 60 84">${inner(k)}</symbol>`;
+    for (let k = 0; k < M.FACES; k++) s += `<symbol id="k${k}" viewBox="0 0 60 84">${inner(k)}</symbol>`;
     $('sprites').innerHTML = `${s}<symbol id="back" viewBox="0 0 60 84">${inner(null)}</symbol>`;
   }
   const face = (kind, cls = '', attrs = '') => `<svg class="tile ${cls}" viewBox="0 0 60 84" role="img" aria-label="${M.tileName(kind)}" data-k="${kind}" ${attrs}><use href="#k${kind}"/></svg>`;
@@ -97,8 +96,8 @@ function playgroundUI() {
   }
 
   function coinStack(n) {
-    // Up to three stacks of ten discs; the number says the rest.
-    const discs = Math.max(n > 0 ? 1 : 0, Math.min(24, Math.round(n / 5))), per = 8;
+    // One disc for 25 coin, up to three stacks; the number says the rest.
+    const discs = Math.max(n > 0 ? 1 : 0, Math.min(24, Math.round(n / 25))), per = 8;
     let s = '';
     for (let i = 0; i < discs; i++) {
       const x = 2 + Math.floor(i / per) * 13, y = 25 - (i % per) * 2.9;
@@ -137,7 +136,7 @@ function playgroundUI() {
     your: () => tone(660, 0.12, 0.05, 0, 'triangle'),
   };
   function play(name) {
-    if (!ui.sound || ui.auto) return;
+    if (!ui.sound) return;
     audio ??= new (window.AudioContext || window.webkitAudioContext)();
     SOUNDS[name]();
   }
@@ -170,6 +169,8 @@ function playgroundUI() {
     S.positionPeople(ui.village);
     S.drainEffects(ui.village);
     ui.people = [ui.village.playerId, ...M.personIds(ui.village, REGULARS)];
+    // A purse that can pay for the biggest hand. Set once, before the first tile: from here on coin only changes hands.
+    for (const p of ui.village.people) p.coin = PURSE;
     Object.assign(ui, { log: [], bubbles: {}, mood: {}, sheet: null, hands: 0, tables: 0, last: null, sel: null, newsTurn: -99, busy: false });
     ui.start = ui.people.map((p) => ui.village.people[p].coin);
     sit(0);
@@ -177,10 +178,10 @@ function playgroundUI() {
     dealHand();
   }
 
-  function sit(dealer) {
+  function sit(dealer, passed = 0) {
     const st = ui.village;
     ui.table = M.createTable({
-      seed: S.hash32(ui.seed, ui.tables++) | 0, stake: ui.stake, dealer,
+      seed: S.hash32(ui.seed, ui.tables++) | 0, stake: ui.stake, dealer, passed,
       seats: ui.people.map((id) => M.personaOf(st, id)),
       social: M.createSocialPort(st, { people: ui.people }),
     });
@@ -188,6 +189,7 @@ function playgroundUI() {
 
   /** A villager who cannot cover the stake goes home, and somebody else takes the stool. */
   function refillSeats() {
+    if (M.gameOver(ui.table.match)) return;
     const st = ui.village, broke = M.SEATS.filter((s) => s !== YOU && ui.table.match.seats[s].coin < ui.stake);
     if (broke.length === 0) return;
     for (const s of broke) {
@@ -198,7 +200,9 @@ function playgroundUI() {
       ui.start[s] = next.coin;
       delete ui.mood[s];
     }
-    sit(ui.table.match.dealer);
+    // The game goes on where it was, with the new face in the old seat.
+    const m = ui.table.match, on = m.result.dealPasses ? 1 : 0;
+    sit(M.nextSeat(m.dealer, on), m.passed + on);
   }
 
   function dealHand() {
@@ -208,8 +212,46 @@ function playgroundUI() {
     if (ui.hands > 0) stirVillage();
     ui.hands++;
     ui.newsTurn = -99;
-    ui.log.push({ kind: 'hand', text: `Hand ${ui.hands}` });
-    void run(M.deal(ui.table));
+    const beat = M.deal(ui.table);
+    ui.log.push({ kind: 'hand', text: `Hand ${ui.hands} \u00b7 ${roundText()}` });
+    void run(beat);
+  }
+
+  const windOf = (s) => M.seatWind(ui.table.match.dealer, s);
+  /** "East round, deal 2 of 4". */
+  const roundText = () => {
+    const m = ui.table.match;
+    return `${M.WINDS[M.roundWind(m)]} round, deal ${(m.passed % 4) + 1} of 4`;
+  };
+  /** Do these bonus tiles earn this seat anything? */
+  function scoringBonus(s) {
+    const kinds = ui.table.match.seats[s].bonus.map(M.kindOf), w = windOf(s), flowers = kinds.filter((k) => !M.isSeason(k)).length;
+    return kinds.map((k) => M.bonusNumber(k) === w + 1 || (M.isSeason(k) ? kinds.length - flowers : flowers) === 4);
+  }
+
+  /** For the gallery: play on at once, without showing anything, until `stop()` is true on your move. */
+  function skipTo(stop, style) {
+    ui.epoch++;
+    const t = ui.table, take = (beat) => {
+      record(beat);
+      for (const l of beat.lines) ui.log.push({ kind: 'say', name: t.seats[l.seat].name, text: l.text, cue: l.cue });
+      for (const e of beat.events) if (e.type === 'discard') ui.last = e.tile; else if (e.type !== 'draw' && e.type !== 'bonus') ui.last = null;
+    };
+    let found = false;
+    while (!found) {
+      if (t.match.phase === 'over') {
+        if (!M.canDeal(t)) break;
+        const beat = M.deal(t);
+        ui.log.push({ kind: 'hand', text: `Hand ${++ui.hands} \u00b7 ${roundText()}` });
+        take(beat);
+      }
+      for (let b = M.step(t); b; b = M.step(t)) take(b);
+      if (M.waitingFor(t) === null) continue;
+      if (stop()) found = true; else take(M.play(t, M.chooseMove(view(), style, { rng: t.match.turnNo })));
+    }
+    Object.assign(ui, { busy: false, over: false, sheet: null, sel: null, bubbles: {}, newsTurn: -99 });
+    render();
+    return found;
   }
 
   /** Show one beat, then let the villagers act until it is your move or the hand is over. */
@@ -221,9 +263,7 @@ function playgroundUI() {
       if (mine !== ui.epoch) return;
       const beat = M.step(ui.table);
       if (beat) { await show(beat); continue; }
-      if (ui.auto && M.waitingFor(ui.table) !== null && ui.stopWhen?.()) { ui.auto = false; ui.stopWhen = null; }
-      if (!ui.auto || M.waitingFor(ui.table) === null) break;
-      await show(M.play(ui.table, M.chooseMove(view(), M.styleOf({ greed: 20, honor: 0, boldness: 30, warmth: 0, cunning: 50 }), { rng: ui.table.match.turnNo })));
+      break;
     }
     ui.busy = false;
     render();
@@ -233,7 +273,7 @@ function playgroundUI() {
       ui.nudged = false;
       const turn = ui.table.match.log.length;
       setTimeout(() => {
-        if (mine === ui.epoch && !ui.auto && !ui.nudged && ui.table.match.log.length === turn && ui.table.match.phase !== 'over') { ui.nudged = true; talk(M.nudge(ui.table)); }
+        if (mine === ui.epoch && !ui.nudged && ui.table.match.log.length === turn && ui.table.match.phase !== 'over') { ui.nudged = true; talk(M.nudge(ui.table)); }
       }, 28000);
     }
   }
@@ -263,7 +303,7 @@ function playgroundUI() {
     const from = {};
     for (const e of events) {
       if (e.type === 'discard') from[e.tile] = plate(e.seat);
-      if (e.type === 'draw' && e.seat === YOU) from[e.tile] = $('wall');
+      if (e.type === 'bonus' || (e.type === 'draw' && e.seat === YOU)) from[e.tile] = $('wall');
     }
     const sec = Math.min(320, SPEEDS[ui.speed][1] * 0.42);
     document.querySelectorAll('[data-t]').forEach((el) => {
@@ -305,6 +345,18 @@ function playgroundUI() {
 
   const note = (text, cls = '') => ui.log.push({ kind: 'note', text, cls });
 
+  /** Write what happened into the table talk. */
+  function record(beat) {
+    for (const s of M.SEATS) {
+      const laid = beat.events.filter((e) => e.type === 'bonus' && e.seat === s).map((e) => M.kindOf(e.tile));
+      if (laid.length > 0) note(`${nameOf(s)} ${s === YOU ? 'lay' : 'lays'} out ${laid.map((k) => `${M.tileName(k)} (${M.bonusNumber(k)})`).join(', ')}.`);
+    }
+    for (const e of beat.events) {
+      if (e.type === 'chow' || e.type === 'pong' || e.type === 'kong') note(`${nameOf(e.seat)} ${e.seat === YOU ? 'call' : 'calls'} ${e.type[0].toUpperCase()}${e.type.slice(1)}: ${e.type === 'chow' ? M.kindsText([e.meld.kind, e.meld.kind + 1, e.meld.kind + 2]) : M.tileName(e.meld.kind)}`);
+      if (e.type === 'over' && e.result.winner === null) note(`The wall is empty. Nobody pays, and ${ui.table.match.dealer === YOU ? 'you deal' : `${nameOf(ui.table.match.dealer)} deals`} again.`);
+    }
+  }
+
   function talk(beat) {
     const mine = ui.epoch;
     const seats = beat.lines.map((l) => ui.table.seats[l.seat]);
@@ -315,7 +367,7 @@ function playgroundUI() {
       ui.log.push({ kind: 'say', name: seats[i].name, text: l.text, cue: l.cue });
       renderTalk();
       setTimeout(() => { if (ui.bubbles[l.seat]?.until === until) { delete ui.bubbles[l.seat]; renderTalk(); } }, until - Date.now());
-    }, ui.auto ? 0 : i * 1150));
+    }, i * 1150));
     for (const t of beat.ties) {
       const d = Object.values(t.delta).reduce((a, b) => a + (b ?? 0), 0);
       if (Math.abs(d) >= 2) note(`${ui.table.seats[t.from].short} ${d > 0 ? 'thinks better of' : 'cools toward'} ${shortOf(t.to)}: \u201c${t.why}\u201d`, d > 0 ? 'good' : 'bad');
@@ -325,24 +377,23 @@ function playgroundUI() {
   async function show(beat) {
     const before = rects(), mine = ui.epoch;
     let wait = SPEEDS[ui.speed][1], sound = null;
+    record(beat);
     for (const e of beat.events) {
-      const who = 'seat' in e ? nameOf(e.seat) : '';
-      if (e.type === 'discard') { ui.last = e.tile; sound = 'clack'; }
+      if (e.type === 'discard') { ui.last = e.tile; sound = 'clack'; } else if (e.type === 'bonus') sound ??= 'draw';
       else if (e.type === 'chow' || e.type === 'pong' || e.type === 'kong') {
         ui.last = null; sound = 'call'; wait *= 1.5;
         splash(e.type, e.seat);
-        note(`${who} ${e.seat === YOU ? 'call' : 'calls'} ${e.type[0].toUpperCase()}${e.type.slice(1)}: ${e.type === 'chow' ? M.kindsText([e.meld.kind, e.meld.kind + 1, e.meld.kind + 2]) : M.tileName(e.meld.kind)}`);
       } else if (e.type === 'deal') { sound = 'call'; wait *= 1.1; } else if (e.type === 'draw' && e.seat === YOU && !sound) sound = 'draw';
       else if (e.type === 'over') {
         const r = e.result;
         wait = 2100;
         if (r.winner !== null) {
-          splash('hu', r.winner, `${r.score.fan} fan`);
+          splash('hu', r.winner, `${r.score.faan} faan`);
           sound = r.winner === YOU ? 'win' : r.loser === YOU ? 'lose' : 'call';
           ui.mood[r.winner] = 'glad';
           for (const t of r.transfers) ui.mood[t.from] = 'sour';
           setTimeout(() => { if (mine === ui.epoch) { flyCoins(r.transfers); play('coin'); } }, 700);
-        } else { note('The wall is empty. Nobody wins.'); for (const s of M.SEATS) ui.mood[s] = r.ready.some((x) => x.seat === s) ? 'glad' : 'sour'; }
+        } else for (const s of M.SEATS) ui.mood[s] = r.ready.some((x) => x.seat === s) ? 'glad' : 'sour';
       }
     }
     if (sound) play(sound);
@@ -350,7 +401,6 @@ function playgroundUI() {
     slide(before, beat.events);
     talk(beat);
     renderTalk();
-    if (ui.auto) wait = beat.events.some((e) => e.type === 'over') ? 60 : 4;
     await sleep(wait);
   }
 
@@ -378,8 +428,13 @@ function playgroundUI() {
         ${portrait(s === YOU ? 'You' : p.name, ui.mood[s])}
         <div class="id"><b>${s === YOU ? 'You' : p.name.endsWith(p.short) ? `<span class="wide">${esc(p.name.slice(0, -p.short.length))}</span>${esc(p.short)}` : esc(p.name)}</b><small>${s === YOU ? 'Wandering Cultivator' : esc(M.styleName(p.sliders))}${tie ? ` <i class="${tie[1]}" title="${tie[2]}">${tie[0]}</i>` : ''}</small>
         <span class="purse">${coinStack(st.coin)}<b>${st.coin}</b>${delta ? `<em class="${delta > 0 ? 'good' : 'bad'}">${delta > 0 ? '+' : ''}${delta}</em>` : ''}</span></div>
-        ${m.dealer === s && m.phase !== 'over' ? '<span class="dealer" title="Dealer: moves first, and keeps the deal by winning">D</span>' : ''}
+        <span class="wind${m.dealer === s ? ' east' : ''}" title="Seat wind: ${M.WINDS[windOf(s)]}${m.dealer === s ? ', the dealer. Moves first, and keeps the deal until somebody else wins' : ''}. Flower and season ${windOf(s) + 1} belong here">${brush(M.tileHanzi(M.EAST + windOf(s)))}${M.WINDS[windOf(s)]}</span>
       </div>`;
+  }
+
+  function bonusHtml(s) {
+    const st = ui.table.match.seats[s], good = scoringBonus(s);
+    return st.bonus.length === 0 ? '' : `<div class="bonus">${st.bonus.map((x, i) => face(M.kindOf(x), good[i] ? 'own' : '', `data-t="${x}"`)).join('')}</div>`;
   }
 
   function render() {
@@ -394,12 +449,12 @@ function playgroundUI() {
     for (const s of [1, 2, 3]) {
       const st = m.seats[s];
       const rack = over ? `<span class="backs open">${st.hand.map((x) => face(M.kindOf(x))).join('')}</span>` : backs(st.hand.length);
-      document.querySelector(`.seat.${POS[s]} .inner`).innerHTML = `${seatHtml(s)}<div class="rack">${rack}</div><div class="melds">${st.melds.map((d) => meldHtml(d, s)).join('')}</div>`;
+      document.querySelector(`.seat.${POS[s]} .inner`).innerHTML = `${seatHtml(s)}${bonusHtml(s)}<div class="rack">${rack}</div><div class="melds">${st.melds.map((d) => meldHtml(d, s)).join('')}</div>`;
     }
     for (const s of M.SEATS) document.querySelector(`.pond.${POS[s]}`).innerHTML = m.seats[s].discards.map((x) => face(M.kindOf(x), x === ui.last ? 'last' : '', `data-t="${x}"`)).join('');
     const dir = m.phase === 'over' ? '' : POS[m.offer ? m.offer.from : m.turn];
     $('wall').className = dir;
-    $('wall').innerHTML = `<b>${m.wall.length}</b><small>tiles left</small>`;
+    $('wall').innerHTML = `<span title="Round wind: a triplet of it is worth a faan to everyone">${brush(M.tileHanzi(M.EAST + M.roundWind(m)))}${M.WINDS[M.roundWind(m)]} round</span><b>${m.wall.length}</b><small>tiles left</small>`;
 
     // ---- your side
     const hint = ui.hints && mine ? (m.phase === 'claim' ? M.claimAdvice(v) : M.hintFor(v)) : null;
@@ -411,11 +466,11 @@ function playgroundUI() {
       if (ui.sel === x) c.push('sel');
       if (hint && myTurn && k === hint.discard) c.push('advise');
       if (hint && myTurn && hint.readyDiscards?.includes(k)) c.push('readyup');
-      const dot = ui.hints && myTurn ? `<i class="dot ${M.safetyOf(v, x)}"></i>` : '';
+      const dot = ui.hints && myTurn ? `<i class="dot ${M.safetyOf(v, k)}"></i>` : '';
       return `<button class="hand-tile ${c.join(' ')}" data-t="${x}" ${myTurn ? act((e) => pick(x, e)) : 'tabindex="-1"'} aria-label="${myTurn ? 'Throw ' : ''}${M.tileName(k)}">${face(k)}${dot}</button>`;
     };
     const s0 = document.querySelector('.seat.south .inner');
-    s0.innerHTML = `${seatHtml(YOU)}<div class="mine"><div class="melds">${m.seats[YOU].melds.map((d) => meldHtml(d, YOU)).join('')}</div>
+    s0.innerHTML = `<div class="plate">${bonusHtml(YOU)}${seatHtml(YOU)}</div><div class="mine"><div class="melds">${m.seats[YOU].melds.map((d) => meldHtml(d, YOU)).join('')}</div>
       <div class="hand">${hand.map((x) => tileBtn(x)).join('')}${drawn !== null ? tileBtn(drawn, 'drawn') : ''}</div></div>`;
 
     // ---- the action bar
@@ -426,17 +481,18 @@ function playgroundUI() {
       const btn = (mv, label, kinds) => `<button class="call ${mv.type}${best && M.sameMove(best, mv) ? ' best' : ''}" ${act(() => move(mv))}>${mv.type === 'pass' ? '' : brush(M.CALL_GLYPH[mv.type])}<span>${label}</span>${kinds ? `<span class="mini">${kinds.map((k) => face(k)).join('')}</span>` : ''}<kbd>${key[mv.type]}</kbd></button>`;
       const special = v.legal.filter((x) => x.type !== 'discard');
       const offered = m.offer ? M.kindOf(m.offer.tile) : null;
-      if (m.phase === 'claim') bar += `<span class="ask">${face(offered)}<span><b>${esc(nameOf(m.offer.from))}</b> ${m.offer.robbing ? 'adds' : 'throws'} ${M.tileName(offered)}</span></span>`;
-      else if (special.length === 0) bar += '<span class="ask yours"><b>Your turn.</b> Throw a tile.</span>';
-      bar += special.map((mv) => (mv.type === 'hu' ? btn(mv, `HU! <small>${M.winScore(m, YOU).fan} fan</small>`) : mv.type === 'pong' ? btn(mv, 'Pong!', [offered, offered, offered]) : mv.type === 'kong' ? btn(mv, 'Kong!', [mv.kind, mv.kind, mv.kind, mv.kind]) : mv.type === 'chow' ? btn(mv, 'Chow!', M.chowKinds(mv.low)) : btn(mv, 'Pass'))).join('');
+      if (m.phase === 'claim') bar += `<span class="ask">${face(offered)}<span><b>${esc(nameOf(m.offer.from))}</b> ${{ added: 'adds a fourth', concealed: 'hides a Kong of' }[m.offer.robbing] ?? 'throws'} ${M.tileName(offered)}</span></span>`;
+      else if (special.length === 0) bar += `<span class="ask yours"><b>Your turn.</b> ${v.score ? `Complete, but only ${v.score.faan} faan: you need ${M.MIN_FAAN} to win.` : 'Throw a tile.'}</span>`;
+      bar += special.map((mv) => (mv.type === 'hu' ? btn(mv, `HU! <small>${v.score.faan} faan</small>`) : mv.type === 'pong' ? btn(mv, 'Pong!', [offered, offered, offered]) : mv.type === 'kong' ? btn(mv, 'Kong!', [mv.kind, mv.kind, mv.kind, mv.kind]) : mv.type === 'chow' ? btn(mv, 'Chow!', M.chowKinds(mv.low)) : btn(mv, 'Pass'))).join('');
     } else if (!over) bar = `<span class="ask wait">${m.phase === 'act' ? `${esc(nameOf(m.turn))} ${m.turn === YOU ? 'are' : 'is'} thinking` : 'Any takers?'}<i class="dots"></i></span>`;
     $('bar').innerHTML = bar;
     $('bar').classList.toggle('hot', mine && m.phase === 'claim');
 
     // ---- the hint strip
-    const waitsHtml = (w) => w.map((x) => `<span class="wait${x.left === 0 ? ' gone' : ''}" title="${M.tileName(x.kind)}: ${x.left} not seen yet, worth ${x.fan} fan">${face(x.kind)}<small>${x.left} left<br>${x.fan} fan</small></span>`).join('');
+    const worth = (x) => (x.onDiscard >= M.MIN_FAAN ? `${x.onDiscard} faan` : x.onDraw >= M.MIN_FAAN ? 'draw only' : `only ${x.onDiscard} faan`);
+    const waitsHtml = (w) => w.map((x) => `<span class="wait${x.left === 0 || x.onDraw < M.MIN_FAAN ? ' gone' : ''}" title="${M.tileName(x.kind)}: ${x.left} not seen yet. ${x.onDiscard} faan if thrown, ${x.onDraw} if you draw it">${face(x.kind)}<small>${x.left} left<br>${worth(x)}</small></span>`).join('');
     const main = hint ?? rest;
-    $('hint').innerHTML = !ui.hints || over || !main ? '' : `<span class="lamp">${main.away === 0 || rest?.away === 0 ? '\u2605' : '\u2606'}</span><span class="t">${esc(main.text)}</span>${(rest?.waits.length ? waitsHtml(rest.waits) : '')}`;
+    $('hint').innerHTML = !ui.hints || over || !main ? '' : `<span class="lamp">${rest?.waits.some((x) => x.onDraw >= M.MIN_FAAN) ? '\u2605' : '\u2606'}</span><span class="t">${esc(main.text)}${main.goal ? `<small><b>Aim for</b> ${esc(main.goal)}</small>` : ''}</span>${(rest?.waits.length ? waitsHtml(rest.waits) : '')}`;
     renderSide();
     renderSheet();
     renderTalk();
@@ -450,12 +506,12 @@ function playgroundUI() {
 
   function renderTop() {
     const t = ui.table;
-    $('top').innerHTML = `<div class="brand">${brush('中')}<div><b>Drunken Crane Mahjong</b><small>${t ? `Hand ${ui.hands} \u00b7 stake ${ui.stake} coin \u00b7 table no. ${ui.seed}` : 'The Inn, after dark'}</small></div></div>
+    $('top').innerHTML = `<div class="brand">${brush('中')}<div><b>Drunken Crane Mahjong</b><small>${t ? `${roundText()} \u00b7 hand ${ui.hands} \u00b7 stake ${ui.stake} coin \u00b7 table no. ${ui.seed}` : 'The Inn, after dark'}</small></div></div>
       <nav>
         <button class="${ui.hints ? 'on' : ''}" aria-pressed="${ui.hints}" title="Suggested throws, waiting tiles and danger lights" ${act(() => { ui.hints = !ui.hints; render(); })}>Hints</button>
         <button title="How fast the villagers play" ${act(() => { ui.speed = (ui.speed + 1) % SPEEDS.length; render(); })}>${SPEEDS[ui.speed][0]}</button>
         <button class="${ui.sound ? 'on' : ''}" aria-pressed="${ui.sound}" ${act(() => { ui.sound = !ui.sound; render(); })}>Sound</button>
-        <button ${act(() => { ui.sheet = ui.sheet === 'rules' ? (ui.over ? 'score' : null) : 'rules'; render(); })}>Rules</button>
+        <button ${act(() => { ui.sheet = ui.sheet === 'rules' ? (ui.over ? 'score' : null) : 'rules'; render(); })}>Rules<span class="wide"> &amp; Faan</span></button>
         <button ${act(() => { ui.sheet = 'open'; render(); })}>New<span class="wide"> table</span></button>
       </nav>`;
   }
@@ -484,9 +540,19 @@ function playgroundUI() {
     el.scrollTop = el.scrollHeight;
   }
 
-  function fanTable() {
-    return `<table class="fans">${M.FAN_TABLE.map((r) => `<tr title="${esc(r.about)}"><td class="han">${r.hanzi}</td><td><b>${esc(r.name)}</b><small>${esc(r.about)}</small></td><td class="n">${r.fan}</td></tr>`).join('')}</table>
-      <p class="note">Every fan doubles the price: 1 fan = 1 stake, 2 = 2, 3 = 4, 4 = 8, 5 = 16, 6 or more = 32. Whoever threw the winning tile pays double and alone. On a self-draw all three pay.</p>`;
+  function faanTable() {
+    return `<table class="fans">${Object.entries(M.FAAN_GROUPS).map(([group, title]) => `<tbody><tr><th colspan="3">${esc(title)}</th></tr>${M.FAAN_TABLE.filter((r) => r.group === group).map((r) => `<tr><td class="han">${r.hanzi}</td><td><b>${esc(r.name)}</b><small>${esc(r.about)}</small></td><td class="n">${r.faan}</td></tr>`).join('')}</tbody>`).join('')}</table>`;
+  }
+
+  /** What every hand costs at the stake being played for. */
+  function payTable() {
+    const u = ui.table?.match.stake ?? ui.stake, rows = [];
+    for (let f = M.MIN_FAAN; f <= M.MAX_FAAN; f++) {
+      const d = M.priceOf(f, false), z = M.priceOf(f, true);
+      rows.push(`<tr><td><b>${f}${f === M.MAX_FAAN ? '+' : ''}</b></td><td>${d.discarder * u}</td><td>${d.others * u}</td><td class="sumcol">${d.total * u}</td><td>${z.others * u}</td><td class="sumcol">${z.total * u}</td></tr>`);
+    }
+    return `<table class="payouts"><thead><tr><th rowspan="2">Faan</th><th colspan="3">Won on a discard</th><th colspan="2">Self-drawn</th></tr><tr><th>Thrower</th><th>Others, each</th><th>Winner gets</th><th>All three, each</th><th>Winner gets</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+      <p class="note">In coin, at a stake of ${u}. Every faan doubles it, up to ten. Nobody pays more than their purse holds.</p>`;
   }
 
   function peopleHtml() {
@@ -501,10 +567,10 @@ function playgroundUI() {
   }
 
   function renderSide() {
-    const TABS = [['talk', 'Table talk'], ['people', 'People'], ['fans', 'Fan']];
+    const TABS = [['talk', 'Table talk'], ['people', 'People'], ['fans', 'Faan']];
     $('tabs').innerHTML = TABS.map(([id, name]) => `<button role="tab" aria-selected="${ui.tab === id}" ${act(() => { ui.tab = id; $('sidebody').dataset.n = ''; render(); })}>${name}</button>`).join('');
     const el = $('sidebody');
-    if (ui.tab === 'fans') { if (el.dataset.tab !== 'fans') { el.innerHTML = fanTable(); el.scrollTop = 0; } el.dataset.tab = 'fans'; }
+    if (ui.tab === 'fans') { if (el.dataset.tab !== 'fans') { el.innerHTML = `${faanTable()}<h4>Payouts</h4>${payTable()}`; el.scrollTop = 0; } el.dataset.tab = 'fans'; }
     else if (ui.tab === 'people') { el.innerHTML = peopleHtml(); el.dataset.tab = 'people'; }
     const m = ui.table.match, ready = m.phase !== 'over' && m.turnNo - ui.newsTurn >= 10;
     $('ask').innerHTML = `<button ${ready ? '' : 'disabled'} title="They only share what they really know, and only if they trust you enough" ${act(() => {
@@ -520,18 +586,30 @@ function playgroundUI() {
   const K = (t) => M.parseKinds(t);
 
   function rulesHtml() {
-    return `<h2>How to play</h2>
-      <p>Collect <b>four sets and a pair</b>. Each turn you draw a tile and throw one away. First to finish calls <b>Hu</b>.</p>
-      <div class="example">${row(K('234B'))}${row(K('777C'))}${row(K('456O'))}${row(K('RRR'))}${row(K('99O'))}</div>
-      <dl>
-        <dt>Chow</dt><dd>Three in a row, one suit. You may only take the tile thrown by the player on your left.</dd>
+    const TABS = [['play', 'How to play'], ['faan', 'Faan'], ['pay', 'Payouts']];
+    const body = {
+      play: () => `<p>Collect <b>four sets and a pair</b> worth at least <b>three faan</b>. Each turn you draw a tile and throw one away. First to finish calls <b>Hu</b>.</p>
+      <div class="example">${row(K('234D'))}${row(K('777D'))}${row(K('456D'))}${row(K('RRR'))}${row(K('99D'))}</div>
+      <p class="under">Mixed One Suit 3 + Dragon Triplet 1 = <b>4 faan</b>, before flowers and how you won.</p>
+      <div class="cols"><dl>
+        <dt>Chow</dt><dd>Three in a row, one suit. Only from the player before you, on your left. To win, you may take the tile from anyone.</dd>
         <dt>Pong</dt><dd>Three the same. Take it from anyone.</dd>
-        <dt>Kong</dt><dd>All four the same. Counts as one set, and you draw a replacement tile.</dd>
-        <dt>Hu</dt><dd>You win. Any complete hand will do, or <b>seven pairs</b>. Hu beats Pong and Kong, which beat Chow.</dd>
-        <dt>Empty wall</dt><dd>Nobody wins. Players who are not one tile away pay a stake to each player who is.</dd>
-      </dl>
+        <dt>Kong</dt><dd>All four the same. Counts as one set, and you draw a replacement from the back of the wall. Not possible once the wall is empty.</dd>
+        <dt>Hu</dt><dd>You win. Beats Pong and Kong, which beat Chow. If two people want the same tile to win, the next in turn gets it. You may pass on a win whenever you like.</dd>
+        <dt>Not a win</dt><dd>Seven pairs, a set of flowers and seasons, or anything under three faan. The one odd shape that wins is Thirteen Orphans.</dd>
+      </dl><dl>
+        <dt>Flowers</dt><dd>Flowers and seasons go straight on the table and you draw a replacement. Number 1 belongs to East, 2 South, 3 West, 4 North. ${row(K('1F 2F 3F 4F 1S 2S 3S 4S'), 'small')}</dd>
+        <dt>Winds</dt><dd>The dealer is East, then South, West and North, in the order you play. Each round has a wind too, shown in the middle.</dd>
+        <dt>The deal</dt><dd>The dealer keeps the deal by winning or on an empty wall. It passes on only when somebody else wins. Four deals make a round, four rounds make a game.</dd>
+        <dt>Empty wall</dt><dd>All 144 tiles are played. If nobody wins, nobody pays. The very last discard can only be taken to win.</dd>
+        <dt>Payment</dt><dd>Everyone pays the winner. Whoever threw the winning tile pays double. If you draw it yourself, all three pay double.</dd>
+      </dl></div>
       <p>Coloured dots show how risky a throw looks: <i class="dot safe"></i> safe, <i class="dot fair"></i> fair, <i class="dot risky"></i> risky. Watch the faces, too. Hotheads give themselves away. Sly ones <em>pretend</em> to.</p>
-      <p class="keys"><kbd>\u2190</kbd> <kbd>\u2192</kbd> choose a tile, <kbd>Enter</kbd> throw, <kbd>H</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>C</kbd> call, <kbd>Esc</kbd> pass</p>`;
+      <p class="keys"><kbd>\u2190</kbd> <kbd>\u2192</kbd> choose a tile, <kbd>Enter</kbd> throw, <kbd>H</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>C</kbd> call, <kbd>Esc</kbd> pass</p>`,
+      faan: () => `<p>You need <b>${M.MIN_FAAN} faan</b> to win, and everything below counts toward it. Counting stops at <b>${M.MAX_FAAN}</b>.</p>${faanTable()}`,
+      pay: () => payTable(),
+    };
+    return `<h2>House rules</h2><div class="rtabs" role="tablist">${TABS.map(([id, name]) => `<button role="tab" aria-selected="${ui.rules === id}" ${act(() => { ui.rules = id; render(); })}>${name}</button>`).join('')}</div>${body[ui.rules]()}`;
   }
 
   function openHtml() {
@@ -548,29 +626,30 @@ function playgroundUI() {
     const handRow = (s, win) => {
       const st = m.seats[s], tiles = st.hand.slice();
       if (win && r.winTile !== null) tiles.splice(tiles.indexOf(r.winTile), 1);
-      return `<div class="laid">${st.melds.map((d) => `<span class="show">${d.tiles.map((x) => face(M.kindOf(x))).join('')}</span>`).join('')}<span class="show">${tiles.map((x) => face(M.kindOf(x))).join('')}</span>${win ? `<span class="show win">${face(M.kindOf(r.winTile))}</span>` : ''}</div>`;
+      return `<div class="laid">${st.melds.map((d) => `<span class="show">${d.tiles.map((x) => face(M.kindOf(x))).join('')}</span>`).join('')}<span class="show">${tiles.map((x) => face(M.kindOf(x))).join('')}</span>${win ? `<span class="show win">${face(M.kindOf(r.winTile))}</span>` : ''}${st.bonus.length ? `<span class="show flowers">${st.bonus.map((x) => face(M.kindOf(x))).join('')}</span>` : ''}</div>`;
     };
     const others = M.SEATS.filter((s) => s !== r.winner).map((s) => {
       const wait = r.ready.find((x) => x.seat === s);
-      return `<div class="other"><b>${esc(nameOf(s))}</b>${handRow(s)}<small>${wait ? `ready for ${esc(M.kindsText(wait.waits))}` : 'not ready'}</small></div>`;
+      return `<div class="other"><b>${esc(nameOf(s))}</b>${handRow(s)}<small>${wait ? `ready for ${esc(M.kindsText(wait.waits))}` : 'not ready to win'}</small></div>`;
     }).join('');
-    const pays = r.transfers.map((t) => `<li><span>${esc(nameOf(t.from))} ${t.from === YOU ? 'pay' : 'pays'} ${esc(shortOf(t.to))}${r.loser !== null ? ' (double)' : ''}</span><b>${t.amount} coin</b>${t.amount < t.owed ? `<small>owed ${t.owed}, purse empty</small>` : ''}</li>`).join('');
+    const pays = r.transfers.map((t) => `<li><span>${esc(nameOf(t.from))} ${t.from === YOU ? 'pay' : 'pays'} ${esc(shortOf(t.to))}${t.from === r.loser ? ' (double)' : ''}</span><b>${t.amount} coin</b>${t.amount < t.owed ? `<small>owed ${t.owed}, purse empty</small>` : ''}</li>`).join('');
     const quote = [...ui.log].reverse().find((l) => l.kind === 'say' && r.winner !== null && l.name === ui.table.seats[r.winner].name);
+    const robbed = r.score?.lines.some((l) => l.id === 'robbed_kong');
     let head;
-    if (r.winner === null) head = `<h2>An empty wall</h2><p class="lede">${r.ready.length === 0 ? 'Nobody was even close.' : r.ready.length === 4 ? 'All four of you were one tile away.' : 'The unready pay the ready.'}</p>`;
-    else head = `<div class="winner">${portrait(r.winner === YOU ? 'You' : ui.table.seats[r.winner].name, 'glad')}<div><h2>${esc(nameOf(r.winner))} ${r.winner === YOU ? 'win' : 'wins'}!</h2><p>${r.selfDraw ? 'Drew the winning tile. Everyone pays.' : `${esc(nameOf(r.loser))} threw the winning tile.`}</p>${quote && r.winner !== YOU ? `<q>${esc(quote.text)}</q>` : ''}</div></div>${handRow(r.winner, true)}`;
-    const lines = r.score ? `<div class="sheet"><table>${r.score.lines.map((l, i) => `<tr style="--i:${i}"><td class="han">${l.hanzi}</td><td>${esc(l.name)}${l.times > 1 ? ` \u00d7${l.times}` : ''}</td><td class="n">${l.fan} fan</td></tr>`).join('')}
-      <tr class="sum" style="--i:${r.score.lines.length}"><td></td><td>${r.score.rawFan > M.MAX_FAN ? `${r.score.rawFan} fan, counted as ${M.MAX_FAN}` : `${r.score.fan} fan`}</td><td class="n">${r.score.points} \u00d7 ${m.stake} coin</td></tr></table>
+    if (r.winner === null) head = `<h2>An empty wall</h2><p class="lede">Nobody pays anything, and ${m.dealer === YOU ? 'you deal' : `${esc(nameOf(m.dealer))} deals`} again. ${r.ready.length === 0 ? 'Nobody was even close.' : r.ready.length === 1 ? 'One of you was a single tile away.' : `${['', '', 'Two', 'Three', 'All four'][r.ready.length]} of you were a single tile away.`}</p>`;
+    else head = `<div class="winner">${portrait(r.winner === YOU ? 'You' : ui.table.seats[r.winner].name, 'glad')}<div><h2>${esc(nameOf(r.winner))} ${r.winner === YOU ? 'win' : 'wins'}!</h2><p>${r.selfDraw ? 'Drew the winning tile. Everyone pays.' : robbed ? `${esc(nameOf(r.loser))} had a Kong robbed and ${r.loser === YOU ? 'pay' : 'pays'} double.` : `${esc(nameOf(r.loser))} threw the winning tile and ${r.loser === YOU ? 'pay' : 'pays'} double.`}</p>${quote && r.winner !== YOU ? `<q>${esc(quote.text)}</q>` : ''}</div></div>${handRow(r.winner, true)}`;
+    const lines = r.score ? `<div class="sheet"><table>${r.score.lines.map((l, i) => `<tr style="--i:${i}"><td class="han">${l.hanzi}</td><td>${esc(l.name)}${l.times > 1 ? ` \u00d7${l.times}` : ''}</td><td class="n">${l.faan} faan</td></tr>`).join('')}
+      <tr class="sum" style="--i:${r.score.lines.length}"><td></td><td>${r.score.rawFaan > M.MAX_FAAN ? `${r.score.rawFaan} faan, capped at ${M.MAX_FAAN}` : `${r.score.faan} faan`}</td><td class="n">${M.priceOf(r.score.faan, r.selfDraw).total * m.stake} coin</td></tr></table>
       <ul class="pays">${pays}</ul></div>` : pays ? `<ul class="pays">${pays}</ul>` : '';
     return `${head}${lines}<details ${r.winner === null ? 'open' : ''}><summary>What everyone was holding</summary>${others}</details>
-      <div class="go"><button class="primary" ${act(() => dealHand())}>${M.canDeal(ui.table) || m.seats[YOU].coin >= ui.stake ? 'Next hand' : 'Turn out your pockets'} <kbd>Enter</kbd></button><button ${act(() => { ui.sheet = 'end'; render(); })}>Call it a night</button></div>`;
+      <div class="go"><button class="primary" ${act(() => dealHand())}>${M.gameOver(m) ? 'Final standings' : m.seats[YOU].coin >= ui.stake ? 'Next hand' : 'Turn out your pockets'} <kbd>Enter</kbd></button><button ${act(() => { ui.sheet = 'end'; render(); })}>Call it a night</button></div>`;
   }
 
   function endHtml() {
     const rows = M.SEATS.map((s) => ({ s, coin: ui.table.match.seats[s].coin, net: ui.table.match.seats[s].coin - ui.start[s] })).sort((a, b) => b.net - a.net);
     const me = rows.find((x) => x.s === YOU).net;
     return `<h2>${me > 0 ? 'You walk out heavier' : me < 0 ? 'You walk out lighter' : 'You walk out even'}</h2>
-      <p class="lede">${ui.hands} ${ui.hands === 1 ? 'hand' : 'hands'} played. ${me > 15 ? 'The street feels wider tonight.' : me < -15 ? 'Madam Hu slips you a bun for the road.' : 'The lanterns are still lit behind you.'}</p>
+      <p class="lede">${M.gameOver(ui.table.match) ? 'All four rounds played, ' : ''}${ui.hands} ${ui.hands === 1 ? 'hand' : 'hands'}${M.gameOver(ui.table.match) ? '' : ' played'}. ${me > 60 ? 'The street feels wider tonight.' : me < -60 ? 'Madam Hu slips you a bun for the road.' : 'The lanterns are still lit behind you.'}</p>
       <table class="final">${rows.map((x) => `<tr><td>${portrait(x.s === YOU ? 'You' : ui.table.seats[x.s].name, x.net > 0 ? 'glad' : x.net < 0 ? 'sour' : '')}</td><td>${esc(nameOf(x.s))}</td><td class="n">${x.coin} coin</td><td class="n ${x.net > 0 ? 'good' : x.net < 0 ? 'bad' : ''}">${x.net > 0 ? '+' : ''}${x.net}</td></tr>`).join('')}</table>
       <div class="go"><button class="primary" ${act(() => { ui.sheet = 'open'; render(); })}>Another evening</button></div>`;
   }
@@ -582,7 +661,7 @@ function playgroundUI() {
     const closable = kind === 'rules' || (kind === 'open' && ui.table) || (kind === 'end' && ui.table);
     const close = () => { ui.sheet = !ui.table ? 'open' : ui.over ? 'score' : null; render(); };
     el.className = kind;
-    el.innerHTML = `<div class="paper ${el.dataset.kind === kind ? 'still' : ''}" role="dialog" aria-modal="true">${closable ? `<button class="x" aria-label="Close" ${act(close)}>\u00d7</button>` : ''}${{ rules: rulesHtml, open: openHtml, score: scoreHtml, end: endHtml }[kind]()}</div>`;
+    el.innerHTML = `<div class="paper k-${kind} ${el.dataset.kind === kind ? 'still' : ''}" role="dialog" aria-modal="true">${closable ? `<button class="x" aria-label="Close" ${act(close)}>\u00d7</button>` : ''}${{ rules: rulesHtml, open: openHtml, score: scoreHtml, end: endHtml }[kind]()}</div>`;
     el.dataset.kind = kind;
   }
 
@@ -611,10 +690,11 @@ function playgroundUI() {
     if (!el) { tip.hidden = true; return; }
     const k = Number(el.dataset.k);
     let s = `<b>${M.tileName(k)}</b> <span class="han">${M.tileHanzi(k)}</span>`;
-    if (ui.table && ui.table.match.phase !== 'over' && ui.table.match.phase !== 'idle') {
+    if (M.isBonus(k)) s += `<br><small>${M.isSeason(k) ? 'Season' : 'Flower'} ${M.bonusNumber(k)}: worth a faan to ${M.WINDS[M.bonusNumber(k) - 1]}</small>`;
+    else if (ui.table && ui.table.match.phase !== 'over' && ui.table.match.phase !== 'idle') {
       const v = view(), seen = M.seenCounts(v)[k], own = el.closest('.hand-tile');
       s += `<br><small>${4 - seen === 0 ? 'All four are accounted for' : `${4 - seen} of 4 still unseen`}</small>`;
-      if (own && ui.hints) s += `<br><small class="${M.safetyOf(v, k * 4)}">${{ safe: 'Looks safe to throw', fair: 'Fairly safe to throw', risky: 'Risky to throw' }[M.safetyOf(v, k * 4)]}</small>`;
+      if (own && ui.hints) s += `<br><small class="${M.safetyOf(v, k)}">${{ safe: 'Looks safe to throw', fair: 'Fairly safe to throw', risky: 'Risky to throw' }[M.safetyOf(v, k)]}</small>`;
     }
     tip.innerHTML = s;
     tip.hidden = false;
@@ -625,13 +705,13 @@ function playgroundUI() {
 
   sprites();
   // For the gallery script and for poking at things from the console.
-  window.__mahjong = { ui, M, S, render, run, dealHand, newEvening, move, view };
+  window.__mahjong = { ui, M, S, render, run, dealHand, newEvening, move, view, skipTo };
   if (opt.sit) newEvening(); else render();
 }
 
 const CSS = /* css */ `
 :root{--wood:#2a1712;--wood2:#3b211a;--line:#6a4030;--felt:#1d6446;--felt2:#174f38;--ink:#f3e6cb;--dim:#c4ab8a;--gold:#f0c25a;--red:#c8342b;--good:#8fd6a0;--bad:#ff9a86;
-  --t:clamp(19px,min(2.45vw,4.3vh),37px);--h:clamp(34px,min(4.75vw,8.4vh),64px);--m:clamp(17px,min(1.75vw,3.1vh),26px);color-scheme:dark}
+  --t:clamp(15px,min(2.3vw,3.55vh),37px);--h:clamp(34px,min(4.75vw,8.4vh),64px);--m:clamp(17px,min(1.75vw,3.1vh),26px);color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%;margin:0}
 body{background:radial-gradient(120% 90% at 30% -10%,#7a3d1c55,transparent 60%),radial-gradient(90% 80% at 95% 0,#a8501f44,transparent 60%),var(--wood);color:var(--ink);font:15px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 308px;overflow:hidden}
@@ -658,17 +738,18 @@ body:not(.playing) #table>*,body:not(.playing) #side>*{visibility:hidden}
 .face{width:52px;height:52px;border-radius:8px;flex:none;display:block}
 .id{min-width:0}.id b{display:block;font-size:14px;line-height:1.2;white-space:nowrap}.id small{color:var(--dim);font-size:12px;white-space:nowrap}.id small i{font-style:normal;margin-left:3px}
 .purse{display:flex;align-items:center;gap:5px;margin-top:1px}.purse>b{color:var(--gold);font-size:15px;font-variant-numeric:tabular-nums}.coins{height:22px}.purse em{font-style:normal;font-weight:700;font-size:13px}
-.dealer{position:absolute;top:-7px;left:-7px;width:20px;height:20px;border-radius:50%;background:var(--gold);color:#3b1d10;font:700 12px/20px Georgia,serif;text-align:center}
+.wind{position:absolute;top:-11px;left:8px;display:flex;align-items:center;gap:3px;padding:1px 8px 1px 5px;border-radius:9px;background:#fdf8e9;color:#23262e;font:700 12px/17px Georgia,serif;box-shadow:0 1px 4px #0008;cursor:help}.wind .brush{width:15px;height:15px}.wind.east{background:var(--gold);color:#7e1c12}.who{margin-top:9px}
+.bonus{display:flex;flex-wrap:wrap;gap:2px;--t:calc(var(--m)*1.02)}.bonus .own{box-shadow:0 0 0 1.5px var(--gold),0 0 9px #f0c25a99;border-radius:4px}.west .bonus,.east .bonus{max-width:calc(var(--m)*5.4)}.east .bonus{justify-content:flex-end}.plate{display:flex;flex-direction:column;gap:3px;flex:none}
 .backs{display:flex;--t:calc(var(--m)*.72)}.backs .tile+.tile{margin-left:-1px}.backs.open{--t:calc(var(--m)*.86);flex-wrap:wrap;gap:1px 0}.west .backs,.east .backs{flex-wrap:wrap;max-width:calc(var(--m)*5.4);gap:1px 0}.east .backs{justify-content:flex-end}
 .melds{display:flex;flex-wrap:wrap;gap:4px 7px;--t:var(--m)}.meld{display:flex}.meld .claimed{box-shadow:0 0 0 1.5px var(--gold);border-radius:4px}.east .melds{justify-content:flex-end}
 
 #mid{grid-area:2/2;display:grid;grid-template:1fr auto 1fr/minmax(0,1fr) auto minmax(0,1fr);gap:8px;min-height:0;padding:6px 4px}
 .pond{display:flex;flex-wrap:wrap;gap:2px;align-content:flex-start;width:calc(var(--t)*8 + 16px);min-width:0;max-width:100%}
-.pond.north{grid-area:1/1/2/4;align-self:end;justify-self:center;align-content:flex-end;width:calc(var(--t)*10 + 20px)}.pond.south{grid-area:3/1/4/4;justify-self:center;width:calc(var(--t)*10 + 20px)}
-.pond.west{grid-area:2/1;justify-self:end;align-self:center;width:calc(var(--t)*6 + 12px);justify-content:flex-end}.pond.east{grid-area:2/3;align-self:center;width:calc(var(--t)*6 + 12px)}
+.pond.north{grid-area:1/1/2/4;align-self:end;justify-self:center;align-content:flex-end;width:calc(var(--t)*12 + 24px)}.pond.south{grid-area:3/1/4/4;justify-self:center;width:calc(var(--t)*12 + 24px)}
+.pond.west{grid-area:2/1;justify-self:end;align-self:center;width:calc(var(--t)*7 + 14px);justify-content:flex-end}.pond.east{grid-area:2/3;align-self:center;width:calc(var(--t)*7 + 14px)}
 .pond .last{animation:glow 1.1s infinite alternate;border-radius:5px}@keyframes glow{from{box-shadow:0 0 0 2px #f0c25a}to{box-shadow:0 0 0 2px #f0c25a,0 0 16px 4px #f0c25a99}}
 #wall{grid-area:2/2;position:relative;width:92px;height:92px;align-self:center;border-radius:14px;background:#12392a;border:1px solid #0005;display:grid;place-content:center;text-align:center;box-shadow:inset 0 2px 12px #0008}
-#wall b{font:700 27px/1 Georgia,serif;color:var(--gold)}#wall small{font-size:11px;color:#b9d8c6}
+#wall b{font:700 27px/1.05 Georgia,serif;color:var(--gold)}#wall small{font-size:11px;color:#b9d8c6}#wall span{display:flex;align-items:center;justify-content:center;gap:3px;font:700 12px/1.3 Georgia,serif;color:#fdf6e3;cursor:help;white-space:nowrap}#wall .brush{width:16px;height:16px}
 #wall:after{content:"";position:absolute;border:8px solid #0000;transition:.2s}#wall.south:after{border-top-color:var(--gold);bottom:-15px;left:38px}#wall.north:after{border-bottom-color:var(--gold);top:-15px;left:38px}#wall.west:after{border-right-color:var(--gold);left:-15px;top:38px}#wall.east:after{border-left-color:var(--gold);right:-15px;top:38px}
 
 .south .inner{align-items:flex-end;gap:14px}.mine{flex:1;min-width:0;display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;--m:clamp(20px,min(2.4vw,4.2vh),32px)}.hand{display:flex;padding-top:12px}
@@ -681,7 +762,7 @@ body:not(.playing) #table>*,body:not(.playing) #side>*{visibility:hidden}
 .call{display:flex;align-items:center;gap:8px;padding:6px 13px;border-radius:11px;background:linear-gradient(#a5302a,#7e2018);border:1.5px solid #e8b44088;box-shadow:0 3px 0 #4a120d;min-height:48px}.call:hover{filter:brightness(1.15)}.call:active{transform:translateY(2px);box-shadow:0 1px 0 #4a120d}
 .call small{font:600 13px/1 system-ui,sans-serif;margin-left:4px}.call .brush{width:28px;height:28px;color:#ffe08a}.call span{font-size:18px;font-weight:700}.call .mini{display:flex;--t:19px}.call.pass{background:#3b211a;box-shadow:0 3px 0 #1c0e0a}.call.hu{background:linear-gradient(#ffd870,#e09a2a);color:#4a1a0d;box-shadow:0 3px 0 #8a5a16,0 0 24px #ffd87099;animation:pulse .7s infinite alternate}.call.hu .brush{color:#a5201a}@keyframes pulse{to{box-shadow:0 3px 0 #8a5a16,0 0 40px 6px #ffd870}}
 .call.best{border-color:#ffe08a;outline:2px solid #ffe08a77;outline-offset:2px}
-#hint{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-height:42px;color:#e4f2ea;font-size:14px}.lamp{color:var(--gold);font-size:18px}.wait .tile{--t:24px}span.wait{display:flex;gap:5px;align-items:center}.wait small{line-height:1.2;color:#bcdccb;font-size:12px}.wait.gone{opacity:.45}
+#hint{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-height:42px;color:#e4f2ea;font-size:14px}.lamp{color:var(--gold);font-size:18px}#hint .t small{display:block;color:#bcdccb;font-size:13px}#hint .t b{color:var(--gold);font-weight:600}.wait .tile{--t:24px}span.wait{display:flex;gap:5px;align-items:center}.wait small{line-height:1.2;color:#bcdccb;font-size:12px}.wait.gone{opacity:.45}
 
 .bubble{position:absolute;z-index:20;width:max-content;max-width:250px;padding:9px 13px;border-radius:13px;background:#fdf6e3;color:#2a1712;font-size:14.5px;line-height:1.32;box-shadow:0 6px 20px #0008;opacity:0;transform:scale(.7);transition:opacity .16s,transform .22s cubic-bezier(.2,1.6,.4,1);pointer-events:none}.bubble.show{opacity:1;transform:none}
 .bubble.rumor{background:#ffe9ad}.bubble:after{content:"";position:absolute;border:8px solid #0000}
@@ -695,12 +776,13 @@ body:not(.playing) #table>*,body:not(.playing) #side>*{visibility:hidden}
 #sidebody{flex:1;min-height:0;overflow:auto;padding:10px 14px;scrollbar-width:thin;scrollbar-color:var(--line) #0000}#ask{padding:10px 14px;border-top:1px solid var(--line)}#ask button{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);font-style:italic}#ask button:not(:disabled):hover{border-color:var(--gold)}
 #sidebody h4{margin:14px 0 6px;font:600 13px Georgia,serif;color:var(--gold);display:flex;gap:8px;align-items:center}#sidebody h4:after{content:"";flex:1;height:1px;background:var(--line)}
 .say{display:flex;gap:9px;margin:9px 0}.say .face{width:30px;height:30px;border-radius:6px}.say p{margin:0;font-size:14px;line-height:1.35}.say b{display:block;font-size:12px;color:var(--dim);font-weight:600}.say.rumor p{color:#ffe2a0}.note{margin:5px 0;font-size:12.5px;color:var(--dim)}.note.good{color:var(--good)}.note.bad{color:var(--bad)}
-.fans{border-collapse:collapse;width:100%}.fans td{padding:6px 4px;border-bottom:1px solid #6a403055;vertical-align:top}.fans small{display:block;color:var(--dim);font-size:12px;line-height:1.3}.fans .han{color:var(--gold);white-space:nowrap;font-size:14px}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fans{border-collapse:collapse;width:100%}.fans td{padding:6px 4px;border-bottom:1px solid #6a403055;vertical-align:top}.fans th{text-align:left;padding:14px 4px 4px;color:var(--gold);font:600 13.5px/1.3 Georgia,serif}.payouts{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}.payouts th{font-size:12px;font-weight:600;color:var(--dim);padding:4px 3px;line-height:1.2;vertical-align:bottom}.payouts td{padding:5px 3px;text-align:center;border-top:1px solid #6a403055}.payouts .sumcol{color:var(--gold);font-weight:700}
+.fans small{display:block;color:var(--dim);font-size:12px;line-height:1.3}.fans .han{color:var(--gold);white-space:nowrap;font-size:14px}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .person{margin:4px 0 20px}.person header{display:flex;gap:10px;align-items:center}.person small{color:var(--dim);display:block;font-size:12.5px;line-height:1.3}.person h5{margin:9px 0 3px;font-size:12.5px;color:var(--gold);font-weight:600}
 .meter{display:grid;grid-template-columns:78px 1fr 34px;gap:8px;align-items:center;font-size:12.5px;margin:3px 0}.meter i{position:relative;height:6px;border-radius:3px;background:#0006;overflow:hidden}.meter u{position:absolute;inset:0 auto 0 0;background:var(--good)}.meter u.neg{background:var(--bad)}.meter em{font-style:normal;text-align:right;color:var(--dim)}
 
 #fx{position:fixed;inset:0;pointer-events:none;z-index:40}.fly{position:absolute;width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff0b0,#e8b440 55%,#a06a18);box-shadow:0 2px 4px #0007}
-.splash{position:absolute;display:grid;justify-items:center;color:#ffe08a;text-shadow:0 3px 10px #000;animation:splash 1.15s both cubic-bezier(.2,1.5,.4,1);filter:drop-shadow(0 4px 12px #000b)}.splash .brush{width:104px;height:104px}.splash b{font-size:27px;line-height:1}.splash i{font:600 17px Georgia,serif;color:#fff}
+.splash{position:absolute;display:grid;justify-items:center;color:#ffe08a;text-shadow:0 3px 10px #000;animation:splash 1.15s both cubic-bezier(.2,1.5,.4,1);filter:drop-shadow(0 4px 12px #000b)}.splash .brush{width:104px;height:104px}.splash b{font-size:27px;line-height:1}.splash i{font:600 18px Georgia,serif;color:#fff;background:#120805cc;border-radius:12px;padding:1px 13px;margin-top:6px}
 .splash.hu{animation-duration:1.9s;color:#ffd34d}.splash.hu .brush{width:170px;height:170px}.splash.hu b{font-size:42px}@keyframes splash{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2)}18%{opacity:1;transform:translate(-50%,-50%)}78%{opacity:1;transform:translate(-50%,-50%)}100%{opacity:0;transform:translate(-50%,-62%)}}
 .splash.hu{left:39%!important;top:46%!important}.splash.north{left:39%;top:26%}.splash.south{left:39%;top:66%}.splash.west{left:23%;top:47%}.splash.east{left:58%;top:47%}
 
@@ -716,8 +798,13 @@ details{margin-top:14px}summary{cursor:pointer;color:#7a5a46}.other{display:grid
 .open{text-align:center}.crest .brush{width:72px;height:72px;color:#c32a23}.cast{display:flex;justify-content:center;gap:26px;margin:20px 0}.cast div{display:grid;justify-items:center;line-height:1.3}.cast .face{width:84px;height:84px;margin-bottom:6px;box-shadow:0 3px 10px #0004}.cast small{color:#7a5a46}.cast em{font-size:13px;color:#a5302a}
 .stakes{display:flex;gap:10px;justify-content:center}.stakes button{flex:1;max-width:180px;padding:10px;border-radius:10px;border:1.5px solid #d9c49a}.stakes button b{font-size:20px}.stakes small{display:block;color:#7a5a46}.stakes [aria-checked=true]{border-color:#a5302a;background:#fff8e8;box-shadow:inset 0 0 0 1px #a5302a}.open .go{justify-content:center}
 .example{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}dl{display:grid;grid-template-columns:92px 1fr;gap:7px 10px;margin:14px 0}dt{font-weight:700;color:#a5302a}dd{margin:0}.keys{color:#7a5a46}.final .face{width:38px;height:38px}
+.paper.k-rules{width:min(1160px,100%)}.rtabs{display:flex;gap:6px;margin:12px 0 14px;border-bottom:1.5px solid #d9c49a}.rtabs button{padding:8px 16px;border-radius:9px 9px 0 0;color:#7a5a46}.rtabs button[aria-selected=true]{background:#a5302a;color:#fff5dd}.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 34px;align-items:start}.under{color:#6a4a3c}.show.small{--t:26px;display:flex;gap:2px;margin-top:5px}
+.paper .fans{display:block;columns:3 270px;column-gap:26px;font-size:14px}.paper .fans tbody{display:contents}.paper .fans tr{display:grid;grid-template-columns:74px 1fr 24px;gap:6px;break-inside:avoid;border-bottom:1px solid #e3d2ab;padding:4px 0}.paper .fans tr:has(th){display:block;border:0;break-after:avoid;padding-top:10px}.paper .fans td,.paper .fans th{padding:0;border:0}.paper .fans th,.paper .fans .han{color:#a5302a}.paper .fans small,.paper .note,.paper .payouts th{color:#6a4a3c}.paper .fans .n{font-weight:700}
+.paper .payouts{font-size:16px}.paper .payouts th{font-size:14px;padding:6px}.paper .payouts td{padding:8px;border-color:#d9c49a}.paper .payouts .sumcol{color:#a5302a}.paper .payouts tbody tr:last-child{background:#f3dfae}.show.flowers{--t:clamp(14px,3.2vw,26px);margin-left:6px}
 #tip{position:fixed;z-index:50;padding:6px 11px;border-radius:8px;background:#170b08f2;border:1px solid var(--gold);font-size:13.5px;pointer-events:none;line-height:1.35;white-space:nowrap}#tip .safe{color:#8fd6a0}#tip .fair{color:#f0c25a}#tip .risky{color:#ff9a86}
 
+@media (max-height:760px) and (min-width:761px){#top{padding:4px 12px}#table{margin:7px;border-width:7px;padding:7px 9px}#mid{gap:5px;padding:2px 4px}#wall{width:78px;height:74px}#wall b{font-size:21px}#wall.south:after,#wall.north:after{left:31px}#wall.west:after,#wall.east:after{top:29px}
+  .face{width:42px;height:42px}.hand{--h:clamp(28px,min((100cqw - 236px)/14.6,7.2vh),64px);padding-top:8px}#dock{padding-top:12px}#bar{min-height:46px}.call{min-height:42px;padding:4px 12px}#hint{min-height:36px;font-size:13px}#hint .t small{font-size:12px}.plate{flex-direction:column}}
 @media (max-width:980px){body{grid-template-columns:minmax(0,1fr) 250px}.brand small{display:none}}
 @media (max-width:760px){
   :root{--t:clamp(17px,5.2vw,26px);--h:clamp(38px,12.6vw,58px);--m:clamp(14px,4.2vw,20px)}
@@ -730,6 +817,7 @@ details{margin-top:14px}summary{cursor:pointer;color:#7a5a46}.other{display:grid
   .bubble{max-width:62vw;font-size:13px}.north .bubble{left:-20vw;top:calc(100% + 10px)}.north .bubble:after{border:8px solid #0000;border-bottom-color:#fdf6e3;top:-15px;left:27vw}.west .bubble,.east .bubble{bottom:auto;top:calc(100% + 10px)}.east .bubble:after{right:40px}.west .bubble:after,.east .bubble:after{border:8px solid #0000;border-bottom-color:#fdf6e3;top:-15px}
   #hint{min-height:30px;font-size:13px}#side{border:0;border-top:1px solid var(--line);max-height:320px}.call kbd,.go kbd{display:none}#hint .t{flex:1;min-width:0}.call{padding:5px 10px}.call .mini{--t:16px}
   .paper{padding:18px 16px}.paper h1{font-size:25px}.sheet{grid-template-columns:1fr}.cast{gap:10px}.cast .face{width:64px;height:64px}.stakes small{font-size:11.5px}.other{grid-template-columns:1fr}.other small{grid-column:1}.splash,.splash.hu{left:50%!important}.splash.hu{top:40%!important}
+  .cols{grid-template-columns:1fr}.wind{font-size:11px;line-height:15px;top:-9px;padding:0 6px 0 4px}.wind .brush{width:12px;height:12px}#wall span{font-size:9.5px}#wall .brush{width:12px;height:12px}.who{margin-top:7px}.id b{padding-top:5px}.south .bonus{order:2}.south .plate{flex-direction:row;align-items:center;gap:8px}.paper .payouts{font-size:14px}.paper .payouts th{font-size:12px;padding:4px 2px}.rtabs button{padding:8px 11px}
   .wide,.id small,.backs:not(.open){display:none}nav button{white-space:nowrap}.seat.south .who{margin-bottom:-4px}#dock{padding-top:14px}#bar{min-height:46px}#mid{align-content:center}
 }
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-delay:0s!important;transition:none!important}.splash{animation:none;transform:translate(-50%,-50%)}}

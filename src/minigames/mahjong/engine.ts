@@ -5,18 +5,26 @@
  *
  *   createMatch -> startHand -> { pendingSeats -> legalMoves -> applyMove } ... until phase 'over'
  *
+ * House rules: all 144 tiles are played (no dead wall), bonus tiles are laid out and replaced from the
+ * back of the wall, three faan to win, everybody pays the winner and the discarder pays double. An
+ * empty wall costs nobody anything. The deal passes only when somebody other than the dealer wins;
+ * four rounds of four deals make a game.
+ *
  * Coin is a closed loop: a hand only ever moves coin between the four purses, nobody can be charged
  * more than they hold, and applyMove throws if the total ever changes.
  */
 import { rngShuffle } from '../../social/rng';
-import { scoreHand, type OpenSet, type Score } from './fan';
+import { MIN_FAAN, priceOf, scoreHand, scoreWaits, type OpenSet, type Score } from './faan';
 import { shanten, waits } from './hand';
-import { COPIES, TILES, canStartRun, countKinds, isDragon, kindOf, type Counts, type Kind, type Tile } from './tiles';
+import { COPIES, TILES, canStartRun, countKinds, isBonus, kindOf, type Counts, type Kind, type Tile, type Wind } from './tiles';
 
 export type Seat = 0 | 1 | 2 | 3;
 export const SEATS: readonly Seat[] = [0, 1, 2, 3];
 /** Play passes to the next seat number; that player sits on your right. */
 export const nextSeat = (s: Seat, by = 1): Seat => ((s + by) % 4) as Seat;
+/** Winds in a game, and deals in a round. */
+export const ROUNDS = 4;
+const GAME = ROUNDS * 4;
 /** Turns from `a` round to `b`, 0..3. */
 export const seatsAfter = (a: Seat, b: Seat): number => (b - a + 4) % 4;
 
@@ -35,6 +43,8 @@ export interface SeatState {
   /** Concealed tiles, sorted. */
   hand: Tile[];
   melds: Meld[];
+  /** Flowers and seasons laid out in front of the player. */
+  bonus: Tile[];
   /** Discards still lying in front of the player (claimed ones have moved away). */
   discards: Tile[];
   /** Kinds this player has ever thrown, in order, including those someone claimed. */
@@ -62,16 +72,25 @@ export interface Transfer {
 export interface HandResult {
   type: 'win' | 'draw';
   winner: Seat | null;
-  /** Who paid for it all: the discarder or the robbed Kong. Null on a self-draw. */
+  /** Who gave the tile away and pays double: the discarder, or the player whose Kong was robbed. Null on a self-draw. */
   loser: Seat | null;
   winTile: Tile | null;
   selfDraw: boolean;
   score: Score | null;
-  /** Seats one tile away when the hand ended, with what they waited for. */
+  /** Seats one tile away from a hand they could have declared, with what they waited for. */
   ready: { seat: Seat; waits: Kind[] }[];
   transfers: Transfer[];
   /** Net coin per seat. Always sums to zero. */
   delta: number[];
+  /** Somebody other than the dealer won, so the deal moves on. */
+  dealPasses: boolean;
+}
+
+export interface Offer {
+  tile: Tile;
+  from: Seat;
+  /** A Kong that may be robbed. A concealed one gives way to Thirteen Orphans only. */
+  robbing: 'added' | 'concealed' | null;
 }
 
 export type Phase = 'idle' | 'act' | 'claim' | 'over';
@@ -83,18 +102,23 @@ export interface Match {
   /** Coin on the table for the whole match. */
   totalCoin: number;
   handNo: number;
+  /** East for this hand. */
   dealer: Seat;
+  /** How often the deal has moved on, 0..15. Every four, the round wind changes. */
+  passed: number;
   phase: Phase;
   turn: Seat;
   seats: SeatState[];
-  /** Tiles still face down. Draws come off the front, Kong replacements off the back. */
+  /** Tiles still face down. Draws come off the front, replacements off the back. */
   wall: Tile[];
   /** The tile the current player just drew; null right after a claim. */
   drawn: Tile | null;
-  /** The drawn tile replaced a Kong. */
-  bloom: boolean;
-  /** The tile everyone may claim: a discard, or the tile being added to a Pong. */
-  offer: { tile: Tile; from: Seat; robbing: boolean } | null;
+  /** The drawn tile replaced a Kong or a bonus tile. */
+  replacement: boolean;
+  /** Kongs the current player has made in a row without discarding. */
+  kongRun: number;
+  /** The tile everyone may claim: a discard, or a tile being made into a Kong. */
+  offer: Offer | null;
   /** Claims asked for, and the answers so far. */
   claims: { seat: Seat; options: Move[]; answer: Move | null }[];
   /** Discards made this hand. */
@@ -106,7 +130,9 @@ export interface Match {
 
 /** What happened, in order. `private` draws must not be shown to other seats. */
 export type EngineEvent =
-  | { type: 'deal'; handNo: number; dealer: Seat }
+  | { type: 'deal'; handNo: number; dealer: Seat; roundWind: Wind; newRound: boolean }
+  /** A flower or season was laid out; its replacement follows. `opening` during the deal. */
+  | { type: 'bonus'; seat: Seat; tile: Tile; opening: boolean }
   | { type: 'draw'; seat: Seat; tile: Tile; replacement: boolean; wallLeft: number }
   | { type: 'discard'; seat: Seat; tile: Tile; drawn: boolean }
   | { type: 'chow' | 'pong'; seat: Seat; from: Seat; tile: Tile; meld: Meld }
@@ -115,11 +141,13 @@ export type EngineEvent =
 
 export interface MatchConfig {
   seed: number;
-  /** Coin per point. */
+  /** The base unit: what the two bystanders pay for a three-faan hand. */
   stake: number;
   /** What each seat puts on the table, seat 0 first. */
   coin: readonly number[];
   dealer?: Seat;
+  /** Pick a game up part way: how often the deal has already moved on, 0..15. */
+  passed?: number;
 }
 
 const isPurse = (n: number): boolean => Number.isInteger(n) && n >= 0;
@@ -127,6 +155,7 @@ const isPurse = (n: number): boolean => Number.isInteger(n) && n >= 0;
 export function createMatch(config: MatchConfig): Match {
   if (config.coin.length !== 4 || !config.coin.every(isPurse)) throw new Error('mahjong: four purses of whole coins are needed');
   if (!Number.isInteger(config.stake) || config.stake < 0) throw new Error('mahjong: the stake must be a whole number');
+  if (config.passed !== undefined && !(Number.isInteger(config.passed) && config.passed >= 0 && config.passed < GAME)) throw new Error('mahjong: a game has 16 deals');
   return {
     seed: config.seed | 0,
     rng: (config.seed | 0) ^ 0x3a71e5,
@@ -134,12 +163,14 @@ export function createMatch(config: MatchConfig): Match {
     totalCoin: config.coin.reduce((a, b) => a + b, 0),
     handNo: 0,
     dealer: config.dealer ?? 0,
+    passed: config.passed ?? 0,
     phase: 'idle',
     turn: config.dealer ?? 0,
-    seats: config.coin.map((coin) => ({ hand: [], melds: [], discards: [], thrown: [], coin })),
+    seats: config.coin.map((coin) => ({ hand: [], melds: [], bonus: [], discards: [], thrown: [], coin })),
     wall: [],
     drawn: null,
-    bloom: false,
+    replacement: false,
+    kongRun: 0,
     offer: null,
     claims: [],
     turnNo: 0,
@@ -148,22 +179,38 @@ export function createMatch(config: MatchConfig): Match {
   };
 }
 
+/** 0 East, 1 South, 2 West, 3 North: the wind of the round being played. */
+export const roundWind = (m: Match): Wind => Math.trunc(m.passed / 4) as Wind;
+/** The dealer is East, the player on their right South, and so on. */
+export const seatWind = (dealer: Seat, seat: Seat): Wind => seatsAfter(dealer, seat) as Wind;
+/** All four rounds have been played. */
+export const gameOver = (m: Match): boolean => m.phase === 'over' && m.result!.dealPasses && m.passed === GAME - 1;
 /** Can another hand be played for coin? Everyone must cover at least the smallest loss. */
-export const canPlayOn = (m: Match): boolean => m.seats.every((s) => s.coin >= m.stake);
+export const canPlayOn = (m: Match): boolean => !gameOver(m) && m.seats.every((s) => s.coin >= m.stake);
 
 const byTile = (a: Tile, b: Tile): number => a - b;
 
-/** Shuffle, deal 13 each, and let the dealer draw. `wall` stacks the deck for tests and puzzles. */
+/**
+ * Shuffle, deal 13 each and a 14th to the dealer, then everyone from the dealer on swaps out their
+ * bonus tiles. `wall` stacks the deck for tests and puzzles.
+ */
 export function startHand(m: Match, wall?: readonly Tile[]): EngineEvent[] {
   if (m.phase === 'act' || m.phase === 'claim') throw new Error('mahjong: finish this hand first');
+  if (gameOver(m)) throw new Error('mahjong: the game is over');
   if (!canPlayOn(m)) throw new Error('mahjong: someone cannot cover the stake');
-  if (wall && (wall.length !== TILES || new Set(wall).size !== TILES || wall.some((t) => !(t >= 0 && t < TILES)))) throw new Error('mahjong: a stacked wall needs all 120 tiles');
+  if (wall && (wall.length !== TILES || new Set(wall).size !== TILES || wall.some((t) => !(t >= 0 && t < TILES)))) throw new Error('mahjong: a stacked wall needs all 144 tiles');
   m.wall = wall ? wall.slice() : rngShuffle(m, Array.from({ length: TILES }, (_, i) => i));
+  const moved = m.result?.dealPasses === true;
+  if (moved) {
+    m.dealer = nextSeat(m.dealer);
+    m.passed++;
+  }
   m.handNo++;
   for (const s of SEATS) {
     const seat = m.seats[nextSeat(m.dealer, s)];
-    seat.hand = m.wall.splice(0, 13).sort(byTile);
+    seat.hand = m.wall.splice(0, 13);
     seat.melds = [];
+    seat.bonus = [];
     seat.discards = [];
     seat.thrown = [];
   }
@@ -172,29 +219,52 @@ export function startHand(m: Match, wall?: readonly Tile[]): EngineEvent[] {
   m.claims = [];
   m.turnNo = 0;
   m.result = null;
-  const events: EngineEvent[] = [{ type: 'deal', handNo: m.handNo, dealer: m.dealer }];
-  drawTile(m, events, false);
+  const events: EngineEvent[] = [{ type: 'deal', handNo: m.handNo, dealer: m.dealer, roundWind: roundWind(m), newRound: moved && m.passed % 4 === 0 }];
+  m.drawn = m.wall.shift()!;
+  m.replacement = false;
+  m.kongRun = 0;
+  m.seats[m.dealer].hand.push(m.drawn);
+  for (const s of SEATS) {
+    const at = nextSeat(m.dealer, s), seat = m.seats[at];
+    for (let i = 0; i < seat.hand.length; i++) while (isBonus(kindOf(seat.hand[i]))) {
+      seat.bonus.push(seat.hand[i]);
+      events.push({ type: 'bonus', seat: at, tile: seat.hand[i], opening: true });
+      const swap = m.wall.pop()!;
+      if (seat.hand[i] === m.drawn) m.drawn = swap;
+      seat.hand[i] = swap;
+    }
+    seat.hand.sort(byTile);
+  }
+  m.phase = 'act';
+  events.push({ type: 'draw', seat: m.turn, tile: m.drawn, replacement: false, wallLeft: m.wall.length });
   return events;
 }
 
-function drawTile(m: Match, events: EngineEvent[], replacement: boolean): void {
-  const tile = replacement ? m.wall.pop() : m.wall.shift();
+/** Draw for the player whose turn it is, laying out bonus tiles on the way. An empty wall ends the hand. */
+function drawTile(m: Match, events: EngineEvent[], fromBack: boolean): void {
+  const seat = m.seats[m.turn];
+  let replacement = fromBack, tile = fromBack ? m.wall.pop() : m.wall.shift();
+  while (tile !== undefined && isBonus(kindOf(tile))) {
+    seat.bonus.push(tile);
+    events.push({ type: 'bonus', seat: m.turn, tile, opening: false });
+    replacement = true;
+    tile = m.wall.pop();
+  }
   if (tile === undefined) {
     finish(m, events, null);
     return;
   }
-  const seat = m.seats[m.turn];
   seat.hand.push(tile);
   seat.hand.sort(byTile);
   m.drawn = tile;
-  m.bloom = replacement;
+  m.replacement = replacement;
   m.phase = 'act';
   events.push({ type: 'draw', seat: m.turn, tile, replacement, wallLeft: m.wall.length });
 }
 
 // ---------------------------------------------------------------- what may be done
 
-const openSets = (melds: readonly Meld[]): OpenSet[] => melds.map((d) => ({ type: d.type, kind: d.kind, concealed: d.from === null }));
+export const openSets = (melds: readonly Meld[]): OpenSet[] => melds.map((d) => ({ type: d.type, kind: d.kind, concealed: d.from === null }));
 
 /** Everything a seat owns, on the rack and on the table. */
 export function heldCounts(hand: readonly Tile[], melds: readonly Meld[]): Counts {
@@ -203,25 +273,34 @@ export function heldCounts(hand: readonly Tile[], melds: readonly Meld[]): Count
   return c;
 }
 
-/** What `seat` would score by calling Hu right now, or null when the hand is not complete. */
+/**
+ * What `seat` would score with the tile just drawn or just offered. Null when the hand is not
+ * complete. It may only be declared when `legal`: three faan or more.
+ */
 export function winScore(m: Match, seat: Seat): Score | null {
-  const s = m.seats[seat], own = m.phase === 'act';
-  const tiles = own ? s.hand : m.offer ? [...s.hand, m.offer.tile] : [];
-  const counts = countKinds(tiles);
+  const s = m.seats[seat], own = m.phase === 'act', offer = m.offer;
+  if (own ? seat !== m.turn || m.drawn === null : !offer || offer.from === seat) return null;
+  const tile = own ? m.drawn! : offer!.tile, counts = countKinds(own ? s.hand : [...s.hand, tile]);
   if (shanten(counts, s.melds.length) !== -1) return null;
   return scoreHand(counts, openSets(s.melds), {
     selfDraw: own,
+    winKind: kindOf(tile),
+    seatWind: seatWind(m.dealer, seat),
+    roundWind: roundWind(m),
+    bonus: s.bonus.map(kindOf),
     lastTile: m.wall.length === 0,
-    kongBloom: own && m.bloom,
-    robbedKong: !own && m.offer!.robbing,
-    heaven: own && seat === m.dealer && m.turnNo === 0 && s.melds.length === 0 && m.log[m.log.length - 1]?.hand !== m.handNo,
+    replacement: own && m.replacement,
+    doubleKong: own && m.replacement && m.kongRun >= 2,
+    robbedKong: !own && offer!.robbing !== null,
+    heavenly: own && seat === m.dealer && m.turnNo === 0 && s.melds.length === 0,
+    earthly: !own && offer!.robbing === null && offer!.from === m.dealer && m.turnNo === 1,
   });
 }
 
 function actOptions(m: Match): Move[] {
   const s = m.seats[m.turn], out: Move[] = [];
   if (m.drawn !== null) {
-    if (winScore(m, m.turn)) out.push({ type: 'hu' });
+    if (winScore(m, m.turn)?.legal) out.push({ type: 'hu' });
     if (m.wall.length > 0) {
       countKinds(s.hand).forEach((n, kind) => {
         if (n === COPIES || (n > 0 && s.melds.some((d) => d.type === 'pong' && d.kind === kind))) out.push({ type: 'kong', kind });
@@ -234,13 +313,14 @@ function actOptions(m: Match): Move[] {
 
 function claimOptions(m: Match, seat: Seat): Move[] {
   const { tile, from, robbing } = m.offer!, out: Move[] = [];
-  if (winScore(m, seat)) out.push({ type: 'hu' });
+  const score = winScore(m, seat);
+  if (score?.legal && (robbing !== 'concealed' || score.reading.orphans)) out.push({ type: 'hu' });
   // The last discard and a Kong being robbed can only be taken to win.
   if (!robbing && m.wall.length > 0) {
     const kind = kindOf(tile), c = countKinds(m.seats[seat].hand);
     if (c[kind] === 3) out.push({ type: 'kong', kind });
     if (c[kind] >= 2) out.push({ type: 'pong' });
-    if (seat === nextSeat(from) && !isDragon(kind)) {
+    if (seat === nextSeat(from)) {
       for (let low = kind - 2; low <= kind; low++) {
         if (low >= 0 && canStartRun(low) && [0, 1, 2].every((i) => low + i === kind || c[low + i] > 0)) out.push({ type: 'chow', low });
       }
@@ -304,14 +384,14 @@ function discard(m: Match, events: EngineEvent[], tile: Tile): void {
   s.discards.push(tile);
   s.thrown.push(kindOf(tile));
   m.drawn = null;
-  m.bloom = false;
+  m.kongRun = 0;
   m.turnNo++;
   events.push({ type: 'discard', seat: m.turn, tile, drawn });
-  offerTile(m, events, tile, false);
+  offerTile(m, events, tile, null);
 }
 
 /** Put a tile up for grabs, or carry on if nobody can use it. */
-function offerTile(m: Match, events: EngineEvent[], tile: Tile, robbing: boolean): void {
+function offerTile(m: Match, events: EngineEvent[], tile: Tile, robbing: Offer['robbing']): void {
   m.offer = { tile, from: m.turn, robbing };
   m.phase = 'claim';
   m.claims = [];
@@ -346,7 +426,7 @@ function nobodyClaims(m: Match, events: EngineEvent[]): void {
   const robbing = m.offer!.robbing;
   m.offer = null;
   m.claims = [];
-  if (robbing) drawTile(m, events, true); // the Kong stands
+  if (robbing) drawTile(m, events, true); // the Kong stands, and its tile is replaced
   else {
     m.turn = nextSeat(m.turn);
     drawTile(m, events, false);
@@ -358,10 +438,13 @@ function claim(m: Match, events: EngineEvent[], seat: Seat, move: Move): void {
   if (move.type === 'hu') {
     const score = winScore(m, seat)!;
     if (robbing) {
-      // The robbed Kong falls back to the Pong it was.
-      const d = m.seats[from].melds.find((x) => x.type === 'kong' && x.tiles.includes(tile))!;
-      d.type = 'pong';
+      const robbed = m.seats[from], d = robbed.melds.find((x) => x.type === 'kong' && x.tiles.includes(tile))!;
       d.tiles = d.tiles.filter((t) => t !== tile);
+      if (robbing === 'added') d.type = 'pong'; // it falls back to the Pong it was
+      else {
+        robbed.melds = robbed.melds.filter((x) => x !== d);
+        robbed.hand = [...robbed.hand, ...d.tiles].sort(byTile);
+      }
     } else m.seats[from].discards.pop();
     s.hand.push(tile);
     s.hand.sort(byTile);
@@ -373,7 +456,7 @@ function claim(m: Match, events: EngineEvent[], seat: Seat, move: Move): void {
   m.claims = [];
   m.turn = seat;
   m.drawn = null;
-  m.bloom = false;
+  m.kongRun = move.type === 'kong' ? 1 : 0;
   if (move.type === 'chow') {
     const own = [0, 1, 2].filter((i) => move.low + i !== kind).flatMap((i) => takeFromHand(s, move.low + i, 1));
     const meld: Meld = { type: 'chow', kind: move.low, tiles: [...own, tile].sort(byTile), from, claimed: tile };
@@ -396,18 +479,19 @@ function claim(m: Match, events: EngineEvent[], seat: Seat, move: Move): void {
 function ownKong(m: Match, events: EngineEvent[], kind: Kind): void {
   const s = m.seats[m.turn], pong = s.melds.find((d) => d.type === 'pong' && d.kind === kind);
   m.drawn = null;
+  m.kongRun++;
   if (!pong) {
     const meld: Meld = { type: 'kong', kind, tiles: takeFromHand(s, kind, 4), from: null, claimed: null };
     s.melds.push(meld);
     events.push({ type: 'kong', seat: m.turn, from: null, meld, style: 'concealed' });
-    drawTile(m, events, true);
+    offerTile(m, events, meld.tiles[0], 'concealed');
     return;
   }
   const [tile] = takeFromHand(s, kind, 1);
   pong.type = 'kong';
   pong.tiles.push(tile);
   events.push({ type: 'kong', seat: m.turn, from: pong.from, meld: pong, style: 'added' });
-  offerTile(m, events, tile, true);
+  offerTile(m, events, tile, 'added');
 }
 
 // ---------------------------------------------------------------- the end of a hand
@@ -420,13 +504,16 @@ function pay(m: Match, from: Seat, to: Seat, owed: number, out: Transfer[]): voi
   if (owed > 0) out.push({ from, to, amount, owed });
 }
 
+/** Seats one tile away from a hand worth declaring, counting the faan for drawing it themselves. */
 export function readySeats(m: Match): { seat: Seat; waits: Kind[] }[] {
   const out: { seat: Seat; waits: Kind[] }[] = [];
   for (const seat of SEATS) {
     const s = m.seats[seat];
     if (s.hand.length % 3 !== 1) continue;
-    const w = waits(countKinds(s.hand), s.melds.length, heldCounts(s.hand, s.melds));
-    if (w.length > 0) out.push({ seat, waits: w });
+    const c = countKinds(s.hand), w = waits(c, s.melds.length, heldCounts(s.hand, s.melds));
+    if (w.length === 0) continue;
+    const good = scoreWaits(c, openSets(s.melds), w, { seatWind: seatWind(m.dealer, seat), roundWind: roundWind(m), bonus: s.bonus.map(kindOf) }).filter((x) => x.onDraw >= MIN_FAAN);
+    if (good.length > 0) out.push({ seat, waits: good.map((x) => x.kind) });
   }
   return out;
 }
@@ -435,14 +522,13 @@ function finish(m: Match, events: EngineEvent[], win: { winner: Seat; loser: Sea
   const before = m.seats.map((s) => s.coin), transfers: Transfer[] = [];
   const ready = readySeats(m).filter((r) => r.seat !== win?.winner);
   if (win) {
-    const price = win.score.points * m.stake;
-    // The one who threw it pays double and alone; a self-draw is paid by all three.
-    if (win.loser !== null) pay(m, win.loser, win.winner, price * 2, transfers);
-    else for (let i = 1; i < 4; i++) pay(m, nextSeat(win.winner, i), win.winner, price, transfers);
-  } else {
-    // An empty wall: whoever is not one tile away pays a stake to each player who is.
-    const isReady = (s: Seat): boolean => ready.some((r) => r.seat === s);
-    for (const from of SEATS) if (!isReady(from)) for (const r of ready) pay(m, from, r.seat, m.stake, transfers);
+    const price = priceOf(win.score.faan, win.loser === null);
+    for (let i = 1; i < 4; i++) {
+      const from = nextSeat(win.winner, i);
+      pay(m, from, win.winner, (from === win.loser ? price.discarder : price.others) * m.stake, transfers);
+    }
+    // Whoever gave the tile away is named first.
+    transfers.sort((a, b) => Number(b.from === win.loser) - Number(a.from === win.loser));
   }
   const result: HandResult = {
     type: win ? 'win' : 'draw',
@@ -454,13 +540,12 @@ function finish(m: Match, events: EngineEvent[], win: { winner: Seat; loser: Sea
     ready,
     transfers,
     delta: m.seats.map((s, i) => s.coin - before[i]),
+    dealPasses: win !== null && win.winner !== m.dealer,
   };
   m.phase = 'over';
   m.offer = null;
   m.claims = [];
   m.result = result;
-  // The dealer keeps the deal by winning; otherwise it moves on.
-  if (win?.winner !== m.dealer) m.dealer = nextSeat(m.dealer);
   events.push({ type: 'over', result });
 }
 
@@ -482,30 +567,36 @@ export interface SeatView {
   phase: Phase;
   turn: Seat;
   dealer: Seat;
+  roundWind: Wind;
   stake: number;
   hand: Tile[];
   drawn: Tile | null;
-  offer: { tile: Tile; from: Seat; robbing: boolean } | null;
+  offer: Offer | null;
   legal: Move[];
+  /** What the hand scores with the tile just drawn or offered, when that completes it. See winScore(). */
+  score: Score | null;
   wallLeft: number;
   turnNo: number;
   /** The open side of all four seats. */
-  table: { handSize: number; melds: Meld[]; discards: Tile[]; thrown: Kind[]; coin: number }[];
+  table: { handSize: number; wind: Wind; melds: Meld[]; bonus: Tile[]; discards: Tile[]; thrown: Kind[]; coin: number }[];
 }
 
 export function viewFor(m: Match, seat: Seat): SeatView {
   const s = m.seats[seat];
   return {
-    seat, phase: m.phase, turn: m.turn, dealer: m.dealer, stake: m.stake,
+    seat, phase: m.phase, turn: m.turn, dealer: m.dealer, roundWind: roundWind(m), stake: m.stake,
     hand: s.hand.slice(),
     drawn: m.turn === seat ? m.drawn : null,
     offer: m.offer ? { ...m.offer } : null,
     legal: legalMoves(m, seat),
+    score: winScore(m, seat),
     wallLeft: m.wall.length,
     turnNo: m.turnNo,
-    table: m.seats.map((x) => ({
+    table: m.seats.map((x, i) => ({
       handSize: x.hand.length,
+      wind: seatWind(m.dealer, i as Seat),
       melds: x.melds.map((d) => ({ ...d, tiles: d.tiles.slice() })),
+      bonus: x.bonus.slice(),
       discards: x.discards.slice(),
       thrown: x.thrown.slice(),
       coin: x.coin,

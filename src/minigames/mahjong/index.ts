@@ -4,8 +4,9 @@
  */
 export * from './tiles';
 export * from './hand';
-export * from './fan';
+export * from './faan';
 export * from './engine';
+export * from './plans';
 export * from './ai';
 export * from './hints';
 export * from './banterLines';

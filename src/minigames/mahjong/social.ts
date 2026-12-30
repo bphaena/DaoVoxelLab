@@ -108,11 +108,11 @@ export function createSocialPort(state: SocialState, seating: SocialSeating): Re
     /** The hand itself becomes village news: all four can carry it out of the door. */
     bigWin(r: HandResult): void {
       if (r.winner === null || !r.score) return;
-      const winner = people[r.winner], best = r.score.lines.reduce((a, b) => (b.fan > a.fan ? b : a));
+      const winner = people[r.winner], best = r.score.lines.reduce((a, b) => (b.faan > a.faan ? b : a));
       const coin = r.transfers.reduce((a, t) => a + t.amount, 0);
       addFact(state, {
         verb: 'memory', kind: 'deed', subject: winner, object: r.loser === null ? null : people[r.loser], place, secret: false, valence: 10, weight: 35,
-        tpl: r.loser === null ? `{S} [drew ${best.name}] at the Mahjong table and took ${coin} coin off everyone` : `{S} [won ${coin} coin off {O}] at Mahjong with ${best.name}`,
+        tpl: r.loser === null ? `{S} [drew ${best.name}] at the Mahjong table and took ${coin} coin off everyone` : `{S} [won ${coin} coin off {O}'s tile] at Mahjong with ${best.name}`,
         knowers: [...people],
       });
       log(state, winner, r.loser === null ? null : people[r.loser], 'Mahjong', `${person(state, winner).name} won ${coin} coin at the Mahjong table with ${best.name}.`, [], ['mahjong']);

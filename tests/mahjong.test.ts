@@ -1,13 +1,14 @@
 /**
- * Inn Mahjong: rules, scoring, coin, the villagers' play and talk, the social adapter and the two props.
+ * Inn Mahjong: the house rules (Hong Kong Old Style, three faan to win, ten at most), coin, the
+ * villagers' play and talk, the social adapter and the two props.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  BANTER, BIG_FAN, CALL_GLYPH, DUETS, FAN_TABLE, GOOD_NEWS_LEADS, KINDS, MAX_FAN, NEEDLED, NEEDLE_LEADS, RUMOR_LEADS, SEATS, SIGNATURE, TILES,
-  applyMove, askNews, canDeal, canPlayOn, chooseMove, claimAdvice, countKinds, createMatch, createSocialPort, createTable, deal, hintFor, isWin, kindOf, legalMoves, lineFor,
-  nudge, parseKinds, pendingSeats, personIds, personaOf, play, playOut, pointsFor, rankDiscards, replay, safetyOf, scoreHand, seenCounts, shanten, startHand, step, styleName, styleOf,
-  tileHanzi, tileName, tileSvg, tilesFor, totalCoinOf, usefulKinds, viewFor, waitingFor, waits, winScore,
-  type Beat, type Cue, type Match, type MahjongTable, type Move, type OpenSet, type Persona, type Seat, type WinContext,
+  BANTER, BIG_FAAN, CALL_GLYPH, DUETS, FAAN_TABLE, FACES, GOOD_NEWS_LEADS, KINDS, MAX_FAAN, MIN_FAAN, NEEDLED, NEEDLE_LEADS, RUMOR_LEADS, SEATS, SIGNATURE, TILES,
+  applyMove, askNews, bonusNumber, canDeal, canPlayOn, chooseMove, claimAdvice, countKinds, createMatch, createSocialPort, createTable, deal, gameOver, hintFor, isBonus, isComplete, kindOf, legalMoves,
+  lineFor, nudge, parseKinds, pendingSeats, personIds, personaOf, play, playOut, priceOf, rankDiscards, replay, roundWind, safetyOf, scoreHand, seatWind, seenCounts, shanten, startHand, step,
+  styleName, styleOf, tileHanzi, tileIndex, tileName, tileSvg, tilesFor, totalCoinOf, usefulKinds, viewFor, waitingFor, waits, winScore,
+  type Beat, type Cue, type FaanId, type HandResult, type Match, type MahjongTable, type Move, type OpenSet, type Persona, type Seat, type WinContext,
 } from '../src/minigames/mahjong';
 import { VILLAGE_CAST, advanceDays, createVillage, drainEffects, peekTie, person, serialize, tieOf, type SocialState, type VoiceId } from '../src/social';
 import { hash32, rngShuffle } from '../src/social/rng';
@@ -30,9 +31,14 @@ vi.setConfig({ testTimeout: 30_000 });
 const K = parseKinds;
 const counts = (text: string) => countKinds(tilesFor(K(text)));
 const kind = (text: string) => K(text)[0];
-const score = (text: string, ctx: Partial<WinContext> = {}, melds: OpenSet[] = []) => scoreHand(counts(text), melds, { selfDraw: false, ...ctx });
-const ids = (text: string, ctx: Partial<WinContext> = {}, melds: OpenSet[] = []) => score(text, ctx, melds)!.lines.map((l) => l.id);
 const open = (type: OpenSet['type'], text: string): OpenSet => ({ type, kind: kind(text), concealed: false });
+const hidden = (text: string): OpenSet => ({ type: 'kong', kind: kind(text), concealed: true });
+
+/** The rest of a hand that decides nothing: East in the East round, won off somebody's discard, with the Orchid lying uselessly in front. */
+const PLAIN: Omit<WinContext, 'winKind'> = { selfDraw: false, seatWind: 0, roundWind: 0, bonus: K('2F') };
+/** Score concealed tiles plus open sets; the last tile written is the winning one. */
+const score = (text: string, ctx: Partial<WinContext> = {}, melds: OpenSet[] = []) => scoreHand(counts(text), melds, { ...PLAIN, winKind: K(text).at(-1)!, ...ctx });
+const ids = (text: string, ctx: Partial<WinContext> = {}, melds: OpenSet[] = []) => score(text, ctx, melds)!.lines.map((l) => l.id).sort();
 
 /** Dull tiles for a seat that should not matter: no pairs and no neighbours, as far as that goes. */
 function filler(used: Set<number>): number[] {
@@ -40,8 +46,8 @@ function filler(used: Set<number>): number[] {
   while (out.length < 13) {
     let best = -1, bestCost = Infinity;
     for (let t = 0; t < TILES; t++) {
-      if (used.has(t)) continue;
       const k = kindOf(t);
+      if (used.has(t) || isBonus(k)) continue;
       let cost = c[k] * 10 + (c[k] ? 0 : 1);
       if (k < 27) for (let d = -2; d <= 2; d++) if (d && k + d >= 0 && k + d < 27 && Math.trunc((k + d) / 9) === Math.trunc(k / 9)) cost += c[k + d] * 5;
       if (cost < bestCost) { bestCost = cost; best = t; }
@@ -53,16 +59,21 @@ function filler(used: Set<number>): number[] {
   return out;
 }
 
-/** A wall that deals these 13-tile hands to seats 0..3 (seat 0 deals; '' = dull tiles), then these draws; `tail` feeds Kongs. */
+/**
+ * A wall that deals these 13-tile hands to seats 0..3 (seat 0 deals; '' = dull tiles), then these
+ * draws, the first being the dealer's 14th tile; `tail` is what comes off the back. Bonus tiles
+ * nobody asked for lie in the middle, out of the way.
+ */
 function stacked(hands: readonly string[], draws = '', tail = ''): number[] {
   const used = new Set<number>();
   const take = (text: string) => (text ? tilesFor(K(text), used).map((t) => { used.add(t); return t; }) : []);
   const given = hands.map(take), drawn = take(draws), back = take(tail).reverse();
   const front = [...given.flatMap((h) => { const full = h.length ? h : filler(used); expect(full).toHaveLength(13); return full; }), ...drawn];
-  return [...front, ...Array.from({ length: TILES }, (_, i) => i).filter((t) => !used.has(t)), ...back];
+  const rest = Array.from({ length: TILES }, (_, i) => i).filter((t) => !used.has(t)), plain = rest.filter((t) => !isBonus(kindOf(t))), half = plain.length >> 1;
+  return [...front, ...plain.slice(0, half), ...rest.filter((t) => isBonus(kindOf(t))), ...plain.slice(half), ...back];
 }
-const game = (hands: readonly string[], draws = '', tail = '', coin = [100, 100, 100, 100]): Match => {
-  const m = createMatch({ seed: 1, stake: 1, coin });
+const game = (hands: readonly string[], draws = '', tail = '', coin = [500, 500, 500, 500], stake = 1): Match => {
+  const m = createMatch({ seed: 1, stake, coin });
   startHand(m, stacked(hands, draws, tail));
   return m;
 };
@@ -70,11 +81,12 @@ const game = (hands: readonly string[], draws = '', tail = '', coin = [100, 100,
 const othersPass = (m: Match, ...keep: Seat[]) => { for (const s of pendingSeats(m)) if (m.phase === 'claim' && !keep.includes(s)) applyMove(m, s, { type: 'pass' }); };
 const throwKind = (m: Match, text: string) => applyMove(m, m.turn, { type: 'discard', tile: m.seats[m.turn].hand.find((t) => kindOf(t) === kind(text))! });
 const types = (m: Match, s: Seat) => [...new Set(legalMoves(m, s).map((x) => x.type))].sort();
+const won = (m: Match): FaanId[] => m.result!.score!.lines.map((l) => l.id).sort();
 
 const REGULARS = ['Madam Hu', 'Steward Wen Zhu', 'Lin Fu', 'Tie Dachui'];
 const PEOPLE: Persona[] = VILLAGE_CAST.map((c) => {
   const [greed, honor, boldness, warmth, cunning] = c.sliders;
-  return { name: c.name, short: c.short ?? c.name, sliders: { greed, honor, boldness, warmth, cunning }, voice: c.voice, coin: 200 };
+  return { name: c.name, short: c.short ?? c.name, sliders: { greed, honor, boldness, warmth, cunning }, voice: c.voice, coin: 500 };
 });
 const persona = (name: string): Persona => PEOPLE.find((p) => p.name === name)!;
 const seats = (names = REGULARS): Persona[] => names.map((n) => ({ ...persona(n) }));
@@ -90,125 +102,323 @@ function autoplay(m: Match, styles = REGULARS.map((n) => styleOf(persona(n).slid
   return n;
 }
 
-describe('winning hands', () => {
+/** Ready for 2 or 5 Dots, worth exactly three faan off a discard: common, concealed, no flowers. */
+const READY = '123B 456B 789C 34D 99C';
+/** With a triplet among the runs it is no Common Hand, and worth only two. */
+const POOR = '123B 456B 777C 34D RR';
+
+/** Seat 0 throws something dull first, so that nothing is Earthly. Then seat 1, holding `ready`, draws and throws a North, and seat 2 draws `tile`. */
+function later(ready: string, tile: string, tail = '', stake = 1): Match {
+  const m = game(['9D 148C 28B GW 9C es 1D w', ready, '', ''], `n n ${tile}`, tail, undefined, stake);
+  throwKind(m, '9D');
+  othersPass(m);
+  throwKind(m, 'n');
+  othersPass(m);
+  return m;
+}
+
+describe('the set of tiles', () => {
+  it('is 144 tiles: 36 of each suit, 16 winds, 12 dragons and 8 bonus tiles, and all of them are played', () => {
+    const all = Array.from({ length: TILES }, (_, t) => kindOf(t)), many = (from: number, to: number) => all.filter((k) => k >= from && k <= to).length;
+    expect([TILES, many(0, 8), many(9, 17), many(18, 26), many(27, 30), many(31, 33), many(34, 41)]).toEqual([144, 36, 36, 36, 16, 12, 8]);
+    for (let k = 0; k < FACES; k++) expect(all.filter((x) => x === k)).toHaveLength(isBonus(k) ? 1 : 4);
+    const m = createMatch({ seed: 4, stake: 1, coin: [500, 500, 500, 500] });
+    startHand(m);
+    // No dead wall: everything that was not dealt or swapped can still be drawn.
+    expect(m.wall.length + m.seats.reduce((a, s) => a + s.hand.length + s.bonus.length, 0)).toBe(TILES);
+  });
+
+  it('numbers flowers and seasons 1 to 4, in the order plum, orchid, chrysanthemum, bamboo', () => {
+    expect(K('1234F').map((k) => [tileHanzi(k), bonusNumber(k)])).toEqual([['梅', 1], ['蘭', 2], ['菊', 3], ['竹', 4]]);
+    expect(K('1234S').map((k) => [tileName(k), bonusNumber(k)])).toEqual([['Spring', 1], ['Summer', 2], ['Autumn', 3], ['Winter', 4]]);
+  });
+
+  it('gives every face a name, characters and crisp art with its number in the corner', () => {
+    const all = Array.from({ length: FACES }, (_, k) => k), faces = all.map((k) => tileSvg(k));
+    expect(new Set(faces).size).toBe(FACES);
+    expect(new Set(all.map((k) => tileName(k))).size).toBe(FACES);
+    expect(new Set(all.map((k) => tileIndex(k).text + tileIndex(k).color)).size).toBeGreaterThan(30);
+    for (const f of [...faces, tileSvg(null)]) {
+      expect(f).toMatch(/^<svg[\s\S]*<\/svg>$/);
+      expect(f).not.toMatch(/NaN|undefined|<image|href=/);
+    }
+    for (const k of all.filter(isBonus)) expect(faces[k]).toContain(`>${bonusNumber(k)}</text>`);
+    expect(K('eswn').map((k) => tileIndex(k).text)).toEqual(['E', 'S', 'W', 'N']);
+    expect(Object.values(CALL_GLYPH)).toEqual(['吃', '碰', '槓', '胡']);
+  });
+});
+
+describe('complete hands', () => {
   it.each([
-    ['four runs and a pair', '123B 456B 789C 234O 55O'],
-    ['four pongs and a pair', '111B 555C 999O RRR GG'],
-    ['a mix, with dragons as the pair', '123B 123B 777C 456O WW'],
-    ['the same run twice in one suit', '112233B 456C 789O RR'],
-    ['a triplet that must be read as part of runs', '11123B 456C 789O 555O'],
+    ['four runs and a pair', '123B 456B 789C 234D 55D'],
+    ['four pongs and a pair', '111B 555C 999D RRR GG'],
+    ['winds as triplet and pair', '123B 777C 456D eee ss'],
+    ['the same run twice in one suit', '112233B 456C 789D RR'],
+    ['a triplet that must be read as part of runs', '11123B 456C 789D 555D'],
     ['nine gates', '1112345678999B 5B'],
-    ['seven pairs', '1199B 2288C 5577O RR'],
-    ['seven pairs with a foursome', '1111B 2288C 5577O RR'],
-  ])('accepts %s', (_name, text) => expect(isWin(counts(text), 0)).toBe(true));
+    ['thirteen orphans', '19B 19C 19D eswn RGW W'],
+    ['thirteen orphans doubled on a 1', '19B 19C 19D eswn RGW 1C'],
+  ])('accepts %s', (_name, text) => expect(isComplete(counts(text), 0)).toBe(true));
 
   it.each([
-    ['one tile short of a run', '123B 456B 789C 235O 55O'],
-    ['six pairs and two strays', '1199B 2288C 5577O RG'],
-    ['a run that crosses suits', '89B 1C 456B 789C 234O 55O'],
-    ['a run of dragons', '123B 456B 789C RGW 55O'],
-    ['a run that wraps from 9 to 1', '891B 456B 789C 234O 55O'],
-    ['four sets and no pair', '123B 456B 789C 234O 5O R'],
-  ])('refuses %s', (_name, text) => expect(isWin(counts(text), 0)).toBe(false));
-
-  it('counts open sets, and allows Seven Pairs only with none', () => {
-    expect(isWin(counts('123B 55C'), 3)).toBe(true);
-    expect(isWin(counts('RR'), 4)).toBe(true);
-    expect(isWin(counts('1199B 22C 55O RR 7O'), 1)).toBe(false);
+    ['seven pairs', '1199B 2288C 5577D RR'],
+    ['seven pairs with a foursome', '1111B 2288C 5577D RR'],
+    ['thirteen orphans with a gap', '19B 19C 19D eswn RGGG'],
+    ['a run that crosses suits', '89B 1C 456B 789C 234D 55D'],
+    ['a run of dragons', '123B 456B 789C RGW 55D'],
+    ['a run of winds', '123B 456B 789C esw 55D'],
+    ['four sets and no pair', '123B 456B 789C 234D 5D R'],
+  ])('refuses %s', (_name, text) => {
+    expect(isComplete(counts(text), 0)).toBe(false);
+    expect(score(text)).toBeNull();
   });
 
-  it('finds every waiting tile', () => {
+  it('collecting seven or all eight bonus tiles wins nothing by itself', () => {
+    const m = game(['147B 258C 369D eswn', '', '', ''], '1F', '2F 3F 4F 1S 2S 3S 4S R');
+    expect(m.seats[0].bonus).toHaveLength(8);
+    expect(types(m, 0)).toEqual(['discard']);
+  });
+
+  it('finds every waiting tile, and never a fifth copy', () => {
     const w = (text: string, melds = 0) => waits(counts(text), melds);
-    expect(w('123B 456B 789C 55O 34O')).toEqual(K('25O'));
-    expect(w('123B 456B 789C 234O R')).toEqual(K('R'));
-    expect(w('123B 456B 789C 55O RR')).toEqual(K('5O R'));
+    expect(w('123B 456B 789C 55D 34D')).toEqual(K('25D'));
+    expect(w('123B 456B 789C 55D RR')).toEqual(K('5D R'));
     expect(w('1112345678999B')).toEqual(K('123456789B'));
-    expect(w('1199B 2288C 5577O R')).toEqual(K('R'));
-    expect(w('2345B', 3)).toEqual(K('25B'));
-  });
-
-  it('never waits for a fifth copy', () => {
-    expect(waits(counts('1111B'), 3)).toEqual([]);
-    // Holding the other three in an open Pong makes the wait impossible too.
+    expect(w('19B 19C 19D eswn RGW')).toEqual(K('19B 19C 19D eswn RGW'));
+    expect(w('19B 19C 19D eswn GWW')).toEqual(K('R'));
+    expect(w('1199B 2288C 5577D R')).toEqual([]);
+    expect(w('1111B', 3)).toEqual([]);
     expect(waits(counts('R'), 4, counts('RRRR'))).toEqual([]);
   });
 
   it('measures distance consistently: a useful tile brings any hand exactly one step closer', () => {
     const box = { rng: 5 };
     for (let i = 0; i < 40; i++) {
-      const c = countKinds(rngShuffle(box, Array.from({ length: TILES }, (_, t) => t)).slice(0, 13)), away = shanten(c, 0);
+      const c = countKinds(rngShuffle(box, Array.from({ length: KINDS * 4 }, (_, t) => t)).slice(0, 13)), away = shanten(c, 0);
       expect(away).toBeGreaterThanOrEqual(0);
       for (const k of usefulKinds(c, 0)) {
         c[k]++;
         // Fourteen tiles: judge the best thirteen that remain.
         let best = 99;
         for (let d = 0; d < KINDS; d++) if (c[d] > 0) { c[d]--; best = Math.min(best, shanten(c, 0)); c[d]++; }
-        expect(Math.min(best, isWin(c, 0) ? -1 : 99)).toBe(away - 1);
+        expect(Math.min(best, isComplete(c, 0) ? -1 : 99)).toBe(away - 1);
         c[k]--;
       }
     }
   });
 });
 
-describe('fan', () => {
-  it.each<[string, string, Partial<WinContext>, OpenSet[], string[], number]>([
-    ['a plain open hand is a Common Hand', '456B 789C 55O', {}, [open('chow', '1B'), open('pong', '2O')], ['common'], 1],
-    ['self-draw', '456B 789C 55O', { selfDraw: true }, [open('chow', '1B'), open('pong', '2O')], ['self_draw'], 1],
-    ['all runs, concealed', '123B 456B 789C 234O 55O', {}, [], ['concealed', 'all_runs'], 2],
-    ['a dragon pair spoils All Runs', '123B 456B 789C 234O RR', {}, [], ['concealed'], 1],
-    ['all simples', '456B 678C 55O', {}, [open('chow', '2B'), open('pong', '2O')], ['all_simples'], 1],
-    ['all pongs', '555C 99O', {}, [open('pong', '1B'), open('pong', '9B'), open('pong', '3O')], ['all_pongs'], 2],
-    ['dragon pongs count one by one', '123B 456C 99O', {}, [open('pong', 'R'), open('pong', 'G')], ['dragon_pong'], 2],
-    ['little three dragons', '123B 456C WW', {}, [open('pong', 'R'), open('pong', 'G')], ['little_dragons'], 4],
-    ['great three dragons', '123B 99O', {}, [open('pong', 'R'), open('pong', 'G'), open('pong', 'W')], ['great_dragons'], 6],
-    ['half flush', '456B 789B RR', {}, [open('chow', '1B'), open('pong', '2B')], ['half_flush'], 2],
-    ['pure one suit', '456B 789B 55B', {}, [open('chow', '1B'), open('pong', '2B')], ['pure_suit'], 4],
-    ['seven pairs', '1199B 2288C 5577O RR', {}, [], ['seven_pairs'], 3],
-    ['seven pairs with a foursome', '1111B 2288C 5577O RR', {}, [], ['seven_pairs', 'twin_pairs'], 4],
-    ['last tile and a replacement', '456B 789C 55O', { selfDraw: true, lastTile: true, kongBloom: true }, [open('chow', '1B'), open('kong', '2O')], ['self_draw', 'kong', 'last_tile', 'kong_bloom'], 4],
-    ['a robbed Kong', '456B 789C 55O', { robbedKong: true }, [open('chow', '1B'), open('pong', '2O')], ['robbed_kong'], 1],
-  ])('%s', (_name, text, ctx, melds, want, fan) => {
-    expect(ids(text, ctx, melds)).toEqual(want);
-    expect(score(text, ctx, melds)!.fan).toBe(fan);
+describe('faan, item by item', () => {
+  const P = (...t: string[]) => t.map((x) => open('pong', x)), C = (...t: string[]) => t.map((x) => open('chow', x));
+  it.each<[string, string, Partial<WinContext>, OpenSet[], FaanId[], number]>([
+    ['a shapeless open hand scores nothing', '456B 99D', {}, [...C('1B'), ...P('2D')], [], 0],
+    // Patterns
+    ['Common Hand is 1', '456B 789C 55D', {}, C('1B', '1D'), ['common'], 1],
+    ['Common Hand takes any pair, dragons included', '456B 789C RR', {}, C('1B', '1D'), ['common'], 1],
+    ['All Triplets is 3', '555C 99D', {}, P('2B', '8B', '3D'), ['all_triplets'], 3],
+    ['Kongs are triplets too', '555C 99D', {}, [open('kong', '2B'), ...P('8B', '3D')], ['all_triplets'], 3],
+    ['Mixed One Suit is 3', '456B ss', {}, [...C('1B', '7B'), ...P('2B')], ['mixed_one_suit'], 3],
+    ['Mixed Orphans always stacks with All Triplets for 4', '111C 99D', {}, P('1B', '9B', 's'), ['all_triplets', 'mixed_orphans'], 4],
+    ['Small Dragons stacks with its two triplets for 5', '456C WW', {}, [...C('1B'), ...P('R', 'G')], ['small_dragons', 'dragon_triplet'], 5],
+    // Winds and dragons
+    ['a Dragon Triplet is 1', '456B 99D', {}, [...C('1B'), ...P('R')].concat(P('2D')), ['dragon_triplet'], 1],
+    ['two Dragon Triplets are 2', '456C 99D', {}, [...C('1B'), ...P('R', 'G')], ['dragon_triplet'], 2],
+    ['Seat Wind is 1', '456B 99D', { seatWind: 1, bonus: K('1F') }, [...C('1B'), ...P('s', '2D')], ['seat_wind'], 1],
+    ['Round Wind is 1', '456B 99D', { seatWind: 1, bonus: K('1F') }, [...C('1B'), ...P('e', '2D')], ['round_wind'], 1],
+    ['the same wind for both is 2', '456B 99D', {}, [...C('1B'), ...P('e', '2D')], ['seat_wind', 'round_wind'], 2],
+    ["somebody else's wind is nothing", '456B 99D', {}, [...C('1B'), ...P('n', '2D')], [], 0],
+    ['pairs of winds and dragons are nothing', '456B ee', {}, [...C('1B'), ...P('3D', '2D')], [], 0],
+    // Flowers and seasons
+    ['no bonus tile is 1', '456B 99D', { bonus: [] }, [...C('1B'), ...P('2D')], ['no_bonus'], 1],
+    ['Own Flower is 1', '456B 99D', { bonus: K('1F 3S') }, [...C('1B'), ...P('2D')], ['own_flower'], 1],
+    ['Own Season is 1', '456B 99D', { bonus: K('3S'), seatWind: 2 }, [...C('1B'), ...P('2D')], ['own_season'], 1],
+    ['both are 2', '456B 99D', { bonus: K('4F 4S'), seatWind: 3 }, [...C('1B'), ...P('2D')], ['own_flower', 'own_season'], 2],
+    ['All Four Flowers is 2 and replaces Own Flower', '456B 99D', { bonus: K('1234F') }, [...C('1B'), ...P('2D')], ['all_flowers'], 2],
+    ['All Four Seasons is 2 and replaces Own Season', '456B 99D', { bonus: K('1234S 1F') }, [...C('1B'), ...P('2D')], ['all_seasons', 'own_flower'], 3],
+    ['all eight are 4', '456B 99D', { bonus: K('1234S 1234F') }, [...C('1B'), ...P('2D')], ['all_seasons', 'all_flowers'], 4],
+    ["other people's bonus tiles are nothing", '456B 99D', { bonus: K('234F 234S') }, [...C('1B'), ...P('2D')], [], 0],
+    // How you won
+    ['Self-Drawn is 1', '456B 99D', { selfDraw: true }, [...C('1B'), ...P('2D')], ['self_drawn'], 1],
+    ['Fully Concealed is 1, even on a discard', '123B 222D 456B 777C 99D', {}, [], ['concealed'], 1],
+    ['a concealed Kong keeps it', '123B 456B 777C 99D', {}, [hidden('2D')], ['concealed'], 1],
+    ['a claimed Kong breaks it', '123B 456B 777C 99D', {}, [open('kong', '2D')], [], 0],
+    ['Robbing a Kong is 1', '99D 456B', { robbedKong: true }, [...C('1B'), ...P('2D')], ['robbed_kong'], 1],
+    ['Robbing a Kong never goes with Self-Drawn', '99D 456B', { robbedKong: true, selfDraw: true }, [...C('1B'), ...P('2D')], ['self_drawn'], 1],
+    ['Last Tile is 1', '456B 99D', { lastTile: true }, [...C('1B'), ...P('2D')], ['last_tile'], 1],
+    ['Last Tile stacks with Self-Drawn', '456B 99D', { lastTile: true, selfDraw: true }, [...C('1B'), ...P('2D')], ['last_tile', 'self_drawn'], 2],
+    ['Win on a Replacement always comes with Self-Drawn, for 2', '456B 99D', { replacement: true, selfDraw: true }, [...C('1B'), ...P('2D')], ['replacement', 'self_drawn'], 2],
+  ])('%s', (_name, text, ctx, melds, want, faan) => {
+    // Three sets and a pair were enough to read; fill up to four where the case left one out.
+    const need = 4 - melds.length - Math.trunc(K(text).length / 3), all = need > 0 ? [...melds, open('pong', '8C')] : melds;
+    const s = score(text, ctx, all)!;
+    expect(s.lines.map((l) => l.id).sort()).toEqual([...want].sort());
+    expect([s.faan, s.cap, s.legal]).toEqual([faan, false, faan >= MIN_FAAN]);
+  });
+
+  it('adds up the high patterns, and stops at ten', () => {
+    const cases: [string, Partial<WinContext>, OpenSet[], FaanId[], number][] = [
+      // Small Winds, 6: seat and round wind are inside it.
+      ['456B nn', {}, P('e', 's', 'w'), ['small_winds', 'mixed_one_suit'], 9],
+      ['nn 555C', {}, P('e', 's', 'w'), ['small_winds', 'mixed_one_suit', 'all_triplets'], 12],
+      // All One Suit, 7.
+      ['456B 55B', {}, [...C('1B', '7B'), ...P('2B')], ['all_one_suit'], 7],
+      ['456B 55B', {}, C('1B', '7B', '2B'), ['all_one_suit', 'common'], 8],
+      ['456B 55B', { selfDraw: true, bonus: K('1F') }, C('1B', '7B', '2B'), ['all_one_suit', 'common', 'self_drawn', 'own_flower'], 10],
+      ['555B 77B', {}, P('1B', '3B', '9B'), ['all_one_suit', 'all_triplets'], 10],
+      // Great Dragons, 8: the single dragons are inside it.
+      ['456B 99D', {}, P('R', 'G', 'W'), ['great_dragons'], 8],
+      ['456B 99D', { bonus: [], selfDraw: true }, P('R', 'G', 'W'), ['great_dragons', 'no_bonus', 'self_drawn'], 10],
+      ['456B 99B', {}, P('R', 'G', 'W'), ['great_dragons', 'mixed_one_suit'], 11],
+      // A double Kong, 8.
+      ['456B 99D', { doubleKong: true, replacement: true, selfDraw: true }, [open('kong', '2D'), open('kong', '8C'), ...C('1B')], ['double_kong', 'self_drawn', 'replacement'], 10],
+      ['456B RR', { doubleKong: true, replacement: true, selfDraw: true }, [open('kong', 'e'), open('kong', 'G'), ...C('1B')], ['double_kong', 'self_drawn', 'replacement', 'mixed_one_suit', 'dragon_triplet', 'seat_wind', 'round_wind'], 16],
+    ];
+    for (const [text, ctx, melds, want, raw] of cases) {
+      const s = score(text, ctx, melds)!;
+      expect(s.lines.map((l) => l.id).sort(), text).toEqual([...want].sort());
+      expect([s.rawFaan, s.faan, s.cap], text).toEqual([raw, Math.min(10, raw), false]);
+    }
+  });
+
+  it.each<[FaanId, number, string, Partial<WinContext>, OpenSet[]]>([
+    ['all_honors', 10, 'www RR', {}, P('e', 's', 'G')],
+    ['orphans', 10, '111D 99D', {}, P('1B', '9B', '1C')],
+    ['nine_gates', 10, '1112345678999B 5B', {}, []],
+    ['nine_gates', 10, '1112345678999D 1D', { selfDraw: true }, []],
+    ['self_triplets', 10, '222B 555C 777D 888D 33C', { selfDraw: true }, []],
+    ['self_triplets', 10, '222B 555C 777D 33C', {}, [hidden('8D')]],
+    ['all_kongs', 13, '33C', {}, ['2B', '5C', '7D', '8D'].map((x) => open('kong', x))],
+    ['great_winds', 13, 'nnn 55C', {}, P('e', 's', 'w')],
+    ['thirteen_orphans', 13, '19B 19C 19D eswn RGW W', {}, []],
+    ['heavenly', 13, '123B 456B 789C 234D RR', { selfDraw: true, heavenly: true }, []],
+    ['earthly', 13, '123B 456B 789C 234D RR', { earthly: true }, []],
+  ])('cap hand %s (%i) pays the cap at once, with nothing on top', (id, faan, text, ctx, melds) => {
+    // Everything that could be added is there, and is not.
+    const s = score(text, { bonus: K('1234F'), lastTile: true, ...ctx }, melds)!;
+    expect(s.lines.map((l) => [l.id, l.faan])).toEqual([[id, faan]]);
+    expect([s.faan, s.cap, s.legal]).toEqual([MAX_FAAN, true, true]);
+  });
+
+  it('Self Triplets: a discard must complete the pair, not a triplet', () => {
+    const text = '222B 555C 777D 888D 33C';
+    expect(ids(text, { winKind: kind('3C') })).toEqual(['self_triplets']);
+    // The 8 Dots came from somebody else: All Triplets 3 + Fully Concealed 1 + whatever else there is.
+    const s = score(text, { winKind: kind('8D') })!;
+    expect(s.lines.map((l) => [l.id, l.faan])).toEqual([['all_triplets', 3], ['concealed', 1]]);
+    expect(ids(text, { winKind: kind('8D'), selfDraw: true })).toEqual(['self_triplets']);
+    // One claimed triplet and it is off, self-drawn or not.
+    expect(ids('555C 777D 888D 33C', { selfDraw: true }, P('2B'))).toEqual(['all_triplets', 'self_drawn']);
+  });
+
+  it('Nine Gates must be concealed, and needs the exact thirteen', () => {
+    expect(ids('2345678B 99B 9B 5B', {}, P('1B'))).not.toContain('nine_gates');
+    expect(ids('111234567888B 99B')).not.toContain('nine_gates');
   });
 
   it('reads an ambiguous hand the way that pays most', () => {
-    // 111222333 is three Pongs or three runs; with a fourth Pong the Pongs are worth more.
-    expect(ids('111222333B 777O RR')).toContain('all_pongs');
-    // Both seven pairs and four sets.
-    expect(score('112233B 778899B RR')!.reading.pairs).toHaveLength(7);
+    // 222333444 is three triplets or three runs; the fourth triplet decides.
+    expect(ids('222333444B 77D', {}, P('5C'))).toEqual(['all_triplets']);
+    expect(ids('222333444B 77D', {}, C('5C'))).toEqual(['common']);
   });
 
-  it('a concealed Kong keeps the hand concealed', () => {
-    expect(ids('456B 789C 234C 55O', {}, [{ type: 'kong', kind: kind('2O'), concealed: true }])).toEqual(['concealed', 'kong']);
-  });
-
-  it('doubles per fan and stops at the cap', () => {
-    expect([1, 2, 3, 4, 5, 6, 7, 20].map(pointsFor)).toEqual([1, 2, 4, 8, 16, 32, 32, 32]);
-    const s = score('RRRGGGWWW 111B 99B', { selfDraw: true })!;
-    expect(s.rawFan).toBeGreaterThan(MAX_FAN);
-    expect(s.fan).toBe(MAX_FAN);
-  });
-
-  it('has a readable table', () => {
-    expect(new Set(FAN_TABLE.map((r) => r.name)).size).toBe(FAN_TABLE.length);
-    for (const r of FAN_TABLE) expect(r.fan >= 1 && r.fan <= MAX_FAN && r.about.endsWith('.')).toBe(true);
+  it('has a readable table with the owner’s numbers', () => {
+    expect(Object.fromEntries(FAAN_TABLE.map((r) => [r.id, r.faan]))).toEqual({
+      great_winds: 13, thirteen_orphans: 13, all_kongs: 13, heavenly: 13, earthly: 13, all_honors: 10, orphans: 10, nine_gates: 10, self_triplets: 10,
+      great_dragons: 8, double_kong: 8, all_one_suit: 7, small_winds: 6,
+      all_triplets: 3, mixed_one_suit: 3, small_dragons: 3, common: 1, mixed_orphans: 1, dragon_triplet: 1, seat_wind: 1, round_wind: 1,
+      no_bonus: 1, own_flower: 1, own_season: 1, all_flowers: 2, all_seasons: 2, self_drawn: 1, concealed: 1, robbed_kong: 1, last_tile: 1, replacement: 1,
+    });
+    expect(new Set(FAAN_TABLE.map((r) => r.name)).size).toBe(FAAN_TABLE.length);
+    for (const r of FAAN_TABLE) expect(r.about.endsWith('.')).toBe(true);
   });
 });
 
-describe('calls and priority', () => {
-  it('chow only from the left, pong from anywhere', () => {
-    const m = game(['3B 147C 258O RGW 99B 1O', '1245B 258C 369O RGW', '33B 147C 258O 369O RG', ''], '9O');
+describe('three faan to win', () => {
+  it('two faan is not a win on a discard, but drawing it yourself makes three', () => {
+    const m = later(POOR, '5D 1C 1C 5D');
+    throwKind(m, '5D');
+    // Complete with it, but only concealed and flowerless: nobody is even asked, and play goes on.
+    expect(scoreHand(counts('123B 456B 777C 345D RR'), [], { ...PLAIN, bonus: [], winKind: kind('5D') })).toMatchObject({ faan: 2, legal: false });
+    expect(legalMoves(m, 1)).toEqual([]);
+    expect(() => applyMove(m, 1, { type: 'hu' })).toThrow(/may not hu/);
+    expect(m.result).toBeNull();
+    while (m.turn !== 1 || m.phase !== 'act') {
+      if (m.phase === 'claim') othersPass(m);
+      else applyMove(m, m.turn, { type: 'discard', tile: m.drawn! });
+    }
+    expect(types(m, 1)).toContain('hu');
+    applyMove(m, 1, { type: 'hu' });
+    expect(won(m)).toEqual(['concealed', 'no_bonus', 'self_drawn']);
+  });
+
+  it('flowers, seasons and how you won all count toward the three', () => {
+    // Own flower and own season for South, plus concealed.
+    const m = later('123B 456B 777C 34D 2F 2S', '5D', 'RR');
+    expect(m.seats[1].bonus.map(kindOf)).toEqual(K('2F 2S'));
+    throwKind(m, '5D');
+    othersPass(m, 1);
+    applyMove(m, 1, { type: 'hu' });
+    expect(won(m)).toEqual(['concealed', 'own_flower', 'own_season']);
+    expect(m.result!.score!.faan).toBe(3);
+  });
+});
+
+describe('bonus tiles', () => {
+  it('go on the table after the deal and are replaced from the back, again if need be', () => {
+    const m = createMatch({ seed: 1, stake: 1, coin: [500, 500, 500, 500] });
+    const events = startHand(m, stacked(['147B 258C 369D eswn', '147B 258C 369D esw 1F', '', ''], '1S', 'R 3F G'));
+    expect(m.seats[0].bonus.map(kindOf)).toEqual(K('1S'));
+    expect(kindOf(m.drawn!)).toBe(kind('R')); // the dealer goes first
+    expect(m.seats[1].bonus.map(kindOf)).toEqual(K('1F 3F'));
+    expect(countKinds(m.seats[1].hand)[kind('G')]).toBe(1);
+    expect(m.seats.map((s) => s.hand.length)).toEqual([14, 13, 13, 13]);
+    expect(events.filter((e) => e.type === 'bonus')).toHaveLength(3);
+    // Everybody can see them.
+    expect(viewFor(m, 3).table[1].bonus).toEqual(m.seats[1].bonus);
+  });
+
+  it('drawn in play, they are replaced at once, and the replacement can win', () => {
+    const m = game(['148C 28B GW 9C es 1D w 9D', READY, '', ''], 'n 3S', '4F 5D');
+    throwKind(m, '9D');
+    othersPass(m);
+    expect(m.seats[1].bonus.map(kindOf)).toEqual(K('3S 4F'));
+    expect(m.replacement).toBe(true);
+    applyMove(m, 1, { type: 'hu' });
+    expect(won(m)).toEqual(['common', 'concealed', 'replacement', 'self_drawn']);
+  });
+
+  it('with no tile left to replace one, the hand is a draw', () => {
+    const m = game(['147B 258C 369D eswn', '', '', ''], 'R');
+    m.wall = tilesFor(K('4F'));
+    throwKind(m, 'R');
+    othersPass(m);
+    expect(m.result).toMatchObject({ type: 'draw', transfers: [], delta: [0, 0, 0, 0] });
+    expect(m.seats[1].bonus.map(kindOf)).toEqual(K('4F'));
+  });
+});
+
+describe('claims and priority', () => {
+  const PRIORITY = ['3B 147C 258D RG 99B es', '1245B 258C 369D RGW', '33B 147C 258D 369D RG', ''];
+  it('chow only by the next player, pong from anywhere', () => {
+    const m = game(PRIORITY, '9D');
     throwKind(m, '3B');
     expect(legalMoves(m, 1)).toEqual([{ type: 'chow', low: kind('1B') }, { type: 'chow', low: kind('2B') }, { type: 'chow', low: kind('3B') }, { type: 'pass' }]);
     expect(types(m, 2)).toEqual(['pass', 'pong']);
     expect(types(m, 3)).not.toContain('chow');
   });
 
+  it('but a tile that completes a run may be taken from anyone to win', () => {
+    const m = game(['5D 148C 28B GW 9C es 1D w', '', '', READY], 'n');
+    throwKind(m, '5D');
+    expect(types(m, 3)).toEqual(['hu', 'pass']);
+    othersPass(m, 3);
+    applyMove(m, 3, { type: 'hu' });
+    expect(m.result).toMatchObject({ winner: 3, loser: 0 });
+  });
+
   it('Pong beats Chow, whoever answers first', () => {
-    const hands = ['3B 147C 258O RGW 99B 1O', '1245B 258C 369O RGW', '33B 147C 258O 369O RG', ''];
     for (const order of [[1, 2], [2, 1]] as Seat[][]) {
-      const m = game(hands, '9O');
+      const m = game(PRIORITY, '9D');
       throwKind(m, '3B');
       for (const s of order) if (m.phase === 'claim') applyMove(m, s, s === 1 ? { type: 'chow', low: kind('1B') } : { type: 'pong' });
       expect(m.turn).toBe(2);
@@ -221,7 +431,7 @@ describe('calls and priority', () => {
   });
 
   it('a passed Pong lets the Chow through', () => {
-    const m = game(['3B 147C 258O RGW 99B 1O', '1245B 258C 369O RGW', '33B 147C 258O 369O RG', ''], '9O');
+    const m = game(PRIORITY, '9D');
     throwKind(m, '3B');
     applyMove(m, 1, { type: 'chow', low: kind('2B') });
     expect(m.phase).toBe('claim');
@@ -230,68 +440,54 @@ describe('calls and priority', () => {
   });
 
   it('Hu beats Pong, and the nearer of two winners takes it', () => {
-    const m = game(['5O 148C 28B RGW 9C 129O', '55O 147C 28B 36C RGW 9O', '123B 456B 789C 34O RR', '123B 456B 789C 67O GG'], '9O');
-    throwKind(m, '5O');
-    expect(types(m, 1)).toEqual(['pass', 'pong']);
+    const m = game(['5D 148C 28B GW 7C es 1D w', '55D 147C 28B 36C RGW 9D', READY, '123B 456B 789C 67D 11C'], 'n');
+    throwKind(m, '5D');
     applyMove(m, 3, { type: 'hu' });
     applyMove(m, 1, { type: 'pong' });
     expect(m.phase).toBe('claim'); // seat 2 sits closer and has not answered yet
     applyMove(m, 2, { type: 'hu' });
     expect(m.result).toMatchObject({ winner: 2, loser: 0, selfDraw: false });
-    expect(kindOf(m.result!.winTile!)).toBe(kind('5O'));
   });
 
-  it('an open Kong draws a replacement from the back of the wall', () => {
-    const m = game(['7C 147B 258O RGW 99B 1O', '', '777C 147B 258O 369O G', ''], '9O', '3B');
-    throwKind(m, '7C');
-    expect(types(m, 2)).toEqual(['kong', 'pass', 'pong']);
-    applyMove(m, 2, { type: 'kong', kind: kind('7C') });
-    expect(m.seats[2].melds[0]).toMatchObject({ type: 'kong', from: 0 });
-    expect(kindOf(m.drawn!)).toBe(kind('3B'));
-    expect(m.seats[2].hand).toHaveLength(11);
-    expect(m.bloom).toBe(true);
+  it('passing on a win has no strings attached: the next one may be taken', () => {
+    const m = game(['5D 148C 28B GW 9C es 1D w', READY, '', ''], 'n', '');
+    throwKind(m, '5D');
+    applyMove(m, 1, { type: 'pass' });
+    othersPass(m);
+    // Seat 1 draws and throws, seat 2 at once throws another 5 Dots.
+    applyMove(m, 1, { type: 'discard', tile: m.drawn! });
+    othersPass(m);
+    const swap = tilesFor(K('55D'))[1], s2 = m.seats[2], at = m.wall.indexOf(swap);
+    if (at >= 0) { m.wall[at] = m.drawn!; s2.hand[s2.hand.indexOf(m.drawn!)] = swap; m.drawn = swap; }
+    applyMove(m, 2, { type: 'discard', tile: s2.hand.find((t) => kindOf(t) === kind('5D'))! });
+    expect(types(m, 1)).toContain('hu');
   });
 
-  it('a concealed Kong can win on its own replacement', () => {
-    const m = game(['777C 123B 456B 78O RR', '', '', ''], '7C', '9O');
-    applyMove(m, 0, { type: 'kong', kind: kind('7C') });
-    expect(types(m, 0)).toContain('hu');
-    applyMove(m, 0, { type: 'hu' });
-    const lines = m.result!.score!.lines.map((l) => l.id);
-    expect(lines).toEqual(expect.arrayContaining(['self_draw', 'concealed', 'kong', 'kong_bloom']));
-  });
-
-  it('an added Kong can be robbed, and falls back to a Pong', () => {
-    // Seat 1 Pongs 6C, later draws the fourth; seat 3 waits for exactly that tile.
-    const m = game(['6C 147B 28O RGW 99B 1O 1C', '66C 17B 258O 369O RGW', '', '123B 456B 789O 57C 11O'], '9O');
-    m.wall.splice(3, 0, ...m.wall.splice(m.wall.findIndex((t) => kindOf(t) === kind('6C')), 1));
-    throwKind(m, '6C');
-    applyMove(m, 3, { type: 'pass' });
-    applyMove(m, 1, { type: 'pong' });
-    let guard = 0;
-    while (!(m.phase === 'act' && m.turn === 1 && m.drawn !== null && kindOf(m.drawn) === kind('6C')) && guard++ < 200) {
-      if (m.phase === 'claim') applyMove(m, pendingSeats(m)[0], { type: 'pass' });
-      else applyMove(m, m.turn, { type: 'discard', tile: m.turn === 3 ? m.drawn! : m.drawn ?? m.seats[m.turn].hand[0] });
-    }
-    applyMove(m, 1, { type: 'kong', kind: kind('6C') });
-    expect(m.offer).toMatchObject({ from: 1, robbing: true });
-    expect(types(m, 3)).toEqual(['hu', 'pass']);
+  it('the last discard can only be claimed to win, and there is no Kong on an empty wall', () => {
+    const m = game(['3B 5D 147C 28D RG 99B es', '1245B 258C 369D RGW', '333B 147C 258D 369D R', '456C 456B 789B 34D 99C'], '9B');
+    m.wall = [];
+    m.turnNo = 60; // the end of a long hand
+    expect(types(m, 0)).toEqual(['discard']);
+    const three = structuredClone(m);
+    throwKind(three, '3B');
+    // Nobody may Chow, Pong or Kong it: the hand is over at once, and free.
+    expect(three.result).toMatchObject({ type: 'draw', delta: [0, 0, 0, 0] });
+    throwKind(m, '5D');
     applyMove(m, 3, { type: 'hu' });
-    expect(m.result).toMatchObject({ winner: 3, loser: 1 });
-    expect(m.result!.score!.lines.map((l) => l.id)).toContain('robbed_kong');
-    expect(m.seats[1].melds[0]).toMatchObject({ type: 'pong' });
-    expect(m.seats[1].melds[0].tiles).toHaveLength(3);
+    expect(won(m)).toEqual(['common', 'concealed', 'last_tile', 'no_bonus']);
   });
 
-  it('the dealer can win with the first fourteen tiles', () => {
-    const m = game(['123B 456B 789C 234O 5O', '', '', ''], '5O');
-    applyMove(m, 0, { type: 'hu' });
-    expect(m.result!.score!.lines[0].id).toBe('heaven');
-    expect(m.dealer).toBe(0); // winning keeps the deal
+  it('winning with the last tile of the wall is Last Tile', () => {
+    const m = game(['9D 148C 28B GW 9C es 1D w', READY, '', ''], 'n');
+    m.wall = tilesFor(K('5D'));
+    throwKind(m, '9D');
+    othersPass(m);
+    applyMove(m, 1, { type: 'hu' });
+    expect(won(m)).toEqual(['common', 'concealed', 'last_tile', 'no_bonus', 'self_drawn']);
   });
 
   it('refuses illegal moves and leaves the table as it was', () => {
-    const m = game(['3B 147C 258O RGW 99B 1O', '', '', ''], '9O'), before = JSON.stringify(m);
+    const m = game(PRIORITY, '9D'), before = JSON.stringify(m);
     const bad: [Seat, Move][] = [[0, { type: 'hu' }], [0, { type: 'pong' }], [0, { type: 'pass' }], [0, { type: 'kong', kind: 0 }], [1, { type: 'discard', tile: m.seats[1].hand[0] }], [0, { type: 'discard', tile: m.seats[1].hand[0] }]];
     for (const [s, mv] of bad) expect(() => applyMove(m, s, mv)).toThrow(/may not/);
     expect(() => startHand(m)).toThrow(/finish this hand/);
@@ -299,64 +495,238 @@ describe('calls and priority', () => {
   });
 });
 
+describe('Kongs', () => {
+  it('an open Kong draws a replacement from the back of the wall, and costs nobody anything', () => {
+    const m = game(['7C 147B 258D RG 99B es', '', '777C 147B 258D 369D G', ''], '9D', '3B');
+    throwKind(m, '7C');
+    expect(types(m, 2)).toEqual(['kong', 'pass', 'pong']);
+    applyMove(m, 2, { type: 'kong', kind: kind('7C') });
+    expect(m.seats[2].melds[0]).toMatchObject({ type: 'kong', from: 0 });
+    expect(kindOf(m.drawn!)).toBe(kind('3B'));
+    expect(m.seats[2].hand).toHaveLength(11);
+    expect(m.seats.map((s) => s.coin)).toEqual([500, 500, 500, 500]);
+  });
+
+  it('a Kong, and a win on its replacement', () => {
+    const m = game(['777C 123B 456B 78D RR', '', '', ''], '7C', '9D');
+    applyMove(m, 0, { type: 'kong', kind: kind('7C') });
+    applyMove(m, 0, { type: 'hu' });
+    // A Kong came first, so this is no Heavenly Hand.
+    expect(won(m)).toEqual(['concealed', 'no_bonus', 'replacement', 'self_drawn']);
+  });
+
+  it('two Kongs in a row and then the win is a double Kong', () => {
+    const m = game(['777C 333D 123B 78D RR', '', '', ''], '7C', '3D 9D');
+    applyMove(m, 0, { type: 'kong', kind: kind('7C') });
+    applyMove(m, 0, { type: 'kong', kind: kind('3D') });
+    applyMove(m, 0, { type: 'hu' });
+    expect(won(m)).toEqual(['concealed', 'double_kong', 'no_bonus', 'replacement', 'self_drawn']);
+    expect(m.result!.score).toMatchObject({ rawFaan: 12, faan: 10 });
+    expect(m.result!.delta).toEqual([768, -256, -256, -256]);
+  });
+
+  it('a discard in between breaks the chain', () => {
+    const m = game(['777C 333D 123B 78D RR', '', '', ''], '7C', 'e');
+    applyMove(m, 0, { type: 'kong', kind: kind('7C') });
+    expect(m.kongRun).toBe(1);
+    throwKind(m, 'e');
+    expect(m.kongRun).toBe(0);
+  });
+
+  it('an added Kong can be robbed: it falls back to a Pong and its owner pays double', () => {
+    // Seat 1 Pongs 6C and later draws the fourth; seat 3 waits for exactly that tile.
+    const m = game(['6C 147B 28D RG 99B es 1C', '66C 17B 258D 369D RGW', '', '123B 456B 789D 57C 11D'], '9D');
+    throwKind(m, '6C');
+    applyMove(m, 3, { type: 'pass' });
+    applyMove(m, 1, { type: 'pong' });
+    // Hand seat 1 the last 6C for its next draw.
+    const last = m.wall.splice(m.wall.findIndex((t) => kindOf(t) === kind('6C')), 1);
+    m.wall.splice(3, 0, ...last);
+    let guard = 0;
+    while (!(m.phase === 'act' && m.turn === 1 && m.drawn === last[0]) && guard++ < 200) {
+      if (m.phase === 'claim') applyMove(m, pendingSeats(m)[0], { type: 'pass' });
+      else applyMove(m, m.turn, { type: 'discard', tile: m.drawn ?? m.seats[m.turn].hand[0] });
+    }
+    applyMove(m, 1, { type: 'kong', kind: kind('6C') });
+    expect(m.offer).toMatchObject({ from: 1, robbing: 'added' });
+    expect(types(m, 3)).toEqual(['hu', 'pass']);
+    applyMove(m, 3, { type: 'hu' });
+    expect(m.result).toMatchObject({ winner: 3, loser: 1, selfDraw: false });
+    expect(won(m)).toContain('robbed_kong');
+    expect(won(m)).not.toContain('self_drawn');
+    expect(m.seats[1].melds[0]).toMatchObject({ type: 'pong' });
+    expect(m.seats[1].melds[0].tiles).toHaveLength(3);
+    const u = priceOf(m.result!.score!.faan, false).others;
+    expect(m.result!.delta).toEqual([-u, -2 * u, -u, 4 * u]);
+  });
+
+  it('a concealed Kong can be robbed by Thirteen Orphans, and by nothing else', () => {
+    const m = game(['RRR 147B 258C 369D 5B', '', '19B 19C 19D eswn GWW', '123B 456B 789C 11D 33D'], 'R', '2B');
+    const plain = structuredClone(m);
+    applyMove(m, 0, { type: 'kong', kind: kind('R') });
+    expect(m.offer).toMatchObject({ from: 0, robbing: 'concealed' });
+    expect(pendingSeats(m)).toEqual([2]);
+    applyMove(m, 2, { type: 'hu' });
+    expect(won(m)).toEqual(['thirteen_orphans']);
+    expect(m.result!.delta).toEqual([-256, -128, 512, -128]);
+    expect(m.seats[0].melds).toEqual([]);
+    expect(countKinds(m.seats[0].hand)[kind('R')]).toBe(3);
+    // Declined, the Kong stands.
+    applyMove(plain, 0, { type: 'kong', kind: kind('R') });
+    applyMove(plain, 2, { type: 'pass' });
+    expect(plain).toMatchObject({ phase: 'act', turn: 0 });
+    expect(plain.seats[0].melds[0]).toMatchObject({ type: 'kong', from: null });
+    // A hand of four sets waiting for the very same tile is not even asked.
+    const other = game(['333D 147B 258C 69D es', '', '', '123B 456B 789C 11D 24D'], '3D');
+    applyMove(other, 0, { type: 'kong', kind: kind('3D') });
+    expect(other).toMatchObject({ phase: 'act', turn: 0 });
+  });
+});
+
+describe('Heavenly and Earthly Hands', () => {
+  it('the dealer wins with the opening fourteen, bonus tiles already replaced', () => {
+    const m = game(['123B 456B 789C 34D R 2F', '', '', ''], '3S', '5D R');
+    expect(m.seats[0].bonus).toHaveLength(2);
+    applyMove(m, 0, { type: 'hu' });
+    expect(won(m)).toEqual(['heavenly']);
+    expect(m.result).toMatchObject({ dealPasses: false, delta: [768, -256, -256, -256] });
+  });
+
+  it("anyone else wins on the dealer's very first discard, whatever the hand is worth", () => {
+    const m = game(['5D 148C 28B GW 9C es 1D w', '', '123B 456B 777C 34D RR', ''], 'n');
+    // Without the first discard this would be two faan.
+    expect(scoreHand(counts('123B 456B 777C 345D RR'), [], { ...PLAIN, bonus: [], winKind: kind('5D') })!.faan).toBe(2);
+    throwKind(m, '5D');
+    othersPass(m, 2);
+    applyMove(m, 2, { type: 'hu' });
+    expect(won(m)).toEqual(['earthly']);
+    expect(m.result!.delta).toEqual([-256, -128, 512, -128]);
+  });
+});
+
 describe('coin', () => {
-  const READY = '123B 456B 789C 34O RR';
-  it('a discarder pays double and alone', () => {
-    const m = game(['5O 148C 28B RGW 9C 11O 9B', READY, '', ''], '9O');
-    throwKind(m, '5O');
+  it('pays exactly what the house table says, from three faan to the cap', () => {
+    const want: Record<number, [number, number, number, number, number]> = {
+      3: [2, 1, 4, 2, 6], 4: [4, 2, 8, 4, 12], 5: [8, 4, 16, 8, 24], 6: [16, 8, 32, 16, 48], 7: [32, 16, 64, 32, 96],
+      8: [64, 32, 128, 64, 192], 9: [128, 64, 256, 128, 384], 10: [256, 128, 512, 256, 768],
+    };
+    for (const [f, [thrower, other, gets, each, all]] of Object.entries(want)) {
+      expect(priceOf(Number(f), false)).toEqual({ discarder: thrower, others: other, total: gets });
+      expect(priceOf(Number(f), true)).toEqual({ discarder: 0, others: each, total: all });
+    }
+    expect(priceOf(13, false)).toEqual(priceOf(10, false));
+    expect(priceOf(2, true).total).toBe(0);
+  });
+
+  it('on a discard everyone pays and the discarder pays double', () => {
+    const m = later(READY, '5D', '', 3);
+    expect(m.turn).toBe(2);
+    throwKind(m, '5D');
     othersPass(m, 1);
     applyMove(m, 1, { type: 'hu' });
-    const pts = m.result!.score!.points;
-    expect(m.result!.delta).toEqual([-2 * pts, 2 * pts, 0, 0]);
-    expect(m.dealer).toBe(1);
+    expect(m.result!.score!.faan).toBe(3);
+    expect(m.result!.delta).toEqual([-3, 12, -6, -3]);
+    expect(m.result!.transfers[0]).toEqual({ from: 2, to: 1, amount: 6, owed: 6 });
   });
 
-  it('a self-draw is paid by all three', () => {
-    const m = game(['148C 28B RGW 9C 11O 9B 7O', READY, '', ''], '9O 2O');
-    throwKind(m, '9O');
-    while (m.phase === 'claim') applyMove(m, pendingSeats(m)[0], { type: 'pass' });
+  it('a self-draw is paid double by all three', () => {
+    const m = game(['9D 148C 28B GW 9C es 1D w', READY, '', ''], 'n 5D');
+    throwKind(m, '9D');
+    othersPass(m);
     applyMove(m, 1, { type: 'hu' });
-    const pts = m.result!.score!.points;
-    expect(m.result!.delta).toEqual([-pts, 3 * pts, -pts, -pts]);
+    expect(m.result!.score!.faan).toBe(4);
+    expect(m.result!.delta).toEqual([-4, 12, -4, -4]);
   });
 
-  it('nobody pays more than they have', () => {
-    const m = game(['5O 148C 28B RGW 9C 11O 9B', READY, '', ''], '9O', '', [1, 5, 5, 5]);
-    throwKind(m, '5O');
+  it('a cap hand is paid in full from purses of 500', () => {
+    const m = game(['9D 148C 28B GW 9C es 1D w', '1112345678999B', '', ''], 'n 5B');
+    throwKind(m, '9D');
+    othersPass(m);
     applyMove(m, 1, { type: 'hu' });
-    expect(m.result!.transfers[0].amount).toBe(1);
-    expect(m.result!.transfers[0].owed).toBeGreaterThan(1);
-    expect(m.seats.map((s) => s.coin)).toEqual([0, 6, 5, 5]);
+    expect(won(m)).toEqual(['nine_gates']);
+    expect(m.result!.delta).toEqual([-256, 768, -256, -256]);
+    expect(m.result!.transfers.every((t) => t.amount === t.owed)).toBe(true);
+  });
+
+  it('nobody pays more than they have, and nothing is lost on the way', () => {
+    const m = game(['9D 148C 28B GW 9C es 1D w', '1112345678999B', '', ''], 'n 5B', '', [100, 5, 1, 300]);
+    throwKind(m, '9D');
+    othersPass(m);
+    applyMove(m, 1, { type: 'hu' });
+    expect(m.seats.map((s) => s.coin)).toEqual([0, 5 + 100 + 1 + 256, 0, 44]);
+    expect(m.result!.transfers.map((t) => t.owed)).toEqual([256, 256, 256]);
+    expect(totalCoinOf(m)).toBe(m.totalCoin);
     expect(canPlayOn(m)).toBe(false);
     expect(() => startHand(m)).toThrow(/cannot cover/);
-  });
-
-  it('on an empty wall the unready pay the ready, and nothing is lost', () => {
-    let draws = 0;
-    for (let seed = 1; seed < 80 && draws < 4; seed++) {
-      const m = createMatch({ seed, stake: 2, coin: [50, 60, 70, 80] });
-      startHand(m);
-      autoplay(m);
-      const r = m.result!;
-      if (r.type !== 'draw') continue;
-      draws++;
-      const ready = new Set(r.ready.map((x) => x.seat)), n = ready.size;
-      expect(m.wall).toHaveLength(0);
-      expect(r.delta).toEqual(SEATS.map((s) => (n === 0 || n === 4 ? 0 : ready.has(s) ? 2 * (4 - n) : -2 * n)));
-    }
-    expect(draws).toBeGreaterThan(0);
   });
 
   it('refuses purses and stakes that are not whole coin', () => {
     expect(() => createMatch({ seed: 1, stake: 0.5, coin: [1, 1, 1, 1] })).toThrow();
     expect(() => createMatch({ seed: 1, stake: 1, coin: [1, 1, 1] })).toThrow();
     expect(() => createMatch({ seed: 1, stake: 1, coin: [1, -1, 1, 1] })).toThrow();
+    expect(() => createMatch({ seed: 1, stake: 1, coin: [1, 1, 1, 1], passed: 16 })).toThrow();
+  });
+});
+
+describe('empty walls, the deal and the rounds', () => {
+  it('an empty wall costs nobody anything, and the same dealer deals again', () => {
+    let draws = 0;
+    for (let seed = 1; seed < 80 && draws < 4; seed++) {
+      const m = createMatch({ seed, stake: 2, coin: [500, 600, 700, 800], dealer: 2 });
+      startHand(m);
+      autoplay(m);
+      if (m.result!.type !== 'draw') continue;
+      draws++;
+      expect(m.wall).toHaveLength(0);
+      expect(m.result).toMatchObject({ transfers: [], delta: [0, 0, 0, 0], dealPasses: false });
+      expect(m.seats.map((s) => s.coin)).toEqual([500, 600, 700, 800]);
+      startHand(m);
+      expect([m.dealer, m.passed]).toEqual([2, 0]);
+    }
+    expect(draws).toBe(4);
+  });
+
+  it('the dealer keeps the deal by winning, and loses it when anyone else does', () => {
+    const m = game([READY, '', '', ''], '5D');
+    applyMove(m, 0, { type: 'hu' });
+    startHand(m, stacked(['5D 148C 28B GW 9C es 1D w', '', READY, ''], 'n'));
+    expect([m.dealer, m.passed]).toEqual([0, 0]);
+    throwKind(m, '5D');
+    othersPass(m, 2);
+    applyMove(m, 2, { type: 'hu' });
+    expect(m.dealer).toBe(0); // until the next hand is dealt
+    startHand(m);
+    // To the dealer's right, not to the winner.
+    expect([m.dealer, m.passed]).toEqual([1, 1]);
+    expect(SEATS.map((s) => seatWind(m.dealer, s))).toEqual([3, 0, 1, 2]);
+    expect(viewFor(m, 0).table.map((p) => p.wind)).toEqual([3, 0, 1, 2]);
+  });
+
+  it('a full game is four rounds of four deals: East, South, West, North', () => {
+    const m = createMatch({ seed: 31, stake: 1, coin: [90000, 90000, 90000, 90000], dealer: 1 }), winds: number[] = [];
+    let expected = 0;
+    while (!gameOver(m)) {
+      startHand(m);
+      expect(m.passed).toBe(expected);
+      expect(m.dealer).toBe((1 + expected) % 4);
+      expect(roundWind(m)).toBe(Math.trunc(expected / 4));
+      winds.push(roundWind(m));
+      autoplay(m);
+      const r: HandResult = m.result!;
+      expect(r.dealPasses).toBe(r.winner !== null && r.winner !== m.dealer);
+      if (r.dealPasses) expected++;
+    }
+    expect(expected).toBe(16);
+    expect([...new Set(winds)]).toEqual([0, 1, 2, 3]);
+    expect(winds.length).toBeGreaterThan(16);
+    expect(canPlayOn(m)).toBe(false);
+    expect(() => startHand(m)).toThrow(/game is over/);
   });
 });
 
 describe('determinism and fair play', () => {
   it('replays a match move for move from its seed and log', () => {
-    const config = { seed: 77, stake: 1, coin: [90, 90, 90, 90] }, m = createMatch(config);
+    const config = { seed: 77, stake: 1, coin: [900, 900, 900, 900] }, m = createMatch(config);
     for (let h = 0; h < 4; h++) { startHand(m); autoplay(m); }
     expect(replay(config, m.log)).toEqual(m);
   });
@@ -414,35 +784,90 @@ describe('villagers at the table', () => {
     expect(called[0]).toBeGreaterThan(called[1] * 1.3);
   });
 
-  it('build towards a win: they rarely step back, and only a few hands run out of wall', () => {
+  it('build towards three faan: most hands are won, and nobody is stuck with a hand too poor to declare', () => {
     const styles = REGULARS.map((n) => styleOf(persona(n).sliders));
-    let back = 0, thrown = 0, empty = 0;
+    let empty = 0, poor = 0, turns = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const m = createMatch({ seed, stake: 1, coin: [500, 500, 500, 500], dealer: (seed % 4) as Seat });
       startHand(m);
       for (let i = 0; m.phase !== 'over'; i++) {
-        const s = pendingSeats(m)[0], v = viewFor(m, s), mv = chooseMove(v, styles[s], { rng: i });
-        if (mv.type === 'discard') {
-          const all = rankDiscards(v, styles[s]);
-          thrown++;
-          if (all[0].away > Math.min(...all.map((r) => r.away))) back++;
-        }
-        applyMove(m, s, mv);
+        const s = pendingSeats(m)[0], v = viewFor(m, s);
+        if (m.phase === 'act') { turns++; if (v.score && !v.score.legal) poor++; }
+        applyMove(m, s, chooseMove(v, styles[s], { rng: i }));
       }
       if (m.result!.type === 'draw') empty++;
+      else expect(m.result!.score!.faan).toBeGreaterThanOrEqual(MIN_FAAN);
     }
-    expect(back / thrown).toBeLessThan(0.15);
-    expect(empty).toBeLessThan(8);
+    expect(empty).toBeLessThan(12);
+    expect(poor / turns).toBeLessThan(0.02);
+  });
+
+  it('the greedy and bold reach for bigger hands than the timid', () => {
+    const average = (greed: number, boldness: number): number => {
+      const style = styleOf({ greed, honor: 0, boldness, warmth: 0, cunning: 40 });
+      let faan = 0, wins = 0;
+      for (let seed = 1; seed <= 45; seed++) {
+        const m = createMatch({ seed: 300 + seed, stake: 1, coin: [500, 500, 500, 500], dealer: (seed % 4) as Seat });
+        startHand(m);
+        autoplay(m, [style, style, style, style]);
+        if (m.result!.score) { faan += m.result!.score.faan; wins++; }
+      }
+      return faan / wins;
+    };
+    expect(average(90, 70)).toBeGreaterThan(average(-80, -60) + 0.6);
+  });
+
+  it('keep a one-suit hand together, and call when it brings the hand home', () => {
+    const bold = styleOf(persona('Madam Hu').sliders), m = game(['R 148C 28B GW 9C es 1B w', '1122335679D RR 8C', '', ''], 'n');
+    throwKind(m, 'R');
+    expect(chooseMove(viewFor(m, 1), bold, { rng: 1 })).toEqual({ type: 'pong' });
+    applyMove(m, 1, { type: 'pong' });
+    expect(rankDiscards(viewFor(m, 1), bold)[0]).toMatchObject({ kind: kind('8C'), away: 0 });
+    expect(hintFor(viewFor(m, 1)).text).toMatch(/ready for 9 Dots/);
+  });
+
+  it('would rather stay two steps away than be ready for a hand they may not declare', () => {
+    // Claiming the run makes a finished-looking hand: one flower too many, no dragon, no wind, nothing.
+    const m = game(['3B 9C 148C 28B GW es 1D 9D', '12B 456B 77D 34D RR 1F 1S', '', ''], 'n', '2C 5C');
+    throwKind(m, '3B');
+    for (const n of REGULARS) expect(chooseMove(viewFor(m, 1), styleOf(persona(n).sliders), { rng: 1 }), n).toEqual({ type: 'pass' });
   });
 });
 
 describe('hints', () => {
   it('name the discard, the waiting tiles and what each would pay', () => {
-    const m = game(['123B 456B 789C 34O RR', '', '', ''], '9O'), h = hintFor(viewFor(m, 0));
-    expect(h).toMatchObject({ away: 0, discard: kind('9O'), readyDiscards: expect.arrayContaining([kind('9O')]) });
-    expect(h.waits.map((w) => w.kind)).toEqual(K('25O'));
-    expect(h.waits.every((w) => w.left >= 0 && w.left <= 4 && w.fan >= 1)).toBe(true);
-    expect(h.text).toMatch(/ready for 2, 5 Circle/);
+    const m = game([READY, '', '', ''], '9D'), h = hintFor(viewFor(m, 0));
+    expect(h).toMatchObject({ away: 0, discard: kind('9D'), readyDiscards: expect.arrayContaining([kind('9D')]) });
+    expect(h.waits).toMatchObject([{ kind: kind('2D'), onDiscard: 3, onDraw: 4 }, { kind: kind('5D'), onDiscard: 3, onDraw: 4 }]);
+    expect(h.text).toMatch(/ready for 2, 5 Dots/);
+  });
+
+  it('say so when a ready hand only wins if you draw the tile yourself', () => {
+    const m = game([POOR, '', '', ''], '9D');
+    const h = hintFor({ ...viewFor(m, 0), hand: m.seats[0].hand.filter((t) => t !== m.drawn), drawn: null, legal: [] });
+    expect(h.waits.every((w) => w.onDiscard === 2 && w.onDraw === 3)).toBe(true);
+    expect(h.text).toMatch(/drawn yourself.*under 3 faan/);
+  });
+
+  it('explain a complete hand that is worth too little, and what to aim for', () => {
+    // Two claimed sets, a useless flower: complete, for one faan and self-drawn.
+    const m = game(['3B 9C 148C 28B GW es 1D 9D', '12B 456B 777C 34D RR 1F', '', ''], 'n 5D', '2B');
+    throwKind(m, '3B');
+    othersPass(m, 1);
+    applyMove(m, 1, { type: 'chow', low: kind('1B') });
+    const h = hintFor(viewFor(m, 1));
+    expect(h.goal).toMatch(/faan/);
+    throwKind(m, '2B');
+    while (m.turn !== 1 || m.phase !== 'act') {
+      if (m.phase === 'claim') applyMove(m, pendingSeats(m)[0], { type: 'pass' });
+      else applyMove(m, m.turn, { type: 'discard', tile: m.drawn! });
+    }
+    const five = tilesFor(K('5D'))[0], s = m.seats[1];
+    if (!s.hand.includes(five)) { s.hand[s.hand.indexOf(m.drawn!)] = five; m.drawn = five; }
+    const v = viewFor(m, 1);
+    expect(v.score).toMatchObject({ legal: false });
+    expect(v.legal.some((x) => x.type === 'hu')).toBe(false);
+    expect(hintFor(v).text).toMatch(/Complete, but only \d faan and you need 3/);
   });
 
   it('stay calm on the first throw, when nobody has shown anything', () => {
@@ -451,15 +876,14 @@ describe('hints', () => {
       startHand(m);
       const v = viewFor(m, 0);
       expect(hintFor(v).text).not.toMatch(/safe|Risky/);
-      expect(v.hand.every((t) => safetyOf(v, t) === 'safe')).toBe(true);
+      expect(v.hand.every((t) => safetyOf(v, kindOf(t)) === 'safe')).toBe(true);
     }
   });
 
   it('advise on claims, and never turn down a win', () => {
-    const m = game(['5O 148C 28B RGW 9C 11O 9B', '123B 456B 789C 34O RR', '', ''], '9O');
-    throwKind(m, '5O');
+    const m = game(['5D 148C 28B GW 9C es 1D w', READY, '', ''], 'n');
+    throwKind(m, '5D');
     expect(claimAdvice(viewFor(m, 1)).move).toEqual({ type: 'hu' });
-    expect(winScore(m, 1)!.fan).toBeGreaterThanOrEqual(1);
     expect(winScore(m, 2)).toBeNull();
   });
 });
@@ -497,10 +921,14 @@ describe('table talk', () => {
   });
 
   it('marks the notable moments and lets people react to them', () => {
-    const t = createTable({ seed: 12, stake: 1, seats: seats().map((p) => ({ ...p, coin: 2000 })) }), beats: Beat[] = [];
-    for (let h = 0; h < 60; h++) beats.push(deal(t), ...playOut(t));
+    const beats: Beat[] = [];
+    let t = createTable({ seed: 12, stake: 1, seats: seats().map((p) => ({ ...p, coin: 20000 })) });
+    for (let h = 0; h < 60; h++) {
+      if (!canDeal(t)) t = createTable({ seed: 13 + h, stake: 1, seats: seats().map((p) => ({ ...p, coin: 20000 })) });
+      beats.push(deal(t), ...playOut(t));
+    }
     const seen = new Set(beats.flatMap((b) => b.moments.map((m) => m.type)));
-    for (const type of ['HandStart', 'Pong', 'Kong', 'Chow', 'DiscardIntoWin', 'SelfDrawWin', 'BigFanWin', 'CloseCall', 'WallLow', 'ExhaustiveDraw', 'QuietTurn'] as const) expect(seen, type).toContain(type);
+    for (const type of ['HandStart', 'Pong', 'Kong', 'Chow', 'DiscardIntoWin', 'SelfDrawWin', 'BigFanWin', 'CloseCall', 'WallLow', 'ExhaustiveDraw', 'QuietTurn', 'NewRound', 'GameEnd'] as const) expect(seen, type).toContain(type);
     const spoken = beats.flatMap((b) => b.lines);
     // Lively, but not a wall of text.
     expect(spoken.length / 60).toBeGreaterThan(5);
@@ -509,7 +937,7 @@ describe('table talk', () => {
     // No line back to back, and no single line wears itself out.
     for (let i = 1; i < spoken.length; i++) expect(spoken[i].text === spoken[i - 1].text && spoken[i].seat === spoken[i - 1].seat).toBe(false);
     expect(new Set(spoken.map((l) => l.text)).size).toBeGreaterThan(120);
-    for (const b of beats) for (const m of b.moments) if (m.type === 'BigFanWin') expect(m.fan).toBeGreaterThanOrEqual(BIG_FAN);
+    for (const b of beats) for (const m of b.moments) if (m.type === 'BigFanWin') expect(m.faan).toBeGreaterThanOrEqual(BIG_FAAN);
   });
 
   it('waits for a human, never speaks for them, and can stay silent', () => {
@@ -611,24 +1039,29 @@ describe('the social adapter', () => {
 });
 
 describe('soak: 100 hands, four villagers, no help', () => {
-  const tally = { hands: 0, wins: 0, tables: 0, moves: 0, longest: 0 };
+  const tally = { hands: 0, wins: 0, tables: 0, moves: 0, longest: 0, faan: 0 };
   beforeAll(() => {
     for (let table = 0; tally.hands < 100; table++) {
-      const cast = rngShuffle({ rng: table + 1 }, PEOPLE.slice()).slice(0, 4).map((p, i) => ({ ...p, coin: 30 + i * 45 }));
+      const cast = rngShuffle({ rng: table + 1 }, PEOPLE.slice()).slice(0, 4).map((p, i) => ({ ...p, coin: table % 2 ? 500 : 20 + i * 45 }));
       const t = createTable({ seed: 1000 + table, stake: 1 + (table % 3), seats: cast, dealer: (table % 4) as Seat }), purse = cast.reduce((a, p) => a + p.coin, 0);
       tally.tables++;
-      while (tally.hands < 100 && canDeal(t) && t.match.handNo < 12) {
+      while (tally.hands < 100 && canDeal(t) && t.match.handNo < 10) {
         deal(t);
         const beats = playOut(t), m = t.match, r = m.result!;
         if (m.phase !== 'over' || totalCoinOf(m) !== purse || r.delta.reduce((a, b) => a + b, 0) !== 0 || m.seats.some((s) => s.coin < 0)) throw new Error(`table ${table} hand ${m.handNo} went wrong`);
-        // All 120 tiles are still on the table, each exactly once.
-        const all = [...m.wall, ...m.seats.flatMap((s) => [...s.hand, ...s.discards, ...s.melds.flatMap((d) => d.tiles)])];
+        // All 144 tiles are still on the table, each exactly once.
+        const all = [...m.wall, ...m.seats.flatMap((s) => [...s.hand, ...s.discards, ...s.bonus, ...s.melds.flatMap((d) => d.tiles)])];
         if (all.length !== TILES || new Set(all).size !== TILES) throw new Error(`table ${table} hand ${m.handNo} lost a tile`);
         if (r.type === 'win') {
           tally.wins++;
           const w = m.seats[r.winner!];
-          if (!isWin(countKinds(w.hand), w.melds.length)) throw new Error('that was not a winning hand');
-        } else if (m.wall.length > 0) throw new Error('a hand ended with tiles left and no winner');
+          if (!isComplete(countKinds(w.hand), w.melds.length) || r.score!.faan < MIN_FAAN) throw new Error('that was not a winning hand');
+          const price = priceOf(r.score!.faan, r.selfDraw).total * m.stake;
+          if (r.transfers.length !== 3 || r.transfers.reduce((a, x) => a + x.owed, 0) !== price) throw new Error('the wrong price');
+          if (r.transfers.some((x) => x.amount !== x.owed && m.seats[x.from].coin !== 0)) throw new Error('somebody held coin back');
+          tally.faan += r.score!.faan;
+        } else if (m.wall.length > 0 || r.transfers.length > 0) throw new Error('a draw must empty the wall and cost nothing');
+        if (m.seats.some((s) => s.hand.some((x) => isBonus(kindOf(x))))) throw new Error('a bonus tile stayed in a hand');
         tally.hands++;
         tally.moves += beats.length;
         tally.longest = Math.max(tally.longest, beats.length);
@@ -642,26 +1075,16 @@ describe('soak: 100 hands, four villagers, no help', () => {
   });
 
   it('keeps a good pace: most hands are won, none drag on', () => {
-    expect(tally.wins).toBeGreaterThan(75);
-    expect(tally.moves / tally.hands).toBeLessThan(90);
+    expect(tally.wins).toBeGreaterThan(70);
+    expect(tally.moves / tally.hands).toBeLessThan(100);
     expect(tally.longest).toBeLessThan(200);
+    expect(tally.faan / tally.wins).toBeGreaterThan(3.2);
   });
 });
 
 describe('tiles', () => {
-  it('have a name, characters and a crisp face each', () => {
-    const faces = Array.from({ length: KINDS }, (_, k) => tileSvg(k));
-    expect(new Set(faces).size).toBe(KINDS);
-    expect(new Set(Array.from({ length: KINDS }, (_, k) => tileName(k) + tileHanzi(k))).size).toBe(KINDS);
-    for (const f of [...faces, tileSvg(null)]) {
-      expect(f).toMatch(/^<svg[\s\S]*<\/svg>$/);
-      expect(f).not.toMatch(/NaN|undefined|<image|href=/);
-    }
-    expect(Object.values(CALL_GLYPH)).toEqual(['吃', '碰', '槓', '胡']);
-  });
-
   it('are counted as seen wherever they lie face up', () => {
-    const m = game(['3B 147C 258O RGW 99B 1O', '', '33B 147C 258O 369O RG', ''], '9O');
+    const m = game(['3B 147C 258D RG 99B es', '', '33B 147C 258D 369D RG', ''], '9D');
     throwKind(m, '3B');
     applyMove(m, 2, { type: 'pong' });
     expect(seenCounts(viewFor(m, 0))[kind('3B')]).toBe(3);
@@ -717,5 +1140,5 @@ describe('headless purity', () => {
     expect(code).not.toMatch(/from\s+['"]three|import\s*\(|require\s*\(/);
     expect(code).not.toMatch(/\b(document|window|navigator|performance|globalThis)\b\s*[.[]|Math\.random|Date\.now|new Date/);
   });
-  it('covers the whole engine', () => expect(Object.keys(RAW).length).toBeGreaterThanOrEqual(11));
+  it('covers the whole engine', () => expect(Object.keys(RAW).length).toBeGreaterThanOrEqual(12));
 });

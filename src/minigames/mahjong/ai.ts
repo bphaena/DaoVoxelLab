@@ -6,16 +6,17 @@
  *   cunning   reads discards, defends          honor     patient, prefers to keep the hand concealed
  *   warmth    a little slower to snatch tiles
  *
- * The idea: a hand is worth (its likely price) ^ ambition * (chance of getting there), looked at
- * once per plan (quick win, flush, all pongs, seven pairs). Discards add the danger of feeding
- * someone, weighed by how careful the player is and how threatening the table looks.
+ * The idea: a hand is worth (what it would be paid) ^ ambition * (chance of getting there), looked at
+ * once per plan (see plans.ts). A plan that cannot reach three faan is worth next to nothing, so
+ * nobody races towards a hand they may not declare. Discards add the danger of feeding someone,
+ * weighed by how careful the player is and how threatening the table looks.
  */
 import { rngInt, type HasRng } from '../../social/rng';
 import type { Sliders } from '../../social/types';
-import { MAX_FAN, pointsFor } from './fan';
-import { shanten, shantenPairs, shantenSets, usefulKinds } from './hand';
+import { shanten } from './hand';
 import { nextSeat, seenCounts, type Meld, type Move, type Seat, type SeatView } from './engine';
-import { COPIES, KINDS, canStartRun, countKinds, isDragon, isSimple, kindOf, suitIndex, type Counts, type Kind } from './tiles';
+import { bestPlan, handContext, type HandContext } from './plans';
+import { COPIES, KINDS, canStartRun, countKinds, isHonor, isSimple, kindOf, suitIndex, type Counts, type Kind } from './tiles';
 
 export interface PlayStyle {
   /** 0..1 each. */
@@ -52,73 +53,22 @@ export function styleName(s: Sliders): string {
   return 'Steady hand';
 }
 
-// ---------------------------------------------------------------- what a hand is worth
+/** How strongly a player leans towards expensive hands: the exponent on the price. */
+export const tasteOf = (style: PlayStyle): number => 0.15 + style.ambition * 0.8;
 
-const meldSuits = (melds: readonly Meld[]): { suits: Set<number>; dragons: boolean } => {
-  const suits = new Set<number>();
-  let dragons = false;
-  for (const d of melds) if (isDragon(d.kind)) dragons = true; else suits.add(suitIndex(d.kind));
-  return { suits, dragons };
-};
-
-const onlySuit = (c: Counts, suit: number, dragons: boolean): Counts => c.map((n, k) => ((isDragon(k) ? dragons : suitIndex(k) === suit) ? n : 0));
-
-function shantenPongs(c: Counts, melds: readonly Meld[]): number {
-  if (melds.some((d) => d.type === 'chow')) return 99;
-  let sets = melds.length, pairs = 0;
-  for (const n of c) if (n >= 3) sets++; else if (n === 2) pairs++;
-  return 8 - 2 * sets - Math.min(pairs, 5 - sets);
-}
-
-/** How much a wide-open hand is worth, and what each step of distance costs on top of the plan's own price. */
-const OUTS_WEIGHT = 0.3, DISTANCE_COST = 0.15;
-
-/** Log-value of a resting (13-tile) hand: which plan looks best, and how good it is. */
-function handValue(c: Counts, melds: readonly Meld[], seen: Counts, style: PlayStyle, wallLeft: number, countOuts: boolean): number {
-  const n = melds.length, taste = 0.3 + style.ambition * 0.95;
-  // Each missing tile costs more as the wall runs down.
-  const step = Math.log(0.24 + 0.24 * Math.min(1, wallLeft / 60));
-  const closed = melds.every((d) => d.from === null);
-
-  let extra = 0;
-  for (let k = 27; k < KINDS; k++) {
-    if (c[k] >= 3 || melds.some((d) => d.kind === k)) extra += 1;
-    else if (c[k] === 2 && seen[k] <= 3) extra += 0.45;
-  }
-  for (const d of melds) if (d.type === 'kong') extra += 1;
-  const simple = c.every((x, k) => x === 0 || isSimple(k)) && melds.every((d) => isSimple(d.kind) && (d.type !== 'chow' || isSimple(d.kind + 2)));
-
-  const worth = (fan: number, away: number): number => Math.log(pointsFor(1) + (pointsFor(MAX_FAN) - 1) * ((2 ** Math.min(MAX_FAN - 1, fan - 1) - 1) / (2 ** (MAX_FAN - 1) - 1))) * taste + step * Math.max(0, away);
-  const base = shanten(c, n);
-  let best = worth(1 + extra + (closed ? 0.4 + style.patience * 0.8 : 0) + (simple ? 0.8 : 0), base);
-  const { suits, dragons } = meldSuits(melds);
-  if (suits.size <= 1) {
-    for (let s = 0; s < 3; s++) {
-      if (suits.size === 1 && !suits.has(s)) continue;
-      best = Math.max(best, worth(2.4 + extra + (closed ? 0.8 : 0), shantenSets(onlySuit(c, s, true), n)));
-      if (!dragons) best = Math.max(best, worth(4.2 + (closed ? 0.8 : 0), shantenSets(onlySuit(c, s, false), n)));
-    }
-  }
-  best = Math.max(best, worth(2.2 + extra, shantenPongs(c, melds)));
-  if (n === 0) best = Math.max(best, worth(3.2, shantenPairs(c, 0)));
-
-  if (countOuts) {
-    let outs = 0;
-    for (const k of usefulKinds(c, n)) outs += COPIES - seen[k];
-    // Hands further away always have more useful tiles, so that alone must never pay for a step back.
-    best += base === 0 ? Math.log(1 + outs * 0.3) : Math.log(1 + outs * 0.05) * OUTS_WEIGHT - base * DISTANCE_COST;
-  }
-  return best;
+function handValue(c: Counts, melds: readonly Meld[], seen: Counts, style: PlayStyle, ctx: HandContext): number {
+  return bestPlan(c, melds, seen, ctx, tasteOf(style)).value;
 }
 
 // ---------------------------------------------------------------- reading the others
+
+const meldSuits = (melds: readonly Meld[]): Set<number> => new Set(melds.filter((d) => !isHonor(d.kind)).map((d) => suitIndex(d.kind)));
 
 /** 0..1: how close to winning an opponent looks from the outside. */
 export function threatOf(v: SeatView, seat: Seat): number {
   const p = v.table[seat], called = p.melds.filter((d) => d.from !== null).length;
   let t = [0.08, 0.2, 0.45, 0.8, 1][Math.min(4, called)] + Math.max(0, p.thrown.length - 7) * 0.05;
-  const { suits } = meldSuits(p.melds);
-  if (p.melds.length >= 2 && suits.size <= 1) t += 0.2;
+  if (p.melds.length >= 2 && meldSuits(p.melds).size <= 1) t += 0.2;
   return Math.min(1, t);
 }
 
@@ -127,12 +77,12 @@ export function dangerTo(v: SeatView, seat: Seat, kind: Kind, seen: Counts): num
   const p = v.table[seat];
   if (p.thrown.includes(kind)) return 0.06;
   const live = COPIES - seen[kind];
-  let d = isDragon(kind) ? [0.12, 0.35, 0.8, 0.9][Math.min(3, live)] : isSimple(kind) ? (kind % 9 >= 2 && kind % 9 <= 6 ? 0.75 : 0.6) : 0.42;
-  if (!isDragon(kind) && live === 0) d *= 0.6;
+  let d = isHonor(kind) ? [0.12, 0.35, 0.8, 0.9][Math.min(3, live)] : isSimple(kind) ? (kind % 9 >= 2 && kind % 9 <= 6 ? 0.75 : 0.6) : 0.42;
+  if (!isHonor(kind) && live === 0) d *= 0.6;
   // Anyone just threw this and nobody wanted it.
   for (let i = 0; i < 4; i++) if (v.table[i].thrown[v.table[i].thrown.length - 1] === kind) d *= 0.35;
-  const { suits } = meldSuits(p.melds);
-  if (p.melds.length >= 2 && suits.size === 1 && !isDragon(kind)) d *= suits.has(suitIndex(kind)) ? 1.35 : 0.35;
+  const suits = meldSuits(p.melds);
+  if (p.melds.length >= 2 && suits.size === 1 && !isHonor(kind)) d *= suits.has(suitIndex(kind)) ? 1.35 : 0.35;
   return Math.min(1, d);
 }
 
@@ -159,7 +109,7 @@ export interface DiscardChoice {
 
 /** Every different discard, best first. */
 export function rankDiscards(v: SeatView, style: PlayStyle): DiscardChoice[] {
-  const c = countKinds(v.hand), seen = seenCounts(v), melds = v.table[v.seat].melds;
+  const c = countKinds(v.hand), seen = seenCounts(v), melds = v.table[v.seat].melds, ctx = handContext(v);
   const afraid = (0.4 + style.caution * 3.4) * (0.5 + style.reading * 0.8);
   const out: DiscardChoice[] = [];
   for (let k = 0; k < KINDS; k++) {
@@ -171,7 +121,7 @@ export function rankDiscards(v: SeatView, style: PlayStyle): DiscardChoice[] {
     const real = dangerOf(v, k, seen);
     // Poor readers only feel a vague unease.
     const danger = real * style.reading + 0.3 * (1 - style.reading);
-    out.push({ kind: k, away, danger: real, value: handValue(c, melds, seen, style, v.wallLeft, true) - danger * afraid * nerve });
+    out.push({ kind: k, away, danger: real, value: handValue(c, melds, seen, style, ctx) - danger * afraid * nerve });
     c[k]++;
   }
   return out.sort((a, b) => b.value - a.value || a.kind - b.kind);
@@ -190,12 +140,12 @@ function chooseDiscard(v: SeatView, style: PlayStyle, rng: HasRng): Move {
 const fakeMeld = (type: Meld['type'], kind: Kind, from: Seat | null): Meld => ({ type, kind, tiles: [], from, claimed: null });
 
 /** Best value after taking a claim and throwing the least useful tile. */
-function afterClaim(c: Counts, melds: readonly Meld[], seen: Counts, style: PlayStyle, wallLeft: number): number {
+function afterClaim(c: Counts, melds: readonly Meld[], seen: Counts, style: PlayStyle, ctx: HandContext): number {
   let best = -Infinity;
   for (let k = 0; k < KINDS; k++) {
     if (c[k] === 0) continue;
     c[k]--;
-    best = Math.max(best, handValue(c, melds, seen, style, wallLeft, false));
+    best = Math.max(best, handValue(c, melds, seen, style, ctx));
     c[k]++;
   }
   return best;
@@ -203,24 +153,24 @@ function afterClaim(c: Counts, melds: readonly Meld[], seen: Counts, style: Play
 
 function chooseClaim(v: SeatView, style: PlayStyle, rng: HasRng): Move {
   const pass: Move = { type: 'pass' }, { tile, from } = v.offer!, kind = kindOf(tile);
-  const c = countKinds(v.hand), seen = seenCounts(v), melds = v.table[v.seat].melds;
-  const stay = handValue(c, melds, seen, style, v.wallLeft, false);
+  const c = countKinds(v.hand), seen = seenCounts(v), melds = v.table[v.seat].melds, ctx = handContext(v);
+  const stay = handValue(c, melds, seen, style, ctx);
   let best: Move = pass, bestGain = 0;
   for (const m of v.legal) {
     let value: number, eager: number;
     if (m.type === 'pong') {
       c[kind] -= 2;
-      value = afterClaim(c, [...melds, fakeMeld('pong', kind, from)], seen, style, v.wallLeft);
+      value = afterClaim(c, [...melds, fakeMeld('pong', kind, from)], seen, style, ctx);
       c[kind] += 2;
       eager = -0.95 + style.aggression * 1.6 - style.patience * 0.25;
     } else if (m.type === 'chow') {
       for (let i = 0; i < 3; i++) if (m.low + i !== kind) c[m.low + i]--;
-      value = afterClaim(c, [...melds, fakeMeld('chow', m.low, from)], seen, style, v.wallLeft);
+      value = afterClaim(c, [...melds, fakeMeld('chow', m.low, from)], seen, style, ctx);
       for (let i = 0; i < 3; i++) if (m.low + i !== kind) c[m.low + i]++;
-      eager = -1.05 + style.aggression * 0.9 - style.patience * 0.35;
+      eager = -0.85 + style.aggression * 0.9 - style.patience * 0.35;
     } else if (m.type === 'kong') {
       c[kind] -= 3;
-      value = handValue(c, [...melds, fakeMeld('kong', kind, from)], seen, style, v.wallLeft, false) + 0.25;
+      value = handValue(c, [...melds, fakeMeld('kong', kind, from)], seen, style, ctx) + 0.25;
       c[kind] += 3;
       eager = -0.5 + style.aggression;
     } else continue;
@@ -235,15 +185,18 @@ export function chooseMove(v: SeatView, style: PlayStyle, rng: HasRng): Move {
   const hu = v.legal.find((m) => m.type === 'hu');
   if (hu) return hu;
   if (v.phase === 'claim') return chooseClaim(v, style, rng);
-  const c = countKinds(v.hand), melds = v.table[v.seat].melds, before = shanten(c, melds.length);
-  for (const m of v.legal) {
-    if (m.type !== 'kong') continue;
-    const add = melds.some((d) => d.type === 'pong' && d.kind === m.kind), n = c[m.kind];
-    c[m.kind] = 0;
-    // `before` counts 14 tiles, so staying level means the four were never needed as runs.
-    const after = shanten(c, melds.length + (add ? 0 : 1));
-    c[m.kind] = n;
-    if (after <= before) return m;
+  const kongs = v.legal.filter((m) => m.type === 'kong');
+  if (kongs.length > 0) {
+    const c = countKinds(v.hand), seen = seenCounts(v), melds = v.table[v.seat].melds, ctx = handContext(v), keep = rankDiscards(v, style)[0];
+    for (const m of kongs) {
+      const n = c[m.kind], pong = melds.find((d) => d.type === 'pong' && d.kind === m.kind);
+      c[m.kind] = 0;
+      const after = pong ? melds.map((d) => (d === pong ? { ...d, type: 'kong' as const } : d)) : [...melds, fakeMeld('kong', m.kind, null)];
+      const value = handValue(c, after, seen, style, ctx), away = shanten(c, after.length);
+      c[m.kind] = n;
+      // A Kong is a free draw, as long as the four tiles were not doing better work apart.
+      if (away <= keep.away && value + 0.35 >= keep.value) return m;
+    }
   }
   return chooseDiscard(v, style, rng);
 }

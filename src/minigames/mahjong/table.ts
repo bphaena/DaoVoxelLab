@@ -16,10 +16,10 @@ import type { Sliders, TieDelta, VoiceId } from '../../social/types';
 import { chooseMove, styleOf, type PlayStyle } from './ai';
 import { BANTER, DUETS, GOOD_NEWS_LEADS, NEEDLED, NEEDLE_LEADS, RUMOR_LEADS, SIGNATURE, type Cue } from './banterLines';
 import {
-  SEATS, applyMove, canPlayOn, createMatch, nextSeat, pendingSeats, readySeats, startHand, viewFor,
+  SEATS, applyMove, canPlayOn, gameOver, createMatch, nextSeat, pendingSeats, readySeats, startHand, viewFor,
   type EngineEvent, type HandResult, type Match, type Move, type Seat, type Transfer,
 } from './engine';
-import { BIG_FAN } from './fan';
+import { BIG_FAAN } from './faan';
 import { kindOf, tileName, type Kind, type Tile } from './tiles';
 
 export interface Persona {
@@ -36,7 +36,8 @@ export interface Persona {
 
 export type MomentType =
   | 'HandStart' | 'Pong' | 'Kong' | 'Chow' | 'DiscardIntoWin' | 'SelfDrawWin' | 'BigFanWin' | 'CloseCall'
-  | 'WallLow' | 'ExhaustiveDraw' | 'QuietTurn' | 'Rumor' | 'Grudge' | 'Broke';
+  | 'WallLow' | 'ExhaustiveDraw' | 'QuietTurn' | 'Rumor' | 'Grudge' | 'Broke'
+  | 'RobbedKong' | 'NewRound' | 'GameEnd';
 
 /** Something worth a camera nod, a sound or a story. `seat` did it, `other` is who it was done to. */
 export interface TableMoment {
@@ -44,7 +45,7 @@ export interface TableMoment {
   seat: Seat | null;
   other: Seat | null;
   kind?: Kind;
-  fan?: number;
+  faan?: number;
 }
 
 export interface SpokenLine {
@@ -110,6 +111,8 @@ export interface TableConfig {
   /** 0 = silent, 1 = a normal evening, 2 = nobody shuts up. */
   chatter?: number;
   dealer?: Seat;
+  /** See MatchConfig.passed: lets somebody new take a stool in the middle of a game. */
+  passed?: number;
 }
 
 export interface MahjongTable {
@@ -137,7 +140,7 @@ export interface MahjongTable {
 export function createTable(config: TableConfig): MahjongTable {
   if (config.seats.length !== 4) throw new Error('mahjong: four seats are needed');
   return {
-    match: createMatch({ seed: config.seed, stake: config.stake, coin: config.seats.map((s) => s.coin), dealer: config.dealer }),
+    match: createMatch({ seed: config.seed, stake: config.stake, coin: config.seats.map((s) => s.coin), dealer: config.dealer, passed: config.passed }),
     seats: config.seats.map((s) => ({ ...s })),
     styles: config.seats.map((s) => styleOf(s.sliders)),
     social: config.social ?? {},
@@ -267,7 +270,7 @@ function feel(t: MahjongTable, beat: Beat, from: Seat, to: Seat, delta: TieDelta
 }
 
 function feelings(t: MahjongTable, beat: Beat, r: HandResult): void {
-  const { winner, loser } = r, big = (r.score?.fan ?? 0) >= BIG_FAN;
+  const { winner, loser } = r, big = (r.score?.faan ?? 0) >= BIG_FAAN;
   for (const s of villagers(t)) {
     const { warmth, honor } = t.seats[s].sliders;
     if (winner !== null && s === loser) {
@@ -297,6 +300,7 @@ function react(t: MahjongTable, beat: Beat): void {
       case 'deal': {
         t.told = [false, false, false, false];
         t.wallLowSaid = false;
+        if (e.newRound) beat.moments.push({ type: 'NewRound', seat: e.dealer, other: null });
         beat.moments.push({ type: 'HandStart', seat: e.dealer, other: null });
         const s = someone(t);
         if (s !== null && chance(t, 80)) speak(t, beat, s, 'start', null);
@@ -317,7 +321,7 @@ function react(t: MahjongTable, beat: Beat): void {
         t.hush++;
         break;
       case 'draw':
-        if (e.wallLeft === 8 && !t.wallLowSaid) {
+        if (e.wallLeft <= 8 && !t.wallLowSaid) {
           t.wallLowSaid = true;
           beat.moments.push({ type: 'WallLow', seat: null, other: null });
           const s = someone(t);
@@ -343,13 +347,14 @@ function react(t: MahjongTable, beat: Beat): void {
 }
 
 function handOver(t: MahjongTable, beat: Beat, r: HandResult): void {
-  const fan = r.score?.fan ?? 0, big = fan >= BIG_FAN, kind = r.winTile === null ? null : kindOf(r.winTile);
+  const faan = r.score?.faan ?? 0, big = faan >= BIG_FAAN, kind = r.winTile === null ? null : kindOf(r.winTile);
   t.social.settle?.(r.transfers);
   if (r.winner !== null) {
-    if (r.loser !== null) beat.moments.push({ type: 'DiscardIntoWin', seat: r.loser, other: r.winner, kind: kind!, fan });
-    else beat.moments.push({ type: 'SelfDrawWin', seat: r.winner, other: null, kind: kind!, fan });
+    if (r.score!.lines.some((l) => l.id === 'robbed_kong')) beat.moments.push({ type: 'RobbedKong', seat: r.winner, other: r.loser, kind: kind!, faan });
+    if (r.loser !== null) beat.moments.push({ type: 'DiscardIntoWin', seat: r.loser, other: r.winner, kind: kind!, faan });
+    else beat.moments.push({ type: 'SelfDrawWin', seat: r.winner, other: null, kind: kind!, faan });
     if (big) {
-      beat.moments.push({ type: 'BigFanWin', seat: r.winner, other: r.loser, kind: kind!, fan });
+      beat.moments.push({ type: 'BigFanWin', seat: r.winner, other: r.loser, kind: kind!, faan });
       t.social.bigWin?.(r);
     }
     if (chance(t, 100)) speak(t, beat, r.winner, big ? 'bigWin' : r.loser === null ? 'selfDraw' : 'win', r.loser, kind);
@@ -366,6 +371,7 @@ function handOver(t: MahjongTable, beat: Beat, r: HandResult): void {
     const s = someone(t, r.loser === null ? [r.winner] : [r.winner, r.loser]);
     if (s !== null && chance(t, 85)) speak(t, beat, s, 'awe', r.winner);
   }
+  if (gameOver(t.match)) beat.moments.push({ type: 'GameEnd', seat: null, other: null });
   for (const s of SEATS) if (t.match.seats[s].coin < t.match.stake) {
     beat.moments.push({ type: 'Broke', seat: s, other: null });
     // Being broke trumps whatever else they were going to say.

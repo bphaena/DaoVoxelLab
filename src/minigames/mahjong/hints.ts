@@ -1,26 +1,24 @@
 /**
  * The friend looking over your shoulder. Everything here is worked out from the player's own view,
- * so a hint never reveals a hidden tile.
+ * so a hint never reveals a hidden tile. The main thing a newcomer trips over is the three-faan
+ * minimum, so every hint says what the hand is worth, or what it could become.
  */
-import { chooseMove, dangerOf, rankDiscards, styleOf } from './ai';
-import { scoreHand } from './fan';
+import { chooseMove, dangerOf, rankDiscards, styleOf, tasteOf } from './ai';
+import { MIN_FAAN, faanRule, scoreWaits, type FaanId, type WaitScore } from './faan';
 import { shanten, waits } from './hand';
-import { heldCounts, seenCounts, type Move, type SeatView } from './engine';
-import { COPIES, countKinds, kindOf, kindsText, tileName, type Kind } from './tiles';
+import { heldCounts, openSets, seenCounts, type Meld, type Move, type SeatView } from './engine';
+import { bestPlan, handContext, type Plan } from './plans';
+import { countKinds, kindOf, kindsText, suitName, tileName, type Counts, type Kind } from './tiles';
 
-export interface WaitHint {
-  kind: Kind;
-  /** Copies not yet seen by the player. */
-  left: number;
-  /** Fan if someone discards it. */
-  fan: number;
-}
+export type WaitHint = WaitScore;
 
 export interface Hint {
-  /** Tiles away from winning: 0 = ready, -1 = this is a win. */
+  /** Tiles away from a complete shape: 0 = ready, -1 = complete. */
   away: number;
   /** One friendly sentence. */
   text: string;
+  /** What to aim for, and what it would be worth. Empty when the hand is ready or complete. */
+  goal: string;
   /** What completes the hand right now (13 tiles), or after the suggested discard (14 tiles). */
   waits: WaitHint[];
   /** Best discard, when it is the player's turn to throw. */
@@ -29,65 +27,89 @@ export interface Hint {
   readyDiscards: Kind[];
 }
 
+/** A calm all-rounder: quick hands, a fair eye for danger. */
+const COACH = styleOf({ greed: -40, honor: 0, boldness: 0, warmth: 0, cunning: 60 });
+
+/** Waits of the hand, or of the hand without one tile. Waits worth under three faan are included, marked by their faan. */
 function waitHints(v: SeatView, without: Kind | null): WaitHint[] {
-  const c = countKinds(v.hand), melds = v.table[v.seat].melds, seen = seenCounts(v), held = heldCounts(v.hand, melds);
+  const c = countKinds(v.hand), melds = v.table[v.seat].melds, held = heldCounts(v.hand, melds);
   if (without !== null) { c[without]--; held[without]--; }
-  return waits(c, melds.length, held).map((kind) => {
-    c[kind]++;
-    const s = scoreHand(c, melds.map((d) => ({ type: d.type, kind: d.kind, concealed: d.from === null })), { selfDraw: false });
-    c[kind]--;
-    return { kind, left: COPIES - seen[kind], fan: s?.fan ?? 1 };
-  });
+  return scoreWaits(c, openSets(melds), waits(c, melds.length, held), handContext(v), seenCounts(v));
 }
 
-const awayText = (n: number): string => (n === 1 ? 'one tile from ready' : `${n} tiles from ready`);
+const tilesText = (n: number): string => (n === 1 ? 'one tile from ready' : `${n} tiles from ready`);
 const leftText = (w: readonly WaitHint[]): string => {
   const n = w.reduce((a, x) => a + x.left, 0);
   return n === 0 ? 'none left that you can see!' : `${n} left`;
 };
 
-/** A calm all-rounder: quick hands, a fair eye for danger. */
-const COACH = styleOf({ greed: 0, honor: 0, boldness: 0, warmth: 0, cunning: 60 });
+/** "Mixed One Suit in Dots + Dragon Triplet, about 5 faan". */
+export function goalText(p: Plan): string {
+  if (p.ids.length === 0 || p.onDraw < MIN_FAAN) return '';
+  const count = new Map<FaanId, number>();
+  for (const id of p.ids) count.set(id, (count.get(id) ?? 0) + 1);
+  const names = [...count].map(([id, n]) => `${faanRule(id).name}${(id === 'mixed_one_suit' || id === 'all_one_suit') && p.suit !== null ? ` in ${suitName(p.suit)}` : ''}${n > 1 ? ` ×${n}` : ''}`);
+  const least = p.onDiscard < MIN_FAAN ? `${p.onDiscard} faan, so you must draw the last tile yourself` : `about ${Math.min(10, p.onDiscard)} faan`;
+  return `${names.join(' + ')}: ${least}`;
+}
+
+function goalOf(v: SeatView, c: Counts, melds: readonly Meld[]): Plan {
+  return bestPlan(c, melds, seenCounts(v), handContext(v), tasteOf(COACH)).plan;
+}
+
+/** What a ready hand is really waiting for, once the three-faan minimum is applied. */
+function readyText(w: readonly WaitHint[]): string {
+  const any = w.filter((x) => x.onDiscard >= MIN_FAAN), own = w.filter((x) => x.onDiscard < MIN_FAAN && x.onDraw >= MIN_FAAN);
+  const list = (x: readonly WaitHint[]): string => kindsText(x.map((y) => y.kind));
+  if (any.length > 0) return `ready for ${list(any)} (${leftText(any)})${own.length > 0 ? `, or ${list(own)} if you draw it yourself` : ''}`;
+  if (own.length > 0) return `ready, but only for ${list(own)} drawn yourself (${leftText(own)}): on a discard it is under ${MIN_FAAN} faan`;
+  return '';
+}
 
 export function hintFor(v: SeatView): Hint {
-  const c = countKinds(v.hand), melds = v.table[v.seat].melds.length, away = shanten(c, melds);
-  const resting = v.hand.length % 3 === 1;
-  if (resting) {
-    const w = waitHints(v, null);
+  const c = countKinds(v.hand), melds = v.table[v.seat].melds, away = shanten(c, melds.length);
+  if (v.hand.length % 3 === 1) {
+    const w = waitHints(v, null), ready = readyText(w), plan = goalOf(v, c, melds), goal = goalText(plan);
+    const short = w.length > 0 ? `Complete with ${kindsText(w.map((x) => x.kind))}, but that is under ${MIN_FAAN} faan. Keep building.` : '';
     return {
-      away, waits: w, discard: null, readyDiscards: [],
-      text: w.length > 0 ? `Ready! Waiting for ${kindsText(w.map((x) => x.kind))} (${leftText(w)}).` : away === 0 ? 'Ready in shape only: every tile you need is already in your hand.' : `You are ${awayText(away)}.`,
+      away, waits: w, discard: null, readyDiscards: [], goal: ready ? '' : goal,
+      text: ready ? `You are ${ready}.` : short || (away === 0 ? 'Ready in shape only: every tile you need is already in your hand.' : `You are ${tilesText(Math.max(1, plan.away))}.`),
     };
   }
-  if (away === -1 && v.legal.some((m) => m.type === 'hu')) return { away, waits: [], discard: null, readyDiscards: [], text: 'That is a complete hand. Call Hu!' };
-  const ranked = rankDiscards(v, COACH), best = ranked[0], min = Math.min(...ranked.map((r) => r.away));
-  const w = best.away === 0 ? waitHints(v, best.kind) : [];
-  const readyDiscards = min === 0 ? ranked.filter((r) => r.away === 0).map((r) => r.kind) : [];
+  if (v.legal.some((m) => m.type === 'hu')) return { away, waits: [], discard: null, readyDiscards: [], goal: '', text: `That is a winning hand, ${v.score!.faan} faan. Call Hu!` };
+  const ranked = rankDiscards(v, COACH), best = ranked[0];
+  c[best.kind]--;
+  const plan = goalOf(v, c, melds), goal = goalText(plan);
+  c[best.kind]++;
+  const w = best.away === 0 ? waitHints(v, best.kind) : [], ready = readyText(w);
+  const readyDiscards = ranked.filter((r) => r.away === 0 && readyText(waitHints(v, r.kind)) !== '').map((r) => r.kind);
   const risk = best.danger > 0.45 ? ' Risky, but worth it.' : '';
-  const text = w.length > 0
-    ? `Throw ${tileName(best.kind)} and you are ready for ${kindsText(w.map((x) => x.kind))} (${leftText(w)}).${risk}`
-    : best.away > min ? (Math.min(...ranked.filter((r) => r.away === min).map((r) => r.danger)) > best.danger + 0.12
-      ? `Play safe: throw ${tileName(best.kind)}. Someone looks close to winning.`
-      : `Throw ${tileName(best.kind)} and build a richer hand.`)
-      : `Throw ${tileName(best.kind)}. You are ${awayText(Math.max(1, best.away))}.${risk}`;
-  return { away: best.away, waits: w, discard: best.kind, readyDiscards, text };
+  const under = v.score && !v.score.legal ? `Complete, but only ${v.score.faan} faan and you need ${MIN_FAAN}. ` : '';
+  const text = ready ? `Throw ${tileName(best.kind)} and you are ${ready}.${risk}`
+    : readyDiscards.length > 0 ? `Throw ${tileName(best.kind)} and build a richer hand.${risk}`
+      : `Throw ${tileName(best.kind)}. You are ${tilesText(Math.max(1, plan.away))}.${risk}`;
+  return { away: best.away, waits: w, discard: best.kind, readyDiscards, goal: ready ? '' : goal, text: under + text };
 }
 
 /** Should you take the tile on offer? The move the coach would make, and why. */
 export function claimAdvice(v: SeatView): { move: Move; text: string } {
-  const move = chooseMove(v, COACH, { rng: 1 }), melds = v.table[v.seat].melds.length;
-  if (move.type === 'hu') return { move, text: 'That completes your hand. Take it!' };
-  if (move.type === 'pass') return { move, text: 'Let it go: your hand is better off closed.' };
-  const c = countKinds(v.hand), kind = kindOf(v.offer!.tile);
+  const move = chooseMove(v, COACH, { rng: 1 }), melds = v.table[v.seat].melds;
+  if (move.type === 'hu') return { move, text: `That completes your hand for ${v.score!.faan} faan. Take it!` };
+  if (move.type === 'pass') {
+    if (v.score && !v.score.legal) return { move, text: `It completes your hand, but for only ${v.score.faan} faan. You need ${MIN_FAAN}.` };
+    return { move, text: melds.every((d) => d.from === null) ? 'Let it go: staying concealed is worth a faan.' : 'Let it go: it does not bring you closer to a hand worth declaring.' };
+  }
+  const c = countKinds(v.hand), kind = kindOf(v.offer!.tile), from = v.offer!.from;
   if (move.type === 'chow') for (let i = 0; i < 3; i++) { if (move.low + i !== kind) c[move.low + i]--; }
   else c[kind] -= move.type === 'kong' ? 3 : 2;
-  const away = Math.max(0, shanten(c, melds + 1));
-  return { move, text: away === 0 ? 'Take it: you will be ready to win.' : `Worth taking: it leaves you ${awayText(away)}.` };
+  const type = move.type === 'chow' || move.type === 'kong' ? move.type : 'pong';
+  const plan = goalOf(v, c, [...melds, { type, kind: move.type === 'chow' ? move.low : kind, tiles: [], from, claimed: null }]), goal = goalText(plan);
+  return { move, text: `${plan.away <= 0 ? 'Take it: you will be ready to win.' : 'Worth taking.'}${goal ? ` Aim for ${goal}.` : ''}` };
 }
 
 export type Safety = 'safe' | 'fair' | 'risky';
-/** Traffic light for throwing a tile, from what lies open on the table. */
-export function safetyOf(v: SeatView, tile: number): Safety {
-  const d = dangerOf(v, kindOf(tile));
+/** Traffic light for throwing a tile of this kind, from what lies open on the table. */
+export function safetyOf(v: SeatView, kind: Kind): Safety {
+  const d = dangerOf(v, kind);
   return d < 0.16 ? 'safe' : d < 0.42 ? 'fair' : 'risky';
 }
