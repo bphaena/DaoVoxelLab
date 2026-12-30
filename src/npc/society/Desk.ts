@@ -17,7 +17,6 @@ import { findPlot, sideToward, type RectXZ } from './plots';
 import type { Society } from './Society';
 
 const BOUNTY: Good[] = ['grain', 'wood', 'ore'];
-const TOWN = { x: 128, z: 120 };
 /** How near a meadow a footprint must be to matter to a plot search (findPlot keeps 3 clear). */
 const PLOT_REACH = 4;
 /** What a village wants first: homes and trades before palaces and bandit dens. */
@@ -59,8 +58,16 @@ export function facing(bp: PrefabBlueprint, plot: { x: number; z: number }, town
   return 0;
 }
 
+/** A named stretch of open ground the Chief can build on. */
+interface BuildSite extends RectXZ {
+  name: string;
+}
+
 export class ChiefDesk {
   private readonly view: DeskView;
+  /** The meadows inside this settlement's bounds, and the middle of town that front doors face. */
+  private readonly sites: BuildSite[];
+  private readonly town: { x: number; z: number };
   private catalog: CatalogEntry[] | null = null;
   private site = 0;
   private message = '';
@@ -73,6 +80,10 @@ export class ChiefDesk {
 
   constructor(private readonly soc: Society) {
     this.view = soc.hud.desk;
+    const L = soc.runtime.manifest.layout, b = L.bounds;
+    const plaza = L.places.find((p) => p.id === 'plaza') ?? L.places[0];
+    this.town = { x: plaza.x, z: plaza.z };
+    this.sites = MEADOWS.filter((m) => !b || (m.x0 >= b.x0 && m.x1 <= b.x1 && m.z0 >= b.z0 && m.z1 <= b.z1));
   }
 
   get open(): boolean {
@@ -120,19 +131,19 @@ export class ChiefDesk {
       const p = prefabs[this.takenSeen];
       if (p.kind === 'wild') continue;
       const r = { x0: p.min.x, z0: p.min.z, x1: p.max.x, z1: p.max.z };
-      if (MEADOWS.some((m) => r.x0 - PLOT_REACH <= m.x1 && r.x1 + PLOT_REACH >= m.x0 && r.z0 - PLOT_REACH <= m.z1 && r.z1 + PLOT_REACH >= m.z0)) this.takenRects.push(r);
+      if (this.sites.some((m) => r.x0 - PLOT_REACH <= m.x1 && r.x1 + PLOT_REACH >= m.x0 && r.z0 - PLOT_REACH <= m.z1 && r.z1 + PLOT_REACH >= m.z0)) this.takenRects.push(r);
     }
     return this.takenRects;
   }
 
   /** Where `bp` would stand in the chosen meadow (null = no room). */
   plotFor(bp: PrefabBlueprint, site = this.site): { x: number; z: number; rotation: Rotation } | null {
-    const meadow = MEADOWS[site];
+    const meadow = this.sites[site];
     if (!meadow) return null;
     const centre = { x: (meadow.x0 + meadow.x1) / 2, z: (meadow.z0 + meadow.z1) / 2 };
-    const rotation = facing(bp, centre, TOWN);
+    const rotation = facing(bp, centre, this.town);
     const dims = rotatedDims(bp.dims, rotation);
-    const at = findPlot(meadow, dims.x, dims.z, this.taken(), TOWN);
+    const at = findPlot(meadow, dims.x, dims.z, this.taken(), this.town);
     return at ? { ...at, rotation } : null;
   }
 
@@ -144,7 +155,7 @@ export class ChiefDesk {
     const check = sim.commissionCheck(entry.voxels);
     if (!check.ok) return check;
     const plot = this.plotFor(entry.bp, site);
-    if (!plot) return { ok: false, reason: `No room left on the ${MEADOWS[site].name}` };
+    if (!plot) return { ok: false, reason: this.sites[site] ? `No room left on the ${this.sites[site].name}` : 'This town has no open ground to build on' };
     const y = surfaceOriginY(world, entry.bp, plot.x, plot.z, plot.rotation);
     let stamp;
     try {
@@ -165,7 +176,7 @@ export class ChiefDesk {
       prefabId: info.id, name: entry.bp.name, x: plot.x + dims.x / 2, z: plot.z + dims.z / 2, voxels: info.missingVoxels > 0 ? info.missingVoxels : stamp.voxels.size,
     });
     runtime.pump();
-    return { ok: r.ok, reason: r.ok ? `The builders are told: raise the ${entry.bp.name} on the ${MEADOWS[site].name}` : r.reason };
+    return { ok: r.ok, reason: r.ok ? `The builders are told: raise the ${entry.bp.name} on the ${this.sites[site].name}` : r.reason };
   }
 
   private entries(): CatalogEntry[] {
@@ -185,7 +196,7 @@ export class ChiefDesk {
     for (let r = 0; r <= cfg.taxDecreeMax; r++) tax.buttons.push({ label: String(r), cmd: `tax:${r}`, enabled: true, active: O.taxOverride === r });
     sections.push({ cap: 'THE PURSE', note: `Treasury ${S.treasury} coin · every coin of tax comes out of a villager's pocket`, rows: [tax] });
 
-    const bounty: DeskRow = { label: 'Bounties', detail: 'Goods the village pays the wanted rate for', buttons: [] };
+    const bounty: DeskRow = { label: 'Bounties', detail: 'Goods the treasury pays the wanted rate for', buttons: [] };
     for (const g of BOUNTY) {
       const on = O.bounties.indexOf(g) >= 0;
       bounty.buttons.push({ label: `${g[0].toUpperCase()}${g.slice(1)}`, cmd: `bounty:${g}`, enabled: true, active: on, title: on ? 'Withdraw the bounty' : 'Post a bounty' });
@@ -210,7 +221,7 @@ export class ChiefDesk {
 
     const active = O.commissions.find((c) => c.state === 'building');
     const job = active ? S.jobs.find((j) => j.prefabId === active.prefabId) : undefined;
-    const sites: DeskRow = { label: 'Site', detail: 'Open meadow the builders can reach', buttons: MEADOWS.map((m, i) => ({ label: m.name, cmd: `site:${i}`, enabled: true, active: i === this.site })) };
+    const sites: DeskRow = { label: 'Site', detail: this.sites.length ? 'Open meadow the builders can reach' : 'No open ground inside the bounds of this town: nothing can be raised here', buttons: this.sites.map((m, i) => ({ label: m.name, cmd: `site:${i}`, enabled: true, active: i === this.site })) };
     const rows: DeskRow[] = [sites];
     const check = sim.commissionCheck(1);
     for (const e of this.entries()) {
@@ -218,7 +229,7 @@ export class ChiefDesk {
       const fits = check.ok ? this.plotFor(e.bp) !== null : false;
       rows.push({
         label: e.bp.name, detail: `${e.bp.category} · ${dims.x}×${dims.z} · ${e.voxels} blocks`,
-        buttons: [{ label: 'Raise', cmd: `build:${e.bp.id}`, enabled: check.ok && fits, title: !check.ok ? check.reason : fits ? `Raise it on the ${MEADOWS[this.site].name}` : 'No room on this meadow' }],
+        buttons: [{ label: 'Raise', cmd: `build:${e.bp.id}`, enabled: check.ok && fits, title: !check.ok ? check.reason : fits ? `Raise it on the ${this.sites[this.site]?.name ?? 'site'}` : 'No room on this meadow' }],
       });
     }
     sections.push({
@@ -263,7 +274,7 @@ export class ChiefDesk {
         break;
       case 'site':
         this.site = Number(arg) | 0;
-        this.message = `Site: ${MEADOWS[this.site]?.name ?? '?'}`;
+        this.message = `Site: ${this.sites[this.site]?.name ?? '?'}`;
         break;
       case 'build': {
         const r = this.commission(arg);
@@ -299,7 +310,7 @@ export class ChiefDesk {
     if (!this.canOpen() || this.soc.hud.talk.open || vhud.board.open || vhud.prompt) return;
     const p = ctx.player.state.position;
     if (this.soc.placeAt(p.x, p.y, p.z) !== 'hall') return;
-    const bench = ctx.voxel.manifest.court.bench;
+    const bench = this.soc.runtime.manifest.court.bench;
     if (Math.hypot(bench.x + 0.5 - p.x, bench.z + 0.5 - p.z) > 6) return;
     vhud.prompt = { key: 'E', text: "Sit at the Chief's Desk", detail: 'Tax, bounties, the cell, building orders' };
     if (input.pressed('KeyE')) this.openDesk();

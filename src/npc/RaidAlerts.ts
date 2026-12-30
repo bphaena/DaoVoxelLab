@@ -23,13 +23,25 @@ export class RaidAlerts {
   constructor(
     private readonly ctx: GameContext,
     private readonly runtime: VillageRuntime,
-    private readonly hud: VillageHudState,
+    /** `alert` is this town's own; `compass` may be the list every town's markers share. */
+    private readonly hud: Pick<VillageHudState, 'alert' | 'compass'>,
     /** Write one line into the Chronicle. */
     private readonly chronicle: (text: string, lost: boolean) => void,
+    /** False in a realm, which puts every settlement on the compass itself. */
+    townMarker = true,
   ) {
+    this.alarm.id = `alarm:${runtime.manifest.id}`;
     // The town itself is always on the compass: its plaza, under the layout's own name for it.
     const plaza = runtime.sim.layout.places.find((p) => p.id === 'plaza');
-    if (plaza) hud.compass.push({ id: 'town', kind: 'town', label: plaza.name, x: plaza.x + 0.5, z: plaza.z + 0.5 });
+    if (plaza && townMarker) hud.compass.push({ id: 'town', kind: 'town', label: plaza.name, x: plaza.x + 0.5, z: plaza.z + 0.5 });
+  }
+
+  /** The realm was rerolled: whatever raid was under way is gone with the old sim. */
+  reset(): void {
+    this.raid = null;
+    this.hud.alert = null;
+    const at = this.hud.compass.indexOf(this.alarm);
+    if (at >= 0) this.hud.compass.splice(at, 1);
   }
 
   /** Once a frame: keep `hud.alert` / `hud.compass` in step with the sim and toll the bell. */

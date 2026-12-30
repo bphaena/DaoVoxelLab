@@ -92,11 +92,11 @@ Requires Node 20+.
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
 | `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
-| `L` | **Village Ledger** — stock, coin, wants, repair jobs, and what every villager is doing. `←` / `→` switch to **Chronicle & Web** (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
+| `L` | **Ledger** — one **Books** tab per town (stock, coin, trade, wants, repair jobs, and what every villager is doing), **Caravans & Region** (every caravan's cargo, purse and arrival, and the realm's books) and, for the town you are in, **Chronicle & Web**; `←` / `→` switch tabs (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
 | `B` | **Building labels** on / off — floating names over the buildings, the Dojo, the quarry and the cave mouth (on by default; a name hides only within 6 voxels of its building, indoors or underground, behind a nearer building, or beyond about 140 voxels) |
-| `N` | Skip to dusk / dawn (the village clock runs day and night by itself). During a raid the skip settles it without you; a banner and a Chronicle line report how many raiders were slain and what food was lost |
-| `G` | Reset the whole town's voxels (the economy keeps running) · `Shift+G` starts a brand-new village |
+| `N` | Skip to dusk / dawn for the whole realm: every town and every caravan lives through the hours (the clock runs day and night by itself). During a raid the skip settles it without you; a banner and a Chronicle line report how many raiders were slain and what food was lost |
+| `G` | Restore the voxels of the town you are in (its economy keeps running; the other town is untouched; out in the wilds it restores the ground around you) · `Shift+G` starts a brand-new realm: the whole world restored and new people in every town |
 | `Tab` | Open the live **Feel Tuner** drawer |
 
 ### Hotbar
@@ -319,7 +319,15 @@ town on a flat floor between red cliffs: Main Street from the gate through Anvil
 Vein Mine in the head wall, slate roofs, smoke stacks, slag heaps, an ore rail, terrace plots and an
 ore face of ten veins. Four wilderness sites stand a short trail off the road: Broken Axle Camp,
 Hollow Moon Shrine, a wolf den and Boar Thicket. The town and the sites are built, furnished,
-destructible and hammer-repairable; nobody lives in them yet.
+destructible and hammer-repairable.
+
+Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
+both keep their hours whether you are there or not; a town's people have bodies while you are
+within about 190 voxels of it and go back to being book-keeping when you are 256 away. The plate in
+the corner, the Ledger's Chronicle, the Needs Board, the guards and the Chief's seat are those of
+the town you stand in: crossing the Border Stone moves your purse to the other town's books, and
+there it is that town's law and that town's opinion of you that count. The wilderness sites are
+still empty.
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.
 

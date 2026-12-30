@@ -39,6 +39,9 @@ export class PlayerJobs {
   private target: Target | null = null;
   /** Someone else (the Dojo Master) has the shared board open: leave it and the E key alone. */
   external = false;
+  /** False while this is not the town the player is in: no prompt, no board, no beacon, no credit. */
+  active = true;
+  private readonly offRepair: () => void;
   private swingTimer = 0;
   private boardSource: 'chief' | 'board' = 'chief';
   private readonly beacon: Mesh;
@@ -61,10 +64,44 @@ export class PlayerJobs {
     this.beacon.renderOrder = 5;
     ctx.scene.add(this.beacon);
     // Hammer work counts toward the Repair job, whoever's building it is.
-    ctx.events.on('repair', (e) => {
+    this.offRepair = ctx.events.on('repair', (e) => {
       const n = e.voxels.length;
-      if (n > 0) this.runtime.sim.playerRepaired(n);
+      if (n > 0 && this.active) this.runtime.sim.playerRepaired(n);
     });
+  }
+
+  dispose(): void {
+    this.offRepair();
+    this.beacon.removeFromParent();
+    this.beacon.geometry.dispose();
+    (this.beacon.material as MeshBasicMaterial).dispose();
+  }
+
+  /** This town stops being where the player is: put the board and the beacon away. */
+  sleep(): void {
+    this.target = null;
+    this.beacon.visible = false;
+  }
+
+  /** The villager who hands out the town's jobs: its Chief (villager 0 in a town founded without one). */
+  get chiefVid(): number {
+    const V = this.sim.state.villagers;
+    for (let i = 0; i < V.length; i++) if (V[i].role === 'chief') return i;
+    return 0;
+  }
+
+  /** Street level here: the level the fields, the quarry floor and a job's crater are marked at. */
+  private get streetY(): number {
+    return this.runtime.feetY;
+  }
+
+  /** What this town calls the place goods are turned in at. */
+  private get barn(): string {
+    return this.runtime.manifest.places.barn?.name ?? 'granary';
+  }
+
+  private get boardName(): string {
+    return this.runtime.manifest.places.board?.name ?? 'Notice Board';
   }
 
   reset(): void {
@@ -122,12 +159,12 @@ export class PlayerJobs {
 
   private fillBoard(): void {
     const S = this.sim.state, b = this.hud.board;
-    const chief = S.villagers[0];
-    b.title = this.boardSource === 'chief' ? chief.name : 'Needs Board';
+    const chief = S.villagers[this.chiefVid];
+    b.title = this.boardSource === 'chief' ? chief.name : this.boardName;
     const top = S.wants.slice().sort((x, y) => y.severity - x.severity)[0];
     b.subtitle = top
       ? `"${top.text}." Lend a hand and the treasury pays — ${S.treasury} coin in the chest.`
-      : `"The village is well supplied — but honest work is always paid." ${S.treasury} coin in the chest.`;
+      : `"${this.sim.name} is well supplied — but honest work is always paid." ${S.treasury} coin in the chest.`;
     const offers = this.sim.jobOffers();
     const options: VillageJobOption[] = [];
     for (let i = 0; i < JOB_ORDER.length; i++) {
@@ -168,7 +205,7 @@ export class PlayerJobs {
   }
 
   private chiefPos(): { x: number; y: number; z: number } {
-    return this.runtime.actors[0].body.position;
+    return (this.runtime.actors[this.chiefVid] ?? this.runtime.actors[0]).body.position;
   }
 
   private nearBoardSource(): boolean {
@@ -189,7 +226,7 @@ export class PlayerJobs {
     // 1. work at a node
     if (P.job === 'farm') {
       const id = N.nearest('plot', p.x, p.z, 1.6);
-      if (id >= 0 && Math.abs(p.y - 9) < 3) {
+      if (id >= 0 && Math.abs(p.y - this.streetY) < 3) {
         const st = S.plots[id].state;
         if (st === 'ripe' || st === 'fallow') return { kind: 'work', work: st === 'ripe' ? 'harvest' : 'sow', id, x: p.x, y: p.y + 0.4, z: p.z };
       }
@@ -225,18 +262,18 @@ export class PlayerJobs {
     switch (t.kind) {
       case 'chief': {
         const due = this.payDue();
-        return { key: 'E', text: `Talk to ${S.villagers[0].name}`, detail: due > 0 ? `Collect ${due} coin and see the village jobs` : 'Village jobs — paid from the treasury' };
+        return { key: 'E', text: `Talk to ${S.villagers[this.chiefVid].name}`, detail: due > 0 ? `Collect ${due} coin and see the town jobs` : 'Town jobs — paid from the treasury' };
       }
       case 'board': {
         const due = this.payDue();
-        return { key: 'E', text: 'Read the Needs Board', detail: due > 0 ? `Collect ${due} coin and see the village jobs` : 'Village jobs — paid from the treasury' };
+        return { key: 'E', text: `Read the ${this.boardName}`, detail: due > 0 ? `Collect ${due} coin and see the town jobs` : 'Town jobs — paid from the treasury' };
       }
       case 'turnIn': {
         const v = this.goodsValue();
-        return { key: 'E', text: 'Turn in goods at the Harvest Barn', detail: `${v.text} → ${v.coins} coin` };
+        return { key: 'E', text: `Turn in goods at the ${this.barn}`, detail: `${v.text} → ${v.coins} coin` };
       }
       case 'bread':
-        return { key: 'E', text: `Buy bread — ${cfg.breadPrice} coin`, detail: P.coin < cfg.breadPrice ? 'Not enough coin: take a village job' : 'Restores 30 health' };
+        return { key: 'E', text: `Buy bread — ${cfg.breadPrice} coin`, detail: P.coin < cfg.breadPrice ? 'Not enough coin: take a town job' : 'Restores 30 health' };
       case 'work': {
         const w = P.work && P.work.kind === t.work && P.work.id === t.id ? P.work.progress : 0;
         const need = t.work === 'harvest' ? cfg.swingsHarvest : t.work === 'sow' ? cfg.swingsSow : t.work === 'mine' ? cfg.swingsMine
@@ -253,7 +290,7 @@ export class PlayerJobs {
     const { ctx } = this;
     const r = this.sim.playerWork(t.work, t.id);
     if (!r.ok) {
-      if (r.reason === 'pack full') ctx.hud.toast('PACK FULL · TURN IN AT THE HARVEST BARN', '#ffd36b');
+      if (r.reason === 'pack full') ctx.hud.toast(`PACK FULL · TURN IN AT THE ${this.barn.toUpperCase()}`, '#ffd36b');
       this.swingTimer = 0.8;
       return;
     }
@@ -335,7 +372,7 @@ export class PlayerJobs {
     if (P.job === 'farm') {
       const ripe = S.plots.filter((q) => q.state === 'ripe').length, bare = S.plots.filter((q) => q.state === 'fallow').length;
       lines.push(ripe + bare > 0 ? `${ripe} ${ripe === 1 ? 'plot' : 'plots'} ripe · ${bare} bare — E in the field` : 'The wheat is still growing — nothing to cut yet');
-      lines.push(packLine('grain'), `Harvest Barn pays 1 coin per ${per(cfg.payPerGrain)} grain`);
+      lines.push(packLine('grain'), `${this.barn} pays 1 coin per ${per(cfg.payPerGrain)} grain`);
       if (full('grain') || (pack > 0 && ripe + bare === 0)) toBarn();
       else {
         let best = -1, bd = Infinity;
@@ -345,11 +382,11 @@ export class PlayerJobs {
           const d = Math.hypot(L.x - p.x, L.z - p.z);
           if (d < bd) (bd = d), (best = q.id);
         }
-        if (best >= 0 && bd > 8) this.setBeacon(M.layout.plots[best].x + 0.5, 9, M.layout.plots[best].z + 0.5);
+        if (best >= 0 && bd > 8) this.setBeacon(M.layout.plots[best].x + 0.5, this.streetY, M.layout.plots[best].z + 0.5);
       }
     } else if (P.job === 'chop') {
       const grown = S.trees.filter((t) => t.state === 'mature' || t.state === 'chopping').length;
-      lines.push(`${grown} trees ready in the west woods — E at a trunk`, packLine('wood'), `Harvest Barn pays 1 coin per ${per(cfg.payPerWood)} wood`);
+      lines.push(`${grown} trees ready to fell — E at a trunk`, packLine('wood'), `${this.barn} pays 1 coin per ${per(cfg.payPerWood)} wood`);
       if (full('wood')) toBarn();
       else {
         let best = -1, bd = Infinity;
@@ -366,7 +403,7 @@ export class PlayerJobs {
       }
     } else if (P.job === 'mine') {
       const ore = S.veins.reduce((n, v) => n + v.ore, 0);
-      lines.push(ore > 0 ? `${ore} ore in the quarry face — E at the ore` : 'The veins are spent — they refill by morning', packLine('ore'), `Harvest Barn pays 1 coin per ${per(cfg.payPerOre)} ore`);
+      lines.push(ore > 0 ? `${ore} ore in the rock face — E at the ore` : 'The veins are spent — they refill by morning', packLine('ore'), `${this.barn} pays 1 coin per ${per(cfg.payPerOre)} ore`);
       if (full('ore') || (pack > 0 && ore === 0)) toBarn();
       else {
         let best = -1, bd = Infinity;
@@ -376,15 +413,18 @@ export class PlayerJobs {
           const d = Math.hypot(L.x - p.x, L.z - p.z);
           if (d < bd) (bd = d), (best = v.id);
         }
-        if (best >= 0 && bd > 8) this.setBeacon(M.layout.veins[best].x + 0.5, 9, M.layout.veins[best].z + 0.5);
+        if (best >= 0 && bd > 8) {
+          const f = N.veinFace(best);
+          this.setBeacon(f.x + 0.5, f.y - 1, f.z + 0.5);
+        }
       }
     } else if (P.job === 'repair') {
       const open = S.jobs.length;
       lines.push(open > 0 ? `${open} damaged — hammer [5] the nearest: ${S.jobs[0].name}` : 'Nothing is damaged right now');
-      lines.push(`Credit: ${P.repairCredit} blocks (${per(cfg.payPerVoxel)} = 1 coin)`, 'Collect pay from the Chief or the Needs Board');
+      lines.push(`Credit: ${P.repairCredit} blocks (${per(cfg.payPerVoxel)} = 1 coin)`, `Collect pay from the Chief or the ${this.boardName}`);
       if (open > 0) {
         const j = S.jobs[0];
-        if (Math.hypot(j.x - p.x, j.z - p.z) > 10) this.setBeacon(j.x + 0.5, 9, j.z + 0.5);
+        if (Math.hypot(j.x - p.x, j.z - p.z) > 10) this.setBeacon(j.x + 0.5, this.streetY, j.z + 0.5);
       } else if (this.payDue() > 0) this.setBeacon(M.board.stand.x + 0.5, M.board.stand.y, M.board.stand.z + 0.5);
     } else {
       const posts = M.patrol, next = posts[P.patrolNext % Math.max(1, posts.length)];
@@ -392,7 +432,7 @@ export class PlayerJobs {
         lines.push(`Next post: ${next.name} (${P.patrolNext + 1}/${posts.length})`);
         this.setBeacon(next.cell.x + 0.5, next.cell.y, next.cell.z + 0.5);
       }
-      lines.push(`Loops walked: ${P.patrolLoops} · ${Math.round(cfg.payPerPatrolLoop / PAY_UNIT)} coin each`, 'Collect pay from the Chief or the Needs Board');
+      lines.push(`Loops walked: ${P.patrolLoops} · ${Math.round(cfg.payPerPatrolLoop / PAY_UNIT)} coin each`, `Collect pay from the Chief or the ${this.boardName}`);
     }
     const due = this.payDue();
     if (due > 0) lines.push(`Pay waiting: ${due} coin`);
@@ -406,6 +446,10 @@ export class PlayerJobs {
     const input = ctx.input;
     this.time += dt;
     this.swingTimer -= dt;
+    if (!this.active) {
+      this.beacon.visible = false;
+      return;
+    }
 
     if (this.external) {
       hud.prompt = null;

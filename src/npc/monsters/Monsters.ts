@@ -15,6 +15,7 @@ import { isStandable, nearestStandable, type Cell } from '../Pathfinder';
 import type { Actor, RaidHost, VillageRuntime } from '../VillageRuntime';
 import { GUARD } from '../GuardBrain';
 import type { Pickups } from '../Pickups';
+import type { CaveManifest } from '../../voxel/CaveGenerator';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
   guardianGoalY, guardianLanding, type GuardianEscapeInput, type GuardianIntent, type Sense,
@@ -179,8 +180,12 @@ export class Monsters implements RaidHost {
   private readonly ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
 
-  constructor(private readonly ctx: GameContext, private readonly runtime: VillageRuntime, private readonly pickups: Pickups) {
-    const m = ctx.voxel.manifest.cave.mouth;
+  private readonly cave: CaveManifest;
+
+  /** `cave`: the dungeon these monsters live in (the settlement's own; the home town's by default). */
+  constructor(private readonly ctx: GameContext, private readonly runtime: VillageRuntime, private readonly pickups: Pickups, cave?: CaveManifest) {
+    this.cave = cave ?? ctx.voxel.manifest.cave;
+    const m = this.cave.mouth;
     this.mouth = nearestStandable(ctx.world, m.x, m.y, m.z + 2, 5) ?? { x: m.x, y: m.y, z: m.z + 2 };
     // The unblockable-slam warning: a red-gold ring on the floor that fills as the fists come up.
     const mat = () => new THREE.MeshBasicMaterial({
@@ -196,7 +201,7 @@ export class Monsters implements RaidHost {
       o.renderOrder = 6;
       ctx.scene.add(o);
     }
-    this.syncChambers();
+    if (runtime.hydrated) this.syncChambers();
   }
 
   // ------------------------------------------------------------------ census
@@ -214,7 +219,7 @@ export class Monsters implements RaidHost {
 
   /** Make the bodies in each chamber match the sim's census (start, respawn, new village). */
   syncChambers(): void {
-    const cave = this.ctx.voxel.manifest.cave;
+    const cave = this.cave;
     for (const ch of this.runtime.sim.state.cave.chambers) {
       const def = cave.chambers.find((c) => c.id === ch.id);
       if (!def) continue;
@@ -279,6 +284,13 @@ export class Monsters implements RaidHost {
     m.body.setGoal(null);
     const i = this.mobs.indexOf(m);
     if (i >= 0) this.mobs.splice(i, 1);
+  }
+
+  /** The settlement lost its bodies (the player walked away): no monster stays in the scene. */
+  clear(): void {
+    for (const m of [...this.mobs]) this.remove(m);
+    this.raidId = 0;
+    this.ring.visible = this.disc.visible = false;
   }
 
   /** New village / world reset: everything alive goes back to its post at full health. */
@@ -483,7 +495,7 @@ export class Monsters implements RaidHost {
 
   private playerInCave(): boolean {
     const p = this.ctx.player.state.position;
-    for (const v of this.ctx.voxel.manifest.cave.darkVolumes) {
+    for (const v of this.cave.darkVolumes) {
       const x = (p.x - v.cx) / v.rx, y = (p.y + 1 - v.cy) / v.ry, z = (p.z - v.cz) / v.rz;
       if (x * x + y * y + z * z <= 1) return true;
     }
@@ -878,7 +890,7 @@ export class Monsters implements RaidHost {
       }
       // Aim at the arena floor under the foe, not at its own level: from the bottom of a crater
       // its own level is the crater.
-      if (it.move === 'approach') this.goTo(m, t.x, guardianGoalY(p.x, p.y, p.z, ctx.voxel.manifest.cave.arena), t.z, 3.2);
+      if (it.move === 'approach') this.goTo(m, t.x, guardianGoalY(p.x, p.y, p.z, this.cave.arena), t.z, 3.2);
       else {
         body.setGoal(null);
         if (!it.stunned && !it.exposed && it.telegraph !== 'slam') this.face(m, t.x, t.z);
@@ -947,7 +959,7 @@ export class Monsters implements RaidHost {
 
   /** Is a point inside the Guardian's Hall: over its floor ellipse, between pit depth and the vault? */
   private inHall(x: number, y: number, z: number): boolean {
-    const hall = this.ctx.voxel.manifest.cave.chambers.find((c) => c.id === 'hall');
+    const hall = this.cave.chambers.find((c) => c.id === 'hall');
     if (!hall) return false;
     const c = hall.center, ex = (x - c.x) / hall.rx, ez = (z - c.z) / hall.rz;
     return ex * ex + ez * ez <= 1 && y > c.y - 8 && y < c.y + hall.height;
@@ -962,7 +974,7 @@ export class Monsters implements RaidHost {
    */
   private stepGuardianLeap(m: Mob, s: Sense, it: GuardianIntent, t: { x: number; y: number; z: number }): boolean {
     const ctx = this.ctx, brain = m.guardian!, body = m.body, p = body.position;
-    const arena = ctx.voxel.manifest.cave.arena;
+    const arena = this.cave.arena;
     const e = this.escapeIn;
     e.dt = s.dt;
     e.state = brain.state;

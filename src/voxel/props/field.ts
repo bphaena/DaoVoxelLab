@@ -212,6 +212,19 @@ export class PropField {
     }
   }
 
+  /**
+   * `reset()` for the props whose box touches the columns `x0..x1`, `z0..z1` (inclusive voxel
+   * columns): one settlement's furniture, when only that settlement is restored.
+   */
+  resetIn(x0: number, z0: number, x1: number, z1: number): void {
+    for (const p of this.props) {
+      const b = this.bounds[p.id];
+      if (b.max.x < x0 || b.min.x > x1 + 1 || b.max.z < z0 || b.min.z > z1 + 1) continue;
+      if (p.shattered) this.setShattered(p, false);
+      else this.lay(p);
+    }
+  }
+
   // ------------------------------------------------------------------ queries
 
   /** How many props are in pieces: of one prefab, or in all. */

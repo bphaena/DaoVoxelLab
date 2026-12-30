@@ -81,8 +81,10 @@ export function createCombat(ctx: GameContext): ICombat {
     if (hotbar.select(slot)) hammer.refreshRange();
   }
 
+  /** G: put the settlement the player stands in back as it was generated (everything else keeps its scars). */
   function resetTown(): void {
-    ctx.voxel.resetTown();
+    const area = ctx.village?.resetBounds?.();
+    ctx.voxel.resetTown(area);
     projectiles.clear();
     kit.arcs.clear();
     slash.reset();
@@ -97,7 +99,7 @@ export function createCombat(ctx: GameContext): ICombat {
     ctx.player.unstuck();
     ctx.events.emit('townReset', {});
     ctx.audio.play('reset');
-    ctx.hud.toast('TOWN RESTORED', '#ffd36b');
+    ctx.hud.toast(area?.label ? `${area.label.toUpperCase()} RESTORED` : 'TOWN RESTORED', '#ffd36b');
   }
 
   function handleInput(): void {
@@ -113,7 +115,8 @@ export function createCombat(ctx: GameContext): ICombat {
     hotbar.applyWheel();
     if (ctx.game.activeSlot !== before) hammer.refreshRange();
 
-    if (input.pressed('KeyG')) resetTown();
+    // Shift+G is the realm's (a new realm restores the whole world itself).
+    if (input.pressed('KeyG') && !(ctx.village && (input.down('ShiftLeft') || input.down('ShiftRight')))) resetTown();
 
     // --- R: jump to the hammer and swing (hold to keep swinging).
     if (input.pressed('KeyR')) selectSlot(SLOT_HAMMER);

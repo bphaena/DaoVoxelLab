@@ -6,7 +6,8 @@
  * ghost-voxel repair preview and the micro-prop furniture (drawn, shattered and reset here).
  */
 import * as THREE from 'three';
-import type { GameContext, IVoxelSystem, TownLandmarks, VoxelRecord } from '../types';
+import type { GameContext, IVoxelSystem, ResetArea, TownLandmarks, VoxelRecord } from '../types';
+import { CHUNK_SIZE } from './VoxelWorld';
 import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
 import { ChunkRenderer } from './ChunkRenderer';
@@ -90,7 +91,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const generatedPrefabs = prefabs.prefabs.length;
   const wholeWorld = { min: { x: 0, y: 0, z: 0 }, max: { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 } };
   for (const s of realm.settlements) s.nodes.watch();
-  const resetListeners: (() => void)[] = [];
+  const resetListeners: ((area?: ResetArea) => void)[] = [];
 
   // ---- rendering
   const materials = createChunkMaterials();
@@ -189,19 +190,43 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     return removed;
   }
 
-  function resetTown(): void {
-    world.restoreBox(wholeWorld.min, wholeWorld.max);
-    props.reset();
+  /**
+   * Put the generated world back. With `area` (voxel columns, inclusive) only the chunks that
+   * area touches are restored: one settlement, while the rest of the realm keeps its scars.
+   */
+  function resetTown(area?: ResetArea): void {
+    if (!area) {
+      world.restoreBox(wholeWorld.min, wholeWorld.max);
+      props.reset();
+    } else {
+      // Whole chunks are restored, so everything below works on the chunk-aligned box.
+      area = {
+        x0: Math.max(0, Math.floor(area.x0 / CHUNK_SIZE) * CHUNK_SIZE), z0: Math.max(0, Math.floor(area.z0 / CHUNK_SIZE) * CHUNK_SIZE),
+        x1: Math.min(world.sizeX, (Math.floor(area.x1 / CHUNK_SIZE) + 1) * CHUNK_SIZE) - 1, z1: Math.min(world.sizeZ, (Math.floor(area.z1 / CHUNK_SIZE) + 1) * CHUNK_SIZE) - 1,
+      };
+      world.restoreBox({ x: area.x0, y: 0, z: area.z0 }, { x: area.x1, y: world.sizeY - 1, z: area.z1 });
+      props.resetIn(area.x0, area.z0, area.x1, area.z1);
+    }
     prefabs.resync();
     // The pristine world predates every commission, so stand those buildings back up from
     // their blueprints (the sim closes their jobs on `worldReset`, so each one is "done").
-    prefabs.rebuildFrom(generatedPrefabs);
-    for (const s of realm.settlements) s.nodes.reapplyAll();
+    const a = area;
+    if (!a) prefabs.rebuildFrom(generatedPrefabs);
+    else {
+      for (let id = generatedPrefabs; id < prefabs.prefabs.length; id++) {
+        const p = prefabs.prefabs[id];
+        if (p.max.x >= a.x0 && p.min.x <= a.x1 && p.max.z >= a.z0 && p.min.z <= a.z1) prefabs.rebuild(id);
+      }
+    }
+    for (const s of realm.settlements) {
+      const b = s.layout.bounds;
+      if (!a || (b.x1 >= a.x0 && b.x0 <= a.x1 && b.z1 >= a.z0 && b.z0 <= a.z1)) s.nodes.reapplyAll();
+    }
     env.lanterns.rescan();
     fx.clear();
     ghosts.invalidate();
     ctx.game.nearestDamagedPrefab = null;
-    for (const fn of resetListeners) fn();
+    for (const fn of resetListeners) fn(area);
   }
 
   /** 0 outdoors .. 1 when the camera is inside the cave. */
@@ -259,7 +284,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     },
 
     resetTown,
-    onReset(fn: () => void): void {
+    onReset(fn: (area?: ResetArea) => void): void {
       resetListeners.push(fn);
     },
     setNight,

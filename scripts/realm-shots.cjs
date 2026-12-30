@@ -26,6 +26,7 @@ const HELPERS = () => {
   const H = {
     V,
     realm,
+    dbg,
     town(name) { return realm.settlements.find((s) => s.name === name); },
     waypoint(name) { return realm.road.waypoints.find((w) => w.name === name); },
     wild(name) { return realm.wilds.find((w) => w.name === name); },
@@ -59,6 +60,43 @@ const HELPERS = () => {
       const a = site.spots[from], b = site.spots[to];
       return H.cam(V(a.x + 0.5, a.y + 1.6, a.z + 0.5), V(b.x + 0.5, b.y + 1.0, b.z + 0.5));
     },
+    // ---- the living realm: the player's body decides which town is embodied (the free camera counts too)
+    /** Run the game for `s` real seconds at speed index `sp`, then back to normal speed. */
+    run(s, sp = 1) { dbg.setSpeed(sp); __dao.advance(s); dbg.setSpeed(1); },
+    /** Put the player's body at a cell; the realm follows it (jurisdiction, HUD, Ledger). */
+    stand(p, yaw = 0) { ctx.player.teleport(V(p.x + 0.5, p.y + 0.05, p.z + 0.5), yaw, -0.1); ctx.input.releaseAll(); __dao.advance(0.3); },
+    /** Back to the player's own eyes. */
+    eyes() { document.body.classList.remove('freecam'); ctx.voxel.debugCamera(null); __dao.advance(0.05); },
+    key(code) {
+      for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+      __dao.advance(0.05);
+      for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+      __dao.advance(0.12);
+    },
+    /** The first embodied villager of a town matching `pred`, framed from bearing (dx, dz). */
+    follow(town, pred, dx, dz, dist, up) {
+      const view = dbg.view(town.id);
+      if (!view) return null;
+      const rt = view.runtime, vs = rt.sim.state.villagers;
+      const a = rt.actors.find((x) => pred(vs[x.vid]));
+      if (!a) return null;
+      const c = a.body.position, len = Math.hypot(dx, dz) || 1;
+      H.cam(V(c.x + (dx / len) * dist, c.y + up, c.z + (dz / len) * dist), V(c.x, c.y + 1.1, c.z));
+      return `${vs[a.vid].name} (${vs[a.vid].role}): ${vs[a.vid].action}`;
+    },
+    /** Stand the player in a town's plaza and let its people get to `mod` minutes of the day. */
+    live(town, mod, settle = 6) { const p = town.places.plaza.arrive; H.stand({ x: p.x - 8, y: p.y, z: p.z + 3 }, -Math.PI / 2); H.time(mod); H.run(settle, 3); },
+    /** Toasts fade on the wall clock; keep the ones on screen until the shot is taken. */
+    holdToasts() {
+      for (const t of document.querySelectorAll('.dv-toast')) {
+        const c = t.cloneNode(true);
+        c.style.animation = 'none';
+        t.parentNode.appendChild(c);
+        t.remove();
+        setTimeout(() => c.remove(), 8000);
+      }
+    },
+    ledger(tab) { H.eyes(); dbg.ledger(tab); __dao.advance(1.2); return `tab ${tab}`; },
   };
   window.H = H;
 };
@@ -97,6 +135,20 @@ const SCENES = {
   r25_camp_hollow_moon_shrine: () => { H.day(); const w = H.wild('Hollow Moon Shrine'); if (!w) return null; return H.orbit(w.center, 0.5, 1, 24, 11); },
   r26_camp_wolf_den: () => { H.day(); const w = H.realm.wilds.find((x) => x.kind.startsWith('wol')); if (!w) return null; return H.orbit(w.center, 1, -0.7, 20, 9); },
   r27_camp_boar_thicket: () => { H.day(); const w = H.wild('Boar Thicket'); if (!w) return null; return H.orbit(w.center, -0.8, 1, 20, 9); },
+  // ---------------------------------------------------------------- the living realm (people, books, borders)
+  r30_gorge_miner_at_the_face: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 8 * 60); return H.follow(t, (v) => v.action === 'mine', -1, 0.6, 9, 3.5); },
+  r31_gorge_smith_at_the_forge: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 8 * 60); return H.follow(t, (v) => v.action === 'smelt' || v.action === 'forge', 0.3, 1, 5, 2); },
+  r32_gorge_terrace_farmer: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 8 * 60); return H.follow(t, (v) => v.role === 'farmer', -0.6, -1, 10, 5); },
+  r33_gorge_anvil_square_morning: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 7 * 60, 3); const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 25, p.y + 17, p.z + 6), H.V(p.x + 1, p.y, p.z - 4)); },
+  r34_gorge_supper_at_the_inn: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 18 * 60 + 30, 8); const s = H.site(t, 'Ember Kettle Inn'); const d = s.spots['dining hall']; return H.cam(H.V(s.door.x + 0.5, s.door.y + 1.9, s.door.z + 1.5), H.V(d.x + 0.5, d.y + 0.9, d.z + 0.5)); },
+  r35_gorge_asleep: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 23 * 60); return H.follow(t, (v) => v.action === 'sleep', 0.4, 1, 5, 2.2); },
+  r36_gorge_night_watch: () => { const t = H.town('Redstone Gorge'); if (!t) return null; H.live(t, 23 * 60); return H.follow(t, (v) => v.role === 'guard' && v.action !== 'sleep', -1, 0.7, 9, 3); },
+  r37_emerald_morning: () => { const t = H.town('Emerald Hollow'); H.live(t, 9 * 60); const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 22, p.y + 16, p.z + 14), H.V(p.x + 2, p.y, p.z - 2)); },
+  r38_ledger_books_here: () => { H.live(H.town('Emerald Hollow'), 10 * 60, 2); return H.ledger(0); },
+  r39_ledger_books_other_town: () => H.ledger(1),
+  r40_ledger_caravans_and_region: () => H.ledger(2),
+  r41_ledger_chronicle: () => { const out = H.ledger(3); return out; },
+  r42_border_stone_crossing: () => { if (__dao.ctx.village.hud.ledgerOpen) H.key('KeyL'); const w = H.waypoint('Border Stone'); H.stand({ x: w.cell.x - 14, y: w.cell.y + 1, z: w.cell.z }, Math.PI / 2); H.stand({ x: w.cell.x + 14, y: w.cell.y + 1, z: w.cell.z }, Math.PI / 2); H.holdToasts(); return __dao.ctx.village.hud.settlement; },
 };
 
 (async () => {

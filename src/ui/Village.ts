@@ -4,11 +4,12 @@
  *   PromptPlate    under the crosshair: "[E] Talk to Chief Wen"
  *   JobTracker     left, under the plate: the job the player holds + what to do next
  *   JobBoard       centre panel opened with E at the Chief / Needs Board (keys 1-5)
- *   Ledger         the live Village Ledger (L)
+ *   Ledger         the live Ledger (L): Books per town, Caravans & Region, Chronicle & Web
  *   PerfPlate      ?perf=1 readout
  * Every widget diffs its text before touching the DOM.
  */
 import type { LedgerSnapshot } from '../sim/types';
+import type { RealmSnapshot } from '../sim/world';
 import type { VillageHudState, VillagePerf } from '../types';
 import type { SocietyHud } from '../societyTypes';
 import { ChroniclePane } from './Society';
@@ -23,6 +24,7 @@ const SPEED_LABEL = (s: number): string => (s <= 0 ? 'PAUSED' : s === 1 ? '' : `
 
 export class VillagePlate {
   private readonly root: HTMLElement;
+  private readonly town: HTMLElement;
   private readonly day: HTMLElement;
   private readonly clock: HTMLElement;
   private readonly speed: HTMLElement;
@@ -41,6 +43,7 @@ export class VillagePlate {
 
   constructor(parent: HTMLElement) {
     const root = (this.root = el('div', 'dv-vil dv-plate', parent));
+    this.town = el('div', 'dv-vil-town', root);
     const head = el('div', 'dv-vil-head', root);
     this.day = el('span', 'dv-vil-day', head);
     this.clock = el('span', 'dv-vil-clock', head);
@@ -67,6 +70,7 @@ export class VillagePlate {
   }
 
   update(h: VillageHudState): void {
+    setText(this.town, h.settlement);
     setText(this.day, `DAY ${h.day}`);
     setText(this.clock, h.clock);
     setText(this.speed, SPEED_LABEL(h.speed));
@@ -86,11 +90,11 @@ export class VillagePlate {
       this.gear,
       `Sword T${g.swordTier} · Ore ${g.ore} · Shards ${g.shards}${g.cores ? ` · Core ${g.cores}` : ''} · Standing ${g.standing}`,
     );
-    const key = h.wants.map((w) => w.severity + w.text).join('|');
+    const key = h.settlement + h.wants.map((w) => w.severity + w.text).join('|');
     if (key !== this.wantsKey) {
       this.wantsKey = key;
       this.wants.textContent = '';
-      if (!h.wants.length) el('div', 'dv-vil-want is-none', this.wants, 'The village wants for nothing.');
+      if (!h.wants.length) el('div', 'dv-vil-want is-none', this.wants, `${h.settlement} wants for nothing.`);
       for (const w of h.wants.slice(0, 4)) el('div', `dv-vil-want s${w.severity}`, this.wants, w.text);
     }
   }
@@ -200,17 +204,46 @@ function cell(row: HTMLElement, text: string, cls = ''): HTMLElement {
   return el('td', cls, row, text);
 }
 
-/** The live Village Ledger. Rebuilds its tables only when the snapshot object changes. */
+const PHASE_LABEL: Record<string, string> = {
+  idle: 'resting in the yard', loading: 'loading', outbound: 'on the road out', trading: 'trading', inbound: 'on the road home', unloading: 'unloading',
+};
+const KIND_LABEL: Record<string, string> = { cart: 'Cart', peddler: 'Peddler', courier: 'Courier' };
+
+/** "6 grain, 2 tools" from a stock (only what is there), or a dot. */
+function stockText(stock: Readonly<Record<string, number>> | undefined): string {
+  if (!stock) return '·';
+  let out = '';
+  for (const k in stock) if (stock[k] > 0) out += `${out ? ', ' : ''}${stock[k]} ${(GOOD_LABEL[k] ?? k).toLowerCase()}`;
+  return out || '·';
+}
+
+function hours(min: number): string {
+  return min >= 60 ? `${Math.floor(min / 60)} h ${String(Math.round(min % 60)).padStart(2, '0')}` : `${Math.round(min)} min`;
+}
+
+/**
+ * The live Ledger: one Books tab per settlement, Caravans & Region, and the Chronicle & Web of
+ * the town the player is in. Rebuilds a page only when its snapshot object or the tab changes.
+ */
 export class Ledger {
   private readonly root: HTMLElement;
   private readonly head: HTMLElement;
   private readonly goods: HTMLElement;
   private readonly money: HTMLElement;
+  private readonly trade: HTMLElement;
   private readonly people: HTMLElement;
   private readonly jobs: HTMLElement;
   private readonly wants: HTMLElement;
   private last: LedgerSnapshot | null = null;
+  private lastRealm: RealmSnapshot | null = null;
   private readonly cols: HTMLElement;
+  private readonly region: HTMLElement;
+  private readonly caravans: HTMLElement;
+  private readonly audit: HTMLElement;
+  private readonly relations: HTMLElement;
+  private readonly times: HTMLElement;
+  private readonly camps: HTMLElement;
+  private readonly contracts: HTMLElement;
   private readonly chron: ChroniclePane;
 
   constructor(parent: HTMLElement) {
@@ -219,6 +252,8 @@ export class Ledger {
     this.head = el('div', 'dv-ledger-head', panel);
     const tabs = el('div', 'dv-ledger-tabrow', panel);
     const cols = (this.cols = el('div', 'dv-ledger-cols', panel));
+    const region = (this.region = el('div', 'dv-ledger-cols', panel));
+    region.style.display = 'none';
     this.chron = new ChroniclePane(tabs, panel);
     const left = el('div', 'dv-ledger-col', cols);
     const right = el('div', 'dv-ledger-col is-wide', cols);
@@ -226,27 +261,61 @@ export class Ledger {
     this.goods = el('table', 'dv-ledger-table', left);
     el('div', 'dv-ledger-cap', left, 'COIN');
     this.money = el('div', 'dv-ledger-money', left);
+    el('div', 'dv-ledger-cap', left, 'TRADE');
+    this.trade = el('div', 'dv-ledger-money', left);
     el('div', 'dv-ledger-cap', left, "CHIEF'S WANTS");
     this.wants = el('div', 'dv-ledger-wants', left);
     el('div', 'dv-ledger-cap', left, 'BUILD & REPAIR JOBS');
     this.jobs = el('div', 'dv-ledger-jobs', left);
     el('div', 'dv-ledger-cap', right, 'VILLAGERS');
     this.people = el('table', 'dv-ledger-table is-people', right);
+
+    const wide = el('div', 'dv-ledger-col is-wide', region);
+    const side = el('div', 'dv-ledger-col is-side', region);
+    el('div', 'dv-ledger-cap', wide, 'CARAVANS');
+    this.caravans = el('table', 'dv-ledger-table is-people', wide);
+    el('div', 'dv-ledger-cap', wide, "THE REALM'S BOOKS");
+    this.audit = el('div', 'dv-ledger-money', wide);
+    el('div', 'dv-ledger-cap', wide, 'CONTRACTS');
+    this.contracts = el('div', 'dv-ledger-jobs', wide);
+    el('div', 'dv-ledger-cap', side, 'BETWEEN THE TOWNS');
+    this.relations = el('div', 'dv-ledger-jobs', side);
+    el('div', 'dv-ledger-cap', side, 'THE TIMES');
+    this.times = el('div', 'dv-ledger-jobs', side);
+    el('div', 'dv-ledger-cap', side, 'CAMPS IN THE WILDS');
+    this.camps = el('div', 'dv-ledger-jobs', side);
   }
 
   update(h: VillageHudState, society?: SocietyHud | null): void {
     this.root.classList.toggle('is-on', h.ledgerOpen);
-    if (society) this.chron.update(society, this.cols, h.ledgerOpen);
-    if (!h.ledgerOpen || !h.ledger || h.ledger === this.last) return;
-    const L = (this.last = h.ledger);
+    const turned = society ? this.chron.update(society, h.ledgerTabs, this.cols, this.region, h.ledgerOpen) : false;
+    if (!h.ledgerOpen || !h.ledger) return;
+    if (!turned && h.ledger === this.last && h.realm === this.lastRealm) return;
+    const L = (this.last = h.ledger), R = (this.lastRealm = h.realm);
+    const kind = society ? this.chron.kind : 'books';
 
+    // ---- head: whose pages these are, and whether those books balance
+    const realmPage = kind === 'region' && !!R;
+    const ok = realmPage ? R.balanced : L.goodsBalanced && L.coinBalanced;
     this.head.textContent = '';
-    el('span', 'dv-ledger-title', this.head, 'VILLAGE LEDGER');
+    el('span', 'dv-ledger-title', this.head, realmPage ? 'THE REALM' : `${L.settlement.name.toUpperCase()} LEDGER`);
     el('span', 'dv-ledger-when', this.head, `Day ${L.day} · ${L.clock}`);
-    el('span', `dv-ledger-ok${L.goodsBalanced && L.coinTotal === L.coinExpected ? '' : ' is-bad'}`, this.head,
-      L.goodsBalanced && L.coinTotal === L.coinExpected ? 'books balance ✓' : 'BOOKS DO NOT BALANCE');
+    el('span', `dv-ledger-ok${ok ? '' : ' is-bad'}`, this.head,
+      ok ? (realmPage ? 'realm books balance ✓' : 'books balance ✓') : realmPage ? 'REALM BOOKS DO NOT BALANCE' : 'BOOKS DO NOT BALANCE');
     el('span', 'dv-ledger-close', this.head).innerHTML = '<span class="dv-key">L</span> close';
 
+    if (kind === 'books') this.books(L, R);
+    else if (kind === 'region' && R) this.realm(R);
+  }
+
+  private coin(into: HTMLElement, label: string, v: string, cls = ''): void {
+    const r = el('div', `dv-ledger-coin ${cls}`, into);
+    el('span', '', r, label);
+    el('b', '', r, v);
+  }
+
+  /** One settlement's books. */
+  private books(L: LedgerSnapshot, R: RealmSnapshot | null): void {
     // ---- goods
     this.goods.textContent = '';
     const gh = el('tr', '', this.goods);
@@ -260,18 +329,28 @@ export class Ledger {
       cell(tr, g.surplus ? String(g.surplus) : '·', 'is-gold');
     }
 
-    // ---- coin
+    // ---- coin: what the town holds against what it was founded with and has traded since
     this.money.textContent = '';
-    const coin = (label: string, v: string, cls = '') => {
-      const r = el('div', `dv-ledger-coin ${cls}`, this.money);
-      el('span', '', r, label);
-      el('b', '', r, v);
-    };
-    coin('Treasury', String(L.treasury));
-    coin('Villager wallets', String(L.walletsTotal));
-    coin('You', String(L.playerCoin), 'is-you');
-    coin('Total', `${L.coinTotal} of ${L.coinExpected}`, L.coinTotal === L.coinExpected ? 'is-total' : 'is-total is-bad');
-    coin('Head tax', `${L.taxRate} / day`);
+    this.coin(this.money, 'Treasury', String(L.treasury));
+    this.coin(this.money, 'Villager wallets', String(L.walletsTotal));
+    this.coin(this.money, 'You', String(L.playerCoin), 'is-you');
+    const net = L.coinNet === 0 ? '' : L.coinNet > 0 ? ` + ${L.coinNet}` : ` − ${-L.coinNet}`;
+    this.coin(this.money, 'Total', `${L.coinTotal} of ${L.coinExpected}${net}`, L.coinBalanced ? 'is-total' : 'is-total is-bad');
+    this.coin(this.money, 'Head tax', `${L.taxRate} / day`);
+
+    // ---- trade: what the caravans carried in and out
+    this.trade.textContent = '';
+    const T = R ? R.settlements.find((s) => s.id === L.settlement.id)?.trade : undefined;
+    if (!T) el('div', 'dv-ledger-coin is-none', this.trade, 'No caravan has called yet.');
+    else {
+      this.coin(this.trade, 'In today', stockText(T.importsToday));
+      this.coin(this.trade, 'Out today', stockText(T.exportsToday));
+      this.coin(this.trade, 'In, all told', stockText(T.importsTotal));
+      this.coin(this.trade, 'Out, all told', stockText(T.exportsTotal));
+      this.coin(this.trade, 'Earned · spent', `${T.earned} · ${T.spent}`);
+      for (const t of T.tariffs) this.coin(this.trade, `Gate tariff on ${t.name}`, t.embargo ? 'embargo' : `${t.pct}%`);
+      if (T.tariffIncome) this.coin(this.trade, 'Tariffs taken', String(T.tariffIncome));
+    }
 
     // ---- wants
     this.wants.textContent = '';
@@ -304,6 +383,74 @@ export class Ledger {
       cell(tr, v.carry || '·', 'is-carry');
       cell(tr, String(v.coin), 'is-gold');
     }
+  }
+
+  /** Caravans & Region: everything between the towns. Every section stands empty until the realm fills it. */
+  private realm(R: RealmSnapshot): void {
+    // ---- caravans
+    this.caravans.textContent = '';
+    const ch = el('tr', '', this.caravans);
+    for (const t of ['Caravan', 'Of', 'Doing', 'Cargo', 'Load', 'Arrives', 'Trips', 'Purse']) el('th', '', ch, t);
+    for (const c of R.caravans) {
+      const tr = el('tr', '', this.caravans);
+      cell(tr, c.name, 'is-name');
+      cell(tr, `${KIND_LABEL[c.kind] ?? c.kind} · ${c.homeName}`, 'is-role');
+      const away = c.phase === 'outbound' || c.phase === 'trading';
+      const doing = cell(tr, `${PHASE_LABEL[c.phase] ?? c.phase}${c.phase === 'idle' ? '' : away ? ` · ${c.destName}` : ` · ${c.homeName}`}`, 'is-doing');
+      if (c.blocked) el('span', 'dv-ledger-flag', doing, 'road blocked');
+      const held = c.ambush ? R.ambushes.find((x) => x.id === c.ambush) : undefined;
+      if (held) el('span', 'dv-ledger-flag', doing, `held up · ${held.campName}`);
+      cell(tr, c.cargoText || '·', 'is-where is-cargo');
+      cell(tr, `${c.lots} / ${c.slots}`, 'is-carry');
+      cell(tr, c.etaMin > 0 ? hours(c.etaMin) : '·', 'is-carry');
+      cell(tr, String(c.trips), 'is-carry');
+      cell(tr, String(c.purse), 'is-gold');
+    }
+    if (!R.caravans.length) cell(el('tr', '', this.caravans), 'No caravan is chartered.', 'is-where');
+
+    // ---- the realm's books: every coin, wherever it sits
+    this.audit.textContent = '';
+    for (const s of R.settlements) this.coin(this.audit, s.name, `${s.ledger.coinTotal}${s.balanced ? ' ✓' : ' ✗'}`, s.balanced ? '' : 'is-bad');
+    const A = R.audit;
+    this.coin(this.audit, A.coinLine, A.coinOk && A.goodsOk ? 'realm books balance ✓' : 'DO NOT BALANCE', A.coinOk && A.goodsOk ? 'is-total' : 'is-total is-bad');
+    for (const g of A.goodsLines) if (!g.ok) this.coin(this.audit, `${GOOD_LABEL[g.good] ?? g.good} on the road`, `${g.held} held of ${g.out} sent`, 'is-bad');
+    this.coin(this.audit, 'You are in', R.player.name, 'is-you');
+
+    // ---- contracts
+    this.contracts.textContent = '';
+    let listed = 0;
+    for (const c of R.contracts) {
+      if (c.state !== 'open' && c.state !== 'accepted') continue;
+      if (listed++ >= 6) break;
+      const poster = R.settlements.find((s) => s.id === c.poster)?.name ?? '';
+      el('div', '', this.contracts, `${c.title} — ${c.reward} coin${poster ? ` · posted by ${poster}` : ''}${c.state === 'accepted' ? ' · taken' : ''}`);
+    }
+    if (!listed) el('div', 'is-none', this.contracts, 'No contract is posted.');
+
+    // ---- relations
+    this.relations.textContent = '';
+    for (const r of R.relations) {
+      el('div', `is-${r.stance}`, this.relations, `${r.names[0]} & ${r.names[1]} — ${r.stance} (${r.regard > 0 ? '+' : ''}${r.regard}) · ${r.embargo ? 'embargo' : `tariff ${r.tariff}%`}`);
+      if (r.debt) el('div', '', this.relations, `${r.names[r.debt > 0 ? 0 : 1]} owes ${r.names[r.debt > 0 ? 1 : 0]} ${Math.abs(r.debt)} coin for food sent on credit`);
+      const last = r.incidents[r.incidents.length - 1];
+      if (last) el('div', 'is-none', this.relations, `Day ${last.day}: ${last.text}`);
+    }
+    if (!R.relations.length) el('div', 'is-none', this.relations, 'No town has dealings with another yet.');
+
+    // ---- the times
+    this.times.textContent = '';
+    for (const m of R.macro) el('div', '', this.times, `${m.kind === 'famine' ? 'Famine' : m.kind === 'feast' ? 'Feast' : m.kind} in ${m.name} until day ${m.endDay}`);
+    if (!R.macro.length) el('div', 'is-none', this.times, 'Quiet times.');
+
+    // ---- camps
+    this.camps.textContent = '';
+    for (const c of R.camps) {
+      el('div', c.cleared ? 'is-none' : '', this.camps, c.cleared
+        ? `${c.name} — cleared${c.regroupInDays > 0 ? ` · regroups in ${c.regroupInDays} day${c.regroupInDays === 1 ? '' : 's'}` : ''}`
+        : `${c.name} — strength ${c.strength} of ${c.cap}${c.stashCoin ? ` · ${c.stashCoin} coin in its stash` : ''}`);
+    }
+    if (!R.camps.length) el('div', 'is-none', this.camps, 'No camp is known.');
+    for (const r of R.roads) el('div', 'is-none', this.camps, `${r.name}: ${Math.round(r.length)} voxels`);
   }
 }
 

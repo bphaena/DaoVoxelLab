@@ -22,6 +22,7 @@ import type { VillagerAvatar } from './VillagerAvatar';
 import type { Mob, Monsters } from './monsters/Monsters';
 
 const BOLT_COLOR = 0x8fd8ff;
+const NO_RAIDERS: Mob[] = [];
 const RAID_SEEK = 32;
 const CHASE_RANGE = 70;
 
@@ -72,18 +73,28 @@ export class Guards {
   constructor(
     private readonly ctx: GameContext,
     readonly runtime: VillageRuntime,
-    private readonly monsters: Monsters,
+    /** The dungeon's host, in a settlement that has a dungeon. */
+    private readonly monsters: Monsters | null,
     private readonly avatars: () => VillagerAvatar[],
   ) {
     this.rebuild();
   }
 
-  /** (Re)register every villager with the combat registry (start, new village). */
-  rebuild(): void {
+  /** The town lost its bodies: nothing of it stays registered or in the scene. */
+  clear(): void {
     for (const t of this.targets) this.ctx.combat.unregisterTarget(t);
-    for (const r of this.rigs) this.ctx.scene.remove(r.glow);
+    for (const r of this.rigs) {
+      this.ctx.scene.remove(r.glow);
+      r.glow.material.dispose();
+    }
     this.targets = [];
     this.rigs = [];
+    this.parley = false;
+  }
+
+  /** (Re)register every villager with the combat registry (start, new village). */
+  rebuild(): void {
+    this.clear();
     const S = this.runtime.sim.state;
     for (const actor of this.runtime.actors) {
       const t = new VillagerTarget(this, actor);
@@ -137,7 +148,7 @@ export class Guards {
     const avatars = this.avatars();
     const level = S.crime.level;
     const playerUp = state.hp > 0;
-    const raiders = S.cave.raid ? this.monsters.raiders() : [];
+    const raiders = S.cave.raid && this.monsters ? this.monsters.raiders() : NO_RAIDERS;
     let seesPlayer = false;
     this.holdTimer -= dt;
     this.claimed.clear();

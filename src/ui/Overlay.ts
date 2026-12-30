@@ -18,13 +18,13 @@ const MOVES: [string, string][] = [
 const SYSTEM: [string, string][] = [
   ['R', 'Quick hammer repair'],
   ['Tab', 'Live Feel Tuner'],
-  ['L', 'Village Ledger <em>(the books · ←/→ Chronicle &amp; Web: drama, bonds, rumors, the seat)</em>'],
+  ['L', 'Ledger <em>(←/→ tabs: each town&rsquo;s books · Caravans &amp; Region · Chronicle &amp; Web)</em>'],
   ['1-4', 'Quick replies while talking <em>(or click to build a sentence)</em>'],
   ['P / K', 'When WANTED: pay the fine / surrender <em>(or blast the cell bars)</em>'],
-  ['[ ]', 'Village time slower / faster'],
+  ['[ ]', 'Time slower / faster'],
   ['B', 'Building labels on / off'],
-  ['N', 'Skip to dusk / dawn <em>(during a raid: settles it without you)</em>'],
-  ['G', 'Reset Town <em>(Shift+G: a new village)</em>'],
+  ['N', 'Skip to dusk / dawn, realm-wide <em>(during a raid: settles it without you)</em>'],
+  ['G', 'Restore the town you are in <em>(Shift+G: a new realm)</em>'],
 ];
 
 export class Overlay {

@@ -14,7 +14,7 @@
 import type { IPrefabRegistry, PrefabInfo, Vec3i } from '../types';
 import type { VoxelWorld } from '../voxel/VoxelWorld';
 import { PROP_REPAIR_COST, type AABB, type FieldProp, type PropField } from '../voxel/props/field';
-import type { RegionManifest, RegionPlace } from '../voxel/RegionGenerator';
+import type { RegionManifest, RegionPlace, SettlementManifest } from '../voxel/RegionGenerator';
 import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
 import {
   createVillageSim, plotStage, repairRate, treeStage, villagerPosition, DAY,
@@ -74,6 +74,32 @@ export interface RuntimeOptions {
   expansionsPerUpdate?: number;
   /** Box the builders must not fill (the player). */
   avoid?: () => { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | null;
+  /**
+   * Realm mode: this settlement's own sim, which the realm ticks (`WorldSim.tick`). The runtime
+   * then never ticks or re-creates it; the realm calls `pump()` after every sim minute.
+   */
+  sim?: VillageSim;
+  /** Realm mode: hydrate / dehydrate the settlement in the realm (`WorldSim.setEmbodied`). */
+  embody?: (on: boolean) => void;
+  /** Realm mode: the path service every settlement and caravan shares (the realm updates it). */
+  paths?: PathService;
+  /** The world's furniture (defaults to the manifest's own field: the standalone region). */
+  field?: PropField;
+  /** The realm's clock (speed is shared by every settlement). */
+  clock?: RuntimeClock;
+  /** Start without bodies: `hydrate()` puts the town on its feet. */
+  dormant?: boolean;
+  /**
+   * Realm mode: every batch of this town's sim events, as the runtime drains them, for whoever
+   * keeps its society (`WorldBridge.ingestTown`). Also handed the events found queued when the
+   * town is hydrated, which fired while nobody embodied it.
+   */
+  ingest?: (events: SimEvent[]) => void;
+}
+
+/** The speed the clock runs at (an index into SPEEDS), shared by every runtime of a realm. */
+export interface RuntimeClock {
+  speedIndex: number;
 }
 
 /** Sim-minutes per real second at speed 1. */
@@ -89,14 +115,20 @@ const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
   'bake', 'smelt', 'forge', 'serve', 'write', 'stocktake', 'paywages', 'inspect',
 ]);
 const cellKey = (c: Vec3i): string => `${c.x},${c.y},${c.z}`;
-const FEET_Y = 9;
 
 export class VillageRuntime {
   sim: VillageSim;
   readonly paths: PathService;
+  /** One per villager while the town is hydrated; empty while it is not. */
   readonly actors: Actor[] = [];
-  /** Index into SPEEDS. */
-  speedIndex = 1;
+  /** The clock this runtime follows (its own, or the realm's). */
+  readonly clock: RuntimeClock;
+  /** True when the realm owns the sim and its clock. */
+  readonly external: boolean;
+  /** Bodies exist and follow the sim. */
+  hydrated = false;
+  /** Street level of this settlement (the lowest standable cell nearest it wins a column). */
+  readonly feetY: number;
   /** ms spent in the last update: sim ticks / body updates (perf HUD). */
   simMs = 0;
   npcMs = 0;
@@ -128,10 +160,18 @@ export class VillageRuntime {
   private readonly field: PropField;
   /** Cells of the props that are in pieces right now: builders must not stand where one comes back. */
   private readonly propGaps = new Set<number>();
-  private readonly unsubscribeProps: () => void;
+  private unsubscribeProps: (() => void) | null = null;
   private readonly lastDamageAt: (Vec3i | null)[] = [];
   private readonly placeByPrefab = new Map<number, PlaceId>();
-  private readonly unsubscribe: () => void;
+  private unsubscribe: (() => void) | null = null;
+  private frameAt = 0;
+  private readonly ownPaths: boolean;
+  private readonly barTag: string;
+  /** Prefabs this settlement watches for damage (those inside its bounds), and how many the registry had when they were listed. */
+  private mine: PrefabInfo[] = [];
+  private mineOf = -1;
+  /** Open build jobs when the town was dehydrated: prefab id -> repair work it still needed. */
+  private readonly awayJobs = new Map<number, number>();
   private watchTimer = 0;
   private nodeTimer = 0;
   private readonly plotCleared: number[] = [];
@@ -147,18 +187,78 @@ export class VillageRuntime {
   constructor(
     readonly world: VoxelWorld,
     readonly prefabs: IPrefabRegistry,
-    readonly manifest: RegionManifest,
+    readonly manifest: SettlementManifest,
     private readonly opts: RuntimeOptions = {},
   ) {
     this.seed = opts.seed ?? 1;
-    this.sim = createVillageSim({ seed: this.seed, layout: manifest.layout, config: opts.config });
-    this.paths = new PathService(world, { expansionsPerUpdate: opts.expansionsPerUpdate ?? 0 });
+    this.external = !!opts.sim;
+    this.sim = opts.sim ?? createVillageSim({ seed: this.seed, layout: manifest.layout, config: opts.config });
+    this.ownPaths = !opts.paths;
+    this.paths = opts.paths ?? new PathService(world, { expansionsPerUpdate: opts.expansionsPerUpdate ?? 0 });
+    this.clock = opts.clock ?? { speedIndex: 1 };
     this.lastMissing = new Int32Array(prefabs.prefabs.length);
-    this.field = manifest.props;
+    this.field = opts.field ?? (manifest as RegionManifest).props;
     // A registry that announces changes (PrefabRegistry does) lets the watcher follow them.
     const announcing = prefabs as IPrefabRegistry & { onMissingChanged?: (fn: (p: PrefabInfo) => void) => () => void };
     this.watchIncremental = typeof announcing.onMissingChanged === 'function';
     this.unsubscribeMissing = announcing.onMissingChanged?.((p) => this.watch.add(p.id)) ?? (() => {});
+    this.barTag = manifest.jail.barTag;
+    this.feetY = manifest.places.plaza?.arrive.y ?? manifest.board.stand.y;
+    this.mapPlaces();
+    if (!opts.dormant) this.hydrate();
+  }
+
+  /** Which prefab stands for which place (re-read when a place gains a building). */
+  private mapPlaces(): void {
+    const prefabs = this.prefabs.prefabs, manifest = this.manifest;
+    for (const id of Object.keys(manifest.places) as PlaceId[]) {
+      const name = manifest.places[id].prefab;
+      if (!name) continue;
+      const p = prefabs.find((q) => q.name === name);
+      if (p && !this.placeByPrefab.has(p.id)) this.placeByPrefab.set(p.id, id);
+    }
+  }
+
+  private inBounds(x: number, z: number, pad = 0): boolean {
+    const b = this.manifest.layout.bounds;
+    return !b || (x >= b.x0 - pad && x <= b.x1 + pad && z >= b.z0 - pad && z <= b.z1 + pad);
+  }
+
+  /** Does this prefab touch the settlement's bounds? */
+  private owns(p: PrefabInfo): boolean {
+    const b = this.manifest.layout.bounds;
+    return !b || (p.max.x >= b.x0 && p.min.x <= b.x1 && p.max.z >= b.z0 && p.min.z <= b.z1);
+  }
+
+  /** The prefabs whose damage is this settlement's business: every non-wild one that touches its bounds. */
+  private watchList(): PrefabInfo[] {
+    const all = this.prefabs.prefabs;
+    if (this.mineOf === all.length) return this.mine;
+    const b = this.manifest.layout.bounds;
+    for (let i = Math.max(0, this.mineOf); i < all.length; i++) {
+      const p = all[i];
+      if (p.kind === 'wild') continue;
+      if (this.owns(p)) this.mine.push(p);
+    }
+    this.mineOf = all.length;
+    if (this.lastMissing.length < all.length) {
+      const grown = new Int32Array(all.length);
+      grown.set(this.lastMissing);
+      this.lastMissing = grown;
+    }
+    return this.mine;
+  }
+
+  /**
+   * Put the town on its feet: a body for every villager where the sim says they are, the nodes
+   * drawn as the sim has them, and every build job brought to the state the sim left it in
+   * (jobs the builders finished while nobody watched are completed, open ones repaired down to
+   * what they still need).
+   */
+  hydrate(): void {
+    if (this.hydrated) return;
+    this.hydrated = true;
+    const world = this.world;
     this.unsubscribeProps = this.field.onChange((prop, shattered) => {
       this.watch.add(prop.prefabId);
       for (const c of prop.cells) {
@@ -167,14 +267,9 @@ export class VillageRuntime {
         else this.propGaps.delete(k);
       }
     });
-    for (const id of Object.keys(manifest.places) as PlaceId[]) {
-      const name = manifest.places[id].prefab;
-      if (!name) continue;
-      const p = prefabs.prefabs.find((q) => q.name === name);
-      if (p && !this.placeByPrefab.has(p.id)) this.placeByPrefab.set(p.id, id);
-    }
     // Remember where each prefab was last hit so the job points at the crater, not the centre.
     this.unsubscribe = world.onChange((x, y, z) => {
+      if (!this.inBounds(x, z, 32)) return;
       const p = this.prefabs.prefabAt(x, y, z);
       if (p) this.lastDamageAt[p.id] = { x, y, z };
     });
@@ -184,14 +279,104 @@ export class VillageRuntime {
         spotKey: '', claim: null, swing: 0, repairBudget: 0, site: null, blocked: false, override: false,
       });
     }
+    this.catchUpBuilds();
     this.attach();
   }
 
+  /**
+   * Take the bodies away: the sim carries the town on headlessly. A live raid goes to the dice
+   * (as a time skip does), claims and path requests are dropped, and nothing more is applied to
+   * the voxels until `hydrate()`.
+   */
+  dehydrate(): void {
+    if (!this.hydrated) return;
+    const raid = this.sim.state.cave.raid;
+    if (raid && raid.live) {
+      this.sim.report({ type: 'raidAbandon', id: raid.id, remaining: this.raidHost?.abandon() ?? 0 });
+      this.handleEvents(this.sim.drainEvents(), true);
+    }
+    this.awayJobs.clear();
+    const jobs = this.sim.state.jobs;
+    for (let i = 0; i < jobs.length; i++) if (jobs[i].prefabId >= 0) this.awayJobs.set(jobs[i].prefabId, jobs[i].missing);
+    this.hydrated = false;
+    for (const a of this.actors) a.body.setGoal(null);
+    this.actors.length = 0;
+    this.claims.clear();
+    this.propGaps.clear();
+    this.fx.length = 0;
+    this.unsubscribe?.();
+    this.unsubscribeProps?.();
+    this.unsubscribe = this.unsubscribeProps = null;
+    this.setSimEmbodied(false);
+    const left = this.sim.drainEvents();
+    if (left.length > 0) this.handleEvents(left, true);
+  }
+
+  /** The realm made a new sim for this settlement (a rerolled realm): follow it from now on. */
+  rebind(sim: VillageSim): void {
+    if (this.hydrated) {
+      // The old sim is gone: drop the bodies without reporting anything to it.
+      this.raidHost?.abandon();
+      this.hydrated = false;
+      for (const a of this.actors) a.body.setGoal(null);
+      this.actors.length = 0;
+      this.claims.clear();
+      this.unsubscribe?.();
+      this.unsubscribeProps?.();
+      this.unsubscribe = this.unsubscribeProps = null;
+    }
+    this.awayJobs.clear();
+    this.fx.length = 0;
+    this.sim = sim;
+  }
+
+  /** Bring every build job that was open when the bodies left to where the sim has it now. */
+  private catchUpBuilds(): void {
+    if (this.awayJobs.size === 0) return;
+    const avoid = this.opts.avoid?.() ?? undefined;
+    for (const [prefabId, was] of this.awayJobs) {
+      const p = this.prefabs.prefabs[prefabId];
+      if (!p) continue;
+      const job = this.jobFor(prefabId);
+      const have = this.missingOf(p);
+      const want = job ? Math.min(have, job.missing) : 0;
+      if (have <= want || was <= want) continue;
+      // Walls first, then the furniture (PROP_COST each), exactly as a builder works.
+      const placed = this.prefabs.repairPrefab(p.id, want === 0 ? Infinity : have - want, avoid).length;
+      this.stats.voxelsPlaced += placed;
+      const owed = have - want - placed;
+      if (want === 0) this.field.restoreForPrefab(p.id, Infinity, avoid);
+      else if (owed >= PROP_COST && p.missingVoxels === 0) this.field.restoreForPrefab(p.id, Math.floor(owed / PROP_COST), avoid);
+    }
+    this.awayJobs.clear();
+  }
+
+  private jobFor(prefabId: number): BuildJob | null {
+    const jobs = this.sim.state.jobs;
+    for (let i = 0; i < jobs.length; i++) if (jobs[i].prefabId === prefabId) return jobs[i];
+    return null;
+  }
+
+  private setSimEmbodied(on: boolean): void {
+    if (this.opts.embody) this.opts.embody(on);
+    else this.sim.setEmbodied(on);
+  }
+
   dispose(): void {
-    this.unsubscribe();
-    this.unsubscribeProps();
+    this.unsubscribe?.();
+    this.unsubscribeProps?.();
+    this.unsubscribe = this.unsubscribeProps = null;
     this.unsubscribeMissing();
-    this.paths.dispose();
+    if (this.ownPaths) this.paths.dispose();
+  }
+
+  /** Index into SPEEDS. */
+  get speedIndex(): number {
+    return this.clock.speedIndex;
+  }
+
+  set speedIndex(i: number) {
+    this.clock.speedIndex = i;
   }
 
   get speed(): number {
@@ -200,6 +385,7 @@ export class VillageRuntime {
 
   /** Start over with a brand-new village (Shift+G). The voxel world is left as it is. */
   restart(seed: number): void {
+    if (this.external) throw new Error('VillageRuntime.restart: the realm owns this sim (use rebind)');
     this.seed = seed;
     this.raidHost?.abandon();
     this.sim = createVillageSim({ seed, layout: this.manifest.layout, config: this.opts.config });
@@ -208,8 +394,10 @@ export class VillageRuntime {
 
   /** Embody every villager where the sim says they are and draw every node. */
   private attach(): void {
-    this.sim.setEmbodied(true);
-    this.sim.drainEvents();
+    this.setSimEmbodied(true);
+    // Whatever fired before the bodies existed belongs to whoever keeps the town's society.
+    const queued = this.sim.drainEvents();
+    if (queued.length > 0) this.opts.ingest?.(queued);
     this.claims.clear();
     this.acc = 0;
     for (const a of this.actors) {
@@ -226,7 +414,7 @@ export class VillageRuntime {
     for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
     for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
     for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
-    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = 0; // any standing damage is re-reported
+    for (const p of this.watchList()) this.lastMissing[p.id] = 0; // any standing damage is re-reported
     this.watchAll = true;
     this.reconcile();
   }
@@ -252,10 +440,29 @@ export class VillageRuntime {
   // ------------------------------------------------------------------ frame
 
   update(dt: number): void {
+    const steps = this.beginFrame(dt);
+    if (steps === 0) return;
+    for (let s = 0; s < steps; s++) {
+      if (this.ownPaths) this.paths.update(steps > 1 ? 1 : 1.5);
+      this.stepBodies(dt);
+    }
+    this.endFrame(dt);
+  }
+
+  /**
+   * First third of a frame: the clock (when this runtime owns it) and the sim's instructions.
+   * Returns how many body sub-steps the frame needs (0 = no bodies). The realm, which owns the
+   * clock and the path service, calls the three parts itself for every hydrated town.
+   */
+  beginFrame(dt: number): number {
     const speed = this.speed;
-    const t0 = now();
+    this.frameAt = now();
     if (this.blameTimer > 0) this.blameTimer -= dt;
-    if (speed > 0) {
+    if (!this.hydrated) {
+      this.simMs = this.npcMs = 0;
+      return 0;
+    }
+    if (speed > 0 && !this.external) {
       this.acc += dt * MINUTES_PER_SECOND * speed;
       let ticks = Math.floor(this.acc);
       this.acc -= ticks;
@@ -267,18 +474,23 @@ export class VillageRuntime {
     }
     this.reconcile();
     const t1 = now();
-    this.simMs = t1 - t0;
-
+    this.simMs = t1 - this.frameAt;
+    this.frameAt = t1;
     // Bodies walk in real time; at xN the frame is sub-stepped so they keep up with the clock.
-    const steps = Math.max(1, speed);
-    for (let s = 0; s < steps; s++) {
-      this.paths.update(steps > 1 ? 1 : 1.5);
-      for (const a of this.actors) {
-        a.body.update(dt);
-        this.handleBody(a);
-      }
-      if (speed > 0) this.builders(dt);
+    return Math.max(1, speed);
+  }
+
+  /** One body sub-step (after the path service has had its turn). */
+  stepBodies(dt: number): void {
+    for (const a of this.actors) {
+      a.body.update(dt);
+      this.handleBody(a);
     }
+    if (this.speed > 0) this.builders(dt);
+  }
+
+  /** Last third of a frame: damage, the nodes and what the player's work did to them. */
+  endFrame(dt: number): void {
     this.watchTimer -= dt;
     if (this.watchTimer <= 0) {
       this.watchTimer = 0.35;
@@ -291,7 +503,7 @@ export class VillageRuntime {
       this.nodeTimer = 1;
       this.manifest.nodes.tick();
     }
-    this.npcMs = now() - t1;
+    this.npcMs = now() - this.frameAt;
   }
 
   drainFx(): RuntimeFx[] {
@@ -302,21 +514,34 @@ export class VillageRuntime {
 
   /** Jump the clock to the next occurrence of minute-of-day `mod` (N = skip to dawn / dusk). */
   skipTo(mod: number): void {
+    if (this.external) throw new Error('VillageRuntime.skipTo: the realm owns this clock');
     const S = this.sim.state;
     let delta = mod - (((S.minute % DAY) + DAY) % DAY);
     if (delta <= 0) delta += DAY;
-    const raid = S.cave.raid;
+    this.beginSkip();
+    for (let left = delta; left > 0; left -= 30) {
+      this.sim.tick(Math.min(30, left));
+      this.handleEvents(this.sim.drainEvents(), true);
+    }
+    this.endSkip();
+  }
+
+  /** The clock is about to jump: a live raid goes to the dice and the bodies let go of the sim. */
+  beginSkip(): void {
+    if (!this.hydrated) return;
+    const raid = this.sim.state.cave.raid;
     if (raid && raid.live) {
       // Nobody will be watching: the surviving raiders are settled by the dice.
       this.sim.report({ type: 'raidAbandon', id: raid.id, remaining: this.raidHost?.abandon() ?? 0 });
       this.handleEvents(this.sim.drainEvents(), true);
     }
-    this.sim.setEmbodied(false);
-    for (let left = delta; left > 0; left -= 30) {
-      this.sim.tick(Math.min(30, left));
-      this.handleEvents(this.sim.drainEvents(), true);
-    }
-    this.sim.setEmbodied(true);
+    this.setSimEmbodied(false);
+  }
+
+  /** The clock has landed: every body is put where the sim now has its villager. */
+  endSkip(): void {
+    if (!this.hydrated) return;
+    this.setSimEmbodied(true);
     for (const a of this.actors) {
       this.release(a);
       a.site = null;
@@ -330,9 +555,11 @@ export class VillageRuntime {
   /** The voxel world was restored to pristine (G): the economy carries on, the damage is gone. */
   onWorldReset(): void {
     this.sim.report({ type: 'worldReset' });
+    this.awayJobs.clear();
+    if (!this.hydrated) return; // the realm's bridge drains a headless town's events
     this.handleEvents(this.sim.drainEvents());
-    this.field.reset();
-    for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = this.missingOf(p);
+    if (!this.external) this.field.reset();
+    for (const p of this.watchList()) this.lastMissing[p.id] = this.missingOf(p);
     this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
     const S = this.sim.state;
     for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
@@ -348,12 +575,16 @@ export class VillageRuntime {
   // ------------------------------------------------------------------ sim events
 
   private handleEvents(events: SimEvent[], headless = false): void {
-    if (events.length > 0) this.onSimEvents?.(events, headless);
+    if (events.length > 0) {
+      this.opts.ingest?.(events);
+      this.onSimEvents?.(events, headless);
+    }
     for (const e of events) {
       switch (e.type) {
         case 'forceArrive': {
           if (headless) break;
           const a = this.actors[e.vid];
+          if (!a) break;
           const v = this.sim.state.villagers[e.vid];
           this.stats.forcedArrivals++;
           a.legKey = null;
@@ -428,7 +659,7 @@ export class VillageRuntime {
         continue;
       }
       // Freed: the bailiff unlocks the door (a body cannot path through intact bars).
-      if (v.action !== 'jailed' && v.action !== 'ko' && !a.body.hopping && this.inCell(a) && this.field.allIntact('jail_bars')) {
+      if (v.action !== 'jailed' && v.action !== 'ko' && !a.body.hopping && this.inCell(a) && this.field.allIntact(this.barTag)) {
         a.body.hopTo(this.manifest.jail.front, 0.5);
         a.legKey = null;
         a.spotKey = '';
@@ -554,7 +785,7 @@ export class VillageRuntime {
             if (avoidBlueprint && (this.prefabs.blueprintAt(cx, y, cz) !== 0 || this.prefabs.blueprintAt(cx, y + 1, cz) !== 0)) break;
             // ... nor where a shattered prop is about to be put back.
             if (avoidBlueprint && this.propGaps.size > 0 && (this.propGaps.has(w.index(cx, y, cz)) || this.propGaps.has(w.index(cx, y + 1, cz)))) break;
-            const d = dx * dx + dz * dz + Math.abs(y - FEET_Y) * 3;
+            const d = dx * dx + dz * dz + Math.abs(y - this.feetY) * 3;
             if (d < bestD) (bestD = d), (best = { x: cx, y, z: cz });
             break;
           }
@@ -580,7 +811,9 @@ export class VillageRuntime {
   private placeSpot(a: Actor, v: Villager, id: PlaceId | string, workish: boolean): Cell | null {
     const p = this.place(id);
     if (!p) return null;
-    const list = workish && p.work.length ? p.work : p.inside.length ? p.inside : [p.arrive];
+    // A bed to sleep in and a seat to eat at, where the building has them; else its free floor.
+    const rest = v.action === 'sleep' ? p.beds : v.action === 'eat' ? p.seats : undefined;
+    const list = workish && p.work.length ? p.work : rest && rest.length ? rest : p.inside.length ? p.inside : [p.arrive];
     return this.claimSpot(a, list);
   }
 
@@ -645,7 +878,7 @@ export class VillageRuntime {
     for (let i = 0; i < inmates.length; i++) if (inmates[i].vid === a.vid) k = i;
     const off = JAIL_SLOTS[k % JAIL_SLOTS.length];
     const cell = { x: J.cell.x + off.x, y: J.cell.y, z: J.cell.z + off.z };
-    if (this.inCell(a) || !this.field.allIntact('jail_bars')) return cell;
+    if (this.inCell(a) || !this.field.allIntact(this.barTag)) return cell;
     const b = a.body.position;
     if (Math.hypot(b.x - (J.front.x + 0.5), b.z - (J.front.z + 0.5)) < 1.8 && Math.abs(b.y - J.front.y) < 1.5) {
       this.release(a);
@@ -831,30 +1064,26 @@ export class VillageRuntime {
   }
 
   private watchDamage(): void {
-    const list = this.prefabs.prefabs;
-    if (this.lastMissing.length < list.length) {
-      const grown = new Int32Array(list.length);
-      grown.set(this.lastMissing);
-      this.lastMissing = grown;
-    }
+    const list = this.watchList();
     let reported = false;
     if (this.watchAll || !this.watchIncremental) {
       this.watch.clear();
       this.watchAll = false;
-      this.watched = list.length;
+      this.watched = this.prefabs.prefabs.length;
       for (let i = 0; i < list.length; i++) if (this.checkDamage(list[i])) reported = true;
-    } else if (this.watch.size > 0 || this.watched < list.length) {
+    } else if (this.watch.size > 0 || this.watched < this.prefabs.prefabs.length) {
       // Only what changed, plus anything registered since the last pass, in id order (the order
-      // a full pass reports in).
-      for (let i = this.watched; i < list.length; i++) this.watch.add(i);
-      this.watched = list.length;
+      // a full pass reports in). `checkDamage` drops what is not this settlement's.
+      const all = this.prefabs.prefabs;
+      for (let i = this.watched; i < all.length; i++) this.watch.add(i);
+      this.watched = all.length;
       const ids = this.watchIds;
       ids.length = 0;
       for (const id of this.watch) ids.push(id);
       this.watch.clear();
       ids.sort((a, b) => a - b);
       for (let i = 0; i < ids.length; i++) {
-        const p = list[ids[i]];
+        const p = all[ids[i]];
         if (p && this.checkDamage(p)) reported = true;
       }
     }
@@ -863,7 +1092,7 @@ export class VillageRuntime {
 
   /** Report a prefab whose repair work changed since it was last looked at. True when it had. */
   private checkDamage(p: PrefabInfo): boolean {
-    if (p.kind === 'wild') return false;
+    if (p.kind === 'wild' || !this.owns(p)) return false;
     const was = this.lastMissing[p.id], is = this.missingOf(p);
     if (was === is) return false;
     this.lastMissing[p.id] = is;
@@ -891,8 +1120,10 @@ export class VillageRuntime {
   }
 
   /** Deliver whatever the sim has queued (after a report made from outside `update`). */
-  pump(): void {
-    this.handleEvents(this.sim.drainEvents());
+  pump(headless = false): void {
+    const events = this.sim.drainEvents();
+    if (this.hydrated) this.handleEvents(events, headless);
+    else if (events.length > 0) this.opts.ingest?.(events);
   }
 
   /** The player just blew something up: damage seen in the next moments is theirs to answer for. */

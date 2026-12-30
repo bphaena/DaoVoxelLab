@@ -9,7 +9,7 @@ import type { Vector3 } from 'three';
 import * as THREE from 'three';
 import type { Block, Composer, EscalateMove, FlatterTarget, FlatterTone, MockTarget, OfferWhat, Part, RequestWhat, Suggestion } from '../social';
 import type { Bubble, ChronicleFilter, SocietyHud, TalkLine } from '../societyTypes';
-import type { GameContext } from '../types';
+import type { GameContext, LedgerTab } from '../types';
 import { el } from './dom';
 import { NEAR_DEPTH, projectPoint } from './project';
 
@@ -419,7 +419,7 @@ export class TalkPanel {
 
 const FILTER_NAMES: Record<ChronicleFilter, string> = { drama: 'Drama', you: 'Involving you', all: 'Everything' };
 
-/** Second page of the Village Ledger. Key-driven (the pointer stays locked): ←/→ tab, ↑/↓ filter. */
+/** The Ledger's tab strip and its Chronicle & Web page. Key-driven (the pointer stays locked): ←/→ tab, ↑/↓ filter. */
 export class ChroniclePane {
   readonly tabs: HTMLElement;
   readonly root: HTMLElement;
@@ -432,6 +432,9 @@ export class ChroniclePane {
   private readonly court: HTMLElement;
   private last: unknown = null;
   private tab = -1;
+  private list: readonly LedgerTab[] | null = null;
+  /** What the open tab shows. */
+  kind: LedgerTab['kind'] = 'books';
 
   constructor(tabsParent: HTMLElement, parent: HTMLElement) {
     this.tabs = el('div', 'dv-ledger-tabs', tabsParent);
@@ -453,20 +456,25 @@ export class ChroniclePane {
     this.regard = el('div', 'dv-chron-regard', right);
   }
 
-  update(h: SocietyHud, cols: HTMLElement, open: boolean): void {
-    if (!open) return;
-    if (h.ledgerTab !== this.tab) {
+  /** Draws the tabs and shows the page of the open one. Returns true when the tab changed. */
+  update(h: SocietyHud, tabList: readonly LedgerTab[], cols: HTMLElement, region: HTMLElement, open: boolean): boolean {
+    if (!open) return false;
+    let changed = false;
+    if (h.ledgerTab !== this.tab || tabList !== this.list) {
+      changed = true;
       this.tab = h.ledgerTab;
+      this.list = tabList;
+      this.kind = tabList[this.tab]?.kind ?? 'books';
       this.tabs.textContent = '';
-      el('span', `dv-ledger-tab${this.tab === 0 ? ' is-on' : ''}`, this.tabs, 'The Books');
-      el('span', `dv-ledger-tab${this.tab === 1 ? ' is-on' : ''}`, this.tabs, 'Chronicle & Web');
+      for (let i = 0; i < tabList.length; i++) el('span', `dv-ledger-tab${this.tab === i ? ' is-on' : ''}`, this.tabs, tabList[i].label);
       keyed(el('span', 'dv-ledger-tabhint', this.tabs), '[←][→] switch');
-      cols.style.display = this.tab === 0 ? '' : 'none';
-      this.root.classList.toggle('is-on', this.tab === 1);
+      cols.style.display = this.kind === 'books' ? '' : 'none';
+      region.style.display = this.kind === 'region' ? '' : 'none';
+      this.root.classList.toggle('is-on', this.kind === 'chronicle');
       this.last = null;
     }
     const C = h.chronicle;
-    if (this.tab !== 1 || !C || C === this.last) return;
+    if (this.kind !== 'chronicle' || !C || C === this.last) return changed;
     this.last = C;
 
     this.filters.textContent = '';
@@ -474,7 +482,7 @@ export class ChroniclePane {
     keyed(el('span', 'dv-ledger-tabhint', this.filters), `[↑][↓] filter · ${C.lines.length} of ${C.total} entries`);
 
     this.lines.textContent = '';
-    if (!C.lines.length) el('div', 'is-none', this.lines, 'Nothing yet. Give the village a day: someone will fall in love, or out.');
+    if (!C.lines.length) el('div', 'is-none', this.lines, 'Nothing yet. Give the town a day: someone will fall in love, or out.');
     for (const l of C.lines) {
       const row = el('div', `dv-chron-line is-${l.tone}`, this.lines);
       el('span', 'dv-chron-when', row, l.when);
@@ -501,6 +509,7 @@ export class ChroniclePane {
       el('span', 'is-num', row, `trust ${r.trust} · respect ${r.respect}`);
       el('span', `is-vote${r.backsYou ? ' is-yes' : ''}`, row, r.backsYou ? 'backs you' : '');
     }
+    return changed;
   }
 }
 

@@ -39,6 +39,8 @@ const COVER_RAYS: readonly (readonly [number, number, number])[] = [[0, 1, 0], [
 /** A held-down label never drops below this height above the building's floor (over the door, not on the step). */
 const MIN_ABOVE_FLOOR = 4.5;
 const MAX_KEEP_OUT = 4;
+/** Further than this from the player (voxels, on the ground plane) the lens is a camera of its own. */
+const LENS_LEASH = 24;
 
 interface Slot {
   sprite: THREE.Sprite;
@@ -155,7 +157,12 @@ export class BuildingLabels {
     const labels = this.labels, n = labels.length;
     if (!n) return;
     const ctx = this.ctx, camera = ctx.camera;
-    const p = ctx.player.state.position;
+    const eye = ctx.voxel.viewPosition;
+    // Distances are the player's, as long as the lens is with them. A lens that has left the
+    // player (a posed camera looking at another town) measures from itself: otherwise the far
+    // town shows the labels of the one the player stands in and none of its own.
+    const body = ctx.player.state.position;
+    const p = Math.hypot(eye.x - body.x, eye.z - body.z) > LENS_LEASH ? eye : body;
     const { target, rank, shown, sight, slotOf, rise, dist } = this;
 
     // 1. The rules: who is in play, and how strongly.
@@ -172,7 +179,6 @@ export class BuildingLabels {
 
     ctx.voxel.aimView();
     camera.updateMatrixWorld();
-    const eye = ctx.voxel.viewPosition;
     const tan = Math.tan((camera.fov * Math.PI) / 360);
     const aspect = camera.aspect;
     const v = this.v;

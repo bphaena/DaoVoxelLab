@@ -82,13 +82,34 @@ export class DojoMaster implements CombatTarget {
     return this.body.position;
   }
 
+  /** False while his town has no bodies: he is out of the scene and out of the fight. */
+  present = true;
+
+  /** The Dojo's town was hydrated / dehydrated: the master comes and goes with it. */
+  setPresent(on: boolean): void {
+    if (on === this.present) return;
+    this.present = on;
+    if (on) {
+      this.body.placeAt(this.spot);
+      this.ctx.scene.add(this.avatar.root);
+      this.ctx.combat.registerTarget(this);
+    } else {
+      this.endSpar(false, true);
+      if (this.panelOpen) this.close();
+      this.body.setGoal(null);
+      this.avatar.root.removeFromParent();
+      this.plate.sprite.visible = false;
+      this.ctx.combat.unregisterTarget(this);
+    }
+  }
+
   private get sim() {
     return this.runtime.sim;
   }
 
   /** In reach and free to talk? */
   inReach(): boolean {
-    if (this.sparring) return false;
+    if (this.sparring || !this.present) return false;
     const p = this.ctx.player.state.position, b = this.body.position;
     return Math.hypot(p.x - b.x, p.z - b.z) < REACH && Math.abs(p.y - b.y) < 3;
   }
@@ -298,6 +319,7 @@ export class DojoMaster implements CombatTarget {
   // ------------------------------------------------------------------ frame
 
   update(dt: number): void {
+    if (!this.present) return;
     const ctx = this.ctx, body = this.body;
     if (this.panelOpen) this.panelKeys();
     // A bolt that got through since last frame counts as a touch too.

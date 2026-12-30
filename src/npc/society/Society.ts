@@ -34,6 +34,13 @@ export interface SocietyDeps {
   guards: Guards;
   /** The forge desk, shared with the T / Y quick keys. Each returns the line to show. */
   forge: { temperLabel(): { label: string; detail: string; enabled: boolean }; temper(): string; donate(): string };
+  /**
+   * Realm mode: this town's bridge, kept by the `WorldBridge` (asked for again after a reroll).
+   * Left out, the society makes its own (the standalone village).
+   */
+  bridge?: () => SocialBridge;
+  /** Realm mode: the one set of view models every settlement's society writes while it is the player's town. */
+  hud?: SocietyHud;
 }
 
 const TONE_COLOR: Record<Tone, string> = { good: '#9be7a8', bad: '#ff9d88', neutral: '#ffd36b' };
@@ -75,12 +82,19 @@ export class Society {
   private wasJailed = false;
   private readonly unsubs: (() => void)[] = [];
   private readonly v1 = new THREE.Vector3();
+  /**
+   * False while this is not the town the player is in (or it has no bodies): it shows nothing,
+   * reads no keys and owns none of the shared view models.
+   */
+  active = true;
+  private readonly barTag: string;
 
   constructor(readonly deps: SocietyDeps) {
     this.ctx = deps.ctx;
     this.runtime = deps.runtime;
     this.vhud = deps.vhud;
-    this.hud = {
+    this.barTag = deps.runtime.manifest.jail.barTag;
+    this.hud = deps.hud ?? {
       talk: { open: false, serial: 0, vid: -1, name: '', role: '', doing: '', stance: 'neutral', earshot: [], private: false, quick: [], composer: null, log: [], followUps: [], actions: [], coin: 0 },
       bubbles: [],
       ledgerTab: 0,
@@ -101,27 +115,59 @@ export class Society {
     runtime.onBlamedDamage = (place, lost, x, y, z) => this.onBlamedDamage(place, lost, x, y, z);
     runtime.onAssault = (vid) => this.onAssault(vid);
     deps.guards.intercept = (vid, amount) => this.duels.playerStruck(vid, amount);
-    ctx.events.on('explosion', (e) => {
+    this.unsubs.push(ctx.events.on('explosion', (e) => {
       if (e.source !== 'enemy') this.blame = 1.2;
-    });
-    ctx.events.on('repair', (e) => {
-      this.repaired += e.voxels.length;
-    });
-    ctx.events.on('playerDamaged', () => {
+    }));
+    this.unsubs.push(ctx.events.on('repair', (e) => {
+      if (this.active) this.repaired += e.voxels.length;
+    }));
+    this.unsubs.push(ctx.events.on('playerDamaged', () => {
+      if (!this.active) return;
       if (this.talk.open) this.talk.close('You are under attack!');
       if (this.desk.open) this.desk.close();
-    });
+    }));
+    const bounds = runtime.manifest.layout.bounds;
     this.unsubs.push(ctx.voxel.props.onChange((prop, shattered) => {
-      if (prop.tag === 'jail_bars') runtime.sim.report({ type: 'jailBars', intact: ctx.voxel.props.allIntact('jail_bars') });
-      if (!shattered) return;
+      if (prop.tag === this.barTag) runtime.sim.report({ type: 'jailBars', intact: ctx.voxel.props.allIntact(this.barTag) });
+      if (!shattered || !runtime.hydrated) return;
       const c = ctx.voxel.props.centerOf(prop.id);
+      // Another town's furniture is another town's outrage.
+      if (bounds && (c.x < bounds.x0 || c.x > bounds.x1 + 1 || c.z < bounds.z0 || c.z > bounds.z1 + 1)) return;
       this.smashed.push({ tag: prop.tag, place: prop.place, kind: prop.propId, x: c.x, y: c.y, z: c.z });
     }));
-    ctx.voxel.onReset(() => runtime.sim.report({ type: 'jailBars', intact: true }));
     this.earned = runtime.sim.state.player.earnedTotal;
   }
 
+  /** Stop listening to the world (the realm is letting this settlement's view go). */
+  dispose(): void {
+    for (const off of this.unsubs) off();
+    this.unsubs.length = 0;
+  }
+
+  /** The voxels of this town were restored to pristine (G): the bars stand again. */
+  onWorldReset(): void {
+    this.runtime.sim.report({ type: 'jailBars', intact: true });
+  }
+
+  /**
+   * This town stops being where the player is (they crossed a border, or its bodies were taken
+   * away): close its panels and let go of the shared view models.
+   */
+  sleep(): void {
+    if (this.talk.open) this.talk.close();
+    if (this.desk.open) this.desk.close();
+    this.duels.reset();
+    this.hud.bubbles.length = 0;
+    this.queue.length = 0;
+    this.bubbleOf.clear();
+    this.smashed.length = 0;
+    this.repaired = 0;
+    this.hud.law = null;
+    this.setMouse();
+  }
+
   private makeBridge(): SocialBridge {
+    if (this.deps.bridge) return this.deps.bridge();
     const b = new SocialBridge(this.runtime.sim);
     // The runtime's own witnesses already tell the watch about blasts, blows and breakouts.
     b.directHeat = false;
@@ -147,7 +193,7 @@ export class Society {
   // ------------------------------------------------------------------ who is where, who can see
 
   private buildRects(): void {
-    const M = this.ctx.voxel.manifest, prefabs = this.ctx.voxel.prefabs.prefabs;
+    const M = this.runtime.manifest, prefabs = this.ctx.voxel.prefabs.prefabs;
     this.rects = [];
     for (const id of Object.keys(M.places)) {
       const name = M.places[id as keyof typeof M.places]?.prefab;
@@ -239,7 +285,7 @@ export class Society {
 
   /** Float a line over a villager's head (only if the player is near enough to hear it). */
   say(vid: number, text: string, tone: Tone = 'neutral', delay = 0, seconds = 0): void {
-    if (!text || this.viewDist(vid) > BUBBLE_RANGE) return;
+    if (!text || !this.active || this.viewDist(vid) > BUBBLE_RANGE) return;
     const life = seconds || Math.max(3.2, Math.min(7, 1.6 + text.length * 0.055));
     this.queue.push({ vid, text: text.length > 150 ? `${text.slice(0, 147)}...` : text, tone, delay, seconds: life });
   }
@@ -361,9 +407,12 @@ export class Society {
   }
 
   private onSimEvents(events: SimEvent[], headless: boolean): void {
-    this.bridge.ingest(events);
-    // Hours skipped in one go (N): the society lives through each minute of them.
-    if (headless) this.bridge.sync();
+    // In a realm the runtime hands its events to the realm's bridge itself, and the realm syncs it.
+    if (!this.deps.bridge) {
+      this.bridge.ingest(events);
+      // Hours skipped in one go (N): the society lives through each minute of them.
+      if (headless) this.bridge.sync();
+    }
     const S = this.runtime.sim.state;
     for (const e of events) {
       switch (e.type) {
@@ -395,7 +444,7 @@ export class Society {
         case 'chiefChanged':
           if (e.holder === PLAYER) {
             this.ctx.audio.play('repairComplete', 0.9, 0.8);
-            this.toast(`YOU ARE VILLAGE CHIEF · the Chief's Desk is yours at the ${this.bridge.placeName('hall')} ([O] from the Ledger)`, 'good');
+            this.toast(`YOU ARE CHIEF OF ${this.bridge.town.toUpperCase()} · the Chief's Desk is yours at the ${this.bridge.placeName('hall')} ([O] from the Ledger)`, 'good');
           }
           break;
         case 'commissionDone':
@@ -487,12 +536,12 @@ export class Society {
   // ------------------------------------------------------------------ the law: WANTED, the cell
 
   private cellPoint(out: THREE.Vector3): THREE.Vector3 {
-    const c = this.ctx.voxel.manifest.jail.cell;
+    const c = this.runtime.manifest.jail.cell;
     return out.set(c.x + 0.5, c.y, c.z + 0.5);
   }
 
   playerInCell(): boolean {
-    const c = this.ctx.voxel.manifest.jail.cell, p = this.ctx.player.state.position;
+    const c = this.runtime.manifest.jail.cell, p = this.ctx.player.state.position;
     return Math.abs(p.x - (c.x + 0.5)) <= 1.9 && Math.abs(p.z - (c.z + 0.5)) <= 1.9 && Math.abs(p.y - c.y) < 3;
   }
 
@@ -510,8 +559,8 @@ export class Society {
   private playerReleased(reason: string): void {
     this.wasJailed = false;
     if (reason === 'escape') return;
-    if (this.playerInCell() && this.ctx.voxel.props.allIntact('jail_bars')) {
-      const f = this.ctx.voxel.manifest.jail.front;
+    if (this.playerInCell() && this.ctx.voxel.props.allIntact(this.barTag)) {
+      const f = this.runtime.manifest.jail.front;
       this.ctx.player.teleport(this.v1.set(f.x + 0.5, f.y, f.z + 0.5), Math.PI, 0);
     }
     this.toast(reason === 'paid' ? 'FINE PAID · the bailiff unlocks the door' : reason === 'pardon' ? 'PARDONED · you are free' : 'SENTENCE SERVED · you are free', 'good');
@@ -539,8 +588,8 @@ export class Society {
     sim.playerPayFine();
     this.runtime.pump();
     this.ctx.audio.play('slot', 0.6, 1.1);
-    if (!q.jailed) this.toast(`FINE PAID · ${q.fine} coin to the village treasury — the watch stands down`, 'good');
-    return `You pay the fine: ${q.fine} coin to the village treasury.`;
+    if (!q.jailed) this.toast(`FINE PAID · ${q.fine} coin to the treasury of ${this.bridge.town} — the watch stands down`, 'good');
+    return `You pay the fine: ${q.fine} coin to the treasury of ${this.bridge.town}.`;
   }
 
   surrender(): string {
@@ -574,7 +623,7 @@ export class Society {
         lines: [
           `Sentence ends ${clockString(J.until)} (${left >= 60 ? `${Math.floor(left / 60)} h ${left % 60} min` : `${left} min`}) · [N] sleep it off`,
           q.canPay ? `[P] Pay the fine: ${q.fine} coin` : `The fine is ${q.fine} coin (you have ${S.player.coin})`,
-          'Or break the Iron Cell Bars and run - if a guard sees you, you are WANTED again',
+          'Or break the cell bars and run - if a guard sees you, you are WANTED again',
         ],
       };
       if (!this.hud.mouse && input.rawPressed('KeyP')) this.payFine();
@@ -627,7 +676,8 @@ export class Society {
 
   // ------------------------------------------------------------------ commands from the mouse panels
 
-  private dispatch(cmd: SocietyCmd): void {
+  /** A command from the mouse panels (the realm routes them to the town the player is in). */
+  dispatch(cmd: SocietyCmd): void {
     switch (cmd.type) {
       case 'say':
       case 'follow':
@@ -663,6 +713,12 @@ export class Society {
   update(dt: number): void {
     this.frame++;
     const sim = this.runtime.sim, S = sim.state, bridge = this.bridge;
+    if (!this.active) {
+      // Not the player's town: its society runs on (the realm's bridge syncs it), unseen.
+      bridge.drain();
+      this.smashed.length = 0;
+      return;
+    }
     this.placeTimer -= dt;
     if (this.placeTimer <= 0) {
       this.placeTimer = 0.5;
@@ -693,20 +749,23 @@ export class Society {
 
     const input = this.ctx.input;
     if (this.vhud.ledgerOpen) {
-      if (input.pressed('ArrowRight') || input.pressed('ArrowLeft')) {
-        this.hud.ledgerTab = 1 - this.hud.ledgerTab;
-        this.chronicleTimer = 0;
-        this.ctx.audio.play('ui', 0.5, 1.1);
-      }
-      if (this.hud.ledgerTab === 1) {
-        if (input.pressed('ArrowDown') || input.pressed('ArrowUp')) {
-          this.filter = (this.filter + (input.pressed('ArrowDown') ? 1 : FILTERS.length - 1)) % FILTERS.length;
+      // The realm owns the Ledger's tabs when there is one; alone, the village has its two.
+      if (!this.deps.hud) {
+        if (input.pressed('ArrowRight') || input.pressed('ArrowLeft')) {
+          this.hud.ledgerTab = 1 - this.hud.ledgerTab;
           this.chronicleTimer = 0;
+          this.ctx.audio.play('ui', 0.5, 1.1);
         }
-        this.chronicleTimer -= dt;
-        if (this.chronicleTimer <= 0) {
-          this.chronicleTimer = 1;
-          this.hud.chronicle = buildChronicle(this.bridge, FILTERS[this.filter]);
+        if (this.hud.ledgerTab === 1) {
+          if (input.pressed('ArrowDown') || input.pressed('ArrowUp')) {
+            this.filter = (this.filter + (input.pressed('ArrowDown') ? 1 : FILTERS.length - 1)) % FILTERS.length;
+            this.chronicleTimer = 0;
+          }
+          this.chronicleTimer -= dt;
+          if (this.chronicleTimer <= 0) {
+            this.chronicleTimer = 1;
+            this.hud.chronicle = buildChronicle(this.bridge, FILTERS[this.filter]);
+          }
         }
       }
       if (input.pressed('KeyO') && this.desk.canOpen()) {
@@ -753,6 +812,9 @@ const PROP_NAMES: Record<string, string> = {
   magistrate_desk: "the Magistrate's desk",
   jail_bars: 'the Iron Cell Bars',
   notice_board: 'the Village Notice Board',
+  'magistrate_desk@redstone': "the Magistrate's desk",
+  'jail_bars@redstone': 'the cell bars',
+  'notice_board@redstone': 'the notice board',
   spirit_crystal: 'the Spirit Crystal',
   imperial_throne: "the Elder's dragon seat",
   treasury_chest: 'the treasury chest',

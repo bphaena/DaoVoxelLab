@@ -157,15 +157,15 @@ export class Talk {
     const { runtime, deps, bridge } = this.soc, sim = runtime.sim, S = sim.state, cfg = sim.config, vid = this.vid;
     const v = S.villagers[vid], O = S.office, q = sim.fineQuote();
     const out: TalkAction[] = [];
-    if (vid === 0) out.push({ id: 'jobs', label: 'Village jobs', detail: 'Take work, collect your pay', enabled: true });
+    if (vid === deps.jobs.chiefVid) out.push({ id: 'jobs', label: 'Town jobs', detail: 'Take work, collect your pay', enabled: true });
     if (v.role === 'blacksmith') {
       const t = deps.forge.temperLabel();
       out.push({ id: 'temper', label: t.label, detail: t.detail, enabled: t.enabled });
       const L = S.player.loot;
-      out.push({ id: 'donate', label: 'Donate your pouch', detail: `${L.ore} ore + ${L.shards} shards to the village`, enabled: L.ore + L.shards > 0 });
+      out.push({ id: 'donate', label: 'Donate your pouch', detail: `${L.ore} ore + ${L.shards} shards to ${bridge.town}`, enabled: L.ore + L.shards > 0 });
     }
     if (q.wanted && (v.role === 'guard' || O.holder === vid)) {
-      out.push({ id: 'pay', label: `Pay the fine (${q.fine} coin)`, detail: 'To the village treasury: the watch stands down', enabled: q.canPay, tone: 'good' });
+      out.push({ id: 'pay', label: `Pay the fine (${q.fine} coin)`, detail: `To the treasury of ${bridge.town}: the watch stands down`, enabled: q.canPay, tone: 'good' });
       out.push({ id: 'surrender', label: 'Surrender', detail: `${Math.round((q.jailMin / 60) * 10) / 10} h in the cell`, enabled: true });
       if (v.role === 'guard') {
         const need = Math.max(1, Math.ceil((S.crime.heat - cfg.crimeWarned + 1) / Math.max(1, cfg.bribeHeatPerCoin)));
@@ -332,7 +332,7 @@ export class Talk {
     }
     const role = this.soc.bridge.social.people[vid + 1].role;
     if (vhud.prompt) vhud.prompt = { ...vhud.prompt, detail: `${vhud.prompt.detail ?? ''} · [E] Talk to ${v.name}` };
-    else vhud.prompt = { key: 'E', text: `Talk to ${v.name}`, detail: `${role} · ${this.parley(vid) ? (S.crime.level === 'hostile' ? 'after you: pay, surrender or bribe' : 'watching you: settle the fine') : `${this.soc.bridge.stance(vid)} toward you`}${vid === 0 ? ' · village jobs' : ''}` };
+    else vhud.prompt = { key: 'E', text: `Talk to ${v.name}`, detail: `${role} · ${this.parley(vid) ? (S.crime.level === 'hostile' ? 'after you: pay, surrender or bribe' : 'watching you: settle the fine') : `${this.soc.bridge.stance(vid)} toward you`}${vid === this.soc.deps.jobs.chiefVid ? ' · town jobs' : ''}` };
     if (input.pressed('KeyE')) this.openWith(vid);
   }
 }

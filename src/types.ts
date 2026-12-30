@@ -99,6 +99,16 @@ export interface GameState {
 // Module 1 — voxel system (src/voxel/*)
 // ============================================================================
 
+/** Inclusive voxel columns `x0..x1`, `z0..z1`: the ground one `resetTown` restores. */
+export interface ResetArea {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  /** What this ground is called, for the banner ("Redstone Gorge"). */
+  label?: string;
+}
+
 export interface Vec3i {
   x: number;
   y: number;
@@ -251,10 +261,13 @@ export interface IVoxelSystem {
   render(): void;
   /** Call on window resize. */
   resize(width: number, height: number): void;
-  /** Instantly restore the whole region (all voxels, not just prefabs) to its generated state. */
-  resetTown(): void;
-  /** Run `fn` after every `resetTown` (the village re-syncs crops, trees and bodies). */
-  onReset(fn: () => void): void;
+  /**
+   * Instantly restore the generated state (all voxels, not just prefabs): of the whole world, or
+   * with `area` of the chunks those voxel columns touch (one settlement).
+   */
+  resetTown(area?: ResetArea): void;
+  /** Run `fn` after every `resetTown` (the village re-syncs crops, trees and bodies), with the chunk-aligned area that was restored (none = everything). */
+  onReset(fn: (area?: ResetArea) => void): void;
   setNight(night: boolean): void;
   toggleDayNight(): void;
   /**
@@ -477,8 +490,18 @@ export interface BuildingLabel {
   open?: boolean;
 }
 
+/** One tab of the Ledger: a settlement's books, the realm's caravans and books, or the town's chronicle. */
+export interface LedgerTab {
+  kind: 'books' | 'region' | 'chronicle';
+  label: string;
+  /** `books`: the settlement whose ledger this tab shows. */
+  settlement?: number;
+}
+
 /** Everything the HUD needs from the village, rebuilt by the village module (the HUD only reads). */
 export interface VillageHudState {
+  /** The town the player is in (whose coin, law, wants and Ledger the HUD shows). */
+  settlement: string;
   day: number;
   clock: string;
   /** Sim speed multiplier (1 = 2 sim-minutes per second). 0 = frozen. */
@@ -503,11 +526,20 @@ export interface VillageHudState {
   ledgerOpen: boolean;
   /** Fresh snapshot while the Ledger is open (refreshed a few times a second), else the last one. */
   ledger: import('./sim/types').LedgerSnapshot | null;
+  /** The Ledger's tabs, left to right; `SocietyHud.ledgerTab` indexes them. */
+  ledgerTabs: LedgerTab[];
+  /** The whole realm (every settlement's books, the caravans, the realm's own audit) while the Ledger is open. */
+  realm: import('./sim/world/types').RealmSnapshot | null;
   perf: VillagePerf | null;
 }
 
 export interface IVillageSystem {
   update(dt: number): void;
+  /**
+   * The ground G restores: the bounds of the settlement the player stands in, or out in the
+   * wilds a patch around them (no settlement's sim hears of that).
+   */
+  resetBounds?(): ResetArea;
   readonly hud: VillageHudState;
   /** The social layer's view models: conversation, speech bubbles, chronicle, the law, the Chief's Desk. */
   readonly society: SocietyHud;

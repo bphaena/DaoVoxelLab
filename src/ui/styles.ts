@@ -453,6 +453,13 @@ const CSS = /* css */ `
 .dv-root.is-mouse .dv-hotbar,.dv-root.is-mouse .dv-vitals,.dv-root.is-mouse .dv-speed,.dv-root.is-mouse .dv-hint,.dv-root.is-mouse .dv-xh,.dv-root.is-mouse .dv-pips,.dv-root.is-mouse .dv-prompt,.dv-root.is-mouse .dv-job{opacity:0}
 
 .dv-ledger-tabrow{margin-top:7px}
+.dv-ledger-col.is-side{width:360px}
+.dv-ledger-table td.is-cargo{max-width:340px;color:var(--txt)}
+.dv-ledger-coin.is-none{color:var(--dim)}
+.dv-ledger-coin.is-bad span{color:#ff8a73}
+.dv-ledger-jobs>.is-feud,.dv-ledger-jobs>.is-tense{color:#ffb4a3}
+.dv-ledger-jobs>.is-allied{color:#9be7a8}
+.dv-vil-town{font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--qi);margin-bottom:1px}
 
 /* ------------------------------------------------------------------ compass strip (top centre) + alarm pointer */
 .dv-compass{position:absolute;left:50%;top:74px;width:340px;height:20px;margin-left:-170px;transition:opacity .18s}
