@@ -305,14 +305,23 @@ function planSmith(sim: SimCore, v: Villager, end: number): void {
     v.plan = [go(sim, 'forge', 'smelt'), work(sim, v, 'smelt', cfg.smeltMin)];
     return;
   }
-  const ironOut = Math.max(0, bin.iron - cfg.forgeIronKeep);
+  // A town that imports iron (it lands in the barn) lets the smith carry bars up to the forge.
+  const ironShort = cfg.forgeDrawsBarnIron && toolsLeft > 0 ? Math.max(0, toolsLeft * cfg.forgeIron - bin.iron) : 0;
+  const ironIn = Math.min(ironShort, barn.iron);
+  const needIron = ironIn > 0 && bin.iron < cfg.forgeIron;
+  const ironOut = ironIn > 0 ? 0 : Math.max(0, bin.iron - cfg.forgeIronKeep);
   const doneForDay = toolsLeft <= 0 && ironLeft <= 0;
   let toolsWanted = false;
   for (let i = 0; i < S.wants.length; i++) if (S.wants[i].kind === 'tools') toolsWanted = true;
   const needOre = ironLeft > 0 && bin.ore < cfg.smeltOre && barn.ore >= cfg.smeltOre;
   const needWood = (ironLeft > 0 || toolsLeft > 0) && bin.wood < 1 && barn.wood >= 1;
+  if (needIron && v.at === 'barn' && end - now >= 20) {
+    // Already at the barn (just delivered): take the bars straight back.
+    v.plan = [{ k: 'take', place: 'barn', good: 'iron', qty: ironIn }, go(sim, 'forge', 'bring iron'), { k: 'put', place: 'forge' }];
+    return;
+  }
   const outputs = bin.tools > 0 || ironOut > 0;
-  if (end - now >= roundTrip(sim, 'forge', 'barn') && (needOre || needWood || (outputs && (doneForDay || toolsWanted || bin.tools >= 2)))) {
+  if (end - now >= roundTrip(sim, 'forge', 'barn') && (needOre || needWood || needIron || (outputs && (doneForDay || toolsWanted || bin.tools >= 2)))) {
     const smelts = Math.max(0, Math.min(8, ironLeft > 0 ? ironLeft : cfg.quotas.iron));
     const ore = Math.max(0, smelts * cfg.smeltOre - bin.ore);
     const forges = toolsLeft > 0 ? toolsLeft : cfg.quotas.tools;
@@ -325,6 +334,7 @@ function planSmith(sim: SimCore, v: Villager, end: number): void {
       { k: 'put', place: 'barn' },
       { k: 'take', place: 'barn', good: 'wood', qty: wood },
       { k: 'take', place: 'barn', good: 'ore', qty: ore },
+      { k: 'take', place: 'barn', good: 'iron', qty: ironIn },
       go(sim, 'forge', 'bring ore'),
       { k: 'put', place: 'forge' },
     ];

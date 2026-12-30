@@ -1,7 +1,7 @@
 /** Daily rhythm of the village economy: orders, tax, wages, stock-take, the inn hearth, tool wear. */
 import type { Good, SimCore, Villager } from './types';
 import { DAY, dayOf, minuteOfDay } from './clock';
-import { GOODS, consume, emptyStock } from './goods';
+import { GOODS, consume, emptyStock, reserveOf } from './goods';
 import { usesTools } from './villagers';
 import { refreshWants } from './needs';
 
@@ -20,7 +20,7 @@ export function issueOrders(sim: SimCore, byChief: boolean): void {
   const barn = S.places.barn.bin, forge = S.places.forge.bin;
   if (byChief) {
     const q = cfg.quotas, m = cfg.quotaMax, r = cfg.reserve;
-    S.quotas.bread = q.bread + catchUp(barn.bread, r.bread, m.bread - q.bread, cfg.bakeBread);
+    S.quotas.bread = q.bread + catchUp(barn.bread, reserveOf(S, cfg, 'bread'), m.bread - q.bread, cfg.bakeBread);
     S.quotas.wood = q.wood + catchUp(barn.wood, r.wood, m.wood - q.wood, 1);
     S.quotas.ore = q.ore + catchUp(barn.ore + forge.ore, r.ore, m.ore - q.ore, 1);
     S.quotas.iron = q.iron + catchUp(barn.iron + Math.max(0, forge.iron - cfg.forgeIronKeep), r.iron, m.iron - q.iron, 1);
@@ -35,10 +35,10 @@ export function issueOrders(sim: SimCore, byChief: boolean): void {
 
 /** Stock-take: everything in the barn above the 3-day reserve is banked as surplus. */
 export function bankSurplus(sim: SimCore, byScribe: boolean): void {
-  const S = sim.state, barn = S.places.barn.bin, reserve = sim.config.reserve;
+  const S = sim.state, barn = S.places.barn.bin;
   for (let i = 0; i < BANKED.length; i++) {
     const g = BANKED[i];
-    const extra = barn[g] - reserve[g];
+    const extra = barn[g] - reserveOf(S, sim.config, g);
     if (extra > 0) {
       barn[g] -= extra;
       S.surplus[g] += extra;

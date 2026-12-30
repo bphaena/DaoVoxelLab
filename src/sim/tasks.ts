@@ -1,7 +1,7 @@
 /** Step execution: one call per villager per sim-minute. Travel -> interrupts -> the head of the plan. */
 import type { PlaceId } from './layout';
 import type { Good, SimCore, Step, Villager } from './types';
-import { GOODS, consume, produce, stockTotal } from './goods';
+import { GOODS, consume, harvestYieldOf, produce, stockTotal } from './goods';
 import { advanceChop, chopNeed, woodYield } from './nodes';
 import { FLAG, arrive, carryTotal, clearPlan, releaseHolds, setAction, setFlag, startTravel, usesTools } from './villagers';
 import { nearestBread, planNext, planSnack } from './planner';
@@ -118,8 +118,9 @@ function finishWork(sim: SimCore, v: Villager, step: WorkStep): void {
       if (p.state !== 'ripe') break;
       p.state = 'fallow';
       p.grown = 0;
-      v.carry.grain += cfg.harvestYield;
-      produce(S, 'grain', cfg.harvestYield);
+      const grain = harvestYieldOf(S, cfg);
+      v.carry.grain += grain;
+      produce(S, 'grain', grain);
       sim.emit({ type: 'nodeChanged', kind: 'plot', id: p.id });
       break;
     }

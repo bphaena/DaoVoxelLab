@@ -1,5 +1,5 @@
 /** Stock arithmetic + the audit that proves no good and no coin is ever conjured. */
-import type { Good, Stock, VillageState } from './types';
+import type { Good, SimConfig, Stock, VillageState } from './types';
 
 export const GOODS: readonly Good[] = ['grain', 'bread', 'wood', 'ore', 'iron', 'tools', 'shards'];
 
@@ -52,14 +52,15 @@ export function circulatingGoods(S: VillageState): Stock {
 
 /**
  * Per good: what exists minus what the books say should exist
- * (`initial + produced + imported - consumed - stolen`). All zeros when the village is honest.
+ * (`initial + produced + imported - consumed - stolen + tradeIn - tradeOut`). All zeros when the
+ * settlement is honest.
  */
 export function auditGoods(S: VillageState): Stock {
   const t = totalGoods(S);
   const a = S.audit;
   for (let i = 0; i < GOODS.length; i++) {
     const g = GOODS[i];
-    t[g] -= a.initial[g] + a.produced[g] + a.imported[g] - a.consumed[g] - a.stolen[g];
+    t[g] -= a.initial[g] + a.produced[g] + a.imported[g] - a.consumed[g] - a.stolen[g] + a.tradeIn[g] - a.tradeOut[g];
   }
   return t;
 }
@@ -76,7 +77,10 @@ export function walletsTotal(S: VillageState): number {
   return n;
 }
 
-/** treasury + every wallet + the player's purse. Constant for the life of the village. */
+/**
+ * treasury + every wallet + the player's purse. Equals `coinExpected + audit.coinNet`: constant for
+ * a standalone village, and moved only by `coinIn` / `coinOut` for a settlement in a realm.
+ */
 export function coinTotal(S: VillageState): number {
   return S.treasury + walletsTotal(S) + S.player.coin;
 }
@@ -95,4 +99,21 @@ export function anyNegative(S: VillageState): boolean {
   }
   for (let i = 0; i < GOODS.length; i++) if (S.surplus[GOODS[i]] < 0 || S.player.carry[GOODS[i]] < 0) return true;
   return false;
+}
+
+/** Grain one harvested plot gives, under the realm's `harvestMult` (exactly `harvestYield` with none). */
+export function harvestYieldOf(S: VillageState, cfg: SimConfig): number {
+  const m = S.modifiers.harvestMult;
+  return m === 1 ? cfg.harvestYield : Math.max(0, Math.round(cfg.harvestYield * m));
+}
+
+/**
+ * What the barn keeps back of a good. The realm's `reserveMult` (Famine) raises the grain and
+ * bread reserves; with no modifier this is exactly `config.reserve`.
+ */
+export function reserveOf(S: VillageState, cfg: SimConfig, good: Good): number {
+  const base = cfg.reserve[good];
+  const m = S.modifiers.reserveMult;
+  if (m === 1 || (good !== 'grain' && good !== 'bread')) return base;
+  return Math.max(0, Math.round(base * m));
 }

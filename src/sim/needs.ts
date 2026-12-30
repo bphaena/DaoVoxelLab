@@ -5,6 +5,7 @@
 import type { Good, SimCore, Want } from './types';
 import { ROLE_PLURAL, usesTools } from './villagers';
 import { placeName } from './places';
+import { reserveOf } from './goods';
 
 function listNames(names: string[]): string {
   if (names.length <= 3) return names.join(', ');
@@ -62,7 +63,7 @@ export function computeWants(sim: SimCore): Want[] {
   ];
   for (let i = 0; i < low.length; i++) {
     const g = low[i][0];
-    if (barn[g] * 2 < cfg.reserve[g]) push({ kind: 'stock', text: low[i][1], severity: 1, good: g, place: 'barn' });
+    if (barn[g] * 2 < reserveOf(S, cfg, g)) push({ kind: 'stock', text: low[i][1], severity: 1, good: g, place: 'barn' });
   }
   // The Chief's posted bounties.
   for (let i = 0; i < S.office.bounties.length; i++) {

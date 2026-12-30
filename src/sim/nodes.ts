@@ -60,6 +60,7 @@ function treeBucket(tree: Tree, cfg: SimConfig): number {
 export function tickNodes(sim: SimCore): void {
   const S = sim.state, cfg = sim.config;
   const ripeAt = cfg.growMin * 2;
+  const depleted = cfg.depletedVeins;
   for (let i = 0; i < S.plots.length; i++) {
     const p = S.plots[i];
     if (p.state !== 'growing') continue;
@@ -89,6 +90,7 @@ export function tickNodes(sim: SimCore): void {
   }
   for (let i = 0; i < S.veins.length; i++) {
     const v = S.veins[i];
+    if (depleted.length > 0 && depleted.indexOf(v.id) >= 0) continue; // worked out: never regrows
     if (v.ore >= cfg.veinCap) {
       v.regenMin = 0;
       continue;

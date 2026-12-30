@@ -5,6 +5,7 @@ import { emptyStock, stockTotal } from './goods';
 import { rngInt } from './rng';
 import { placePos } from './places';
 import { setClaim } from './nodes';
+import { EMERALD_HOLLOW_CAST as CAST } from './casts/emeraldHollow';
 
 export interface CastEntry {
   name: string;
@@ -13,27 +14,11 @@ export interface CastEntry {
   home: PlaceId;
   work: PlaceId;
 }
+/** One villager of a settlement's cast (the plan's name for a cast entry). */
+export type CastSpec = CastEntry;
 
-/** Plan §3.2: 17 named villagers. */
-export const CAST: readonly CastEntry[] = [
-  { name: 'Elder Bai Songhe', role: 'chief', shift: 'day', home: 'hall', work: 'hall' },
-  { name: 'Steward Wen Zhu', role: 'scribe', shift: 'day', home: 'scripture', work: 'hall' },
-  { name: 'Auntie Mai Xiang', role: 'baker', shift: 'day', home: 'bakery', work: 'bakery' },
-  { name: 'Tie Dachui', role: 'blacksmith', shift: 'day', home: 'forge', work: 'forge' },
-  { name: 'Madam Hu', role: 'innkeeper', shift: 'late', home: 'inn', work: 'inn' },
-  { name: 'Tian Da', role: 'farmer', shift: 'day', home: 'farmstead', work: 'farm' },
-  { name: 'Tian Er', role: 'farmer', shift: 'day', home: 'farmstead', work: 'farm' },
-  { name: 'He Miao', role: 'farmer', shift: 'day', home: 'farmstead', work: 'farm' },
-  { name: 'Lin Fu', role: 'woodcutter', shift: 'day', home: 'lodge', work: 'woods' },
-  { name: 'Lin Song', role: 'woodcutter', shift: 'day', home: 'lodge', work: 'woods' },
-  { name: 'Shi Tou', role: 'miner', shift: 'day', home: 'bunkhouse', work: 'mine' },
-  { name: 'Kuang Liang', role: 'miner', shift: 'day', home: 'bunkhouse', work: 'mine' },
-  { name: 'Mu Jiang', role: 'builder', shift: 'day', home: 'teahouse', work: 'barn' },
-  { name: 'Zhu Ping', role: 'builder', shift: 'day', home: 'teahouse', work: 'barn' },
-  { name: 'Captain Yue Feng', role: 'guard', shift: 'day', home: 'barracks', work: 'guardpost' },
-  { name: 'Luo Gang', role: 'guard', shift: 'late', home: 'barracks', work: 'guardpost' },
-  { name: 'Han Shan', role: 'guard', shift: 'night', home: 'barracks', work: 'guardpost' },
-];
+/** Emerald Hollow's 17 (the default cast). */
+export { CAST };
 
 export const ROLE_PLURAL: Record<Role, string> = {
   chief: 'The Chief', scribe: 'The Scribe', baker: 'The Baker', blacksmith: 'The Blacksmith', innkeeper: 'The Innkeeper',
@@ -67,10 +52,10 @@ export function carryTotal(v: Villager): number {
   return stockTotal(v.carry);
 }
 
-export function createVillagers(layout: VillageLayout, cfg: SimConfig, rng: { rng: number }): Villager[] {
+export function createVillagers(layout: VillageLayout, cfg: SimConfig, rng: { rng: number }, cast: readonly CastEntry[] = CAST): Villager[] {
   const out: Villager[] = [];
-  for (let i = 0; i < CAST.length; i++) {
-    const c = CAST[i];
+  for (let i = 0; i < cast.length; i++) {
+    const c = cast[i];
     const home = placePos(layout, c.home);
     out.push({
       id: i,

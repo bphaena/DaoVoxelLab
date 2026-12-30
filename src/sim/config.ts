@@ -188,6 +188,9 @@ export function defaultConfig(): SimConfig {
     rivalEveryDays: 6,
     rivalTax: 4,
     commissionMaxVoxels: 9000,
+
+    depletedVeins: [],
+    forgeDrawsBarnIron: false,
   };
 }
 

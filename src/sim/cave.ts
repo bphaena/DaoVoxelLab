@@ -17,14 +17,35 @@ import { placeName, placePos } from './places';
 import { clearPlan } from './villagers';
 import { shelterNear } from './crime';
 import { addXp } from './player';
+import { EMERALD_CAVE_MOUTH } from './layouts/emeraldHollow';
 
 export const CHAMBER_IDS: readonly ChamberId[] = ['grotto', 'camp', 'hall'];
-/** Where a raid pack leaves the cliff (matches the generated cave mouth). */
-export const CAVE_MOUTH = { x: 206, z: 76 };
-const RAID_TARGETS: readonly PlaceId[] = ['barn', 'bakery'];
+/** Emerald Hollow's cave mouth. Other settlements: `layout.caveMouth` (none = no cave). */
+export const CAVE_MOUTH = EMERALD_CAVE_MOUTH;
+const DEFAULT_RAID_TARGETS: readonly PlaceId[] = ['barn', 'bakery'];
 
-export function createCave(sim: { config: SimCore['config'] }, startMinute: number): CaveState {
+/** True unless the settlement was founded without a monster cave. */
+export function hasCave(sim: SimCore): boolean {
+  return !sim.features || sim.features.cave;
+}
+
+/** A raid that never comes (JSON-safe "never"). */
+export const NO_RAID = Number.MAX_SAFE_INTEGER;
+
+/** The bins a raid may go for: layout data, minus anything this settlement does not have. */
+function raidTargets(sim: SimCore): readonly PlaceId[] {
+  const wanted = sim.layout.raidTargets && sim.layout.raidTargets.length > 0 ? sim.layout.raidTargets : DEFAULT_RAID_TARGETS;
+  const out: PlaceId[] = [];
+  for (let i = 0; i < wanted.length; i++) if (sim.state.places[wanted[i]]) out.push(wanted[i]);
+  return out;
+}
+
+/** `enabled: false` (a settlement without a cave) gives an empty census and no raid, ever. */
+export function createCave(sim: { config: SimCore['config'] }, startMinute: number, enabled = true): CaveState {
   const cfg = sim.config;
+  if (!enabled) {
+    return { chambers: [], playerInside: false, nextRaidAt: NO_RAID, raid: null, nextRaidId: 1, raids: 0, raidsRepelled: 0, kills: 0, last: null };
+  }
   return {
     chambers: CHAMBER_IDS.map((id) => ({ id, total: cfg.chamberSize[id], alive: cfg.chamberSize[id], clearedAt: -1, respawns: 0 })),
     playerInside: false,
@@ -65,13 +86,16 @@ function scheduleNext(sim: SimCore): void {
 /** Send the pack out. Returns false when the cave is empty or a raid is already on the road. */
 export function startRaid(sim: SimCore, forced = false): boolean {
   const S = sim.state, cfg = sim.config, C = S.cave;
+  if (!hasCave(sim)) return false;
   if (C.raid) return false;
   if (!forced && !caveActive(C)) return false;
+  const targets = raidTargets(sim);
+  if (targets.length === 0) return false;
   const span = Math.max(0, cfg.raidSizeMax - cfg.raidSizeMin);
   const size = cfg.raidSizeMin + (span > 0 ? rngInt(S, span + 1) : 0);
   const slimes = Math.min(size - 1, 1 + rngInt(S, 2));
-  let target = RAID_TARGETS[0];
-  for (let i = 1; i < RAID_TARGETS.length; i++) if (foodAt(sim, RAID_TARGETS[i]) > foodAt(sim, target)) target = RAID_TARGETS[i];
+  let target = targets[0];
+  for (let i = 1; i < targets.length; i++) if (foodAt(sim, targets[i]) > foodAt(sim, target)) target = targets[i];
   const raid: RaidState = {
     id: C.nextRaidId++, startedAt: S.minute, target, goblins: size - slimes, slimes, live: false,
     resolveAt: S.minute + cfg.raidHeadlessMin, slain: 0, playerKills: 0, stolenBread: 0, stolenGrain: 0,
@@ -175,6 +199,7 @@ export function endRaid(sim: SimCore): void {
 }
 
 export function tickCave(sim: SimCore): void {
+  if (!hasCave(sim)) return; // no cave: no census, no respawns, no raids
   const S = sim.state, cfg = sim.config, C = S.cave;
   // Chambers refill behind the player's back, never in front of them.
   if (!C.playerInside) {

@@ -1,12 +1,12 @@
 /** Ledger snapshot: a read-only, human-readable view of the sim for the Tab panel and the tests. */
 import type { Good, LedgerSnapshot, SimCore, Stock, Villager } from './types';
 import { clockString, dayOf, minuteOfDay } from './clock';
-import { GOODS, circulatingGoods, coinTotal, goodsBalanced, walletsTotal } from './goods';
+import { GOODS, circulatingGoods, coinTotal, goodsBalanced, reserveOf, walletsTotal } from './goods';
 import { nodeLabel } from './nodes';
 import { placeName } from './places';
 import { findJobIndex } from './villagers';
 import { PAY_UNIT, martialLevel, swordMult, xpForNext } from './player';
-import { respawnInMin } from './cave';
+import { NO_RAID, hasCave, respawnInMin } from './cave';
 import { fineQuote } from './justice';
 import { partyName, petitionCheck } from './chief';
 import { PLAYER } from './types';
@@ -127,7 +127,7 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
     barn: barn[g],
     producedToday: S.today.produced[g],
     consumedToday: S.today.consumed[g],
-    reserve: cfg.reserve[g],
+    reserve: reserveOf(S, cfg, g),
     surplus: S.surplus[g],
   }));
   const P = S.player;
@@ -141,7 +141,12 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
     playerCoin: P.coin,
     coinTotal: coinTotal(S),
     coinExpected,
+    coinNet: S.audit.coinNet,
+    coinBalanced: coinTotal(S) === coinExpected + S.audit.coinNet,
     goodsBalanced: goodsBalanced(S),
+    settlement: { id: sim.id ?? 0, name: sim.name ?? 'Emerald Hollow' },
+    tradeIn: { ...S.audit.tradeIn },
+    tradeOut: { ...S.audit.tradeOut },
     taxRate: S.taxRate,
     quotas: { ...S.quotas },
     villagers: S.villagers.map((v) => ({
@@ -170,6 +175,7 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
     alarm: { level: S.crime.level, heat: S.crime.heat },
     stolen: { ...S.audit.stolen },
     cave: {
+      present: hasCave(sim),
       chambers: S.cave.chambers.map((c) => ({ id: c.id, alive: c.alive, total: c.total, respawnInMin: respawnInMin(sim, c.id) })),
       raid: S.cave.raid
         ? {
@@ -181,7 +187,7 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
             live: S.cave.raid.live,
           }
         : null,
-      nextRaidInMin: Math.max(0, S.cave.nextRaidAt - S.minute),
+      nextRaidInMin: hasCave(sim) && S.cave.nextRaidAt < NO_RAID ? Math.max(0, S.cave.nextRaidAt - S.minute) : -1,
       raids: S.cave.raids,
       raidsRepelled: S.cave.raidsRepelled,
       last: S.cave.last ? { ...S.cave.last } : null,

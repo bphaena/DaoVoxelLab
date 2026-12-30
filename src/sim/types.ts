@@ -466,6 +466,39 @@ export interface Audit {
   imported: Stock;
   /** Carried off by raiders (gone for good). */
   stolen: Stock;
+  /** Coin that came in from outside minus coin that left (`coinIn - coinOut`, cumulative). 0 for a standalone village. */
+  coinNet: number;
+  /** Goods that arrived from outside the settlement (cumulative). */
+  tradeIn: Stock;
+  /** Goods that left the settlement (cumulative). */
+  tradeOut: Stock;
+}
+
+/** Realm-level pressure on a settlement (Famine, Feast). 1 / 1 = none. */
+export interface Modifiers {
+  /** Multiplies the harvest recipe's yield. */
+  harvestMult: number;
+  /** Multiplies the grain and bread reserves (what the barn keeps back, and so what food is worth). */
+  reserveMult: number;
+}
+
+/**
+ * What the player carries from one settlement to the next. Everything else on `PlayerEconomy`
+ * (job, carried goods, standing, heat, a cell) belongs to the town it was earned in.
+ */
+export interface Purse {
+  coin: number;
+  loot: Loot;
+  xp: number;
+  skills: boolean[];
+  swordTier: number;
+  kills: number;
+}
+
+/** Which optional systems a settlement runs. */
+export interface SettlementFeatures {
+  /** A monster cave that sends raids. False = the cave module is a no-op. */
+  cave: boolean;
 }
 
 export interface Quotas {
@@ -526,6 +559,7 @@ export interface VillageState {
   justice: JusticeState;
   office: OfficeState;
   stats: VillageStats;
+  modifiers: Modifiers;
 }
 
 // ---------------------------------------------------------------------------- config
@@ -728,6 +762,14 @@ export interface SimConfig {
   rivalEveryDays: number;
   rivalTax: number;
   commissionMaxVoxels: number;
+
+  /** Vein ids that are worked out: they start empty and never regrow. */
+  depletedVeins: number[];
+  /**
+   * When the forge is out of iron the smith fetches bars from the barn (imported iron arrives
+   * there). Off for a standalone village, whose iron is only ever smelted at the forge itself.
+   */
+  forgeDrawsBarnIron: boolean;
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -836,8 +878,16 @@ export interface LedgerSnapshot {
   walletsTotal: number;
   playerCoin: number;
   coinTotal: number;
+  /** Founding coin (`treasuryStart + villagers x walletStart`). */
   coinExpected: number;
+  /** Coin in from outside minus coin out (0 for a standalone village). */
+  coinNet: number;
+  /** `coinTotal === coinExpected + coinNet`. */
+  coinBalanced: boolean;
   goodsBalanced: boolean;
+  settlement: { id: number; name: string };
+  tradeIn: Stock;
+  tradeOut: Stock;
   taxRate: number;
   quotas: Quotas;
   villagers: LedgerVillagerRow[];
@@ -846,6 +896,8 @@ export interface LedgerSnapshot {
   alarm: { level: AlarmLevel; heat: number };
   stolen: Stock;
   cave: {
+    /** False for a settlement without a monster cave (then `chambers` is empty and `nextRaidInMin` is -1). */
+    present: boolean;
     chambers: { id: ChamberId; alive: number; total: number; respawnInMin: number }[];
     raid: { target: PlaceId; targetName: string; size: number; slain: number; stolen: number; live: boolean } | null;
     nextRaidInMin: number;
@@ -898,5 +950,13 @@ export interface SimCore {
   state: VillageState;
   config: SimConfig;
   layout: VillageLayout;
+  /**
+   * Settlement id, display name and optional systems. Optional so a bare `{ state, config, layout,
+   * emit }` handle (the read-only helpers the 3D layer calls) is still a core: absent means
+   * settlement 0, 'Emerald Hollow', with a cave.
+   */
+  id?: number;
+  name?: string;
+  features?: SettlementFeatures;
   emit(e: SimEvent): void;
 }

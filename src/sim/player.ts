@@ -4,7 +4,7 @@
  */
 import type { Good, Loot, PlayerEconomy, PlayerJob, PlayerWorkKind, SimConfig, SimCore, Stock } from './types';
 import { dayOf } from './clock';
-import { consume, emptyStock, produce } from './goods';
+import { consume, emptyStock, harvestYieldOf, produce } from './goods';
 import { isWanted } from './needs';
 import { woodYield } from './nodes';
 
@@ -72,7 +72,7 @@ export function playerWork(sim: SimCore, kind: PlayerWorkKind, nodeId: number): 
       if (p.state !== 'ripe') return fail('not ripe');
       need = cfg.swingsHarvest;
       good = 'grain';
-      qty = cfg.harvestYield;
+      qty = harvestYieldOf(S, cfg);
     } else {
       if (p.state !== 'fallow') return fail('not fallow');
       need = cfg.swingsSow;

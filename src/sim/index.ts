@@ -6,16 +6,17 @@
  * travel legs the sim emits and reports back what really happened in the voxel world.
  */
 import type { PlaceId, VillageLayout } from './layout';
-import { defaultLayout } from './layout';
+import { defaultLayout, layoutExtent, placeOf } from './layout';
 import type {
-  DeepPartial, FarmPlot, LedgerSnapshot, Loot, OreVein, PlayerJob, PlayerWorkKind, SimConfig, SimCore, SimEvent,
-  SimReport, Stock, Tree, VillageState,
+  DeepPartial, FarmPlot, LedgerSnapshot, Loot, Modifiers, OreVein, PlayerJob, PlayerWorkKind, Purse, SettlementFeatures, SimConfig,
+  SimCore, SimEvent, SimReport, Stock, Tree, VillageState,
 } from './types';
 import { makeConfig } from './config';
 import { coinTotal, emptyStock, totalGoods } from './goods';
 import { rngFork, rngInt } from './rng';
 import { createPlaces } from './places';
-import { arrive, clearPlan, createVillagers, setAction, villagerPosition } from './villagers';
+import { CAST, arrive, clearPlan, createVillagers, setAction, villagerPosition } from './villagers';
+import type { CastSpec } from './villagers';
 import { tickNodes } from './nodes';
 import { tickEconomy } from './economy';
 import { stepVillager } from './tasks';
@@ -29,7 +30,9 @@ import {
   playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote,
 } from './player';
 import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
-import { hashState, parseSave, serializeSim } from './serialize';
+import { checkSave, hashState, parseSave, saveFile, serializeSim } from './serialize';
+import type { SaveFile, SaveMeta } from './serialize';
+import { coinIn, coinOut, playerEnter, playerLeave, setModifiers, tradeAvailable, tradeIn, tradeOut } from './external';
 import { makeSnapshot } from './snapshot';
 import { emptySocial } from './social';
 import type { CaseSpec, FineQuote } from './justice';
@@ -48,10 +51,16 @@ export * from './types';
 export * from './layout';
 export { defaultConfig, makeConfig } from './config';
 export { DAY, clockString, dayOf, minuteOfDay, phaseOf } from './clock';
-export { GOODS, auditGoods, anyNegative, circulatingGoods, coinTotal, emptyStock, goodsBalanced, totalGoods, walletsTotal } from './goods';
+export {
+  GOODS, auditGoods, anyNegative, circulatingGoods, coinTotal, emptyStock, goodsBalanced, harvestYieldOf, reserveOf, totalGoods, walletsTotal,
+} from './goods';
 export { plotStage, plotFraction, treeStage, veinOre, nodePos, nodeLabel } from './nodes';
 export type { TreeStage } from './nodes';
 export { CAST, FLAG, villagerPosition, travelMinutes } from './villagers';
+export type { CastEntry, CastSpec } from './villagers';
+export { EMERALD_HOLLOW_CAST } from './casts/emeraldHollow';
+export { emptyPurse } from './external';
+export type { SaveFile, SaveMeta } from './serialize';
 export { placeName, placePos } from './places';
 export { computeWants, isWanted } from './needs';
 export { describeAction, describeLocation } from './snapshot';
@@ -69,15 +78,30 @@ export type { MemoryEntry, Relation } from './social';
 
 export interface VillageSimOptions {
   seed?: number;
+  /** Absolute world coordinates. Default: Emerald Hollow. */
   layout?: VillageLayout;
   config?: DeepPartial<SimConfig>;
+  /** Who lives here: any size, any role mix. Default: Emerald Hollow's 17. */
+  cast?: readonly CastSpec[];
+  /** Settlement id in the realm (0 for a standalone village). */
+  id?: number;
+  /** Display name. Default 'Emerald Hollow'. */
+  name?: string;
+  /** Optional systems. Default `{ cave: true }`. */
+  features?: Partial<SettlementFeatures>;
 }
 
 export interface VillageSim {
   readonly state: VillageState;
   readonly config: SimConfig;
   readonly layout: VillageLayout;
-  /** treasury + wallets + player coin at creation; `coinTotal(state)` must always equal this. */
+  readonly id: number;
+  readonly name: string;
+  readonly features: SettlementFeatures;
+  /**
+   * treasury + wallets + player coin at creation. `coinTotal(state)` always equals
+   * `coinExpected + state.audit.coinNet`; for a standalone village `coinNet` is 0.
+   */
   readonly coinExpected: number;
   /** Advance the sim by whole sim-minutes (default 1). */
   tick(minutes?: number): void;
@@ -87,7 +111,26 @@ export interface VillageSim {
   drainEvents(): SimEvent[];
   snapshot(): LedgerSnapshot;
   serialize(): string;
+  /** The save as plain data (what `serialize` stringifies): lets a realm save nest its towns. */
+  toSave(): SaveFile;
   hash(): string;
+
+  // ---- the only doors in or out of the settlement (realm ledger)
+  /** Treasury -> outside. Clamped; returns what actually left. */
+  coinOut(amount: number, reason: string): number;
+  /** Outside -> treasury. Returns what arrived. */
+  coinIn(amount: number, reason: string): number;
+  /** What could be sold right now: banked surplus + barn stock above its reserve. */
+  tradeAvailable(good: Good): number;
+  /** Goods -> outside, from the banked surplus first, then barn stock above its reserve. Returns what left. */
+  tradeOut(good: Good, qty: number): number;
+  /** Outside -> the barn. Returns what arrived. */
+  tradeIn(good: Good, qty: number): number;
+  /** The player walks out with coin, loot, XP, skills, sword tier and kills. */
+  playerLeave(): Purse;
+  playerEnter(purse: Purse): void;
+  /** Realm pressure (Famine / Feast): scales the harvest recipe and the food reserves. */
+  setModifiers(m: Partial<Modifiers>): void;
   /** Hydrate / dehydrate every villager (per-villager: set `state.villagers[i].embodied`). */
   setEmbodied(on: boolean): void;
   playerTakeJob(job: PlayerJob | null): void;
@@ -148,7 +191,7 @@ export interface VillageSim {
   pardon(vid: number): boolean;
 }
 
-function createState(seed: number, layout: VillageLayout, cfg: SimConfig): VillageState {
+function createState(seed: number, layout: VillageLayout, cfg: SimConfig, cast: readonly CastSpec[], features: SettlementFeatures): VillageState {
   const init = rngFork(seed, 'init');
   const ripeAt = cfg.growMin * 2;
   const plots: FarmPlot[] = layout.plots.map((p, i) => {
@@ -163,21 +206,26 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
     }
     return { id: t.id, species: t.species, state: 'mature', grownMin: 0, chopMin: 0, claimedBy: -1 };
   });
-  const veins: OreVein[] = layout.veins.map((v) => ({ id: v.id, ore: cfg.veinCap, regenMin: 0, claimedBy: -1 }));
+  const veins: OreVein[] = layout.veins.map((v) => ({
+    id: v.id, ore: cfg.depletedVeins.indexOf(v.id) >= 0 ? 0 : cfg.veinCap, regenMin: 0, claimedBy: -1,
+  }));
   const state: VillageState = {
     version: 1,
     seed,
     rng: rngFork(seed, 'village').rng,
     minute: cfg.startMinute,
     places: createPlaces(layout, cfg),
-    villagers: createVillagers(layout, cfg, init),
+    villagers: createVillagers(layout, cfg, init, cast),
     plots,
     trees,
     veins,
     treasury: cfg.treasuryStart,
     taxRate: cfg.taxRates[1],
     surplus: emptyStock(),
-    audit: { initial: emptyStock(), produced: emptyStock(), consumed: emptyStock(), imported: emptyStock(), stolen: emptyStock() },
+    audit: {
+      initial: emptyStock(), produced: emptyStock(), consumed: emptyStock(), imported: emptyStock(), stolen: emptyStock(),
+      coinNet: 0, tradeIn: emptyStock(), tradeOut: emptyStock(),
+    },
     today: { produced: emptyStock(), consumed: emptyStock() },
     quotas: { ...cfg.quotas },
     ordersDay: 0,
@@ -187,7 +235,7 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
     nextJobId: 1,
     wants: [],
     crime: { heat: 0, level: 'calm', lastCrimeMinute: -1, x: 0, z: 0, incidents: 0, holdUntil: 0 },
-    cave: createCave({ config: cfg }, cfg.startMinute),
+    cave: createCave({ config: cfg }, cfg.startMinute, features.cave),
     player: createPlayer(),
     social: emptySocial(),
     justice: emptyJustice(),
@@ -197,6 +245,7 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
       wagesPaid: 0, taxCollected: 0, ordersByChief: 0, ordersAuto: 0, bankedByScribe: 0, bankedAuto: 0,
       maxHunger: 0, starvingMinutes: 0, stolenFood: 0, shelterMinutes: 0,
     },
+    modifiers: { harvestMult: 1, reserveMult: 1 },
   };
   for (let i = 0; i < state.villagers.length; i++) if (state.villagers[i].role === 'chief') state.office.holder = i;
   state.office.history[0].holder = state.office.holder;
@@ -204,12 +253,15 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
   return state;
 }
 
-function build(state: VillageState, config: SimConfig, layout: VillageLayout, customLayout: boolean): VillageSim {
+function build(state: VillageState, config: SimConfig, layout: VillageLayout, customLayout: boolean, meta: SaveMeta): VillageSim {
   let events: SimEvent[] = [];
   const core: SimCore = {
     state,
     config,
     layout,
+    id: meta.id,
+    name: meta.name,
+    features: meta.features,
     emit(e: SimEvent) {
       events.push(e);
       // Two facts cross module lines: a conviction shakes the Chief's seat, a finished job may be his order.
@@ -404,6 +456,9 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     state,
     config,
     layout,
+    id: meta.id,
+    name: meta.name,
+    features: meta.features,
     coinExpected,
     tick(minutes = 1) {
       const n = Math.max(0, Math.floor(minutes));
@@ -416,8 +471,17 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
       return out;
     },
     snapshot: () => makeSnapshot(core, coinExpected),
-    serialize: () => serializeSim(state, config, customLayout ? layout : null),
+    serialize: () => serializeSim(state, config, customLayout ? layout : null, meta),
+    toSave: () => saveFile(state, config, customLayout ? layout : null, meta),
     hash: () => hashState(state),
+    coinOut: (amount, reason) => coinOut(core, amount, reason),
+    coinIn: (amount, reason) => coinIn(core, amount, reason),
+    tradeAvailable: (good) => tradeAvailable(core, good),
+    tradeOut: (good, qty) => tradeOut(core, good, qty),
+    tradeIn: (good, qty) => tradeIn(core, good, qty),
+    playerLeave: () => playerLeave(core),
+    playerEnter: (purse) => playerEnter(core, purse),
+    setModifiers: (m) => setModifiers(core, m),
     setEmbodied(on: boolean) {
       for (let i = 0; i < state.villagers.length; i++) state.villagers[i].embodied = on;
     },
@@ -464,25 +528,75 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
   };
 }
 
+const DEFAULT_NAME = 'Emerald Hollow';
+
+/** Every role the planners and the court rely on must be seated, and every place a villager uses must exist. */
+function checkCast(cast: readonly CastSpec[], layout: VillageLayout): void {
+  if (cast.length === 0) throw new Error('village sim: a settlement needs at least one villager');
+  for (let i = 0; i < cast.length; i++) {
+    placeOf(layout, cast[i].home);
+    placeOf(layout, cast[i].work);
+  }
+}
+
 export function createVillageSim(opts: VillageSimOptions = {}): VillageSim {
   const config = makeConfig(opts.config);
   const layout = opts.layout ?? defaultLayout();
+  const cast = opts.cast ?? CAST;
+  checkCast(cast, layout);
+  // The treasury holds one day's wages back before it pays the player; follow the cast unless told otherwise.
+  if (opts.config?.playerPayReserve === undefined) config.playerPayReserve = cast.length * config.wage;
+  const meta: SaveMeta = {
+    id: opts.id ?? 0,
+    name: opts.name ?? DEFAULT_NAME,
+    features: { cave: opts.features?.cave ?? true },
+  };
   const seed = (opts.seed ?? 1) | 0;
-  const sim = build(createState(seed, layout, config), config, layout, !!opts.layout);
+  const sim = build(createState(seed, layout, config, cast, meta.features), config, layout, !!opts.layout, meta);
   if (coinTotal(sim.state) !== sim.coinExpected) throw new Error('village sim: coin ledger does not balance at creation');
   return sim;
 }
 
-export function restoreVillageSim(json: string): VillageSim {
-  const file = parseSave(json);
+/** Fill in whatever a save from before settlements does not have, so it loads as the village it was. */
+function migrate(file: SaveFile): SaveFile {
+  const S = file.state, cfg = file.config;
   // Saves from before Step 3 have no court and no seat: give them the founding defaults.
-  if (!file.state.justice) file.state.justice = emptyJustice();
-  if (!file.state.office) {
-    file.state.office = emptyOffice(0, file.config);
-    for (let i = 0; i < file.state.villagers.length; i++) if (file.state.villagers[i].role === 'chief') file.state.office.holder = i;
-    file.state.office.history[0].holder = file.state.office.holder;
+  if (!S.justice) S.justice = emptyJustice();
+  if (!S.office) {
+    S.office = emptyOffice(0, cfg);
+    for (let i = 0; i < S.villagers.length; i++) if (S.villagers[i].role === 'chief') S.office.holder = i;
+    S.office.history[0].holder = S.office.holder;
   }
-  return build(file.state, file.config, file.layout ?? defaultLayout(), !!file.layout);
+  // Saves from before the realm: nothing has ever crossed the town line.
+  if (typeof S.audit.coinNet !== 'number') S.audit.coinNet = 0;
+  if (!S.audit.tradeIn) S.audit.tradeIn = emptyStock();
+  if (!S.audit.tradeOut) S.audit.tradeOut = emptyStock();
+  if (!S.modifiers) S.modifiers = { harvestMult: 1, reserveMult: 1 };
+  if (!Array.isArray(cfg.depletedVeins)) cfg.depletedVeins = [];
+  if (typeof cfg.forgeDrawsBarnIron !== 'boolean') cfg.forgeDrawsBarnIron = false;
+  if (file.layout) {
+    if (!file.layout.bounds) file.layout.bounds = layoutExtent(file.layout);
+    if (!file.layout.gateRoad) {
+      const gate = placeOf(file.layout, 'gate');
+      file.layout.gateRoad = { x: gate.x, z: gate.z };
+    }
+  }
+  if (!file.meta) file.meta = { id: 0, name: DEFAULT_NAME, features: { cave: true } };
+  return file;
+}
+
+function restore(file: SaveFile): VillageSim {
+  migrate(file);
+  return build(file.state, file.config, file.layout ?? defaultLayout(), !!file.layout, file.meta!);
+}
+
+export function restoreVillageSim(json: string): VillageSim {
+  return restore(parseSave(json));
+}
+
+/** Restore from the plain-data form (`toSave()`), e.g. a town nested in a realm save. The object is adopted, not copied. */
+export function restoreVillageSimFromSave(file: SaveFile): VillageSim {
+  return restore(checkSave(file));
 }
 
 export type { PlaceId };
