@@ -287,6 +287,27 @@ whole town. Instead the base fog stays as it is and a **curtain** is added:
 with no per-material work. The sky dome, sun, moon, clouds and far peaks already use
 `fog: false` and stay visible above the curtain.
 
+**As built (commit 4).** `src/voxel/ChunkStreamer.ts` (pure) decides which 16×16 columns are
+meshed; `ChunkRenderer` owns one (`chunks.streamer`) and fires `onColumnLoad` / `onColumnUnload`.
+What differs from the text above:
+
+- The curtain measures true radial distance through its own varying, so it does not swing when
+  the camera turns. Its start scales with the radius (`curtainEnd(r) = (r − 1)·16`, start =
+  end × 160/208). A flat haze ring carries the fog colour out past the last mesh.
+- Budget: 3 ms of meshing a frame, 8 ms while a column inside the curtain's start is missing,
+  and never less than one column a frame. `__dao.advance()` and `__dao.render()` finish all
+  streaming for the view; `__dao.step()` shows the budget.
+- The view radius is live: `ctx.tuning.viewRadius` (Feel Tuner slider, 10–18) or `?view=N` (3–20).
+- Lantern halos load and unload with their column, fade with the curtain and are capped
+  nearest-first; the light volume is a window that cross-fades when it moves.
+- Peaks and clouds follow the camera exactly, so they no longer ring the world's centre.
+- `ctx.voxel.streamStats()` reports columns, backlog, stream time and halos.
+  `scripts/stream-check.cjs` flies the world and fails on a budget breach, an unmeshed column
+  inside the curtain's start, or a leaked geometry or texture. A single slow frame that no other
+  lap repeats at the same place is printed as a note, not a failure (shared CI machines).
+- Measured on the 768×384 realm at radius 14: boot 5.2 s to first frame (7 s with the whole
+  world meshed), 450–630 of 1,152 columns loaded, zero page errors.
+
 ### 5.4 Everything else that was sized to the world
 
 | Subsystem | Today | Step 1 |
@@ -844,6 +865,16 @@ live foes cause it.
 **Wardrobe on villagers.** The existing avatars are dressed by role through
 `socketsFromHinges`: aprons for smiths, the magistrate coat for Chiefs, iron helms and halberds
 for Redstone Gorge's guards. This is what makes the two towns read differently at a glance.
+
+As built: `src/npc/wardrobe.ts` is the table (`wardrobeFor(town, role, name)`: the person's
+entry, then the town's role entry, then role defaults, then plain) and `wardrobeParts.ts` bakes
+the pack's wearables into the avatar's limb geometries at the socket anchors, so a dressed
+villager has no more meshes than a bare one: +0 draw calls and about +5,800 triangles in the
+plaza. Clothes follow every clip rigidly (no cloth sway). An outfit replaces the role tunic, so
+Emerald Hollow's labourers now wear linen with bare forearms and the Elder wears the magistrate
+coat. Redstone Gorge dresses in soot, oxblood and iron; its guards wear `iron_guard_helm` and
+carry halberds. A new town is one more entry in `WARDROBES`; an unlisted town gets the role
+defaults.
 
 ### 9.5 Time skip (`N`)
 
