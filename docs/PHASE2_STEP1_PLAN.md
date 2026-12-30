@@ -661,9 +661,28 @@ no new dialogue lines are required. Two gaps found in the survey are closed on t
 Wen Zhu and becoming Chief are chronicle lines today, not facts, so they cannot be gossiped even
 inside one town.
 
-Two existing quirks would bite the new systems and are fixed in the bridge commit: a player
-"gift" is booked with reason `'fine'` and so clears the player's crimes, and any wallet above
-150 is swept to the treasury nightly.
+One existing quirk would bite the new systems and is fixed in the bridge commit: a player
+"gift" is booked with reason `'fine'` and so clears the player's crimes.
+
+### As built (commit 9)
+
+- `createSociety(spec: SocietySpec, seed)`; `createVillage(seed)` wraps it with
+  `EMERALD_HOLLOW_SOCIETY` and stays byte-identical (`tests/socialGolden.test.ts`). A spec
+  carries the town, places, cast, ties, seeded facts and `TownWords` (phrase swaps applied where
+  a line is spoken, so "the Elder" becomes "the Forge-Matron" in Redstone Gorge).
+- `new SocialBridge(sim, society?)` per settlement; `new WorldBridge(world)` owns them.
+  Headless, `wb.advance(minutes)` does everything; with an embodied town the runtime drains
+  that town's events and calls `wb.ingestTown`, `wb.sync([town])`, `wb.ingestWorld(events)`.
+- Redstone Gorge's drama seeds: Captain Iron-Brow Shan skims (only Old Ma knows); Tong Zhu
+  loves Hammer-Sister Yan; Kuang Hei cracked the Forge-Matron's best crucible and let Pickhand
+  Luo take the blame; and the Forge-Matron's public oath in Anvil Square that Elder Bai Songhe
+  will never again buy Redstone iron cheap.
+- A carried crime of the player's becomes a known crime with heat in the other town, never a
+  court case there. Ordinary townsfolk's stories travel as `tidings`. Re-minted facts are dated
+  on arrival. While the player is in the other town, nobody seeks them out to flirt, gift or
+  thank (`playerAway`).
+- Quirks: a player gift is now booked as `'gift'` and no longer clears crimes. The nightly
+  sweep of wallets above 150 is **kept**: the tuned realm economy relies on it.
 
 ---
 
