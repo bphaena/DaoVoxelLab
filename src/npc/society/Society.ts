@@ -454,7 +454,7 @@ export class Society {
     this.talk.close();
     this.desk.close();
     this.duels.forfeit();
-    this.ctx.player.teleport(this.cellPoint(this.v1), 0, 0);
+    this.ctx.player.teleport(this.cellPoint(this.v1), Math.PI, 0); // facing the bars
     this.wasJailed = true;
     const J = this.runtime.sim.state.justice.player;
     this.toast(`${reason === 'caught' ? 'DRAGGED TO THE CELL' : 'YOU SURRENDER'} · held until ${clockString(J.until)} — wait, pay ${J.fineDue} coin [P], or break the bars`, 'bad');
@@ -647,7 +647,7 @@ export class Society {
 
     const input = this.ctx.input;
     if (this.vhud.ledgerOpen) {
-      if (input.pressed('ArrowRight') || input.pressed('ArrowLeft') || input.pressed('Tab')) {
+      if (input.pressed('ArrowRight') || input.pressed('ArrowLeft')) {
         this.hud.ledgerTab = 1 - this.hud.ledgerTab;
         this.chronicleTimer = 0;
         this.ctx.audio.play('ui', 0.5, 1.1);

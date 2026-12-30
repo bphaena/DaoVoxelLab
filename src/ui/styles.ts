@@ -382,7 +382,7 @@ const CSS = /* css */ `
 .dv-bubble.is-bad{background:rgba(255,232,224,.96)}.dv-bubble.is-bad::after{border-top-color:rgba(255,232,224,.96)}.dv-bubble.is-bad b{color:#a3301f}
 .dv-bubble.is-good{background:rgba(232,250,236,.96)}.dv-bubble.is-good::after{border-top-color:rgba(232,250,236,.96)}.dv-bubble.is-good b{color:#24703a}
 .dv-keycap{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 4px 0 1px;border-radius:3px;background:var(--gold);color:#17130a;font-size:10.5px;font-weight:900;text-shadow:none;vertical-align:middle}
-.dv-law{position:absolute;right:14px;top:12px;width:290px;display:none;padding:8px 11px 9px;background:rgba(10,12,18,.94);border-left:3px solid var(--gold)}
+.dv-law{position:absolute;right:14px;top:78px;width:290px;display:none;padding:8px 11px 9px;background:rgba(10,12,18,.94);border-left:3px solid var(--gold)}
 .dv-law.is-on{display:block}
 .dv-law.is-bad{border-left-color:var(--verm)}.dv-law.is-good{border-left-color:#9be7a8}
 .dv-law-title{font-size:13px;font-weight:800;letter-spacing:.12em}

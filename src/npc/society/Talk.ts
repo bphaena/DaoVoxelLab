@@ -62,6 +62,7 @@ export class Talk {
   private canTalk(vid: number): string {
     const { runtime, duels } = this.soc, S = runtime.sim.state, v = S.villagers[vid], a = runtime.actors[vid];
     if (v.action === 'sleep') return `${v.name} is asleep`;
+    if (v.action === 'court') return `${v.name} is before the court`;
     if (duels.busy(vid)) return `${v.name} has a duel to finish`;
     if (a.override) return `${v.name} has no time for words`;
     if (S.cave.raid && S.cave.raid.live && (v.planKind === 'defend' || v.planKind === 'shelter')) return `${v.name}: "Not now - the raid!"`;

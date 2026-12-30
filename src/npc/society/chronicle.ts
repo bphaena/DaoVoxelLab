@@ -111,7 +111,7 @@ export function buildChronicle(bridge: SocialBridge, filter: ChronicleFilter, ma
   const court: string[] = [];
   for (const c of J.cases) {
     if (c.state === 'closed') continue;
-    court.push(`${c.state === 'hearing' ? 'IN SESSION' : `Hearing ${clockString(c.hearingAt)}`}: ${c.label}`);
+    court.push(`${c.state === 'hearing' ? 'IN SESSION' : `Hearing ${clockString(c.hearingAt)}`}: ${nameOf(c.suspect)}, ${c.label}`);
   }
   for (const m of J.inmates) court.push(`In the cell: ${nameOf(m.vid)} (${m.charge}) until ${clockString(m.until)}`);
   if (J.player.status === 'jailed') court.push(`In the cell: you, until ${clockString(J.player.until)}`);

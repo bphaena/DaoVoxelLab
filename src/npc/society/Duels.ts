@@ -39,6 +39,8 @@ interface Bout {
   tell: number;
   stagger: number;
   repath: number;
+  /** The challenger is still on the way over (seconds spent walking). -1 = face to face. */
+  approach: number;
 }
 
 export class Duels {
@@ -162,11 +164,19 @@ export class Duels {
   /** A duel with the player in it has been agreed (either side asked). */
   challenge(vid: number, byPlayer: boolean): void {
     const soc = this.soc, a = soc.runtime.actors[vid];
-    if (!a || this.bout) return;
+    if (!a || this.bout || this.busy(vid) || soc.runtime.sim.state.justice.player.status === 'jailed') return;
+    if (!byPlayer && !this.able(vid)) return;
     if (soc.talk.open) soc.talk.close();
     soc.runtime.setOverride(a, true);
     a.body.setGoal(null);
-    this.bout = { vid, actor: a, hp: BOUT_HP, t: 0, countdown: 2.5, cooldown: 1, tell: 0, stagger: 0, repath: 0 };
+    const far = soc.distTo(vid) > 6;
+    this.bout = { vid, actor: a, hp: BOUT_HP, t: 0, countdown: 2.5, cooldown: 1, tell: 0, stagger: 0, repath: 0, approach: far ? 0 : -1 };
+    if (far) soc.toast(`${soc.nameOf(vid).toUpperCase()} IS COMING FOR YOU · a duel`, 'bad');
+    else this.announce(vid, byPlayer);
+  }
+
+  private announce(vid: number, byPlayer: boolean): void {
+    const soc = this.soc;
     soc.say(vid, byPlayer ? 'So be it. Blades out.' : 'You and me. Now.', 'bad');
     soc.toast(`DUEL · ${soc.nameOf(vid).toUpperCase()} — wear them down; block or parry the strikes. Walk away = forfeit`, 'bad');
     soc.ctx.audio.play('telegraph', 0.7, 0.9);
@@ -176,7 +186,7 @@ export class Duels {
   playerStruck(vid: number, amount: number): boolean {
     const b = this.bout;
     if (!b || b.vid !== vid) return false;
-    if (b.countdown > 0) return true;
+    if (b.approach >= 0 || b.countdown > 0) return true;
     b.hp -= amount;
     const p = b.actor.body.position;
     this.soc.ctx.hud?.spawnDamageNumber(this.v1.set(p.x, p.y + 1.9, p.z), Math.round(amount), {});
@@ -217,6 +227,25 @@ export class Duels {
     const v = soc.runtime.sim.state.villagers[b.vid];
     if (v.koMinutes > 0) return this.finish(true, '');
     const dist = Math.hypot(t.x - p.x, t.z - p.z), dy = Math.abs(t.y - p.y);
+    if (b.approach >= 0) {
+      // Still crossing the village to reach you: no blows, no forfeit, and it lapses if he cannot get there.
+      b.approach += dt;
+      b.repath -= dt;
+      if (dist < 5 && dy < 3) {
+        b.approach = -1;
+        body.setGoal(null);
+        this.announce(b.vid, false);
+      } else if (b.approach > 30 || dist > 90) {
+        this.bout = null;
+        this.release(b.actor);
+        soc.toast(`${soc.nameOf(b.vid)} could not reach you - the duel waits`, 'neutral');
+      } else if (b.repath <= 0) {
+        b.repath = 0.6;
+        body.speedScale = 1.3;
+        body.setGoal(soc.runtime.ground(t.x, t.z), { arriveRadius: 2.5 });
+      }
+      return;
+    }
     this.face(b.actor, t.x, t.z);
     if (b.countdown > 0) {
       b.countdown -= dt;
