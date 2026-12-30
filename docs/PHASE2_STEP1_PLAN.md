@@ -792,6 +792,12 @@ outside a shop can see which building it is; a label hides only when the player 
 6 voxels or indoors (inside the building's footprint). At range they fade out from 110 to 140
 voxels, before the fog curtain. The eight nearest show. `B` toggles them.
 
+As built: labels draw on top and are fed with `labels.setLabels([...])` (any number of towns;
+sources in `src/ui/labelSources.ts`, rules in `src/ui/labelMath.ts`). Beyond the range rule a
+label also fades when it sits behind a nearer labelled building, when the lens is under rock or
+a roof, when it would slide under the top HUD plates, or when it would have to climb too far to
+clear a nearer label. A label close overhead is held inside the top of the view.
+
 **(b) Notice Board contracts.** `E` on either town's board opens the existing board panel with
 two pages: **Needs** (today's five jobs, unchanged) and **Contracts** (§6.11). Each contract
 row shows the reward, Standing, deadline and distance. Accepting one adds a compass marker.
@@ -806,6 +812,11 @@ row shows the reward, Standing, deadline and distance. Accepting one adds a comp
   the alarm's target is off-screen an edge arrow with the distance points to it, projected the
   same way the speech bubbles are.
 - `VillageHudState.raid` is only a place name today; it gains a position and kind.
+- As built: `VillageHudState.raid` became `hud.alert: VillageAlert { kind: 'raid' | 'ambush',
+  label, x, y, z }`, compass markers are entries in `hud.compass` (`CompassMarker { id, kind,
+  label, x, z }`, heading 0 = north = −Z, clockwise), and `src/npc/RaidAlerts.ts` drives the
+  alert, marker, bell (tolls at 0, 12 and 24 s; volume floor 0.4) and the skip note. The bell
+  replaces the old `telegraph` cue at raid start.
 - **`N` note:** while a raid or ambush is active the clock hint reads "N: skip — settles the
   raid without you", and after a skip a toast and a Chronicle line state the result ("The raid
   on the Harvest Barn was settled without you: 2 raiders slain, 6 bread lost").
