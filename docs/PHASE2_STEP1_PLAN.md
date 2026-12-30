@@ -406,7 +406,7 @@ It comes from specs, not from special-case code.
 | Cast | 17 (unchanged) | 16 (deliberately not 17) |
 | Farmers / plots | 3 / 12 | 1 / 2 terrace plots |
 | Woodcutters / trees | 2 / 44 | 1 / 10 scrub pines |
-| Miners / veins | 2 / **2 live** (was 6) | 4 / 10 |
+| Miners / veins | 2 / **2 live** of 6 (`depletedVeins` in the realm profile) | 4 / 10 |
 | Blacksmiths | 1 | 2 |
 | Cave and raids | yes | no (its danger is the road) |
 | Surplus | grain, bread, wood | ore, iron, tools |
@@ -615,7 +615,11 @@ The result is a `WorldManifest { settlements: SettlementManifest[], road, wilds,
 `SettlementManifest` is today's `RegionManifest` minus `props` (one world-level `PropField`).
 
 **Redstone Gorge** is stamped entirely from the existing catalog with `stampBlueprint` +
-`registerStamp` on terraced pads, then dressed with micro-props through the `Furnish` helpers.
+`registerStamp`, then dressed with micro-props through the `Furnish` helpers. Like Emerald
+Hollow's basin, the gorge floor the town stands on is dead flat at `GROUND_Y`, so villagers'
+routes need no special cases; the terraces are scenery cut into the gorge walls. The pure
+layout (`src/sim/layouts/redstoneGorge.ts`) is the single source of truth: each place carries
+its prefab id and rotation, and a test checks every rect against the real footprint.
 It reuses the existing `PlaceId` set, so the sim needs no new place kinds.
 
 | Place | Name | Prefab |
@@ -787,13 +791,17 @@ row shows the reward, Standing, deadline and distance. Accepting one adds a comp
 its approach re-issues `setGoal` every 0.45 s, which resets the 6-second unstuck watchdog before
 it can fire, and it aims at its own pit-level `y`.
 
-- New pure function `guardianEscape(feetY, arena, progress)` decides it is pitted when its feet
-  are more than 1.5 below the arena floor, or its path is `unreachable`, or it has made no
-  progress toward the player for 2.5 s while not attacking. It keeps its own progress timer.
+- New pure function `guardianEscape(input, progress)` in `src/npc/monsters/brains.ts` returns
+  `'leap'` only from the brain's `idle` state, off cooldown (4 s from landing), when one holds:
+  **pitted** (feet more than 1.5 below the arena floor *and* inside the arena ring, so a chase
+  down the Ascent ramp does not count), or, while it is closing in on a target inside the hall,
+  **unreachable** (path plan state) or **stalled** (2.5 s neither 0.5 closer to the target nor
+  1.0 from where its own timer started). It keeps its own progress timer.
 - It then telegraphs for 0.9 s (the existing slam ring, drawn at the landing spot, with the
-  `telegraph` sound), leaps with `body.hopTo` to the nearest standable arena-floor cell toward
-  the player, and lands with a slam shockwave that **does not carve**, so it cannot dig itself
-  back in.
+  `telegraph` sound), leaps with `body.hopTo` (0.7 s) to the cell `guardianLanding` picks (the
+  arena-floor cell nearest it and leaning toward its target, at least 3 away, whose whole 3×3
+  footing is standable; its home cell if no floor is left), and lands with a radius-5 slam
+  shockwave that **does not carve**, so it cannot dig itself back in.
 - Its approach goal uses the arena floor height.
 
 ---
