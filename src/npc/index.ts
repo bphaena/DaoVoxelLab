@@ -101,7 +101,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     }
     avatars = runtime.actors.map((actor) => {
       const v = runtime.sim.state.villagers[actor.vid];
-      const avatar = new VillagerAvatar({ id: v.id, name: v.name, role: v.role });
+      const avatar = new VillagerAvatar({ id: v.id, name: v.name, role: v.role, town: runtime.sim.name });
       avatar.onStrike = () => onStrike(actor, avatar);
       ctx.scene.add(avatar.root);
       return avatar;

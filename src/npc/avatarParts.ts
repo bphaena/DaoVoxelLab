@@ -10,7 +10,7 @@
  * return null when there is no DOM (Vitest / node).
  */
 import {
-  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LinearFilter, MeshStandardMaterial, SRGBColorSpace,
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LinearFilter, type Material, MeshStandardMaterial, SRGBColorSpace,
 } from 'three';
 import type { Good, Role } from '../sim/types';
 
@@ -170,13 +170,23 @@ function cached(key: string, make: () => BufferGeometry): BufferGeometry {
 
 // ------------------------------------------------------------------ shared materials
 
-let bodyMaterial: MeshStandardMaterial | null = null;
+let bodyMaterial: Material | null = null;
 let glowMaterial: MeshStandardMaterial | null = null;
 
-/** The one material every villager limb uses. */
-export function villagerMaterial(): MeshStandardMaterial {
+/** The one material every villager limb uses, clothes included. */
+export function villagerMaterial(): Material {
   if (!bodyMaterial) bodyMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
   return bodyMaterial;
+}
+
+/**
+ * Light villagers built from now on with another vertex-coloured material; null restores the
+ * default. Meant for the entity pack's material bound to the chunk uniforms
+ * (`createEntityMaterial(uniforms)`), under which villagers pick up the baked lantern light
+ * volume and the night tint like the street they stand in.
+ */
+export function setVillagerMaterial(material: Material | null): void {
+  bodyMaterial = material;
 }
 
 /** Emissive gold for the builders' hammer head (blooms a little). */
@@ -264,6 +274,11 @@ export function hipsGeometry(role: Role): BufferGeometry {
     }
     return b.build();
   });
+}
+
+/** The seat of the trousers: all that is left of the hips under a worn outfit, which brings its own skirt. */
+export function underHipsGeometry(role: Role): BufferGeometry {
+  return cached(`underhips:${role}`, () => new BoxBatch().box(PAL[role].legs, 0.44, 0.2, 0.27, 0, 0.84, 0).build());
 }
 
 // ------------------------------------------------------------------ torso (pivot: waist)
@@ -384,6 +399,18 @@ export function armGeometry(role: Role, skin: number): BufferGeometry {
   });
 }
 
+/** A bare arm and hand, for under the sleeves of a worn outfit. Smiths keep their wrist wraps. */
+export function bareArmGeometry(role: Role, skin: number): BufferGeometry {
+  return cached(`barearm:${role === 'blacksmith'}:${skin}`, () => {
+    const tone = SKIN_TONES[skin];
+    const b = new BoxBatch();
+    b.box(tone, 0.13, 0.5, 0.14, 0, -0.26, 0);
+    if (role === 'blacksmith') b.box(LEATHER, 0.14, 0.07, 0.15, 0, -0.47, 0);
+    b.box(tone, 0.1, 0.1, 0.1, 0, HAND_Y, 0);
+    return b.build();
+  });
+}
+
 // ------------------------------------------------------------------ head + hat (pivot: neck)
 
 /** Height of the top of the hat above the neck pivot (for name plate placement). */
@@ -392,8 +419,15 @@ export const HAT_TOP: Record<Role, number> = {
   woodcutter: 0.45, miner: 0.5, builder: 0.4, guard: 0.72,
 };
 
-export function headGeometry(role: Role, skin: number, hair: number): BufferGeometry {
-  return cached(`head:${role}:${skin}:${hair}`, () => {
+/** Parts of the role's head to leave off: the hat (bare hair instead, e.g. under worn headgear) and the beard. */
+export interface HeadBare {
+  hat?: boolean;
+  beard?: boolean;
+}
+
+export function headGeometry(role: Role, skin: number, hair: number, bare: HeadBare = {}): BufferGeometry {
+  const hat = !bare.hat, beard = !bare.beard;
+  return cached(`head:${role}:${skin}:${hair}:${hat ? '' : 'h'}${beard ? '' : 'b'}`, () => {
     const tone = SKIN_TONES[skin];
     const hairC = role === 'chief' ? GREY_HAIR : HAIR_TONES[hair];
     const b = new BoxBatch();
@@ -401,18 +435,24 @@ export function headGeometry(role: Role, skin: number, hair: number): BufferGeom
     b.pair(INK, 0.05, 0.035, 0.02, 0.075, 0.19, -0.155); // eyes
     b.box(hairC, 0.34, 0.3, 0.09, 0, 0.19, 0.14); // back hair
     b.pair(hairC, 0.05, 0.2, 0.2, 0.165, 0.21, 0.06); // side locks
+    if (!hat) b.box(hairC, 0.34, 0.08, 0.34, 0, 0.3, 0.005); // bare crown
     switch (role) {
       case 'chief':
-        b.box(hairC, 0.34, 0.08, 0.34, 0, 0.3, 0.005);
-        b.box(INK, 0.33, 0.16, 0.33, 0, 0.4, 0); // official hat: low front
-        b.box(INK, 0.3, 0.16, 0.16, 0, 0.54, 0.08); // tall back
-        b.pair(INK, 0.3, 0.035, 0.09, 0.31, 0.37, 0.1); // long side wings
-        b.box(GOLD, 0.08, 0.08, 0.02, 0, 0.4, -0.17);
-        b.box(hairC, 0.2, 0.2, 0.06, 0, 0.0, -0.15); // beard
-        b.box(hairC, 0.12, 0.12, 0.05, 0, -0.13, -0.14);
-        b.box(hairC, 0.22, 0.04, 0.03, 0, 0.1, -0.16); // moustache
+        if (hat) {
+          b.box(hairC, 0.34, 0.08, 0.34, 0, 0.3, 0.005);
+          b.box(INK, 0.33, 0.16, 0.33, 0, 0.4, 0); // official hat: low front
+          b.box(INK, 0.3, 0.16, 0.16, 0, 0.54, 0.08); // tall back
+          b.pair(INK, 0.3, 0.035, 0.09, 0.31, 0.37, 0.1); // long side wings
+          b.box(GOLD, 0.08, 0.08, 0.02, 0, 0.4, -0.17);
+        }
+        if (beard) {
+          b.box(hairC, 0.2, 0.2, 0.06, 0, 0.0, -0.15); // beard
+          b.box(hairC, 0.12, 0.12, 0.05, 0, -0.13, -0.14);
+          b.box(hairC, 0.22, 0.04, 0.03, 0, 0.1, -0.16); // moustache
+        }
         break;
       case 'scribe':
+        if (!hat) break;
         b.box(hairC, 0.34, 0.08, 0.34, 0, 0.3, 0.005);
         b.box(0x1f2f5c, 0.3, 0.12, 0.3, 0, 0.39, 0); // scholar cap
         b.box(0x1f2f5c, 0.42, 0.03, 0.42, 0, 0.465, 0); // flat board
@@ -420,24 +460,29 @@ export function headGeometry(role: Role, skin: number, hair: number): BufferGeom
         b.box(GOLD, 0.05, 0.05, 0.05, 0, 0.5, 0);
         break;
       case 'baker':
+        if (!hat) break;
         b.box(WHITE, 0.33, 0.1, 0.33, 0, 0.36, 0); // toque band
         b.box(WHITE, 0.42, 0.2, 0.42, 0, 0.51, 0); // puffed crown
         b.box(0xe4e0d4, 0.3, 0.04, 0.3, 0, 0.62, 0);
         break;
       case 'blacksmith':
-        b.box(hairC, 0.34, 0.1, 0.34, 0, 0.34, 0.005);
-        b.box(0x8f2a22, 0.35, 0.09, 0.35, 0, 0.29, 0); // bandana
-        b.box(0x8f2a22, 0.1, 0.1, 0.06, 0.06, 0.28, 0.2);
-        b.box(0x8f2a22, 0.06, 0.16, 0.03, 0.08, 0.18, 0.21);
-        b.box(hairC, 0.24, 0.1, 0.05, 0, 0.05, -0.15); // short beard
+        if (hat) {
+          b.box(hairC, 0.34, 0.1, 0.34, 0, 0.34, 0.005);
+          b.box(0x8f2a22, 0.35, 0.09, 0.35, 0, 0.29, 0); // bandana
+          b.box(0x8f2a22, 0.1, 0.1, 0.06, 0.06, 0.28, 0.2);
+          b.box(0x8f2a22, 0.06, 0.16, 0.03, 0.08, 0.18, 0.21);
+        }
+        if (beard) b.box(hairC, 0.24, 0.1, 0.05, 0, 0.05, -0.15); // short beard
         break;
       case 'innkeeper':
+        if (!hat) break;
         b.box(hairC, 0.34, 0.13, 0.34, 0, 0.31, 0.005);
         b.box(hairC, 0.16, 0.14, 0.16, 0, 0.44, 0.03); // bun
         b.box(0x4fbf9c, 0.36, 0.035, 0.035, 0, 0.44, 0.03); // jade pin
         b.box(0xd9452e, 0.05, 0.05, 0.05, 0.17, 0.44, 0.03);
         break;
       case 'farmer':
+        if (!hat) break;
         b.box(STRAW_DARK, 0.78, 0.035, 0.78, 0, 0.355, 0); // conical straw hat, stepped
         b.box(STRAW, 0.62, 0.05, 0.62, 0, 0.395, 0);
         b.box(STRAW, 0.44, 0.05, 0.44, 0, 0.445, 0);
@@ -447,12 +492,15 @@ export function headGeometry(role: Role, skin: number, hair: number): BufferGeom
         b.box(LEATHER, 0.02, 0.26, 0.02, 0.16, 0.2, -0.1);
         break;
       case 'woodcutter':
-        b.box(0x6b4a30, 0.36, 0.13, 0.36, 0, 0.375, 0); // fur cap
-        b.box(0xc9b596, 0.39, 0.08, 0.39, 0, 0.3, 0); // fur trim
-        b.pair(0xc9b596, 0.06, 0.16, 0.16, 0.185, 0.2, 0.04); // ear flaps
-        b.box(hairC, 0.2, 0.08, 0.05, 0, 0.05, -0.15);
+        if (hat) {
+          b.box(0x6b4a30, 0.36, 0.13, 0.36, 0, 0.375, 0); // fur cap
+          b.box(0xc9b596, 0.39, 0.08, 0.39, 0, 0.3, 0); // fur trim
+          b.pair(0xc9b596, 0.06, 0.16, 0.16, 0.185, 0.2, 0.04); // ear flaps
+        }
+        if (beard) b.box(hairC, 0.2, 0.08, 0.05, 0, 0.05, -0.15);
         break;
       case 'miner':
+        if (!hat) break;
         b.box(0xc9a83a, 0.36, 0.11, 0.36, 0, 0.36, 0); // helmet
         b.box(0xc9a83a, 0.28, 0.08, 0.28, 0, 0.45, 0);
         b.box(0xa88a2c, 0.4, 0.03, 0.14, 0, 0.31, -0.2); // brim
@@ -460,6 +508,7 @@ export function headGeometry(role: Role, skin: number, hair: number): BufferGeom
         b.box(0xfff3b0, 0.07, 0.07, 0.03, 0, 0.39, -0.22); // lamp
         break;
       case 'builder':
+        if (!hat) break;
         b.box(hairC, 0.34, 0.13, 0.34, 0, 0.32, 0.005);
         b.box(0xf5c832, 0.35, 0.075, 0.35, 0, 0.285, 0); // yellow headband
         b.box(0xf5c832, 0.1, 0.09, 0.05, -0.06, 0.28, 0.2);
@@ -467,6 +516,7 @@ export function headGeometry(role: Role, skin: number, hair: number): BufferGeom
         b.box(0xf5c832, 0.05, 0.15, 0.025, -0.03, 0.18, 0.215);
         break;
       case 'guard':
+        if (!hat) break;
         b.box(STEEL, 0.36, 0.13, 0.36, 0, 0.365, 0); // helmet
         b.box(STEEL, 0.26, 0.08, 0.26, 0, 0.46, 0);
         b.box(DARK_STEEL, 0.38, 0.035, 0.38, 0, 0.3, 0);

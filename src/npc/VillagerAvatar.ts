@@ -11,14 +11,17 @@
  * once per cycle at the impact frame — also when the avatar is too far away to be animated or
  * drawn, so gameplay driven by strikes never depends on the camera.
  */
-import { type Camera, Group, Mesh, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three';
+import { type BufferGeometry, type Camera, Group, Mesh, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three';
 import { LabelSight } from '../combat/gfx';
 import type { Action, Good, Role } from '../sim/types';
 import {
-  CARRY_Y, CARRY_Z, HAND_Y, HAT_TOP, HIP_X, HIP_Y, NECK_Y, PLATE_ASPECT, ROLE_TOOL, SHOULDER_X, SHOULDER_Y, WAIST_Y,
-  armGeometry, carryGeometry, emoteTexture, goldMaterial, headGeometry, hipsGeometry, legGeometry, plateTexture,
-  toolSpec, torsoGeometry, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolKind, type ToolSpec,
+  CARRY_Y, CARRY_Z, HAND_Y, HIP_X, HIP_Y, NECK_Y, PLATE_ASPECT, ROLE_TOOL, SHOULDER_X, SHOULDER_Y, WAIST_Y,
+  carryGeometry, emoteTexture, goldMaterial, plateTexture,
+  toolSpec, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolKind, type ToolSpec,
 } from './avatarParts';
+import { PLAIN, wardrobeFor, type Outfit } from './wardrobe';
+import { dressedParts } from './wardrobeParts';
+import type { AvatarHinges } from '../voxel/entities/rig';
 
 export type { EmoteKind } from './avatarParts';
 export { ROLE_COLOR, ROLE_LABEL } from './avatarParts';
@@ -29,8 +32,12 @@ export interface AvatarLook {
   role: Role;
   /** Plate label instead of the role's ("Dojo Master"). */
   title?: string;
-  /** Hand tool instead of the role's. */
+  /** Hand tool instead of the role's (and instead of any hand gear in the wardrobe). */
   tool?: ToolKind;
+  /** The settlement the villager belongs to: dresses them from that town's wardrobe (`wardrobe.ts`). */
+  town?: string;
+  /** Exactly these clothes, whatever the wardrobe says. Without this or a `town`, the bare role costume. */
+  outfit?: Outfit;
 }
 
 export interface AvatarPose {
@@ -158,6 +165,14 @@ export class VillagerAvatar {
   private emoteLeft = 0;
   private emoteAge = 0;
 
+  /** The joints in the shape `socketsFromHinges` takes, for gear that is hung on rather than merged in. */
+  get hinges(): AvatarHinges {
+    return {
+      head: this.head, waist: this.waist, armL: this.armL, armR: this.armR,
+      legL: this.legL, legR: this.legR, lift: this.lift, toolPivot: this.toolPivot,
+    };
+  }
+
   constructor(look: AvatarLook) {
     this.look = look;
     const { id, role } = look;
@@ -167,6 +182,8 @@ export class VillagerAvatar {
     this.heightScale = 0.93 + hash(id * 11 + 5) * 0.13;
     const build = 0.95 + hash(id * 13 + 7) * 0.13;
     const mat = villagerMaterial();
+    const worn = look.outfit ?? (look.town === undefined ? PLAIN : wardrobeFor(look.town, role, look.name));
+    const parts = dressedParts(role, skin, hair, worn);
 
     this.root.name = `Villager:${look.name}`;
     const frame = new Group();
@@ -174,7 +191,7 @@ export class VillagerAvatar {
     this.root.add(frame);
     frame.add(this.lift);
 
-    const limb = (parent: Object3D, geo: ReturnType<typeof legGeometry>): Mesh => {
+    const limb = (parent: Object3D, geo: BufferGeometry): Mesh => {
       const m = new Mesh(geo, mat);
       m.castShadow = true;
       parent.add(m);
@@ -184,26 +201,27 @@ export class VillagerAvatar {
     // legs + hips stay put when the waist bends
     this.legL.position.set(-HIP_X, HIP_Y, 0);
     this.legR.position.set(HIP_X, HIP_Y, 0);
-    limb(this.legL, legGeometry(role));
-    limb(this.legR, legGeometry(role));
+    limb(this.legL, parts.legL);
+    limb(this.legR, parts.legR);
     this.lift.add(this.legL, this.legR);
-    limb(this.lift, hipsGeometry(role));
+    limb(this.lift, parts.hips);
 
     // upper body hangs off the waist hinge
     this.waist.position.set(0, WAIST_Y, 0);
     this.lift.add(this.waist);
-    limb(this.waist, torsoGeometry(role));
+    limb(this.waist, parts.torso);
     this.armL.position.set(-SHOULDER_X, SHOULDER_Y - WAIST_Y, 0);
     this.armR.position.set(SHOULDER_X, SHOULDER_Y - WAIST_Y, 0);
-    limb(this.armL, armGeometry(role, skin));
-    limb(this.armR, armGeometry(role, skin));
+    limb(this.armL, parts.armL);
+    limb(this.armR, parts.armR);
     this.head.position.set(0, NECK_Y - WAIST_Y, 0);
-    limb(this.head, headGeometry(role, skin, hair));
+    limb(this.head, parts.head);
     this.waist.add(this.armL, this.armR, this.head);
 
     // tool in the right hand
-    this.baseTool = toolSpec(look.tool ?? ROLE_TOOL[role]);
-    this.altTool = role === 'farmer' ? toolSpec('scythe') : null;
+    const gear = look.tool === undefined ? parts.tool : null;
+    this.baseTool = gear ?? toolSpec(look.tool ?? ROLE_TOOL[role]);
+    this.altTool = role === 'farmer' && !gear ? toolSpec('scythe') : null;
     this.tool = this.baseTool;
     this.toolPivot.position.set(0, HAND_Y, 0);
     this.armR.add(this.toolPivot);
@@ -222,7 +240,7 @@ export class VillagerAvatar {
     this.carryMesh.visible = false;
 
     // name plate + emote bubble (skipped without a DOM)
-    this.plateY = (NECK_Y + HAT_TOP[role]) * this.heightScale + 0.34;
+    this.plateY = (NECK_Y + parts.hatTop) * this.heightScale + 0.34;
     const plateTex = plateTexture(look.name, role, look.title);
     if (plateTex) {
       this.plateMat = new SpriteMaterial({
