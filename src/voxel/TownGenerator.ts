@@ -256,6 +256,8 @@ export interface PavilionOpts {
   lanternStoreys: number[];
   finial?: 'spire' | 'ridge';
   stairs: boolean;
+  /** Extra voxels inside the finished shell (same builder, same prefab). */
+  interior?: (b: Builder) => void;
 }
 
 export interface PavilionInfo {
@@ -418,6 +420,7 @@ export function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
         };
       }
     }
+    o.interior?.(b);
   });
   return info!;
 }
@@ -604,6 +607,8 @@ export interface TownBuildOptions {
   beforeGreenery?: (b: Builder) => void;
   /** LOCAL cells the greenery must leave empty (new lanes / yards the region adds). */
   keepClear?: (x: number, z: number) => boolean;
+  /** Extra voxels inside the Crane Watchtower, part of its prefab (the region's jail cell). */
+  watchtowerInterior?: (b: Builder) => void;
 }
 
 /** The legacy 128 x 128 town at the world origin (kept byte-for-byte for the original tests). */
@@ -683,6 +688,7 @@ export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
     storeys: 5, inset: 1, door: 'S', doorHalf: 1,
     wall: B.PlasterWarm, post: B.WoodDark, bay: 4, overhang: 2,
     midEaves: true, maxRoofLayers: 3, lanternStoreys: [0, 2, 4], finial: 'spire', stairs: true,
+    interior: opts.watchtowerInterior,
   });
   const inn = buildPavilion(b, {
     name: 'Drunken Crane Inn',

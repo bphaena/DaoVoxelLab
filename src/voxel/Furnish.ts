@@ -1,0 +1,350 @@
+/**
+ * Furnish — puts the micro-prop furniture into the generated region. Pure and deterministic.
+ *
+ * Every piece is hand-placed (a town is small enough to dress by hand) and then checked against
+ * the world it lands in: solid floor under it, free air where it stands, no manifest spot or
+ * other prop in the way. A piece that fails the check is left out and reported by
+ * `furnishRejects` rather than built wrong; the tests keep that list empty.
+ *
+ * Coordinates below are the model's own box (its min corner), not the voxel footprint, so
+ * "flush against the north wall" is simply `z = wall + 1`.
+ *
+ * Heights: the street is feet y 9; inside a building the plank floor is one step up, so indoor
+ * props stand at y 10. The dojo yard and the Needs Board are outdoors (y 9).
+ */
+import type { IPrefabRegistry, Vec3i } from '../types';
+import { BlockId as B, WALKABLE } from './blocks';
+import { getProp } from './props/catalog';
+import { PropField, barrierCells, type PropSeed } from './props/field';
+import { hangingY, propBounds, propDims, rotatedFootprint, type Bounds, type PropRotation } from './props/placement';
+import { MICRO } from './props/schema';
+import type { RegionManifest } from './RegionGenerator';
+import type { VoxelWorld } from './VoxelWorld';
+
+/** What furnish reads from the manifest (the full RegionManifest fits). */
+export type FurnishInput = Pick<RegionManifest, 'places' | 'landmarks' | 'patrol' | 'cave' | 'board' | 'chiefSpot' | 'turnIn'>;
+
+/** Feet y on a building's plank floor. */
+const IN = 10;
+/** Feet y on the street / the dojo yard. */
+const OUT = 9;
+/** Underside of the first-storey ceiling of the big pavilions. */
+const CEILING = 14;
+
+// ---------------------------------------------------------------------------- jail + court sites
+
+/**
+ * The cell in the north-east corner of the Crane Watchtower's ground floor (sim place
+ * 'barracks', x 92..106, z 74..88, door south). The tower's own walls close it to the north and
+ * east; `buildJailCell` adds the stone wall to the west and the lintel over the barred front.
+ */
+export const JAIL = {
+  /** Feet cells inside. */
+  x0: 103, z0: 75, x1: 105, z1: 77,
+  y: IN,
+  /** The partition wall (x) and the barred front (z). */
+  wallX: 102,
+  barsZ: 78,
+  /** Top row of the walls, just under the ceiling. */
+  topY: 13,
+  cell: { x: 104, y: IN, z: 76 } as Vec3i,
+  front: { x: 104, y: IN, z: 79 } as Vec3i,
+} as const;
+
+/** The magistrate's court in the Jade Cloud Pavilion: throne, bench, desk, dock, on the door's axis. */
+export const COURT = {
+  bench: { x: 128, y: IN, z: 92 } as Vec3i,
+  dock: { x: 128, y: IN, z: 95 } as Vec3i,
+} as const;
+
+/** True for the feet cells inside the jail (kept out of the barracks' idle spots). */
+export const inJail = (x: number, z: number): boolean => x >= JAIL.x0 && x <= JAIL.x1 && z >= JAIL.z0 && z <= JAIL.z1;
+
+/**
+ * Real voxels of the cell, in WORLD coordinates. Call while the watchtower is being built (before
+ * it is registered) so the walls belong to its blueprint and the builders can mend them.
+ */
+export function buildJailCell(set: (x: number, y: number, z: number, id: B) => void, get: (x: number, y: number, z: number) => B): void {
+  const stone = (x: number, y: number, z: number): B => ((x * 7 + y * 13 + z * 5) % 4 === 0 ? B.Cobble : B.Stone);
+  // West wall, with the corner post of the barred front.
+  for (let z = JAIL.z0; z <= JAIL.barsZ; z++) for (let y = JAIL.y; y <= JAIL.topY; y++) set(JAIL.wallX, y, z, stone(JAIL.wallX, y, z));
+  // Lintel over the bars.
+  for (let x = JAIL.x0; x <= JAIL.x1; x++) set(x, JAIL.topY, JAIL.barsZ, stone(x, JAIL.topY, JAIL.barsZ));
+  // No paper and plaster in a cell: the tower's own north and east walls are stone here (the
+  // corner post stays). Only where the tower already has a wall: nothing is added outside it.
+  for (let y = JAIL.y; y <= JAIL.topY; y++) {
+    for (let x = JAIL.x0; x <= JAIL.x1; x++) if (get(x, y, JAIL.z0 - 1) !== B.Air) set(x, y, JAIL.z0 - 1, stone(x, y, JAIL.z0 - 1));
+    for (let z = JAIL.z0; z <= JAIL.z1; z++) if (get(JAIL.x1 + 1, y, z) !== B.Air) set(JAIL.x1 + 1, y, z, stone(JAIL.x1 + 1, y, z));
+  }
+}
+
+// ---------------------------------------------------------------------------- the furniture list
+
+interface Item {
+  prop: string;
+  /** Min corner of the model's box. */
+  x: number;
+  z: number;
+  /** Quarter turns clockwise from above: 0 faces south, 1 west, 2 north, 3 east. */
+  rot?: PropRotation;
+  variant?: string;
+  tag?: string;
+  /** Ceiling-mounted: the y of the ceiling's underside. */
+  hang?: number;
+}
+
+interface Room {
+  /** Sim PlaceId, or null for somewhere the sim has no place for. */
+  place: string | null;
+  /** Name of the prefab that owns these props (its builders restore them), or null. */
+  prefab: string | null;
+  /** Floor surface the props stand on. */
+  y: number;
+  items: Item[];
+}
+
+const lantern = (x: number, z: number): Item => ({ prop: 'hanging_paper_lantern', x, z, hang: CEILING });
+
+const ROOMS: Room[] = [
+  {
+    // Jade Cloud Pavilion: the magistrate's court. Door south at x 127..129, stairs in the NW.
+    place: 'hall', prefab: 'Jade Cloud Pavilion', y: IN,
+    items: [
+      { prop: 'imperial_throne', x: 126.875, z: 89, tag: 'imperial_throne' },
+      { prop: 'magistrate_desk', x: 126.625, z: 93.25, tag: 'magistrate_desk' },
+      { prop: 'treasury_chest', x: 133, z: 89, tag: 'treasury_chest' },
+      { prop: 'scroll_bookshelf', x: 135.25, z: 89 },
+      { prop: 'scroll_bookshelf', x: 139.25, z: 93, rot: 1 },
+      { prop: 'bonsai_stand', x: 117, z: 97, rot: 3 },
+      lantern(124.375, 89.875),
+      lantern(131.375, 89.875),
+    ],
+  },
+  {
+    // Drunken Crane Inn: door east, stairs in the NW corner.
+    place: 'inn', prefab: 'Drunken Crane Inn', y: IN,
+    items: [
+      { prop: 'tavern_banquet_table', x: 86.25, z: 104.75 },
+      { prop: 'tea_table_set', x: 83, z: 101 },
+      { prop: 'tea_table_set', x: 83, z: 109 },
+      { prop: 'wine_jar_rack', x: 77, z: 104.375, rot: 3 },
+      { prop: 'crate_and_barrel_stack', x: 77, z: 112 },
+      lantern(83.875, 101.375),
+      lantern(83.875, 109.375),
+      lantern(92.375, 101.375),
+      lantern(92.375, 109.375),
+    ],
+  },
+  {
+    place: 'bakery', prefab: 'Golden Wheat Bakery', y: IN,
+    items: [
+      { prop: 'bakery_bread_rack', x: 141, z: 168 },
+      { prop: 'steaming_hearth_pot', x: 144.25, z: 168 },
+    ],
+  },
+  {
+    // The anvil stands where the smith's station looks (165, 171); the rack hangs on the back wall.
+    place: 'forge', prefab: 'Iron Crane Forge', y: IN,
+    items: [
+      { prop: 'blacksmith_anvil', x: 164.25, z: 170.5 },
+      { prop: 'weapon_rack', x: 163.25, z: 168 },
+    ],
+  },
+  {
+    place: 'farmstead', prefab: 'Farmstead', y: IN,
+    items: [
+      { prop: 'carved_bed', x: 112, z: 214 },
+      { prop: 'wooden_wardrobe', x: 113, z: 218.75, rot: 2 },
+    ],
+  },
+  {
+    place: 'lodge', prefab: "Woodcutters' Lodge", y: IN,
+    items: [
+      { prop: 'carved_bed', x: 48, z: 109 },
+      { prop: 'wooden_wardrobe', x: 52.75, z: 111, rot: 1 },
+    ],
+  },
+  {
+    place: 'bunkhouse', prefab: "Miners' Bunkhouse", y: IN,
+    items: [
+      { prop: 'carved_bed', x: 199, z: 191.75, rot: 2 },
+      { prop: 'carved_bed', x: 202, z: 191.75, rot: 2 },
+    ],
+  },
+  {
+    // Plum Blossom Teahouse: door east, stairs in the NW corner.
+    place: 'teahouse', prefab: 'Plum Blossom Teahouse', y: IN,
+    items: [
+      { prop: 'tea_table_set', x: 88, z: 131 },
+      { prop: 'tea_table_set', x: 88, z: 136 },
+      { prop: 'privacy_screen', x: 81, z: 132, rot: 3 },
+      { prop: 'bonsai_stand', x: 92, z: 127 },
+      { prop: 'meditation_mat', x: 83, z: 138.5 },
+      { prop: 'meditation_mat', x: 87, z: 138.5 },
+      lantern(88.875, 131.375),
+      lantern(88.875, 136.375),
+    ],
+  },
+  {
+    // Moonlit Scripture Hall: door south, stairs in the NW corner.
+    place: 'scripture', prefab: 'Moonlit Scripture Hall', y: IN,
+    items: [
+      { prop: 'scroll_bookshelf', x: 155.5, z: 79 },
+      { prop: 'scroll_bookshelf', x: 158.5, z: 79 },
+      { prop: 'scroll_bookshelf', x: 161.5, z: 79 },
+      { prop: 'scroll_bookshelf', x: 167.25, z: 83, rot: 1 },
+      { prop: 'tea_table_set', x: 157, z: 85 },
+      { prop: 'meditation_mat', x: 153, z: 85.125 },
+      { prop: 'meditation_mat', x: 161.5, z: 85.125 },
+      { prop: 'bonsai_stand', x: 165, z: 92.75, rot: 2 },
+    ],
+  },
+  {
+    // Crane Watchtower: the guards' rack, and the jail's barred front (padlocked door in the middle).
+    place: 'barracks', prefab: 'Crane Watchtower', y: IN,
+    items: [
+      { prop: 'weapon_rack', x: 93, z: 79.25, rot: 3 },
+      { prop: 'iron_jail_bars_panel', x: JAIL.x0, z: JAIL.barsZ + 0.375, variant: 'plain', tag: 'jail_bars' },
+      { prop: 'iron_jail_bars_panel', x: JAIL.x0 + 1, z: JAIL.barsZ + 0.375, tag: 'jail_bars' },
+      { prop: 'iron_jail_bars_panel', x: JAIL.x0 + 2, z: JAIL.barsZ + 0.375, variant: 'plain', tag: 'jail_bars' },
+    ],
+  },
+  {
+    // Dojo yard, along the north and east walls: clear of the orb, the masters and the sparring floor.
+    place: null, prefab: 'Dojo Training Floor', y: OUT,
+    items: [
+      { prop: 'training_dummy', x: 160.125, z: 109, tag: 'training_dummy' },
+      { prop: 'training_dummy', x: 164.125, z: 109, tag: 'training_dummy' },
+      { prop: 'scroll_bookshelf', x: 172, z: 108 },
+      { prop: 'weapon_rack', x: 182.25, z: 115, rot: 1 },
+    ],
+  },
+  {
+    // Beside the Needs Board, in line with it, so the reading spot in front stays open.
+    place: 'board', prefab: 'Needs Board', y: OUT,
+    items: [{ prop: 'notice_board_prop', x: 138, z: 106.875, tag: 'notice_board' }],
+  },
+  {
+    // Guardian's Hall, east of the dais and outside the arena ring. No prefab: only the hammer mends it.
+    place: null, prefab: null, y: 25,
+    items: [{ prop: 'spirit_crystal_cluster', x: 229, z: 19, tag: 'spirit_crystal' }],
+  },
+];
+
+// ---------------------------------------------------------------------------- placement checks
+
+const EPS = 0.05;
+const span = (lo: number, hi: number): [number, number] => [Math.floor(lo + EPS), Math.ceil(hi - EPS) - 1];
+const key = (x: number, y: number, z: number): number => x + z * 256 + y * 65536;
+const touching = (a: Bounds, b: Bounds): boolean =>
+  a.max.x > b.min.x + EPS && a.min.x < b.max.x - EPS && a.max.y > b.min.y + EPS && a.min.y < b.max.y - EPS && a.max.z > b.min.z + EPS && a.min.z < b.max.z - EPS;
+
+/** Every feet cell somebody is sent to stand on: furniture must never take one. */
+function reservedCells(m: FurnishInput): Set<number> {
+  const out = new Set<number>();
+  const add = (c: { x: number; y: number; z: number } | undefined | null): void => {
+    if (!c) return;
+    const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
+    out.add(key(x, y, z));
+    out.add(key(x, y + 1, z));
+  };
+  for (const p of Object.values(m.places)) {
+    add(p.arrive);
+    p.inside.forEach(add);
+    p.work.forEach(add);
+    if (p.stations) for (const s of Object.values(p.stations)) add(s.stand);
+  }
+  m.patrol.forEach((p) => add(p.cell));
+  add(m.board.stand);
+  add(m.chiefSpot);
+  add(m.turnIn);
+  add(m.landmarks.spawn);
+  add(m.landmarks.orbSpot);
+  add(m.landmarks.fireMasterSpot);
+  add(m.landmarks.skyMasterSpot);
+  // Master Shen waits 8 west of the dojo's centre.
+  add({ x: m.landmarks.dojoCenter.x - 8, y: m.landmarks.dojoCenter.y, z: m.landmarks.dojoCenter.z });
+  for (const c of m.cave.chambers) c.spawns.forEach(add);
+  add(m.cave.hallEntry);
+  add(JAIL.cell);
+  add(JAIL.front);
+  add(COURT.bench);
+  add(COURT.dock);
+  return out;
+}
+
+function seedOf(room: Room, item: Item, prefabId: number): PropSeed {
+  const def = getProp(item.prop), rot = item.rot ?? 0;
+  const dims = propDims(def, item.variant), foot = rotatedFootprint(def, rot), flip = rot % 2 === 1;
+  const sx = (flip ? dims.z : dims.x) * MICRO, sz = (flip ? dims.x : dims.z) * MICRO;
+  const seed: PropSeed = {
+    propId: item.prop,
+    // PlacedProp wants the corner of the voxel footprint the model is centred in.
+    x: item.x - (foot.w - sx) / 2,
+    y: item.hang !== undefined ? hangingY(def, item.hang) : room.y,
+    z: item.z - (foot.d - sz) / 2,
+    rot,
+    tag: item.tag ?? '',
+    place: room.place,
+    prefabId,
+  };
+  if (item.variant !== undefined) seed.variant = item.variant;
+  return seed;
+}
+
+/** Why a prop cannot stand here, or null when it can. */
+function problem(world: VoxelWorld, seed: PropSeed, hanging: boolean, reserved: Set<number>, placed: Bounds[]): string | null {
+  const def = getProp(seed.propId), box = propBounds(def, seed);
+  const [x0, x1] = span(box.min.x, box.max.x), [y0, y1] = span(box.min.y, box.max.y), [z0, z1] = span(box.min.z, box.max.z);
+  for (let z = z0; z <= z1; z++)
+    for (let x = x0; x <= x1; x++) {
+      if (!hanging && WALKABLE[world.getBlock(x, y0 - 1, z)] !== 1) return `no floor under ${x},${y0},${z}`;
+      for (let y = y0; y <= y1; y++) if (world.getBlock(x, y, z) !== B.Air) return `${x},${y},${z} is not empty`;
+    }
+  if (hanging) {
+    const cx = Math.floor((box.min.x + box.max.x) / 2), cz = Math.floor((box.min.z + box.max.z) / 2);
+    if (WALKABLE[world.getBlock(cx, y1 + 1, cz)] !== 1) return `no ceiling over ${cx},${y1},${cz}`;
+  }
+  for (const c of barrierCells(def, seed)) if (reserved.has(key(c.x, c.y, c.z))) return `stands on the spot ${c.x},${c.y},${c.z}`;
+  if (placed.some((b) => touching(b, box))) return 'overlaps another prop';
+  return null;
+}
+
+const rejects = new WeakMap<PropField, string[]>();
+/** Pieces `furnish` had to leave out, as "prop @ x,z: reason". Empty in a healthy world. */
+export const furnishRejects = (field: PropField): readonly string[] => rejects.get(field) ?? [];
+
+/**
+ * Place the village's furniture and return the live field (Barrier cells already laid).
+ * Call after every prefab is registered: props look up the prefab that owns them by name.
+ */
+export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: FurnishInput): PropField {
+  const reserved = reservedCells(manifest);
+  const seeds: PropSeed[] = [], boxes: Bounds[] = [], skipped: string[] = [];
+  for (const room of ROOMS) {
+    const prefabId = room.prefab === null ? -1 : registry.prefabs.find((p) => p.name === room.prefab)?.id ?? -1;
+    for (const item of room.items) {
+      const seed = seedOf(room, item, prefabId);
+      const why = problem(world, seed, item.hang !== undefined, reserved, boxes);
+      if (why) {
+        skipped.push(`${item.prop} @ ${item.x},${item.z}: ${why}`);
+        continue;
+      }
+      seeds.push(seed);
+      boxes.push(propBounds(getProp(seed.propId), seed));
+    }
+  }
+  const field = new PropField(world, seeds);
+  rejects.set(field, skipped);
+  return field;
+}
+
+/** The jail as the manifest describes it: where a prisoner stands, where a visitor stands, which props are its bars. */
+export function jailSite(field: PropField): { cell: Vec3i; front: Vec3i; barIds: number[] } {
+  return { cell: { ...JAIL.cell }, front: { ...JAIL.front }, barIds: field.byTag('jail_bars').map((p) => p.id) };
+}
+
+/** The court: the magistrate's cell behind the desk, the accused's cell in front of it, and the desk prop (-1 if absent). */
+export function courtSite(field: PropField): { bench: Vec3i; dock: Vec3i; deskId: number } {
+  return { bench: { ...COURT.bench }, dock: { ...COURT.dock }, deskId: field.byTag('magistrate_desk')[0]?.id ?? -1 };
+}

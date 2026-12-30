@@ -10,7 +10,7 @@
  *   - x/z out of range -> Air   (the player controller clamps to world bounds)
  *   - layer y == 0 is always Bedrock and can never be carved or overwritten.
  */
-import { BlockId, SOLID, INDESTRUCTIBLE } from './blocks';
+import { BlockId, SOLID, INDESTRUCTIBLE, WALKABLE } from './blocks';
 
 export const CHUNK_SIZE = 16;
 
@@ -235,7 +235,8 @@ export class VoxelWorld {
     x = Math.floor(x);
     z = Math.floor(z);
     for (let y = this.sizeY - 1; y >= 0; y--) {
-      if (this.isSolid(x, y, z)) return y + 1;
+      // Barrier (furniture collision) is never "the ground".
+      if (WALKABLE[this.getBlock(x, y, z)] === 1) return y + 1;
     }
     return 0;
   }
