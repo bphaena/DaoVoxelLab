@@ -956,9 +956,10 @@ describe('world bridge: two towns, one realm', () => {
     const E = r.wb.society(EMERALD), R = r.wb.society(REDSTONE);
     const realmE = E.chronicle.filter((c) => c.card === 'Realm').map((c) => c.text);
     const realmR = R.chronicle.filter((c) => c.card === 'Realm').map((c) => c.text);
-    expect(realmE.some((t) => t === 'The Green Banner caravan left by the South Gate for Redstone Gorge.')).toBe(true);
+    // A town's own carts leaving every morning are the realm's log, not its chronicle.
+    for (const t of [...realmE, ...realmR]) expect(t).not.toMatch(/caravan left by the|Peddler left by the/);
+    expect(r.wb.feed().some((l) => l.text === 'The Green Banner caravan left Emerald Hollow for Redstone Gorge.')).toBe(true);
     expect(realmR.some((t) => t === 'The Green Banner caravan came in by the West Gate from Emerald Hollow.')).toBe(true);
-    expect(realmR.some((t) => t === 'The Red Anvil caravan left by the West Gate for Emerald Hollow.')).toBe(true);
     expect(realmE.some((t) => t === 'The Red Anvil caravan came in by the South Gate from Redstone Gorge.')).toBe(true);
     expect(realmE.some((t) => /^Old Pan the Peddler came in by the South Gate\.$/.test(t))).toBe(true);
     for (const t of realmE) expect(t).not.toMatch(/West Gate|Anvil Square|Red Anvil Hall/);

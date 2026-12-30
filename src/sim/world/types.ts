@@ -835,6 +835,8 @@ export interface RealmRules {
     peaceGift: number;
     peaceGiftEveryDays: number;
     incidentsKept: number;
+    /** Regard must pass a stance's threshold by this much before the stance changes (no flapping at the line). */
+    stanceSlack: number;
     couriersPerTown: number;
   };
   threats: {

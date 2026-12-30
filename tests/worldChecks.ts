@@ -84,7 +84,9 @@ export function expectBounded(w: WorldSim, label = ''): void {
     expect(r.regard, `regard ${label}`).toBeGreaterThanOrEqual(-100);
     expect(r.regard, `regard ${label}`).toBeLessThanOrEqual(100);
     expect(Number.isInteger(r.regard), `regard is whole ${label}`).toBe(true);
-    expect(r.stance, `stance follows regard ${label}`).toBe(stanceOf(R, r.regard));
+    // A stance holds until regard is `stanceSlack` clear of its line, so it may lag by that much.
+    const slack = R.diplomacy.stanceSlack;
+    expect([stanceOf(R, r.regard - slack), stanceOf(R, r.regard), stanceOf(R, r.regard + slack)], `stance follows regard ${label}`).toContain(r.stance);
     expect(r.tariff, `tariff follows stance ${label}`).toBe(R.diplomacy.tariff[r.stance]);
     for (const decree of [r.decreeA, r.decreeB]) {
       expect(decree).toBeGreaterThanOrEqual(-1);

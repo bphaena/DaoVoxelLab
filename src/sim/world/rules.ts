@@ -48,6 +48,7 @@ export function defaultRealmRules(): RealmRules {
       peaceGift: 18,
       peaceGiftEveryDays: 4,
       incidentsKept: 8,
+      stanceSlack: 3,
       couriersPerTown: 2,
     },
     threats: {

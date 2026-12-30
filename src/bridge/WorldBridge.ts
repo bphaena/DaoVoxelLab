@@ -762,9 +762,9 @@ export class WorldBridge {
           if (b) b.noteRealm(`A courier left by the ${b.placeName('gate')} with a gift of ${c.gift} coin for ${to}.`, ['realm', 'gift']);
           break;
         }
-        // Each trip is one line in each town: the leaving where it left, the coming in where it came in.
+        // A town's own carts roll out every day: that is the realm's log, not the town's chronicle.
+        // What a town writes down is who came in at its gate.
         this.note(`${who} left ${from} for ${to}.`, ['realm', 'caravan']);
-        if (b) b.noteRealm(`${who} left by the ${b.placeName('gate')} for ${to}.`, ['realm', 'caravan']);
         break;
       }
       case 'caravanArrived': {

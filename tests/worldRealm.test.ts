@@ -317,8 +317,10 @@ describe('realm: diplomacy (plan 6.9)', () => {
     const w = realm(3, { macro: { auto: false }, threats: { ambushPct: { bandits: 0, cultists: 0, wolves: 0, boar: 0 } } });
     const rel = w.relation(EMERALD, REDSTONE)!;
     const core = coreOf(w);
-    w.adjustRegard(EMERALD, REDSTONE, -60, 'A quarrel');
-    expect(rel.regard).toBe(-35);
+    // Tense, not a feud: a feud would bring a peace gift, which is a jump and not the drift.
+    w.adjustRegard(EMERALD, REDSTONE, -50, 'A quarrel');
+    expect(rel.regard).toBe(-25);
+    expect(rel.stance).toBe('tense');
     const path: number[] = [];
     for (let d = 0; d < 30; d++) {
       w.tick(DAY);
@@ -331,7 +333,7 @@ describe('realm: diplomacy (plan 6.9)', () => {
       expect(path[i]).toBeGreaterThanOrEqual(path[i - 1]);
       expect(path[i] - path[i - 1]).toBeLessThanOrEqual(2 * w.state.rules.diplomacy.drift);
     }
-    expect(path[path.length - 1]).toBeGreaterThan(-35 + 25);
+    expect(path[path.length - 1]).toBeGreaterThan(-25 + 25);
     expect(DIPLOMACY_AT).toBe(240);
     sound(w, 'drift');
   });

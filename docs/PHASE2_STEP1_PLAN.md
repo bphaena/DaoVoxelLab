@@ -752,6 +752,26 @@ One existing quirk would bite the new systems and is fixed in the bridge commit:
 
 ---
 
+### As built (the bridge against the real realm)
+
+- **Where a thing is written down.** A realm event is chronicled at once only in the town where
+  it happens: its own news is "given out at the hall" or "posted at the gate", and road news is
+  run in by "a runner from the gate". Every other town gets it as a `News` line at the minute a
+  cart, the peddler or a courier arrives with it. `wb.feed()` stays the immediate log of
+  everything.
+- **Lines a town writes:** carts and the peddler coming in at its gate (its own carts rolling
+  out go to the feed only), a cart turned back by an embargo, a courier leaving with a gift,
+  the wardens riding out and what came of it, food left on credit and the debt cleared or
+  written off, and the player's contracts taken, given up, done or lapsed.
+- **Heat is the realm's.** The bridge no longer adds heat for a robbed cart; a guard who hears
+  of it still files the report.
+- **Regard.** `WorldBridge.sync()` applies rumor-driven regard itself through
+  `world.adjustRegard`; `drainRegard()` is gone (`regardApplied()` is the record). A
+  `relationChanged` never mints a fact or a nudge, so there is no loop.
+- **No flapping.** A stance holds until regard is `stanceSlack` (3) clear of its threshold.
+- Callers pass `wb.ingestWorld(events)` every sim minute, even an empty list: it also tells each
+  town the news the realm posted there.
+
 ## 8. Building Redstone Gorge and the road
 
 `RegionGenerator` is split into a `WorldGenerator` that runs: world terrain → Emerald Hollow

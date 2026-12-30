@@ -99,8 +99,10 @@ function announce(core: WorldCore, r: Relation, reason: string): void {
 /** Re-read the stance from the regard. Returns true when it changed (the customary tariff with it). */
 function restance(core: WorldCore, r: Relation): boolean {
   const rules = core.state.rules;
-  const stance = stanceOf(rules, r.regard);
+  const stance = stanceOf(rules, r.regard), slack = rules.diplomacy.stanceSlack;
   if (stance === r.stance) return false;
+  // Hold the old stance until regard is clear of the line, so a relation hovering there does not flap.
+  if (stanceOf(rules, r.regard - slack) === r.stance || stanceOf(rules, r.regard + slack) === r.stance) return false;
   r.stance = stance;
   r.tariff = rules.diplomacy.tariff[stance];
   postNews(core, r.a, {
