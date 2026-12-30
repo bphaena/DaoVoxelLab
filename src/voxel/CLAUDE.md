@@ -1,7 +1,6 @@
 # src/voxel — voxel world, generation, rendering
 
-- `VoxelWorld` is chunk-backed. Use `getBlock` / `setBlock` and the bulk API; there is no `data`
-  array. `world.index(x, y, z)` is the canonical voxel key.
+- `VoxelWorld` is chunk-backed (no `data` array): use `getBlock` / `setBlock` and the bulk API.
 - Voxel data, `PrefabRegistry` tables and the `PropField` are never discarded. Only meshes stream:
   they exist for the columns `ChunkRenderer.streamer` has loaded and rebuild from data alone.
 - The fog curtain (`FogCurtain`) closes before the mesh edge; a material that must hide out there
