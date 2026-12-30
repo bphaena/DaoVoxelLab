@@ -234,6 +234,29 @@ Estimated resident memory at 768 × 64 × 384: voxels about 10 MB after uniform 
 map needs less, wild ground tiles can resolve ownership implicitly from the tile grid and the
 pristine store; that is a registry-only change and is **not** part of Step 1.
 
+**As built (commit 3).**
+
+- Goldens recorded from the pre-refactor code live in `tests/worldGolden.test.ts`:
+  whole region `852728404`, Emerald core box (x 0–236, z 0–240) `1836577666`, the same box
+  before the resource-node stage `3683398453` (`generateRegion` takes an optional
+  `RegionHooks { beforeNodes }` for it).
+- Extra readers keep the hot paths tight: `getBlockUnchecked`, `getColumn3` (below | at | above
+  in one call, for the pathfinder), `getBlockByIndex`, `readBox` (one padded box per chunk for
+  the mesher), `isChunkUniform`, `fillRaw`, `editedChunks`. Raw writers do not bump `revision`
+  or mark dirty; generators end with `revision++` and `markAllDirty()`.
+- `snapshot()` / `restore()` stay as flat-copy helpers for tests and tools; nothing per-frame
+  uses them. `restoreBox` works at chunk granularity and skips unedited chunks.
+- A chunk counts as touched on a write, thaw or promotion, not on a plain read. The sweeper
+  runs one chunk per frame; `freezeAfterSweeps = 7200` (about 120 s).
+- `resetTown` = `restoreBox` → `props.reset()` → `prefabs.resync()` →
+  `prefabs.rebuildFrom(generatedPrefabs)` → nodes, lanterns, effects. A stamp placed on a
+  sealed world records its carved cells (`registry.setCarved`), so rebuilding a commissioned
+  building also re-empties its rooms. Because the sim's `worldReset` marks open jobs done, `G`
+  leaves every commission standing complete, including one that was half built.
+- Measured on the 256² region: 576 uniform + 448 dense chunks, 1.84 MB resident (4.19 MB flat
+  before) plus 194 KB pristine. Worldgen and meshing got faster; the pathfinder is 10–12 %
+  slower, inside the 20 % bar, with expansion counts pinned exactly in `pathfinder.test.ts`.
+
 ### 5.3 Mesh streaming
 
 `ChunkRenderer` already builds one opaque and one water mesh per 16 × 16 column and remeshes
