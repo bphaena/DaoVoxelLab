@@ -572,6 +572,45 @@ in Vitest: a 100-day two-town realm soak in under 4 s.
 
 ---
 
+### 6.13 As built (commits 6–7)
+
+Where the tuned realm differs from the sections above:
+
+- **Consignment, not buy-at-home.** A 60-coin float cannot buy eight lots, so a town's cart
+  loads its own town's surplus (`Caravan.own`), draws the float each trip, sells at the far
+  market, buys there within its purse, and returns the whole purse; the dividend is what came
+  back above the float. The peddler is the one independent trader: staked 24 coin by his home
+  treasury at founding, he buys with his own purse and pays the excess to his host as lodging.
+- **A haulage margin.** A lot only travels when the far price beats the home price by 40 %
+  (`minMarginPct`), and a cart trims its load to what the buyer's treasury can pay above its
+  floor. Without the margin prices converged to parity; without trimming carts hauled food a
+  coin-poor town could not pay for.
+- **Treasury floor** is 1.75 × the daily wage bill. The daily soak assertion is `≥ the wage
+  bill`, since wages and tax can move a treasury a coin or two under the floor.
+- **`releaseSurplus()`.** Banked surplus is dead stock in a standalone village; a realm releases
+  it at each stock-take so it counts toward price and can be traded. Price stock is barn plus
+  banked surplus. `tradeOut` draws surplus first, then barn stock above reserve.
+- **Emerald Hollow's realm profile:** veins 0, 1, 4 and 5 start exhausted, `veinRegenMin`
+  4320, `reserve.ore` 0, and its forge draws iron from the barn (`forgeDrawsBarnIron`), so it
+  depends on imported iron. Metal crosses the road mainly as iron (about 200 units per 100
+  days) with a smaller trade in finished tools (about 30); there is no ore trade.
+- **Redstone Gorge's profile:** 3 terrace plots (2 could not pay for its food), `hearthWood` 6
+  (a modest wood import), reserves of 48 grain and 96 bread. Both smiths share the `forge`
+  place; the second smithy and the watchtower are flavour buildings.
+- **Prices:** floors 1/1/1/1/1/3 and caps 3/6/3/6/15/36 for grain/bread/wood/ore/iron/tools.
+- **Deadlines:** a leg's deadline is travel time + `maxBlockedMin` (120) + slack (45); a whole
+  trip limps home at `maxTripMin` (960). There is an extra `idle` phase between trips.
+- **Measured over 100 days (seeds 1–3):** 217–231 cart trips, Emerald exports about 1,450 grain,
+  900 bread and 200 wood, Redstone exports about 208 iron and 32 tools; grain averages 1.0 in
+  Emerald against 1.8–1.9 in Redstone and iron 14.9 against 4.0–4.5; no relief meals, no
+  starving, no limps; a run takes 0.6–0.7 s. With the road cut, Emerald loses 732 worker-days
+  to missing tools and Redstone starves, which is the interdependence the step is about.
+- **API additions:** `sim.toSave()` / `restoreVillageSimFromSave`, `tradeAvailable`,
+  `world.transfer`, `world.moveGoods`, `addRoad`, `addCaravan`, `recallCaravan`,
+  `dispatchCourier`, `postNews`, `newsKnownAt`, `jurisdictionAt`, and a `settlementFounded`
+  event. `src/sim/world` is imported directly, not re-exported from `src/sim/index.ts`. The
+  realm does not drain a town's own event queue; whoever embodies a town does.
+
 ## 7. Society across two towns
 
 **One `SocialState` per town.** The survey found that a merged state would leak (every guard
