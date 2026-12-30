@@ -222,7 +222,7 @@ function beside(s) {
   hall();
   const b = solo(s.def.id, s.variant), w = b.max.x - b.min.x;
   const gap = 0.55, total = w + gap + 0.8, shift = MID - total / 2 - b.min.x;
-  props.setProps(props.props.map((p) => ({ ...p, x: p.x + shift, z: HALL.z0 + 4, y: s.def.mount === 'ceiling' ? FLOOR + 2 : p.y })));
+  props.setProps(props.props.map((p) => ({ ...p, x: p.x + shift, z: HALL.z0 + 4, y: s.def.mount === 'ceiling' ? FLOOR + 1.2 : p.y })));
   cultivator.visible = true;
   cultivator.position.set(MID + total / 2 - 0.4, FLOOR, HALL.z0 + 4 + s.def.footprintVoxels.d / 2);
   const target = new THREE.Vector3(MID, FLOOR + 1.45, HALL.z0 + 5);

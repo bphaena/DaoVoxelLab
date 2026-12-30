@@ -125,9 +125,10 @@ function createPropMaterial(uniforms: PropUniforms, time: { value: number }): TH
       .replace('#include <common>', `#include <common>\n${PARS_VERTEX}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${MAIN_VERTEX}`);
     // Pooled lantern lights are skipped, as on the chunks: the light field already covers them.
+    // The rest are capped, or a prop's own light would bleach the housing right next to it.
     const lights = THREE.ShaderChunk.lights_fragment_begin.replace(
       POINT_LIGHT_MARKER,
-      `${POINT_LIGHT_MARKER}\n\t\tif ( abs( pointLight.decay - ${LANTERN_LIGHT_DECAY.toFixed(2)} ) < 0.005 ) directLight.color = vec3( 0.0 );`,
+      `${POINT_LIGHT_MARKER}\n\t\tif ( abs( pointLight.decay - ${LANTERN_LIGHT_DECAY.toFixed(2)} ) < 0.005 ) directLight.color = vec3( 0.0 );\n\t\tdirectLight.color = min( directLight.color, vec3( 2.6 ) );`,
     );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS_FRAGMENT}`)
