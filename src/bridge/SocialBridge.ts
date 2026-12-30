@@ -116,6 +116,13 @@ export class SocialBridge {
   readonly social: SocialState;
   private st: BridgeState;
   private out: BridgeEvent[] = [];
+  /**
+   * True when the bridge is the only thing watching (headless): a guard who sees a deed raises the
+   * heat here. The 3D game sets it false, because there the runtime's own witnesses already told the
+   * watch about blasts, blows and breakouts - the same deed must not be counted twice.
+   */
+  directHeat = true;
+  private mute = false;
   private depth = 0;
 
   constructor(sim: VillageSim, saved?: { social: string; bridge: string }) {
@@ -324,6 +331,7 @@ export class SocialBridge {
         break;
       }
       case 'heat':
+        if (this.mute) break;
         if (e.suspectId === soc.playerId && e.amount > 0) {
           const amount = Math.min(60, e.amount);
           this.sim.addHeat(amount);
@@ -628,6 +636,16 @@ export class SocialBridge {
     }
   }
 
+  /** A deed the sim hears about through its own witness reports as well (see `directHeat`). */
+  private seenByRuntime(fn: () => void): void {
+    this.mute = !this.directHeat;
+    try {
+      this.run(fn);
+    } finally {
+      this.mute = false;
+    }
+  }
+
   /** The player wrecked (part of) a building. `severity` 0..100; 60+ counts as blowing it up. */
   placeDamaged(place: string, severity: number, witnesses: number[]): boolean {
     const at = this.place(place);
@@ -635,7 +653,7 @@ export class SocialBridge {
     const grave = severity >= 60;
     // The same wound reported again and again is one deed - unless it just got much worse.
     if (!this.once(`dmg:${at}:${grave ? 'x' : 'd'}`, 240)) return false;
-    this.run(() => applyWorldEvent(this.social, { type: 'place_damaged', actorId: 0, place: at, severity, witnesses: this.pids(witnesses) }));
+    this.seenByRuntime(() => applyWorldEvent(this.social, { type: 'place_damaged', actorId: 0, place: at, severity, witnesses: this.pids(witnesses) }));
     return true;
   }
 
@@ -687,12 +705,12 @@ export class SocialBridge {
   /** The player struck a villager. */
   assault(victim: number, witnesses: number[]): void {
     if (!this.once(`hit:${victim}`, 60)) return;
-    this.run(() => applyWorldEvent(this.social, { type: 'assault', actorId: 0, victimId: victim + 1, witnesses: this.pids(witnesses) }));
+    this.seenByRuntime(() => applyWorldEvent(this.social, { type: 'assault', actorId: 0, victimId: victim + 1, witnesses: this.pids(witnesses) }));
   }
 
   /** The player got out of the cell before the sentence was up. */
   jailbreak(witnesses: number[]): void {
-    this.run(() => {
+    this.seenByRuntime(() => {
       const w = this.pids(witnesses) ?? [];
       const f = addFact(this.social, {
         verb: 'damaged', subject: 0, place: 'barracks', tpl: '{S} [broke out of the cell] at {P}', valence: -55, weight: 75, knowers: [0, ...w],
