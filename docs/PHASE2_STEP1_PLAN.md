@@ -632,6 +632,51 @@ Where the tuned realm differs from the sections above:
   event. `src/sim/world` is imported directly, not re-exported from `src/sim/index.ts`. The
   realm does not drain a town's own event queue; whoever embodies a town does.
 
+### 6.14 As built (commit 8)
+
+New modules `macro.ts`, `diplomacy.ts`, `threats.ts`, `contracts.ts` and `rules.ts`; every
+constant lives in `WorldState.rules` and can be overridden with `WorldSpec.rules`. Camps are
+data too (`WorldSpec.camps: CampSpec[]`, `world.addCamp`). What differs from §6.8–§6.11:
+
+- **A Feast moves no coin.** It is harvest ×2 plus regard, so the loop stays closed.
+- **Relief.** A hungry town (in Famine, or stores under 40 % of reserve) is sold grain and bread
+  at the seller's home price, and on credit if it lacks spare coin. The credit is a promise
+  between the towns (`Relation.debt`, cap 120), repaid from spare coin at 04:00 and written off
+  after 12 days at a cost in regard. Nothing is minted. No embargo can be declared on a hungry
+  town, and hunger lifts one. This is the answer to the coin-sink spiral noted in §6.13.
+- **The first Famine** falls on the town with least land per mouth (Redstone Gorge), days 6–10.
+- **The physical bound.** The realm grows about 16,700 grain in 100 days and eats about 13,250.
+  Famine somewhere every single day cannot be fed by any trade rule; that case is tested for
+  honest books, nothing halting and recovery within 10–25 days, not for "nobody starves". The
+  Famine-heavy stress run is 8 Famine days in every 14.
+- **Embargo** stops the two towns' chartered carts only. The peddler and couriers pass, so news
+  and gifts still move.
+- **Warden sweeps** are by jurisdiction: a town rides every third day against known camps on
+  its side of the Border Stone; an ally adds a bonus. Nobody sweeps for the boar. A cleared camp
+  regroups after six days at strength 2 and unknown.
+- **Ambush.** Headless dice fall 20 minutes after `ambushStarted`; a live fight (`ambushLive`)
+  has a 90-minute backstop. Wolves and the boar only delay a cart, never rob it. When the whole
+  party is slain, lots it had grabbed go back on the cart.
+- **Outlaw.** `caravanStruck` by the player is the crime (once per cart per day, 40 heat where
+  the player stands and wherever the news arrives); `purseGrabbed` takes at most 24 coin; stolen
+  goods are fenced with `sellPack`, refused for 5 days in any town that has heard.
+- **Contracts.** Four kinds (escort, clear, hunt, deliver), four per board, at most three
+  accepted, escrow capped at 48 coin per payer. Accepting needs the player in the poster's
+  town. Escort notices are posted at 05:00 only when the cart has a trip planned on a road with
+  a known robber camp. A delivery's goods are paid for by the receiving town.
+- **Chief's actions:** `setTariff`, `sendGift`, `declareEmbargo`, `liftEmbargo`, each returning
+  `{ ok, reason }` with a line fit for a toast. `adjustRegard(a, b, delta, reason)` is how the
+  society's rumors move regard.
+- **Events added:** `caravanLoading`, `caravanRobbed`, `wardenSweep`, `giftDelivered`,
+  `reliefCredit`, `contractAccepted`, `contractAbandoned`, `newsRepeated`. Reports added:
+  `ambushAbandon`, `purseGrabbed`.
+
+Measured, 100 days, seeds 1–3: 244–272 trips, 4–7 Famines and 5–8 Feasts, 29–42 ambushes
+(8–15 robberies), 4–9 camps cleared by wardens, no starving minutes in either town, books
+balanced daily, 0.6–0.7 s a run. Stress runs cover Famine-heavy, bandit-heavy, feud (five
+embargoes), outlaw player, a hired sword working the boards, churn and a third town founded
+mid-run. Saving and loading in the middle of an ambush reproduces the day-100 hash.
+
 ## 7. Society across two towns
 
 **One `SocialState` per town.** The survey found that a merged state would leak (every guard

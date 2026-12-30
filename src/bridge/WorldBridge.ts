@@ -504,13 +504,17 @@ export class WorldBridge {
       }
       case 'ambushEnded': {
         const c = this.caravanOf(e.caravan);
-        let camp = 'raiders';
+        let camp = 'raiders', campRoad = -1;
         for (let i = 0; i < W.camps.length; i++) {
           const k = W.camps[i];
-          if (k.id === e.camp) camp = k.kind === 'bandits' ? `the bandits of ${k.name}` : k.kind === 'cultists' ? `the cultists of ${k.name}` : k.kind === 'wolves' ? 'wolves' : 'a boar';
+          if (k.id !== e.camp) continue;
+          camp = k.kind === 'bandits' ? `the bandits of ${k.name}` : k.kind === 'cultists' ? `the cultists of ${k.name}` : k.kind === 'wolves' ? 'wolves' : 'a boar';
+          campRoad = k.road;
         }
         const who = c ? this.caravanLabel(c) : 'A caravan';
-        const road = c && W.roads[c.road] ? `the ${W.roads[c.road].name}` : 'the road';
+        // The cart's road while it is out; the road its attackers prey on once it is back in a yard.
+        const on = c && W.roads[c.road] ? W.roads[c.road] : W.roads[campRoad];
+        const road = on ? `the ${on.name}` : 'the road';
         const how = e.robbed ? `and robbed${e.coin > 0 ? ` of ${e.coin} coin` : ''}` : 'and drove the attack off';
         const text = `${who} was ambushed on ${road} by ${camp} ${how}.`;
         this.chronicle(e.robbed ? ['realm', 'road', 'loss'] : ['realm', 'road'], () => text, text);
