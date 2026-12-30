@@ -1,6 +1,14 @@
-/** The prefab catalog: every blueprint, by id and in display order. */
+/**
+ * The prefab catalog: every blueprint, by id and in display order.
+ *
+ * `PREFAB_LIST` / `PREFABS` are the 12-building base pack. `ALL_PREFABS` / `ALL_PREFABS_BY_ID` /
+ * `ALL_DEFAULT_ACCESS` span all 40 (base + town + sects) and are what gameplay should query.
+ */
 import type { PrefabBlueprint } from '../schema';
 import type { DraftBlueprint } from '../builder';
+import { DEFAULT_ACCESS, type AccessLevel } from '../ownership';
+import { SECT_DEFAULT_ACCESS, SECT_PREFABS } from './sects';
+import { TOWN_DEFAULT_ACCESS, TOWN_PREFABS } from './town';
 import { asceticMountainCave } from './ascetic_mountain_cave';
 import { banditWatchtower } from './bandit_watchtower';
 import { courtyardTeahouse } from './courtyard_teahouse';
@@ -32,6 +40,31 @@ export const PREFABS: ReadonlyMap<string, PrefabBlueprint> = new Map(PREFAB_LIST
 
 export function getPrefab(id: string): PrefabBlueprint {
   const p = PREFABS.get(id);
+  if (!p) throw new Error(`unknown prefab '${id}'`);
+  return p;
+}
+
+export { TOWN_PREFABS, TOWN_DEFAULT_ACCESS } from './town';
+export { SECT_PREFABS, SECT_DEFAULT_ACCESS } from './sects';
+
+const ALL_SOURCES: readonly PrefabBlueprint[] = [...PREFAB_LIST, ...TOWN_PREFABS, ...SECT_PREFABS];
+
+/** All 40 blueprints: base pack, then town, then sects. `swappableWith` is recomputed across every pack. */
+export const ALL_PREFABS: readonly PrefabBlueprint[] = ALL_SOURCES.map((a) => ({
+  ...a,
+  swappableWith: ALL_SOURCES.filter((b) => compatible(a, b)).map((b) => b.id),
+}));
+
+export const ALL_PREFABS_BY_ID: ReadonlyMap<string, PrefabBlueprint> = new Map(ALL_PREFABS.map((p) => [p.id, p]));
+
+/** Starting access for every one of the 40 blueprints, keyed by id. */
+export const ALL_DEFAULT_ACCESS: Readonly<Record<string, AccessLevel>> = {
+  ...DEFAULT_ACCESS, ...TOWN_DEFAULT_ACCESS, ...SECT_DEFAULT_ACCESS,
+};
+
+/** Looks a blueprint up across all packs. */
+export function getAnyPrefab(id: string): PrefabBlueprint {
+  const p = ALL_PREFABS_BY_ID.get(id);
   if (!p) throw new Error(`unknown prefab '${id}'`);
   return p;
 }

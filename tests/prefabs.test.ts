@@ -543,3 +543,29 @@ describe('module purity', () => {
     expect(SIDES).toEqual(['N', 'E', 'S', 'W']);
   });
 });
+
+describe('combined catalog (base + town + sects)', () => {
+  it('exposes all 40 blueprints and their default access from one place', async () => {
+    const { ALL_PREFABS, ALL_PREFABS_BY_ID, ALL_DEFAULT_ACCESS, TOWN_PREFABS, SECT_PREFABS, getAnyPrefab } = await import('../src/voxel/prefabs');
+    expect(ALL_PREFABS).toHaveLength(40);
+    expect(ALL_PREFABS).toHaveLength(PREFAB_LIST.length + TOWN_PREFABS.length + SECT_PREFABS.length);
+    expect(new Set(ALL_PREFABS.map((p) => p.id)).size).toBe(40);
+    expect(ALL_PREFABS_BY_ID.size).toBe(40);
+    expect(Object.keys(ALL_DEFAULT_ACCESS).sort()).toEqual(ALL_PREFABS.map((p) => p.id).sort());
+    expect(getAnyPrefab('grand_two_story_inn').id).toBe('grand_two_story_inn');
+    expect(getAnyPrefab('sword_testing_arena').footprint).toBe(ALL_PREFABS_BY_ID.get('sword_testing_arena')!.footprint);
+    expect(() => getAnyPrefab('nope')).toThrow();
+    // Swaps are recomputed across packs: symmetric, same footprint, never self.
+    for (const p of ALL_PREFABS) {
+      expect(p.swappableWith).not.toContain(p.id);
+      for (const id of p.swappableWith) {
+        const q = getAnyPrefab(id);
+        expect(q.footprint).toBe(p.footprint);
+        expect(q.swappableWith).toContain(p.id);
+      }
+    }
+    // A base building now sees town/sect buildings that fit its plot.
+    const crossPack = ALL_PREFABS.some((p) => PREFAB_LIST.some((b) => b.id === p.id) && p.swappableWith.some((id) => !PREFAB_LIST.some((b) => b.id === id)));
+    expect(crossPack).toBe(true);
+  });
+});
