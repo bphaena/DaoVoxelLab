@@ -15,7 +15,7 @@ import type { RectXZ } from '../sim/layoutTypes';
 import { makeRoad, pointAt } from '../sim/world/road';
 import type { Road, RoadSpec } from '../sim/world/types';
 import type { IPrefabRegistry, Vec3i } from '../types';
-import { BlockId as B } from './blocks';
+import { BlockId as B, SOLID } from './blocks';
 import { isRedGround } from './RealmTerrain';
 import { Sculptor, easeColumn, gradeColumn, groundTop } from './SiteTools';
 import { hash } from './TownGenerator';
@@ -83,6 +83,13 @@ function roadTop(x: number, z: number, d: number, natural: B): B {
 
 const isWater = (world: VoxelWorld, x: number, z: number): boolean => world.getBlock(x, groundTop(world, x, z) + 1, z) === B.Water;
 
+/** The floor a walker stands on inside a building (a gate passage): the lowest solid voxel with headroom over it. */
+function floorUnder(world: VoxelWorld, x: number, z: number): number {
+  const top = groundTop(world, x, z);
+  for (let y = 2; y < top; y++) if (SOLID[world.getBlock(x, y, z)] === 1 && SOLID[world.getBlock(x, y + 1, z)] !== 1 && SOLID[world.getBlock(x, y + 2, z)] !== 1) return y;
+  return top;
+}
+
 /** Pave `spec` into the world. Run it after the terrain and the towns' sites, before the ground tiles. */
 export function buildTradeRoad(world: VoxelWorld, prefabs: IPrefabRegistry, spec: RoadSpec, opts: RoadOptions = {}): RoadManifest {
   const road = makeRoad(0, spec);
@@ -126,7 +133,7 @@ export function buildTradeRoad(world: VoxelWorld, prefabs: IPrefabRegistry, spec
       ground[i] = bankY;
       pinned[i] = 1;
     } else {
-      ground[i] = groundTop(world, x, z);
+      ground[i] = skip(x, z) ? floorUnder(world, x, z) : groundTop(world, x, z);
       // The road meets what is already there at its ends, on paved stretches and inside buildings.
       if (s < 6 || s > road.length - 6 || isPaved(x, z) || skip(x, z)) pinned[i] = 1;
     }
@@ -235,7 +242,13 @@ export function buildTradeRoad(world: VoxelWorld, prefabs: IPrefabRegistry, spec
         mark(x, z);
         continue;
       }
-      if (d > ROAD_HALF || skip(x, z)) continue;
+      if (d > ROAD_HALF) continue;
+      if (skip(x, z)) {
+        // Through a gatehouse the road is the passage's own floor: nothing is written, the way is noted.
+        const y = floorUnder(world, x, z);
+        if (Math.abs(y - H[i]) <= 1) mark(x, z);
+        continue;
+      }
       const seg = segmentOf(i);
       if (isPaved(x, z)) {
         // The lane's own cobble, under whatever a gate has stood on it.
@@ -282,6 +295,7 @@ export function buildTradeRoad(world: VoxelWorld, prefabs: IPrefabRegistry, spec
     const x = Math.round(px[i]), z = Math.round(pz[i]);
     // On the bridge the walker is on the deck (or the abutment), under the roof.
     if (onBridge(i)) return { x, y: (bridge.get(x, deckY, z) !== B.Air ? deckY : groundTop(world, x, z)) + 1, z };
+    if (skip(x, z)) return { x, y: floorUnder(world, x, z) + 1, z };
     return { x, y: world.surfaceY(x, z), z };
   };
   const centre: Vec3i[] = [];

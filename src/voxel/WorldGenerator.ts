@@ -2,11 +2,12 @@
  * WorldGenerator — the whole realm in one voxel world. Pure (no DOM).
  *
  *   realm terrain -> Emerald Hollow's site (the standalone region's own stages, same
- *   coordinates) -> the Trade Road, the caravan yard and the wilds -> ground tiles over the
- *   whole map -> resource nodes -> furnishing -> world.seal()
+ *   coordinates) -> every other settlement's site, stamped from its layout -> the caravan yard,
+ *   the Trade Road, the wilderness sites and the wilds -> ground tiles over the whole map ->
+ *   each settlement's resource nodes -> furnishing -> world.seal()
  *
- * Where things are comes from the pure `WorldSpec`: the settlements' layouts and the road's
- * polyline. The world must be the size the spec names.
+ * Where things are comes from pure data: the `WorldSpec`'s settlement layouts and road
+ * polyline, and a list of wilderness sites. The world must be the size the spec names.
  */
 import { SOUTH_ROAD } from '../sim/layout';
 import type { RectXZ } from '../sim/layoutTypes';
@@ -17,6 +18,7 @@ import { BlockId as B } from './blocks';
 import { furnish, type FurnishExtra } from './Furnish';
 import type { PropField } from './props/field';
 import { realmTerrain, riverX } from './RealmTerrain';
+import { buildRedstoneSite, planRedstoneFurniture, redstoneManifest, type RedstoneBuild } from './RedstoneGorge';
 import {
   EMERALD_TILES,
   TILE,
@@ -37,15 +39,9 @@ import { GROUND_Y, hash } from './TownGenerator';
 import { ROAD_HALF, buildTradeRoad, type RoadManifest } from './TradeRoad';
 import type { VoxelWorld } from './VoxelWorld';
 import { plantWilds } from './Wilds';
+import { DEFAULT_CAMPS, buildWildSites, type WildCamp, type WildSite } from './WildSites';
 
-/** A wilderness site: a camp, a shrine, a den. */
-export interface WildSite {
-  id: number;
-  kind: string;
-  name: string;
-  x: number;
-  z: number;
-}
+export { DEFAULT_CAMPS, type WildCamp, type WildSite };
 
 /** The generated realm. Everything is in absolute world coordinates. */
 export interface WorldManifest {
@@ -53,7 +49,7 @@ export interface WorldManifest {
   settlements: SettlementManifest[];
   /** The Trade Road as paved. */
   road: RoadManifest;
-  /** Wilderness sites. */
+  /** Wilderness sites: camps, a shrine, a den, each with its anchor cells. */
   wilds: WildSite[];
   /** The ONE furniture field of the world. */
   props: PropField;
@@ -110,7 +106,21 @@ function registerRealmTiles(world: VoxelWorld, prefabs: IPrefabRegistry, spec: W
     }
 }
 
-export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec: WorldSpec = defaultWorldSpec(), hooks?: WorldHooks): WorldManifest {
+/** The wilderness sites a spec names (`spec.camps`, entries with `x`/`z` or a `site`), or null when it names none. */
+function campsOf(spec: WorldSpec): WildCamp[] | null {
+  const list = (spec as { camps?: unknown }).camps;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return list.map((raw, i) => {
+    const c = raw as Partial<WildCamp> & { site?: { x: number; z: number } };
+    return { id: c.id ?? i, kind: String(c.kind ?? 'bandits'), name: String(c.name ?? `Camp ${i + 1}`), x: c.x ?? c.site?.x ?? 0, z: c.z ?? c.site?.z ?? 0 };
+  });
+}
+
+/**
+ * Generate the realm. `camps` are the wilderness sites to build; left out, the spec's own
+ * `camps` are used when it has any, else the default four.
+ */
+export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec: WorldSpec = defaultWorldSpec(), hooks?: WorldHooks, camps?: readonly WildCamp[]): WorldManifest {
   if (world.sizeX !== spec.size.x || world.sizeY !== spec.size.y || world.sizeZ !== spec.size.z) {
     throw new Error(`generateWorld: the world is ${world.sizeX} x ${world.sizeY} x ${world.sizeZ}, the spec wants ${spec.size.x} x ${spec.size.y} x ${spec.size.z}`);
   }
@@ -122,10 +132,24 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
   const emeraldSite = buildEmeraldSite(world, prefabs);
   hooks?.afterEmeraldSite?.(world);
 
+  // ---------------------------------------------------------------- the other settlements, stamped from their layouts
+  const towns: { spec: (typeof spec.settlements)[number]; build: RedstoneBuild }[] = [];
+  for (let i = 1; i < spec.settlements.length; i++) {
+    const s = spec.settlements[i];
+    // Only a layout whose buildings name catalog prefabs can be stamped.
+    if (!s.layout.places.some((p) => p.prefab)) throw new Error(`generateWorld: ${s.name}'s layout names no prefabs to stamp`);
+    towns.push({ spec: s, build: buildRedstoneSite(world, prefabs, s.layout) });
+  }
+  const townRects = towns.flatMap((t) => t.build.rects);
+
   // ---------------------------------------------------------------- the Trade Road and the caravan yard
   const yard = layout.caravanYard ? stampSite(world, prefabs, layout.caravanYard, GROUND_Y) : null;
   const yardApron = yard ? paveForecourt(world, prefabs, yard, (x, z) => (hash(x, z, 5) < 0.22 ? B.CobbleMossy : B.Cobble)) : null;
-  const road = buildTradeRoad(world, prefabs, spec.roads[0], { paved: [SOUTH_ROAD] });
+  // The road stops at a gatehouse's wall and picks up again as the town's own street.
+  const road = buildTradeRoad(world, prefabs, spec.roads[0], { paved: [SOUTH_ROAD], skip: (x, z) => townRects.some((r) => inRect(r, x, z)) });
+
+  // ---------------------------------------------------------------- camps, a shrine and a den off the road
+  const wild = buildWildSites(world, prefabs, camps ?? campsOf(spec) ?? DEFAULT_CAMPS, road, spec.settlements.map((s) => s.layout.bounds));
 
   // ---------------------------------------------------------------- the wilds (before the tiles, which then own them)
   const roadCells = road.footprint;
@@ -135,6 +159,8 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
       // Emerald Hollow's own region is dressed by its site stage and stays as it is.
       (x >= layout.bounds.x0 && z >= layout.bounds.z0 && x <= layout.bounds.x1 - 6 && z <= layout.bounds.z1 - 6) ||
       roadCells.has(x + z * sx) ||
+      wild.footprint.has(x + z * sx) ||
+      towns.some((t) => inRect(t.spec.layout.bounds, x, z) && townRects.some((r) => inRect(r, x, z, 3))) ||
       Math.abs(x - riverX(z)) < 5,
     woods: road.waypoints.filter((w) => w.name === 'Milestone Wood').map((w) => ({ x: w.cell.x, z: w.cell.z, radius: 34 })),
   });
@@ -148,6 +174,11 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
   hooks?.beforeNodes?.(world);
   const nodes = new ResourceNodes(world, layout);
   nodes.build(prefabs);
+  const townNodes = towns.map((t) => {
+    const n = new ResourceNodes(world, t.spec.layout);
+    n.build(prefabs);
+    return n;
+  });
 
   // ---------------------------------------------------------------- manifests and furniture
   const base = emeraldManifest(world, layout, emeraldSite, nodes);
@@ -157,10 +188,19 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
   if (yardSite && yardApron) yardSite.forecourt = yardApron;
   const extras: FurnishExtra[] = [];
   if (yard && yardSite) extras.push(yardFurniture(yard, yardSite));
+  const plans = towns.map((t) => planRedstoneFurniture(world, t.build));
+  for (const p of plans) extras.push(p.extra);
+  extras.push(...wild.furniture);
   const props = furnish(world, prefabs, base, extras);
+  // The stash stands where its chest ended up.
+  for (const site of wild.sites) {
+    const chest = props.byTag(site.stashTag)[0];
+    if (chest) site.stash = { x: chest.x, y: chest.y, z: chest.z };
+  }
   world.seal();
   const home = finishEmerald(world, base, props, { sites: yardSite ? [yardSite] : [], caravanYard: yardSite });
-  return { settlements: [home], road, wilds: [], props, home };
+  const others = towns.map((t, i) => redstoneManifest(world, t.spec.id, t.spec.name, t.build, plans[i].planners, townNodes[i], props));
+  return { settlements: [home, ...others], road, wilds: wild.sites, props, home };
 }
 
 /** A caravan yard's loose gear: crates and barrels by the cart bay. */

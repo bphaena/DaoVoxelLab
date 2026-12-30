@@ -27,7 +27,7 @@ import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
 import { JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 import { BuildingLabels } from './BuildingLabels';
 import { AlarmPointer, Compass } from './Compass';
-import { regionLabels } from './labelSources';
+import { placeLabels, regionLabels } from './labelSources';
 
 export class Hud implements IHud {
   private readonly root: HTMLElement;
@@ -73,7 +73,16 @@ export class Hud implements IHud {
     this.pointer = new AlarmPointer(root, ctx);
     // Names over the buildings, from the region's own data (a second town is more list entries).
     this.labels = new BuildingLabels(ctx);
-    this.labels.setLabels(regionLabels(ctx.voxel.manifest, ctx.voxel.prefabs.prefabs));
+    // Every town's buildings: the home town's places, then each other town's, then the buildings
+    // that are no sim place (caravan yards, market, bank, bathhouse).
+    const boxes = ctx.voxel.prefabs.prefabs;
+    this.labels.setLabels([
+      ...regionLabels(ctx.voxel.manifest, boxes),
+      ...ctx.voxel.realm.settlements.flatMap((s) => [
+        ...(s.id === ctx.voxel.manifest.id ? [] : placeLabels(s.layout.places, boxes)),
+        ...placeLabels(s.sites.map((b) => ({ id: b.name, name: b.name, rect: b.rect })), boxes),
+      ]),
+    ]);
 
     const hud = el('div', 'dv-hud', root);
     this.crosshair = new Crosshair(hud);

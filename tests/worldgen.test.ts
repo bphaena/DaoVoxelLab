@@ -549,7 +549,7 @@ describe('the realm', () => {
     const first = road.road.polyline[0], last = road.road.polyline[road.road.polyline.length - 1];
     expect(road.centre[0]).toMatchObject({ x: first.x, z: first.z });
     expect(Math.hypot(road.centre[road.centre.length - 1].x - last.x, road.centre[road.centre.length - 1].z - last.z)).toBeLessThan(1.5);
-    const PAVING = new Set<number>([BlockId.Cobble, BlockId.CobbleMossy, BlockId.Stone, BlockId.WoodPlank, BlockId.WoodDark, BlockId.Dirt, BlockId.RedSand, BlockId.Grass]);
+    const PAVING = new Set<number>([BlockId.Cobble, BlockId.CobbleMossy, BlockId.Stone, BlockId.WoodPlank, BlockId.WoodDark, BlockId.Dirt, BlockId.RedSand, BlockId.Grass, BlockId.PlazaTile, BlockId.CaveStone, BlockId.RedRockDark]);
     let cobble = 0;
     for (const c of road.centre) {
       expect(isStandable(world, c.x, c.y, c.z), `centre ${c.x},${c.y},${c.z}`).toBe(true);

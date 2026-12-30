@@ -297,7 +297,8 @@ src/
                      Desk, meadow plots for commissions)
   voxel/             VoxelWorld data store, greedy mesher with ambient occlusion, region generator
                      (terrain, town, farms, woods, quarry, cave), world generator (realm terrain, the
-                     Trade Road, the wilds, the caravan yard), resource nodes, prefab blueprints +
+                     Trade Road, the wilds, the caravan yard, Redstone Gorge and the wilderness
+                     sites), resource nodes, prefab blueprints +
                      hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles,
                      props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore)
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
@@ -313,7 +314,12 @@ tests/               Vitest suites
 The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Emerald Hollow's
 256 × 256 region stands in the west exactly as before; the cobbled Trade Road leaves its South Gate
 and runs east through Jade Serpent Valley, over the covered Serpent Bridge and past the Border Stone,
-into the red rock country.
+into the red rock country, where it enters **Redstone Gorge** by the West Gate. The Gorge is a forge
+town on a flat floor between red cliffs: Main Street from the gate through Anvil Square to the Deep
+Vein Mine in the head wall, slate roofs, smoke stacks, slag heaps, an ore rail, terrace plots and an
+ore face of ten veins. Four wilderness sites stand a short trail off the road: Broken Axle Camp,
+Hollow Moon Shrine, a wolf den and Boar Thicket. The town and the sites are built, furnished,
+destructible and hammer-repairable; nobody lives in them yet.
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.
 

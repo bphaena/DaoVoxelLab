@@ -29,7 +29,8 @@ const HELPERS = () => {
     town(name) { return realm.settlements.find((s) => s.name === name); },
     waypoint(name) { return realm.road.waypoints.find((w) => w.name === name); },
     wild(name) { return realm.wilds.find((w) => w.name === name); },
-    site(town, name) { return [...town.sites, town.caravanYard].find((s) => s && s.name === name); },
+    /** A building of a town by its name: one of its places, or one of its other sites. */
+    site(town, name) { return [...Object.values(town.places), ...town.sites, town.caravanYard].find((s) => s && s.name === name && s.spots); },
     time(mod) {
       dbg.skipTo(mod);
       __dao.advance(0.05);
@@ -78,21 +79,23 @@ const SCENES = {
   r11_road_night: () => { H.night(); const w = H.waypoint('Serpent Bridge'); return H.orbit(w.cell, -1, 0.4, 24, 7); },
   // ---------------------------------------------------------------- Redstone Gorge
   r12_gorge_west_gate: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const g = t.layout.gateRoad; return H.cam(H.V(g.x - 20, 11.2, g.z + 0.5), H.V(g.x + 30, 13, g.z + 0.5)); },
-  r13_gorge_anvil_square: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 17, p.y + 7, p.z + 15), H.V(p.x + 2, p.y + 2, p.z - 4)); },
+  r13_gorge_anvil_square: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 25, p.y + 17, p.z + 6), H.V(p.x + 1, p.y, p.z - 4)); },
   r14_gorge_main_street: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x + 16, p.y + 2.2, p.z + 0.5), H.V(p.x + 120, p.y + 6, p.z + 0.5)); },
-  r15_gorge_overview: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const b = t.layout.bounds; return H.cam(H.V(b.x0 + 6, 62, b.z1 + 4), H.V((b.x0 + b.x1) / 2 + 10, 8, (b.z0 + b.z1) / 2)); },
-  r16_gorge_mine_face: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.mine.arrive; return H.cam(H.V(p.x - 30, p.y + 9, p.z + 12), H.V(p.x + 8, p.y + 5, p.z - 2)); },
-  r17_gorge_terraces: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.layout.plots[1]; return H.cam(H.V(p.x - 22, 20, p.z - 14), H.V(p.x + 12, 9, p.z + 4)); },
+  r15_gorge_overview: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 30, 60, p.z + 76), H.V(p.x + 70, 8, p.z - 2)); },
+  r16_gorge_mine_face: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.mine.arrive; return H.cam(H.V(p.x - 19, p.y + 6, p.z + 7), H.V(p.x + 4, p.y + 3, p.z - 2)); },
+  r17_gorge_terraces: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.layout.plots[1]; return H.cam(H.V(p.x - 9, 20, p.z - 17), H.V(p.x + 9, 9, p.z + 2)); },
   r18_gorge_hall_interior: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const s = H.site(t, 'Red Anvil Hall'); return H.cam(H.V(s.door.x + 0.5, s.door.y + 1.7, s.door.z - 1.5), H.V(s.spots.magistrate.x + 0.5, s.spots.magistrate.y + 1.2, s.spots.magistrate.z + 0.5)); },
-  r19_gorge_inn_interior: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const s = H.site(t, 'Ember Kettle Inn'); return H.inside(s, 'stage', 'bar'); },
-  r20_gorge_forge_interior: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const s = t.sites.find((x) => x.blueprint === 'smithy_workshop'); return H.cam(H.V(s.door.x + 0.5, s.door.y + 1.7, s.door.z + 0.5), H.V(s.spots.anvil.x + 0.5, s.spots.anvil.y + 0.8, s.spots.anvil.z + 0.5)); },
-  r21_gorge_night: () => { H.night(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 30, p.y + 14, p.z + 22), H.V(p.x + 20, p.y + 2, p.z - 2)); },
+  r19_gorge_inn_interior: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const s = H.site(t, 'Ember Kettle Inn'); const d = s.spots['dining hall']; return H.cam(H.V(s.door.x + 0.5, s.door.y + 1.7, s.door.z + 1.5), H.V(d.x + 0.5, d.y + 0.9, d.z + 0.5)); },
+  r20_gorge_forge_interior: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const s = t.places.forge; return H.cam(H.V(s.door.x + 0.5, s.door.y + 1.7, s.door.z + 0.5), H.V(s.spots.anvil.x + 0.5, s.spots.anvil.y + 0.8, s.spots.anvil.z + 0.5)); },
+  r21_gorge_night: () => { H.night(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 26, p.y + 22, p.z + 8), H.V(p.x + 24, p.y, p.z - 3)); },
   r22_gorge_street_night: () => { H.night(); const t = H.town('Redstone Gorge'); if (!t) return null; const p = t.places.plaza.arrive; return H.cam(H.V(p.x - 22, p.y + 2.4, p.z + 1.5), H.V(p.x + 40, p.y + 4, p.z)); },
-  r23_gorge_caravan_yard: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t || !t.caravanYard) return null; return H.orbit(t.caravanYard.arrive, -0.6, -1, 20, 9); },
+  r23_gorge_caravan_yard: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t || !t.caravanYard) return null; const a = t.caravanYard.arrive; return H.cam(H.V(a.x + 6, a.y + 11, a.z - 10), H.V(a.x, a.y + 1, a.z + 8)); },
+  r28_gorge_forge_row: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const f = t.places.forge.arrive; return H.cam(H.V(f.x + 34, f.y + 17, f.z - 40), H.V(f.x + 4, f.y + 3, f.z - 10)); },
+  r29_gorge_ore_face: () => { H.day(); const t = H.town('Redstone Gorge'); if (!t) return null; const v = t.layout.veins[2]; return H.cam(H.V(v.x - 16, 13.5, v.z + 10), H.V(v.faceX + 1, 10.5, v.faceZ + 1)); },
   // ---------------------------------------------------------------- wilderness sites
   r24_camp_broken_axle: () => { H.day(); const w = H.wild('Broken Axle Camp'); if (!w) return null; return H.orbit(w.center, -1, -0.8, 24, 12); },
   r25_camp_hollow_moon_shrine: () => { H.day(); const w = H.wild('Hollow Moon Shrine'); if (!w) return null; return H.orbit(w.center, 0.5, 1, 24, 11); },
-  r26_camp_wolf_den: () => { H.day(); const w = H.realm.wilds.find((x) => x.kind === 'wolf'); if (!w) return null; return H.orbit(w.center, 1, -0.7, 20, 9); },
+  r26_camp_wolf_den: () => { H.day(); const w = H.realm.wilds.find((x) => x.kind.startsWith('wol')); if (!w) return null; return H.orbit(w.center, 1, -0.7, 20, 9); },
   r27_camp_boar_thicket: () => { H.day(); const w = H.wild('Boar Thicket'); if (!w) return null; return H.orbit(w.center, -0.8, 1, 20, 9); },
 };
 
@@ -112,7 +115,7 @@ const SCENES = {
   await page.waitForTimeout(1500);
   console.log('booted in', ((Date.now() - t0) / 1000).toFixed(1), 's');
   await page.evaluate(() => { window.__dao.paused = true; });
-  await page.addStyleTag({ content: 'body.freecam .dv-xh,body.freecam .dv-pips,body.freecam .dv-hotbar,body.freecam .dv-vitals,body.freecam .dv-mode,body.freecam .dv-speed,body.freecam .dv-repair{display:none!important}' });
+  await page.addStyleTag({ content: 'body.freecam .dv-xh,body.freecam .dv-pips,body.freecam .dv-hotbar,body.freecam .dv-vitals,body.freecam .dv-mode,body.freecam .dv-speed,body.freecam .dv-repair,body.freecam .dv-prompt{display:none!important}' });
   await page.evaluate(`(${HELPERS.toString()})()`);
 
   for (const [name, scene] of Object.entries(SCENES)) {

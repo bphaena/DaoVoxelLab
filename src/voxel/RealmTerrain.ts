@@ -180,8 +180,12 @@ export function realmTerrain(sizeX: number, sizeZ: number): TerrainModel {
     const r = hash(x, z, 125);
     let top: B;
     if (slope >= 2) top = r < 0.14 ? B.RedRockDark : B.RedRock;
-    else if (h <= GROUND_Y + 1) top = r < 0.76 ? B.RedSand : r < 0.9 ? B.RedRock : B.Dirt;
-    else top = r < 0.5 ? B.RedSand : r < 0.9 ? B.RedRock : B.RedRockDark;
+    else {
+      // Broad sheets of sand, bare rock showing through in patches, a few pockets of dry earth.
+      const patch = vnoise(x / 11, z / 11, 126) + (r - 0.5) * 0.14;
+      if (h <= GROUND_Y + 1) top = patch > 0.68 ? B.RedRock : patch < 0.17 ? B.Dirt : r < 0.03 ? B.RedRock : B.RedSand;
+      else top = patch > 0.56 ? B.RedRock : r < 0.05 ? B.RedRockDark : B.RedSand;
+    }
     world.setBlockRaw(x, h, z, top);
     return true;
   };

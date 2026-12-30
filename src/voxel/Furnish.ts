@@ -319,7 +319,11 @@ function seedOf(room: Room, item: Item, prefabId: number): PropSeed {
 }
 
 /** Why a prop cannot stand here, or null when it can. */
-function problem(world: VoxelWorld, seed: PropSeed, hanging: boolean, reserved: Set<number>, placed: Bounds[]): string | null {
+/**
+ * Why a prop cannot stand where its seed puts it (no floor, a wall in the way, somebody's
+ * standing spot, another prop), or null when it can. `reserved` holds voxel indices.
+ */
+export function propProblem(world: VoxelWorld, seed: PropSeed, hanging: boolean, reserved: ReadonlySet<number>, placed: readonly Bounds[]): string | null {
   const def = getProp(seed.propId), box = propBounds(def, seed);
   const [x0, x1] = span(box.min.x, box.max.x), [y0, y1] = span(box.min.y, box.max.y), [z0, z1] = span(box.min.z, box.max.z);
   for (let z = z0; z <= z1; z++)
@@ -356,7 +360,7 @@ export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: 
     const prefabId = room.prefab === null ? -1 : registry.prefabs.find((p) => p.name === room.prefab)?.id ?? -1;
     for (const item of room.items) {
       const seed = seedOf(room, item, prefabId);
-      const why = problem(world, seed, item.hang !== undefined, reserved, boxes);
+      const why = propProblem(world, seed, item.hang !== undefined, reserved, boxes);
       if (why) {
         skipped.push(`${item.prop} @ ${item.x},${item.z}: ${why}`);
         continue;
@@ -376,7 +380,7 @@ export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: 
       for (const c of req.at) {
         const seed: PropSeed = { propId: req.prop, x: c.x, y: c.y, z: c.z, rot: req.rot ?? 0, tag: req.tag ?? '', place: req.place, prefabId };
         if (req.variant !== undefined) seed.variant = req.variant;
-        const problemHere = problem(world, seed, false, reserved, boxes);
+        const problemHere = propProblem(world, seed, false, reserved, boxes);
         if (problemHere) {
           why = problemHere;
           continue;
