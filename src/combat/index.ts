@@ -9,7 +9,8 @@
  * Everything also works when driven programmatically (selectSlot / primaryFire / setShield /
  * masters[i].forceAttack) — screenshots are staged that way, with no pointer lock.
  */
-import type { GameContext, ICombat } from '../types';
+import type { CombatTarget, GameContext, ICombat, ProjectileSpec } from '../types';
+import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
 import { Hammer } from './Hammer';
 import { HeldItems } from './HeldItems';
@@ -18,6 +19,7 @@ import { MasterManager } from './Masters';
 import { ProjectileSystem } from './Projectiles';
 import { Rocket } from './Rocket';
 import { Shield } from './Shield';
+import { Skills } from './Skills';
 import { Slash } from './Slash';
 import type { CombatKit } from './kit';
 
@@ -30,12 +32,14 @@ export function createCombat(ctx: GameContext): ICombat {
     masters,
     arcs: new ArcFx(ctx.scene),
     held: new HeldItems(ctx),
+    swordMult: 1,
   };
   const hotbar = new Hotbar(ctx);
   const slash = new Slash(kit);
   const shield = new Shield(kit);
   const rocket = new Rocket(kit);
   const hammer = new Hammer(kit);
+  const skills = new Skills(kit);
 
   /** Grapple slot primary: fire, or let go if already hooked. */
   function grapplePrimary(): void {
@@ -75,6 +79,8 @@ export function createCombat(ctx: GameContext): ICombat {
     slash.reset();
     rocket.reset();
     hammer.reset();
+    skills.reset();
+    shield.gate.reset();
     masters.reset();
     const state = ctx.player.state;
     ctx.player.heal(state.maxHp);
@@ -117,6 +123,7 @@ export function createCombat(ctx: GameContext): ICombat {
     slash.update(dt);
     rocket.update(dt);
     hammer.update(dt);
+    skills.update(dt, !game.tunerOpen);
     masters.update(dt);
     projectiles.update(dt);
     kit.arcs.update(dt, ctx.player.state.position);
@@ -133,8 +140,41 @@ export function createCombat(ctx: GameContext): ICombat {
   // A fresh life should not start inside a barrage that was already in the air.
   ctx.events.on('playerRespawn', () => projectiles.clear());
 
+  /** A melee blow at the player: the raised shield blocks or GOLD-parries it. */
+  function strikePlayer(damage: number, from: Vector3, opts?: { unblockable?: boolean; knock?: number }): 'hit' | 'block' | 'parry' | 'miss' {
+    const state = ctx.player.state;
+    if (state.hp <= 0) return 'miss';
+    if (!opts?.unblockable) {
+      const verdict = shield.onMelee(from);
+      if (verdict) return verdict;
+    }
+    if (state.hurtTimer > 0) return 'miss';
+    ctx.player.damage(damage, from);
+    if (opts?.knock && state.hp > 0) {
+      const dx = state.position.x - from.x, dz = state.position.z - from.z;
+      const l = Math.hypot(dx, dz) || 1;
+      knock.set((dx / l) * opts.knock, opts.knock * 0.45, (dz / l) * opts.knock);
+      ctx.player.applyImpulse(knock);
+    }
+    return 'hit';
+  }
+  const knock = new THREE_Vector3();
+
   return {
     masters: masters.masters,
+    targets: projectiles.targets,
+    registerTarget: (t: CombatTarget) => projectiles.register(t),
+    unregisterTarget: (t: CombatTarget) => projectiles.unregister(t),
+    spawnProjectile: (spec: ProjectileSpec) => projectiles.spawn(spec),
+    strikePlayer,
+    get swordMult() {
+      return kit.swordMult;
+    },
+    set swordMult(v: number) {
+      kit.swordMult = Number.isFinite(v) && v > 0 ? v : 1;
+    },
+    setMastersPassive: (on: boolean) => masters.setPassive(on),
+    castSkill: (i: number) => skills.cast(i),
     update,
     selectSlot,
     primaryFire: () => primary(false),

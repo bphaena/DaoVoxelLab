@@ -58,7 +58,7 @@ export class Slash {
   /** Try to slash now. Returns true if a slash started. */
   tryFire(): boolean {
     if (this.cooldown > 0) return false;
-    const { ctx, arcs, held, projectiles, masters } = this.kit;
+    const { ctx, arcs, held, projectiles } = this.kit;
     const state = ctx.player.state;
     if (state.hp <= 0) return false;
 
@@ -100,15 +100,20 @@ export class Slash {
     }
 
     // --- hits: masters in range + cone.
-    const dmg = ctx.tuning.slashDamage * (finisher ? 1.6 : 1);
+    const dmg = ctx.tuning.slashDamage * this.kit.swordMult * (finisher ? 1.6 : 1);
     let hits = 0;
-    for (let i = 0; i < masters.masters.length; i++) {
-      const m = masters.masters[i];
-      if (!m.alive) continue;
+    const targets = projectiles.targets;
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const m = targets[i];
+      if (!m || !m.alive) continue;
       const to = this.v.subVectors(m.position, this.chest);
       if (to.length() - m.hitRadius > RANGE) continue;
       if (!inCone(this.dir, to, COS_HALF_CONE, m.hitRadius + 1.2)) continue;
-      m.takeDamage(dmg, { crit: finisher, from: this.chest });
+      // Knock the victim back along the stroke (the finisher launches).
+      this.fwd.copy(this.dir).setY(0);
+      if (this.fwd.lengthSq() > 1e-6) this.fwd.normalize();
+      this.fwd.multiplyScalar(finisher ? 8 : 4.5).setY(finisher ? 4.5 : 2.2);
+      m.takeDamage(dmg, { crit: finisher, from: this.chest, impulse: this.fwd, source: 'player' });
       ctx.voxel.fx.flash(m.position, WHITE_HOT, 1.4, 0.12);
       hits++;
     }
@@ -140,7 +145,7 @@ export class Slash {
       position: this.v,
       velocity: vel,
       radius: 0.5,
-      damage: ctx.tuning.slashDamage * 0.5,
+      damage: ctx.tuning.slashDamage * 0.5 * this.kit.swordMult,
       craterRadius: WAVE_CRATER,
       color: QI_CYAN,
       life: WAVE_LIFE,

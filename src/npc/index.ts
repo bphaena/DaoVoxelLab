@@ -6,14 +6,22 @@
  * (`hud`: clock, coin, wants, prompts, job board, Ledger) and lets the player step into any
  * village job (PlayerJobs).
  *
- * Keys: E interact / work · L Ledger · [ ] sim speed · N skip to dusk / dawn · Shift+G new village
+ * Piece 3 hangs the fighting off the same runtime: Guards (crime response + raid defence),
+ * Monsters (the cave and its raid packs), Pickups (drops), the Dojo Master and the forge desk.
+ *
+ * Keys: E interact / work · T temper / Y donate at the forge · L Ledger · [ ] sim speed ·
+ *       N skip to dusk / dawn · Shift+G new village
  */
 import { Vector3 } from 'three';
 import type { GameContext, IVillageSystem, VillageHudState } from '../types';
-import { DAY, clockString, dayOf, minuteOfDay, type Action, type Good, type Villager } from '../sim';
+import { DAY, clockString, dayOf, martialLevel, minuteOfDay, phaseOf, swordMult, xpForNext, type Action, type Good, type SimEvent, type Villager } from '../sim';
 import { VillageRuntime, SPEEDS, type Actor } from './VillageRuntime';
 import { VillagerAvatar, type AvatarPose, type EmoteKind } from './VillagerAvatar';
 import { PlayerJobs } from './PlayerJobs';
+import { Monsters } from './monsters/Monsters';
+import { Pickups } from './Pickups';
+import { Guards } from './Guards';
+import { DojoMaster } from './DojoMaster';
 
 const DAWN = 5 * 60 + 30;
 const DUSK = 19 * 60 + 15;
@@ -52,10 +60,22 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       return playerBox;
     },
   });
-  voxel.onReset(() => runtime.onWorldReset());
+  voxel.onReset(() => {
+    runtime.onWorldReset();
+    const raid = runtime.sim.state.cave.raid;
+    if (raid && raid.live) {
+      runtime.sim.report({ type: 'raidAbandon', id: raid.id, remaining: monsters.abandon() });
+      runtime.pump();
+    }
+    monsters.reset();
+    pickups.clear();
+    dojo.reset();
+  });
 
   const hud: VillageHudState = {
-    day: 1, clock: '05:30', speed: 1, coin: 0, owed: 0, alarm: 'calm', wants: [], prompt: null,
+    day: 1, clock: '05:30', speed: 1, coin: 0, owed: 0, alarm: 'calm', raid: null,
+    gear: { ore: 0, shards: 0, cores: 0, swordTier: 0, standing: 0, level: 1, xp: 0, xpNext: 0 },
+    wants: [], prompt: null,
     board: { open: false, title: '', subtitle: '', options: [], footer: '' },
     job: null, ledgerOpen: false, ledger: null, perf: null,
   };
@@ -160,7 +180,52 @@ export function createVillage(ctx: GameContext): IVillageSystem {
         }
       } else if (e.type === 'toast') ctx.hud?.toast(e.text, e.color);
       else if (e.type === 'day') ctx.hud?.toast(`DAY ${e.day}`, '#ffd36b');
+      else if (e.type === 'sim') onSimEvent(e.event, e.headless);
     }
+  }
+
+  /** Raids, the alarm, XP and the cave census: tell the player, and keep the cave's bodies in step. */
+  function onSimEvent(e: SimEvent, headless: boolean): void {
+    const toast = (text: string, color: string) => ctx.hud?.toast(text, color);
+    switch (e.type) {
+      case 'raidStarted':
+        if (headless) break;
+        toast(`RAID!  ${e.goblins + e.slimes} monsters are making for the ${placeLabel(e.target)}`, '#ff7a5a');
+        ctx.audio.play('telegraph', 0.9, 0.6);
+        break;
+      case 'raidEnded':
+        if (e.repelled) toast(`RAID REPELLED · ${e.slain} of ${e.size} raiders cut down, the ${placeLabel(e.target)} is safe`, '#9be7a8');
+        else toast(`RAID OVER · ${e.stolen} food carried off from the ${placeLabel(e.target)}`, '#ff9d88');
+        break;
+      case 'alarmChanged':
+        if (headless) break;
+        if (e.level === 'hostile') {
+          toast('WANTED · the guards are coming for you', '#ff6a5a');
+          ctx.audio.play('telegraph', 0.8, 0.8);
+        } else if (e.level === 'warned') toast('WITNESSED · the guards have their eye on you', '#ffb45a');
+        else toast('The village is calm again', '#9be7a8');
+        break;
+      case 'xpGained':
+        if (e.leveled) {
+          toast(`COMBAT LEVEL ${e.level}`, '#6ff2e0');
+          ctx.audio.play('repairComplete', 0.8, 1.4);
+          const cfg = runtime.sim.config, P = runtime.sim.state.player;
+          if (cfg.skillLevels.some((lv, i) => lv <= e.level && !P.skills[i])) toast('Master Shen has a new skill to teach you', '#6ff2e0');
+        } else if (e.amount >= 10) toast(`+${e.amount} XP · ${e.reason}`, '#bfe9ff');
+        break;
+      case 'chamberCleared': {
+        const name = voxel.manifest.cave.chambers.find((c) => c.id === e.chamber)?.name ?? 'Chamber';
+        toast(`${name.toUpperCase()} CLEARED`, '#ffd36b');
+        break;
+      }
+      case 'caveRespawn':
+        monsters.syncChambers();
+        break;
+    }
+  }
+
+  function placeLabel(id: string): string {
+    return runtime.sim.layout.places.find((p) => p.id === id)?.name ?? 'granary';
   }
 
   // ------------------------------------------------------------------ clock
@@ -183,6 +248,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     runtime.restart(seed);
     jobs.reset();
     buildAvatars();
+    monsters.reset();
+    guards.rebuild();
+    pickups.clear();
+    dojo.reset();
     applyClock();
     ctx.hud?.toast('A NEW VILLAGE', '#6ff2e0');
   }
@@ -190,6 +259,91 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const jobs = new PlayerJobs(ctx, runtime, hud);
   buildAvatars();
   applyClock(true);
+
+  // ------------------------------------------------------------------ Piece 3: combat, cave, raids, mentors
+  const pickups = new Pickups(ctx);
+  const monsters = new Monsters(ctx, runtime, pickups);
+  runtime.raidHost = monsters;
+  const guards = new Guards(ctx, runtime, monsters, () => avatars);
+  const dojo = new DojoMaster(ctx, runtime, hud);
+
+  pickups.onCollect = (kind, count) => {
+    if (kind === 'food') return;
+    runtime.sim.playerLoot(kind === 'ore' ? { ore: count } : kind === 'shard' ? { shards: count } : { cores: count });
+    ctx.hud?.toast(kind === 'ore' ? `+${count} IRON ORE` : kind === 'shard' ? `+${count} SPIRIT SHARD${count > 1 ? 'S' : ''}` : 'GUARDIAN CORE', kind === 'core' ? '#ffb347' : '#c8bcff');
+    ctx.audio.play('slot', 0.6, kind === 'core' ? 0.8 : 1.5);
+  };
+  // Only the player's own blasts are ever a crime; a monster's or a master's are not.
+  ctx.events.on('explosion', (e) => {
+    if (e.source !== 'enemy' && e.removed > 0) runtime.blame();
+  });
+  ctx.events.on('playerRespawn', () => {
+    runtime.sim.report({ type: 'playerDown' });
+    runtime.pump();
+    monsters.playerDown();
+  });
+  function summonRaid(): boolean {
+    const ok = runtime.sim.triggerRaid();
+    runtime.pump();
+    if (!ok) ctx.hud?.toast('A raid is already under way', '#ffb45a');
+    return ok;
+  }
+  ctx.events.on('summonRaid', () => summonRaid());
+
+  /** The forge desk: T tempers the sword with real village iron, Y donates the pouch. */
+  function forgeDesk(): void {
+    const sim = runtime.sim, S = sim.state, P = S.player;
+    const f = sim.layout.places.find((q) => q.id === 'forge');
+    const p = player.state.position;
+    if (!f || Math.hypot(f.x - p.x, f.z - p.z) > 7.5 || Math.abs(p.y - 9) > 5) return;
+    const smith = S.villagers.find((v) => v.role === 'blacksmith');
+    if (!smith) return;
+    const working = smith.koMinutes === 0 && phaseOf(sim.config, smith.shift, S.minute) === 'work';
+    if (!working) {
+      hud.prompt = { key: '·', text: 'The forge is cold', detail: `${smith.name} tempers blades during his working hours` };
+      return;
+    }
+    const q = sim.temperQuote();
+    const pouch = P.loot.ore + P.loot.shards > 0 ? `[Y] Donate ${P.loot.ore} ore + ${P.loot.shards} shards to the village` : 'Bring ore and spirit shards from the cave';
+    if (q.tier === 0) hud.prompt = { key: 'Y', text: 'Your sword is fully tempered', detail: pouch };
+    else {
+      const cost = `${q.shards} shards + ${q.iron} village iron${q.cores ? ` + ${q.cores} Guardian Core` : ''}`;
+      hud.prompt = {
+        key: 'T', text: `Temper sword → Tier ${q.tier}  (×${q.mult} damage)`,
+        detail: `${q.ok ? `Costs ${cost}` : `Costs ${cost} — ${q.reason}`} · ${pouch}`,
+      };
+    }
+    if (input.pressed('KeyT') && q.tier > 0) {
+      const r = sim.playerTemper();
+      runtime.pump();
+      if (r.ok) {
+        ctx.hud?.toast(`SWORD TEMPERED · TIER ${r.tier} · ×${r.mult} DAMAGE`, '#ffd36b');
+        ctx.audio.play('repairComplete', 0.9, 0.9);
+        ctx.audio.play('hit', 0.7, 1.6);
+        voxel.fx.flash(v3.set(p.x, p.y + 1.2, p.z), 0xffa24a, 3, 0.4);
+        voxel.fx.burst({ position: v3, color: 0xffa24a, count: 24, speed: 5, life: 0.6, size: 0.1, gravity: 0.6, glow: true });
+      } else ctx.hud?.toast(`CANNOT TEMPER — ${r.reason}`, '#ff9d88');
+    }
+    if (input.pressed('KeyY')) {
+      const d = sim.playerDonate();
+      runtime.pump();
+      if (d.ore + d.shards > 0) {
+        ctx.hud?.toast(`DONATED ${d.ore} ORE + ${d.shards} SHARDS · STANDING +${d.standing}`, '#9be7a8');
+        ctx.audio.play('repairPop', 0.7, 1.2);
+      } else ctx.hud?.toast('NOTHING TO DONATE', '#f5f0e4');
+    }
+  }
+
+  /** Dojo Master and forge prompts, when the job layer has nothing nearer. */
+  function mentors(): void {
+    if (hud.board.open || hud.prompt || player.state.flying) return;
+    if (dojo.inReach()) {
+      hud.prompt = dojo.prompt();
+      if (input.pressed('KeyE')) dojo.open();
+      return;
+    }
+    forgeDesk();
+  }
 
   // ------------------------------------------------------------------ frame
   let ledgerTimer = 0;
@@ -204,6 +358,19 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     hud.coin = S.player.coin;
     hud.owed = S.player.owedToPlayer;
     hud.alarm = S.crime.level;
+    hud.raid = S.cave.raid ? placeLabel(S.cave.raid.target) : null;
+    const P = S.player, cfg = runtime.sim.config, g = hud.gear;
+    g.ore = P.loot.ore;
+    g.shards = P.loot.shards;
+    g.cores = P.loot.cores;
+    g.swordTier = P.swordTier;
+    g.standing = P.standing;
+    g.level = martialLevel(cfg, P.xp);
+    g.xp = P.xp;
+    g.xpNext = xpForNext(cfg, P.xp);
+    // The sim is the source of truth for what has been taught and how the blade is tempered.
+    for (let i = 0; i < 3; i++) game.skills.unlocked[i] = !!P.skills[i];
+    ctx.combat.swordMult = swordMult(cfg, P.swordTier);
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.5;
@@ -238,6 +405,11 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       get avatars() {
         return avatars;
       },
+      monsters,
+      guards,
+      dojo,
+      pickups,
+      summonRaid,
       skip,
       skipTo(mod: number) {
         runtime.skipTo(((mod % DAY) + DAY) % DAY);
@@ -264,12 +436,18 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       }
 
       runtime.update(dt);
+      monsters.update(dt);
+      guards.update(dt);
+      pickups.update(dt);
+      dojo.update(dt);
       applyClock();
       const t0 = performance.now();
       updateAvatars(dt);
       drainFx();
       avatarMs = performance.now() - t0;
+      jobs.external = dojo.panelOpen;
       jobs.update(dt, avatars);
+      mentors();
       refreshHud(dt);
       game.modal = hud.board.open;
       game.interactPrompt = !!hud.prompt || hud.board.open;

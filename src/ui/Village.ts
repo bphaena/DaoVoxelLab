@@ -27,6 +27,9 @@ export class VillagePlate {
   private readonly owed: HTMLElement;
   private readonly alarm: HTMLElement;
   private readonly wants: HTMLElement;
+  private readonly gear: HTMLElement;
+  private readonly xp: HTMLElement;
+  private readonly xpBar: HTMLElement;
   private wantsKey = '\u0000';
 
   constructor(parent: HTMLElement) {
@@ -41,6 +44,10 @@ export class VillagePlate {
     el('span', 'dv-vil-unit', purse, 'coin');
     this.owed = el('span', 'dv-vil-owed', purse);
     this.alarm = el('span', 'dv-vil-alarm', purse);
+    const xp = el('div', 'dv-vil-xp', root);
+    this.xp = el('span', '', xp);
+    this.xpBar = el('i', '', el('span', 'dv-vil-xpbar', xp));
+    this.gear = el('div', 'dv-vil-gear', root);
     el('div', 'dv-vil-title', root, "CHIEF'S WANTS");
     this.wants = el('div', 'dv-vil-wants', root);
     el('div', 'dv-vil-keys', root).innerHTML =
@@ -53,8 +60,17 @@ export class VillagePlate {
     setText(this.speed, SPEED_LABEL(h.speed));
     setText(this.coin, String(h.coin));
     setText(this.owed, h.owed > 0 ? `+${h.owed} owed` : '');
-    setText(this.alarm, h.alarm === 'calm' ? '' : h.alarm === 'warned' ? 'GUARDS WARY' : 'GUARDS HOSTILE');
-    this.alarm.classList.toggle('is-hostile', h.alarm === 'hostile');
+    setText(this.alarm, h.raid ? 'RAID!' : h.alarm === 'calm' ? '' : h.alarm === 'warned' ? 'GUARDS WARY' : 'WANTED');
+    this.alarm.classList.toggle('is-hostile', h.alarm === 'hostile' || !!h.raid);
+    const g = h.gear;
+    setText(this.xp, g.xpNext > 0 ? `COMBAT LV ${g.level} · ${g.xp} / ${g.xpNext} XP` : `COMBAT LV ${g.level} · MASTER`);
+    const frac = g.xpNext > 0 ? Math.min(1, g.xp / g.xpNext) : 1;
+    const w = `${Math.round(frac * 100)}%`;
+    if (this.xpBar.style.width !== w) this.xpBar.style.width = w;
+    setText(
+      this.gear,
+      `Sword T${g.swordTier} · Ore ${g.ore} · Shards ${g.shards}${g.cores ? ` · Core ${g.cores}` : ''} · Standing ${g.standing}`,
+    );
     const key = h.wants.map((w) => w.severity + w.text).join('|');
     if (key !== this.wantsKey) {
       this.wantsKey = key;

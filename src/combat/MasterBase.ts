@@ -5,7 +5,7 @@
  * them never matters.
  */
 import * as THREE from 'three';
-import type { GameContext, IMaster, MasterKind } from '../types';
+import type { DamageInfo, GameContext, IMaster, MasterKind } from '../types';
 import type { CombatTarget, ProjectileSystem } from './Projectiles';
 import { NamePlate, WHITE_HOT, makeGlowSprite } from './gfx';
 import { inRing } from './combatMath';
@@ -26,6 +26,9 @@ export abstract class MasterBase implements IMaster, CombatTarget {
   readonly position = new THREE.Vector3();
   hp: number;
   hitRadius = 1.3;
+  readonly faction = 'master' as const;
+  /** Stood down by the Dojo Master: no attacks, no damage. */
+  passive = false;
 
   /** Outer group: world position only (never rotated) — carries the name plate. */
   readonly group = new THREE.Group();
@@ -81,8 +84,8 @@ export abstract class MasterBase implements IMaster, CombatTarget {
     /* passive by default */
   }
 
-  takeDamage(amount: number, opts?: { crit?: boolean; from?: THREE.Vector3 }): void {
-    if (!this.alive || !(amount > 0)) return;
+  takeDamage(amount: number, opts?: DamageInfo): void {
+    if (!this.alive || !(amount > 0) || this.passive) return;
     this.provoked = PROVOKED_SECONDS;
     const dealt = Math.round(amount);
     this.hp = Math.max(0, this.hp - dealt);
@@ -178,7 +181,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
   /** Player alive and either in the dojo ring, or close by having just hit this master. */
   protected playerEngaged(): boolean {
     const s = this.ctx.player.state;
-    if (s.hp <= 0) return false;
+    if (s.hp <= 0 || this.passive) return false;
     const lm = this.ctx.voxel.landmarks;
     if (inRing(s.position, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)) return true;
     return this.provoked > 0 && s.position.distanceTo(lm.dojoCenter) < ENGAGE_RANGE;

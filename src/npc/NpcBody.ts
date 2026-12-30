@@ -90,6 +90,8 @@ export class NpcBody {
   onGround = false;
   /** Multiplies walk speed (carrying, jogging at x2 time...). */
   speedScale = 1;
+  /** A hopping body (slime) follows its path through the air instead of landing on every waypoint. */
+  airSteer = false;
   /** Set by the owner. When false ("off-screen") unstuck hops are instant. */
   visible = true;
   goal: Cell | null = null;
@@ -313,8 +315,8 @@ export class NpcBody {
         this.turnToward(tx, tz, dt);
         break;
       }
-      if (!this.onGround) break; // still dropping onto it
-      if (Math.abs(dy) >= 0.6) {
+      if (!this.onGround && !(this.airSteer && dy > -0.4)) break; // still dropping onto it
+      if (this.onGround && Math.abs(dy) >= 0.6) {
         // Standing on the waypoint column but on the wrong level: the world changed under the path.
         this.needPlan = true;
         break;

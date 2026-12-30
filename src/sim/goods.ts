@@ -52,14 +52,14 @@ export function circulatingGoods(S: VillageState): Stock {
 
 /**
  * Per good: what exists minus what the books say should exist
- * (`initial + produced + imported - consumed`). All zeros when the village is honest.
+ * (`initial + produced + imported - consumed - stolen`). All zeros when the village is honest.
  */
 export function auditGoods(S: VillageState): Stock {
   const t = totalGoods(S);
   const a = S.audit;
   for (let i = 0; i < GOODS.length; i++) {
     const g = GOODS[i];
-    t[g] -= a.initial[g] + a.produced[g] + a.imported[g] - a.consumed[g];
+    t[g] -= a.initial[g] + a.produced[g] + a.imported[g] - a.consumed[g] - a.stolen[g];
   }
   return t;
 }

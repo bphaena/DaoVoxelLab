@@ -118,7 +118,13 @@ export class ControlsHint {
       'div',
       'dv-hint-moves',
       root,
-      'WASD move · Space jump/double/wall-run · Shift dash · E grapple · F flying sword (Space up, C down) · RMB shield',
+      'WASD move · Space jump/double/wall-run · Shift dash · E grapple / talk · F flying sword (Space up, Z down) · RMB shield',
+    );
+    el(
+      'div',
+      'dv-hint-moves',
+      root,
+      'Qi skills: C Shockwave Slam · V Crescent Wave · Q Thunder Palm (learn from Master Shen at the Dojo) · Forge: T temper, Y donate',
     );
   }
 

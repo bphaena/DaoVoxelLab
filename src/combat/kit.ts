@@ -11,4 +11,6 @@ export interface CombatKit {
   readonly masters: MasterManager;
   readonly arcs: ArcFx;
   readonly held: HeldItems;
+  /** Sword tempering multiplier (1 / 1.25 / 1.5 / 1.8). */
+  swordMult: number;
 }

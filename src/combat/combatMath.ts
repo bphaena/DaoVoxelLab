@@ -16,6 +16,53 @@ export function isParry(shieldActive: boolean, shieldTime: number, window: numbe
   return shieldActive && shieldTime >= 0 && shieldTime <= window;
 }
 
+/**
+ * Anti-mash rule for the GOLD parry (the Sekiro rule). Lowering the shield starts a re-arm
+ * cooldown; a raise that comes before it has run out is still a perfectly good block, but it is
+ * not `armed`, so nothing it touches is reflected. Mashing RMB therefore never re-arms: every
+ * release restarts the cooldown.
+ */
+export class ParryGate {
+  /** Seconds the shield has been down (starts "long ago" so the first raise is armed). */
+  sinceLowered = 1e9;
+  /** The current raise may GOLD parry. */
+  armed = false;
+  private up = false;
+
+  /** Advance one frame with the shield up or down. Returns true on the frame it goes up. */
+  step(shieldUp: boolean, dt: number, cooldown: number): boolean {
+    let raised = false;
+    if (shieldUp && !this.up) {
+      this.armed = this.sinceLowered >= Math.max(0, cooldown) - 1e-9;
+      raised = true;
+    } else if (!shieldUp && this.up) {
+      this.sinceLowered = 0;
+      this.armed = false;
+    } else if (!shieldUp) {
+      this.sinceLowered += Math.max(0, dt);
+    }
+    this.up = shieldUp;
+    return raised;
+  }
+
+  /** 0 = ready to parry again, 1 = just lowered. */
+  cooldownFrac(cooldown: number): number {
+    if (this.up || !(cooldown > 0)) return 0;
+    return clamp01(1 - this.sinceLowered / cooldown);
+  }
+
+  reset(): void {
+    this.sinceLowered = 1e9;
+    this.armed = false;
+    this.up = false;
+  }
+}
+
+/** GOLD parry with the anti-mash gate: inside the window AND this raise was armed. */
+export function isGoldParry(shieldActive: boolean, shieldTime: number, window: number, armed: boolean): boolean {
+  return armed && isParry(shieldActive, shieldTime, window);
+}
+
 /** Linear 1 -> 0 falloff from the blast centre out to `maxRadius` (0 beyond it). */
 export function blastFalloff(distance: number, maxRadius: number): number {
   if (!(maxRadius > EPS) || !Number.isFinite(distance)) return 0;

@@ -2,7 +2,8 @@
  * Player step-in jobs (plan §3.11a). The player does real village work and is paid out of the
  * village treasury — coins are never minted: `treasury + wallets + player.coin` stays constant.
  */
-import type { Good, PlayerEconomy, PlayerJob, PlayerWorkKind, SimCore, Stock } from './types';
+import type { Good, Loot, PlayerEconomy, PlayerJob, PlayerWorkKind, SimConfig, SimCore, Stock } from './types';
+import { dayOf } from './clock';
 import { consume, emptyStock, produce } from './goods';
 import { isWanted } from './needs';
 import { woodYield } from './nodes';
@@ -23,6 +24,14 @@ export function createPlayer(): PlayerEconomy {
     owedToPlayer: 0,
     earnedTotal: 0,
     work: null,
+    loot: { ore: 0, shards: 0, cores: 0 },
+    swordTier: 0,
+    standing: 0,
+    xp: 0,
+    skills: [false, false, false],
+    sparLossDay: 0,
+    sparWinDay: 0,
+    kills: 0,
   };
 }
 
@@ -233,4 +242,140 @@ export function jobOffers(sim: SimCore): JobOffer[] {
     { job: 'repair', label: 'Repair the village', pay: `${per(cfg.payPerVoxel)} blocks = 1 coin`, bounty: false },
     { job: 'patrol', label: 'Walk the patrol', pay: `${Math.round(cfg.payPerPatrolLoop / PAY_UNIT)} coin per loop`, bounty: false },
   ];
+}
+
+// ---------------------------------------------------------------------------- martial progress, loot, the forge
+
+/** Martial level from XP: level 1 at 0 XP, then one level per threshold in `xpLevels`. */
+export function martialLevel(cfg: SimConfig, xp: number): number {
+  let level = 1;
+  for (let i = 0; i < cfg.xpLevels.length; i++) if (xp >= cfg.xpLevels[i]) level++;
+  return level;
+}
+
+/** XP needed for the next level (0 at the cap). */
+export function xpForNext(cfg: SimConfig, xp: number): number {
+  for (let i = 0; i < cfg.xpLevels.length; i++) if (xp < cfg.xpLevels[i]) return cfg.xpLevels[i];
+  return 0;
+}
+
+export function addXp(sim: SimCore, amount: number, reason: string): void {
+  const P = sim.state.player, cfg = sim.config;
+  if (!(amount > 0)) return;
+  const before = martialLevel(cfg, P.xp);
+  P.xp += Math.floor(amount);
+  const level = martialLevel(cfg, P.xp);
+  sim.emit({ type: 'xpGained', amount: Math.floor(amount), reason, level, leveled: level > before });
+}
+
+/** Which skills Master Shen would teach right now (by martial level). */
+export function skillsAvailable(sim: SimCore): boolean[] {
+  const level = martialLevel(sim.config, sim.state.player.xp);
+  return sim.config.skillLevels.map((need) => level >= need);
+}
+
+/** Talk to the Dojo Master: learn every skill the player's level allows. Returns the new ones. */
+export function playerLearnSkills(sim: SimCore): number[] {
+  const P = sim.state.player, ok = skillsAvailable(sim);
+  const learned: number[] = [];
+  for (let i = 0; i < ok.length; i++) {
+    if (ok[i] && !P.skills[i]) {
+      P.skills[i] = true;
+      learned.push(i);
+    }
+  }
+  return learned;
+}
+
+/** A sparring bout ended. XP once per sim-day for a loss and once for a win. Returns the XP paid. */
+export function playerSpar(sim: SimCore, won: boolean): number {
+  const P = sim.state.player, cfg = sim.config, day = dayOf(sim.state.minute);
+  if (won) {
+    if (P.sparWinDay === day) return 0;
+    P.sparWinDay = day;
+    addXp(sim, cfg.xpSparWin, 'spar won');
+    return cfg.xpSparWin;
+  }
+  if (P.sparLossDay === day) return 0;
+  P.sparLossDay = day;
+  addXp(sim, cfg.xpSparLoss, 'spar lesson');
+  return cfg.xpSparLoss;
+}
+
+/** A pickup was collected. Loot is the player's own: not village stock until it is donated. */
+export function playerLoot(sim: SimCore, loot: Partial<Loot>): void {
+  const L = sim.state.player.loot;
+  L.ore += Math.max(0, Math.floor(loot.ore ?? 0));
+  L.shards += Math.max(0, Math.floor(loot.shards ?? 0));
+  L.cores += Math.max(0, Math.floor(loot.cores ?? 0));
+}
+
+export function swordMult(cfg: SimConfig, tier: number): number {
+  return tier > 0 && tier <= cfg.temper.length ? cfg.temper[tier - 1].mult : 1;
+}
+
+/** Iron the smith can lay hands on: his own bin first, then the barn. */
+function villageIron(sim: SimCore): number {
+  return sim.state.places.forge.bin.iron + sim.state.places.barn.bin.iron;
+}
+
+export interface TemperQuote {
+  /** Tier the next tempering would reach (0 = already at the top). */
+  tier: number;
+  shards: number;
+  iron: number;
+  cores: number;
+  mult: number;
+  ok: boolean;
+  reason: string;
+}
+
+export function temperQuote(sim: SimCore): TemperQuote {
+  const P = sim.state.player, cfg = sim.config;
+  const next = cfg.temper[P.swordTier];
+  if (!next) return { tier: 0, shards: 0, iron: 0, cores: 0, mult: swordMult(cfg, P.swordTier), ok: false, reason: 'the blade can take no more' };
+  let reason = '';
+  if (P.loot.shards < next.shards) reason = `need ${next.shards} spirit shards (have ${P.loot.shards})`;
+  else if (P.loot.cores < next.cores) reason = `need ${next.cores} Guardian Core${next.cores > 1 ? 's' : ''} (have ${P.loot.cores})`;
+  else if (villageIron(sim) < next.iron) reason = `the village only has ${villageIron(sim)} of the ${next.iron} iron bars it takes`;
+  return { tier: P.swordTier + 1, shards: next.shards, iron: next.iron, cores: next.cores, mult: next.mult, ok: reason === '', reason };
+}
+
+/**
+ * Temper the sword one tier. The shards and cores are the player's; the iron is REAL village
+ * stock, pulled from the forge and then the barn and consumed in the books.
+ */
+export function playerTemper(sim: SimCore): TemperQuote {
+  const S = sim.state, P = S.player;
+  const q = temperQuote(sim);
+  if (!q.ok) return q;
+  P.loot.shards -= q.shards;
+  P.loot.cores -= q.cores;
+  let need = q.iron;
+  const forge = S.places.forge.bin, barn = S.places.barn.bin;
+  const a = Math.min(need, forge.iron);
+  forge.iron -= a;
+  need -= a;
+  barn.iron -= need;
+  consume(S, 'iron', q.iron);
+  P.swordTier = q.tier;
+  sim.emit({ type: 'stockChanged' });
+  return q;
+}
+
+/** Give the village every ore and shard in the pouch (cores are kept for the blade). */
+export function playerDonate(sim: SimCore): { ore: number; shards: number; standing: number } {
+  const S = sim.state, P = S.player, barn = S.places.barn.bin;
+  const ore = P.loot.ore, shards = P.loot.shards;
+  if (ore + shards <= 0) return { ore: 0, shards: 0, standing: 0 };
+  barn.ore += ore;
+  barn.shards += shards;
+  S.audit.imported.ore += ore;
+  S.audit.imported.shards += shards;
+  P.loot.ore = 0;
+  P.loot.shards = 0;
+  const standing = ore + shards * 2;
+  P.standing += standing;
+  sim.emit({ type: 'stockChanged' });
+  return { ore, shards, standing };
 }

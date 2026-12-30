@@ -8,7 +8,7 @@
 import type { PlaceId, VillageLayout } from './layout';
 import { defaultLayout } from './layout';
 import type {
-  DeepPartial, FarmPlot, LedgerSnapshot, OreVein, PlayerJob, PlayerWorkKind, SimConfig, SimCore, SimEvent,
+  DeepPartial, FarmPlot, LedgerSnapshot, Loot, OreVein, PlayerJob, PlayerWorkKind, SimConfig, SimCore, SimEvent,
   SimReport, Stock, Tree, VillageState,
 } from './types';
 import { makeConfig } from './config';
@@ -20,13 +20,15 @@ import { tickNodes } from './nodes';
 import { tickEconomy } from './economy';
 import { stepVillager } from './tasks';
 import { closeJob, findJob, chargeWood, tickJobs, upsertJob } from './repair';
-import { addHeat, tickCrime, witness } from './crime';
+import { addHeat, clearHeat, holdHeat, tickCrime, witness } from './crime';
+import { createCave, endRaid, monsterSlain, raidAbandon, raidLive, raidRecover, raidSteal, startRaid, tickCave } from './cave';
+import type { SlainInfo } from './cave';
 import { refreshWants } from './needs';
 import {
-  createPlayer, jobOffers, playerBuyBread, playerCollectPay, playerPatrolReached, playerRepaired, playerTakeJob,
-  playerTurnInGoods, playerWork,
+  createPlayer, jobOffers, playerBuyBread, playerCollectPay, playerDonate, playerLearnSkills, playerLoot, playerPatrolReached,
+  playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote,
 } from './player';
-import type { JobOffer, PlayerWorkResult } from './player';
+import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 import { hashState, parseSave, serializeSim } from './serialize';
 import { makeSnapshot } from './snapshot';
 import { emptySocial } from './social';
@@ -43,8 +45,11 @@ export { placeName, placePos } from './places';
 export { computeWants, isWanted } from './needs';
 export { describeAction, describeLocation } from './snapshot';
 export { repairRate } from './repair';
-export { PAY_UNIT } from './player';
-export type { JobOffer, PlayerWorkResult } from './player';
+export { PAY_UNIT, martialLevel, skillsAvailable, swordMult, xpForNext } from './player';
+export type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
+export { CAVE_MOUTH, CHAMBER_IDS, caveActive } from './cave';
+export type { SlainInfo } from './cave';
+export { alarmLevel } from './crime';
 export type { MemoryEntry, Relation } from './social';
 
 export interface VillageSimOptions {
@@ -78,6 +83,21 @@ export interface VillageSim {
   playerCollectPay(): { paid: number; owed: number };
   playerBuyBread(): boolean;
   jobOffers(): JobOffer[];
+  /** A monster died in the 3D world: census, XP, and the seeded drop. */
+  monsterSlain(info: SlainInfo): Loot;
+  /** The player picked a drop up. */
+  playerLoot(loot: Partial<Loot>): void;
+  /** A live raider reached the bin: takes up to 6 food out of the books. */
+  raidSteal(): { bread: number; grain: number };
+  /** A stolen sack was won back: the food returns to the bin. */
+  raidRecover(place: PlaceId, bread: number, grain: number): void;
+  /** Send a raid now (playtest / debug). */
+  triggerRaid(): boolean;
+  playerLearnSkills(): number[];
+  playerSpar(won: boolean): number;
+  temperQuote(): TemperQuote;
+  playerTemper(): TemperQuote;
+  playerDonate(): { ore: number; shards: number; standing: number };
 }
 
 function createState(seed: number, layout: VillageLayout, cfg: SimConfig): VillageState {
@@ -109,7 +129,7 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
     treasury: cfg.treasuryStart,
     taxRate: cfg.taxRates[1],
     surplus: emptyStock(),
-    audit: { initial: emptyStock(), produced: emptyStock(), consumed: emptyStock(), imported: emptyStock() },
+    audit: { initial: emptyStock(), produced: emptyStock(), consumed: emptyStock(), imported: emptyStock(), stolen: emptyStock() },
     today: { produced: emptyStock(), consumed: emptyStock() },
     quotas: { ...cfg.quotas },
     ordersDay: 0,
@@ -118,13 +138,14 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
     jobs: [],
     nextJobId: 1,
     wants: [],
-    crime: { heat: 0, level: 'calm', lastCrimeMinute: -1, x: 0, z: 0, incidents: 0 },
+    crime: { heat: 0, level: 'calm', lastCrimeMinute: -1, x: 0, z: 0, incidents: 0, holdUntil: 0 },
+    cave: createCave({ config: cfg }, cfg.startMinute),
     player: createPlayer(),
     social: emptySocial(),
     stats: {
       reliefMeals: 0, meals: 0, forcedArrivals: 0, forcedRepairs: 0, jobsOpened: 0, jobsClosed: 0, maxJobAgeMin: 0,
       wagesPaid: 0, taxCollected: 0, ordersByChief: 0, ordersAuto: 0, bankedByScribe: 0, bankedAuto: 0,
-      maxHunger: 0, starvingMinutes: 0,
+      maxHunger: 0, starvingMinutes: 0, stolenFood: 0, shelterMinutes: 0,
     },
   };
   state.audit.initial = totalGoods(state);
@@ -149,6 +170,7 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     state.minute++;
     tickNodes(core);
     tickCrime(core);
+    tickCave(core);
     tickEconomy(core);
     tickJobs(core);
     for (let i = 0; i < state.villagers.length; i++) stepVillager(core, state.villagers[i]);
@@ -253,18 +275,36 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
             v.at = null;
           }
           setAction(core, v, 'ko', undefined, v.at);
-          addHeat(core, config.crimeKo);
+          // Only the player's violence is a crime; a raider's cleaver is not.
+          if (r.by !== 'monster') addHeat(core, config.crimeKo);
         }
         break;
       }
+      case 'crimeHold':
+        holdHeat(core, r.minutes);
+        break;
+      case 'playerDown':
+        clearHeat(core);
+        break;
+      case 'playerInCave':
+        state.cave.playerInside = !!r.inside;
+        break;
+      case 'raidLive':
+        raidLive(core, r.id);
+        break;
+      case 'raidOver':
+        if (state.cave.raid && state.cave.raid.id === r.id) endRaid(core);
+        break;
+      case 'raidAbandon':
+        raidAbandon(core, r.id, r.remaining);
+        break;
       case 'worldReset': {
         while (state.jobs.length > 0) closeJob(core, state.jobs[0], false);
         for (const key in state.places) {
           state.places[key].integrity = 1000;
           state.places[key].operational = true;
         }
-        state.crime.heat = 0;
-        addHeat(core, 0);
+        clearHeat(core);
         for (let i = 0; i < state.villagers.length; i++) {
           const v = state.villagers[i];
           v.hp = config.hpMax;
@@ -325,6 +365,16 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     playerCollectPay: () => playerCollectPay(core),
     playerBuyBread: () => playerBuyBread(core),
     jobOffers: () => jobOffers(core),
+    monsterSlain: (info) => monsterSlain(core, info),
+    playerLoot: (loot) => playerLoot(core, loot),
+    raidSteal: () => raidSteal(core),
+    raidRecover: (place, bread, grain) => raidRecover(core, place, bread, grain),
+    triggerRaid: () => startRaid(core, true),
+    playerLearnSkills: () => playerLearnSkills(core),
+    playerSpar: (won) => playerSpar(core, won),
+    temperQuote: () => temperQuote(core),
+    playerTemper: () => playerTemper(core),
+    playerDonate: () => playerDonate(core),
   };
 }
 

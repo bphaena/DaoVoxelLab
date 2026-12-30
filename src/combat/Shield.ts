@@ -6,13 +6,16 @@
  *     reflected straight back at the master that fired it (gold, faster, homing), or
  *   - blocked — it fizzles on the shield for a small qi cost.
  *
+ * Anti-mash: lowering the shield starts `tuning.parryCooldown`; a raise before it runs out is a
+ * normal Qi-draining block that cannot GOLD parry (see ParryGate).
+ *
  * The sphere follows `state.position` (not parented to the avatar) so it is rock-steady
  * regardless of body lean / facing.
  */
 import * as THREE from 'three';
 import type { CombatKit } from './kit';
 import { SHIELD_RADIUS, type Projectile, type ShieldVerdict } from './Projectiles';
-import { isParry } from './combatMath';
+import { ParryGate, isGoldParry } from './combatMath';
 import { QI_CYAN, QI_GOLD } from './gfx';
 
 const QI_DRAIN = 10; // per second
@@ -109,6 +112,8 @@ export class Shield {
   private broken = false;
   private fade = 0; // 0 hidden .. 1 fully up (visual)
   private ripple = 0;
+  /** GOLD-parry re-arm gate (anti-mash). */
+  readonly gate = new ParryGate();
 
   private readonly group = new THREE.Group();
   private readonly sphere: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -183,11 +188,11 @@ export class Shield {
   }
 
   /** Called by the projectile system when an enemy shot touches the raised shield. */
-  private onProjectile(_p: Projectile, point: THREE.Vector3): ShieldVerdict {
+  private onProjectile(_p: Projectile | null, point: THREE.Vector3): ShieldVerdict {
     const { ctx, projectiles } = this.kit;
     const state = ctx.player.state;
     const fx = ctx.voxel.fx;
-    if (isParry(state.shieldActive, state.shieldTime, ctx.tuning.parryWindow)) {
+    if (this.canParry()) {
       state.parryFlash = 0.35;
       state.qi = Math.min(state.maxQi, state.qi + PARRY_REFUND);
       ctx.events.emit('parry', { position: point.clone() });
@@ -212,6 +217,21 @@ export class Shield {
     projectiles.emitBurst(point, QI_CYAN, 14, 5, 0.4, 0.14, 0.1, out, 0.8);
     fx.shockwave(point, QI_CYAN, 1.5, 0.25);
     return 'block';
+  }
+
+  /** The raised shield would GOLD parry something touching it right now. */
+  canParry(): boolean {
+    const ctx = this.kit.ctx, state = ctx.player.state;
+    return isGoldParry(state.shieldActive, state.shieldTime, ctx.tuning.parryWindow, this.gate.armed);
+  }
+
+  /**
+   * A melee blow lands on the raised shield: GOLD parry inside the window, else a block that
+   * costs qi. Returns null when the shield is down (the blow lands).
+   */
+  onMelee(point: THREE.Vector3): ShieldVerdict | null {
+    if (!this.kit.ctx.player.state.shieldActive) return null;
+    return this.onProjectile(null, point);
   }
 
   /** `held` = RMB is physically down this frame. */
@@ -242,6 +262,7 @@ export class Shield {
       }
     }
     if (!state.shieldActive) state.shieldTime = 0;
+    this.gate.step(state.shieldActive, dt, ctx.tuning.parryCooldown);
     state.parryFlash = Math.max(0, state.parryFlash - dt);
     this.ripple = Math.max(0, this.ripple - dt * 4);
 

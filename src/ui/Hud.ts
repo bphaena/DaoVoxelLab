@@ -105,7 +105,7 @@ export class Hud implements IHud {
       this.crosshair.update(step, game, state);
       this.pips.update(step, state);
       this.vitals.update(state);
-      this.hotbar.update(game);
+      this.hotbar.update(game, this.ctx.tuning.unlockAllSkills >= 0.5);
       this.speed.update(step, state);
       this.repair.update(game);
       this.hint.update(step, game);

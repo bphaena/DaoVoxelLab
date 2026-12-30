@@ -29,7 +29,18 @@ export type RuntimeFx =
   | { type: 'strike'; vid: number; action: Action; x: number; y: number; z: number; placed: number }
   | { type: 'placed'; x: number; y: number; z: number }
   | { type: 'toast'; text: string; color?: string }
-  | { type: 'day'; day: number };
+  | { type: 'day'; day: number }
+  /** A sim event the 3D layer cares about (raids, alarm, XP, cave census). `headless` = it happened during a time skip. */
+  | { type: 'sim'; event: SimEvent; headless: boolean };
+
+/** The 3D layer that can put a live raid on the road (Monsters). */
+export interface RaidHost {
+  /** A raid set out. Return true to play it live (real raiders), false to let the sim roll the dice. */
+  start(e: Extract<SimEvent, { type: 'raidStarted' }>): boolean;
+  end(e: Extract<SimEvent, { type: 'raidEnded' }>): void;
+  /** The clock is about to skip: remove the live raiders and say how many were still alive. */
+  abandon(): number;
+}
 
 export interface Actor {
   vid: number;
@@ -50,6 +61,8 @@ export interface Actor {
   /** World cell of the crater the builder is working on. */
   site: Vec3i | null;
   blocked: boolean;
+  /** A real-time brain (GuardBrain) is steering this body: the sim's legs and spots are ignored. */
+  override: boolean;
 }
 
 export interface RuntimeOptions {
@@ -98,6 +111,9 @@ export class VillageRuntime {
   private readonly veinShown: number[] = [];
   private readonly plotShown: number[] = [];
   private seed: number;
+  /** Seconds left in which fresh damage is the PLAYER's doing (a crime if witnessed). */
+  private blameTimer = 0;
+  raidHost: RaidHost | null = null;
 
   constructor(
     readonly world: VoxelWorld,
@@ -123,7 +139,7 @@ export class VillageRuntime {
     for (let i = 0; i < this.sim.state.villagers.length; i++) {
       this.actors.push({
         vid: i, body: new NpcBody(world, this.paths), action: 'idle', focus: null, legKey: null, legDone: false,
-        spotKey: '', claim: null, swing: 0, repairBudget: 0, site: null, blocked: false,
+        spotKey: '', claim: null, swing: 0, repairBudget: 0, site: null, blocked: false, override: false,
       });
     }
     this.attach();
@@ -141,6 +157,7 @@ export class VillageRuntime {
   /** Start over with a brand-new village (Shift+G). The voxel world is left as it is. */
   restart(seed: number): void {
     this.seed = seed;
+    this.raidHost?.abandon();
     this.sim = createVillageSim({ seed, layout: this.manifest.layout, config: this.opts.config });
     this.attach();
   }
@@ -157,6 +174,7 @@ export class VillageRuntime {
       a.spotKey = '';
       a.site = null;
       a.blocked = false;
+      a.override = false;
     }
     this.placeAll();
     this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
@@ -191,6 +209,7 @@ export class VillageRuntime {
   update(dt: number): void {
     const speed = this.speed;
     const t0 = now();
+    if (this.blameTimer > 0) this.blameTimer -= dt;
     if (speed > 0) {
       this.acc += dt * MINUTES_PER_SECOND * speed;
       let ticks = Math.floor(this.acc);
@@ -241,6 +260,12 @@ export class VillageRuntime {
     const S = this.sim.state;
     let delta = mod - (((S.minute % DAY) + DAY) % DAY);
     if (delta <= 0) delta += DAY;
+    const raid = S.cave.raid;
+    if (raid && raid.live) {
+      // Nobody will be watching: the surviving raiders are settled by the dice.
+      this.sim.report({ type: 'raidAbandon', id: raid.id, remaining: this.raidHost?.abandon() ?? 0 });
+      this.handleEvents(this.sim.drainEvents(), true);
+    }
     this.sim.setEmbodied(false);
     for (let left = delta; left > 0; left -= 30) {
       this.sim.tick(Math.min(30, left));
@@ -251,6 +276,7 @@ export class VillageRuntime {
       this.release(a);
       a.site = null;
       a.blocked = false;
+      a.override = false;
     }
     this.placeAll();
     this.reconcile();
@@ -285,6 +311,7 @@ export class VillageRuntime {
           this.stats.forcedArrivals++;
           a.legKey = null;
           a.blocked = false;
+          if (a.override) break; // mid-fight: the brain has the body, the sim catches up after
           const head = v.plan[0];
           const toSite = !!head && (head.k === 'repair' || (head.k === 'go' && (head.purpose === 'repair' || head.purpose === 'build')));
           const cell = this.travelCell(a, v, e.x, e.z, e.place, e.node, toSite ? 'repair' : '');
@@ -316,6 +343,20 @@ export class VillageRuntime {
         case 'dayStarted':
           this.fx.push({ type: 'day', day: e.day });
           break;
+        case 'raidStarted':
+          if (!headless && this.raidHost && this.raidHost.start(e)) this.sim.report({ type: 'raidLive', id: e.id });
+          this.fx.push({ type: 'sim', event: e, headless });
+          break;
+        case 'raidEnded':
+          this.raidHost?.end(e);
+          this.fx.push({ type: 'sim', event: e, headless });
+          break;
+        case 'alarmChanged':
+        case 'xpGained':
+        case 'chamberCleared':
+        case 'caveRespawn':
+          this.fx.push({ type: 'sim', event: e, headless });
+          break;
         default:
           break;
       }
@@ -329,6 +370,10 @@ export class VillageRuntime {
     const S = this.sim.state;
     for (const a of this.actors) {
       const v = S.villagers[a.vid];
+      if (a.override) {
+        a.action = v.action;
+        continue;
+      }
       const t = v.travel;
       if (t) {
         const key = `${t.start}:${t.x}:${t.z}`;
@@ -564,7 +609,7 @@ export class VillageRuntime {
     const S = this.sim.state, cfg = this.sim.config;
     for (const a of this.actors) {
       const v = S.villagers[a.vid];
-      if (v.action !== 'repair' || v.jobId < 0 || v.travel) {
+      if (v.action !== 'repair' || v.jobId < 0 || v.travel || a.override) {
         a.swing = 0;
         continue;
       }
@@ -653,9 +698,62 @@ export class VillageRuntime {
       });
       this.reportIntegrity(p);
       reported = true;
-      if (is > was + 3) this.witness(m.x, m.z);
+      if (is > was + 3 && this.blameTimer > 0) this.witness(m.x, m.z);
     }
     if (reported) this.handleEvents(this.sim.drainEvents());
+  }
+
+  /** Deliver whatever the sim has queued (after a report made from outside `update`). */
+  pump(): void {
+    this.handleEvents(this.sim.drainEvents());
+  }
+
+  /** The player just blew something up: damage seen in the next moments is theirs to answer for. */
+  blame(seconds = 1.2): void {
+    this.blameTimer = Math.max(this.blameTimer, seconds);
+  }
+
+  /** Hand a body to a real-time brain (true) or back to the sim's routine (false). */
+  setOverride(a: Actor, on: boolean): void {
+    if (a.override === on) return;
+    a.override = on;
+    a.legKey = null;
+    a.spotKey = '';
+    a.blocked = false;
+    if (on) this.release(a);
+    else a.body.setGoal(null);
+  }
+
+  /**
+   * A blow landed on a villager. The body is knocked back, the sim takes the damage (0 hp = out
+   * cold for an hour), and when it was the PLAYER's blow anyone awake nearby cries assault.
+   */
+  hitVillager(vid: number, dmg: number, by: 'player' | 'monster', impulse?: { x: number; y: number; z: number }): void {
+    const a = this.actors[vid], v = this.sim.state.villagers[vid];
+    if (!a || !v || v.koMinutes > 0) return;
+    if (impulse) a.body.impulse(impulse.x, impulse.y, impulse.z);
+    this.sim.report({ type: 'villagerHit', vid, dmg: Math.max(0, dmg), by });
+    if (by === 'player') {
+      const p = a.body.position;
+      let seen = v.role === 'guard' ? vid : -1, bestD = 34;
+      if (seen < 0) {
+        for (const o of this.actors) {
+          const ov = this.sim.state.villagers[o.vid];
+          if (o.vid === vid || ov.action === 'sleep' || ov.action === 'ko') continue;
+          const d = Math.hypot(o.body.position.x - p.x, o.body.position.z - p.z);
+          if (d < bestD) (bestD = d), (seen = o.vid);
+        }
+        // Nobody else in earshot: the victim raises the alarm themselves (unless they are out cold).
+        if (seen < 0 && v.koMinutes === 0) seen = vid;
+      }
+      if (seen >= 0) this.sim.report({ type: 'witness', crime: 'assault', x: p.x, z: p.z, vid: seen });
+    }
+    this.handleEvents(this.sim.drainEvents());
+  }
+
+  /** Lowest standable cell near a column (public for the combat layer). */
+  ground(x: number, z: number): Cell {
+    return this.groundNear(Math.round(x), Math.round(z));
   }
 
   /** Someone awake within earshot of fresh damage reports it. */
@@ -741,7 +839,7 @@ export class VillageRuntime {
     this.handleEvents(this.sim.drainEvents());
     const d0 = dmg[0], L = this.manifest.layout;
     const at = d0.kind === 'plot' ? L.plots[d0.id] : d0.kind === 'tree' ? L.trees[d0.id] : L.veins[d0.id];
-    if (at) this.witness(at.x, at.z);
+    if (at && this.blameTimer > 0) this.witness(at.x, at.z);
   }
 }
 

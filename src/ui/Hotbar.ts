@@ -3,6 +3,9 @@ import { HOTBAR_SLOTS, type GameState } from '../types';
 import { clamp01, el, finite } from './dom';
 import { SLOT_ICONS } from './icons';
 
+/** [key, short name] of the three Qi skills (see combat/Skills.ts; cooldowns arrive as 0..1 fractions). */
+const SKILLS: [string, string][] = [['C', 'Slam'], ['V', 'Wave'], ['Q', 'Palm']];
+
 interface Slot {
   root: HTMLElement;
   cd: HTMLElement;
@@ -14,6 +17,7 @@ export class Hotbar {
   private readonly hintText: Text;
   private readonly slots: Slot[] = [];
   private lastActive = -1;
+  private readonly skills: { root: HTMLElement; cd: HTMLElement; locked: boolean | null; lastCd: number }[] = [];
 
   constructor(parent: HTMLElement) {
     const root = el('div', 'dv-hotbar', parent);
@@ -31,9 +35,20 @@ export class Hotbar {
       el('span', 'dv-slot-name', slot, def.short);
       this.slots.push({ root: slot, cd, lastCd: 0 });
     });
+
+    // Qi skills sit to the right of the tools: locked until the Dojo Master teaches them.
+    el('i', 'dv-hot-gap', row);
+    SKILLS.forEach(([key, name]) => {
+      const slot = el('div', 'dv-slot dv-skill', row);
+      const cd = el('i', 'dv-slot-cd', slot);
+      el('span', 'dv-slot-key', slot, key);
+      el('span', 'dv-skill-glyph', slot, name[0]);
+      el('span', 'dv-slot-name', slot, name);
+      this.skills.push({ root: slot, cd, locked: null, lastCd: 0 });
+    });
   }
 
-  update(game: GameState): void {
+  update(game: GameState, all = false): void {
     const n = this.slots.length;
     const active = Math.max(0, Math.min(n - 1, Math.round(finite(game.activeSlot))));
     if (active !== this.lastActive) {
@@ -53,6 +68,20 @@ export class Hotbar {
       if (cd > 0 !== slot.lastCd > 0) slot.root.classList.toggle('is-cd', cd > 0);
       slot.lastCd = cd;
       slot.cd.style.setProperty('--cd', String(cd));
+    }
+
+    for (let i = 0; i < this.skills.length; i++) {
+      const s = this.skills[i];
+      const locked = !(all || game.skills.unlocked[i]);
+      if (locked !== s.locked) {
+        s.locked = locked;
+        s.root.classList.toggle('is-locked', locked);
+      }
+      const cd = locked ? 0 : Math.round(clamp01(finite(game.skills.cooldown[i] ?? 0)) * 100) / 100;
+      if (cd === s.lastCd) continue;
+      if (cd > 0 !== s.lastCd > 0) s.root.classList.toggle('is-cd', cd > 0);
+      s.lastCd = cd;
+      s.cd.style.setProperty('--cd', String(cd));
     }
   }
 }

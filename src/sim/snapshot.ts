@@ -5,7 +5,8 @@ import { GOODS, circulatingGoods, coinTotal, goodsBalanced, walletsTotal } from 
 import { nodeLabel } from './nodes';
 import { placeName } from './places';
 import { findJobIndex } from './villagers';
-import { PAY_UNIT } from './player';
+import { PAY_UNIT, martialLevel, swordMult, xpForNext } from './player';
+import { respawnInMin } from './cave';
 
 function carryText(c: Stock): string {
   const parts: string[] = [];
@@ -24,6 +25,8 @@ const VERB: Record<string, string> = {
 export function describeAction(sim: SimCore, v: Villager): string {
   const L = sim.layout;
   if (v.koMinutes > 0) return 'Knocked out';
+  if (v.planKind === 'defend') return v.travel ? 'Running to defend the stores' : 'Defending the stores';
+  if (v.planKind === 'shelter') return v.travel ? 'Running home (raid!)' : 'Sheltering from the raid';
   if (v.travel) {
     const t = v.travel;
     const dest = t.place ? placeName(L, t.place) : t.node ? nodeLabel(t.node) : t.purpose;
@@ -111,6 +114,37 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
     })),
     wants: S.wants.map((w) => ({ text: w.text, severity: w.severity, good: w.good })),
     alarm: { level: S.crime.level, heat: S.crime.heat },
+    stolen: { ...S.audit.stolen },
+    cave: {
+      chambers: S.cave.chambers.map((c) => ({ id: c.id, alive: c.alive, total: c.total, respawnInMin: respawnInMin(sim, c.id) })),
+      raid: S.cave.raid
+        ? {
+            target: S.cave.raid.target,
+            targetName: placeName(sim.layout, S.cave.raid.target),
+            size: S.cave.raid.goblins + S.cave.raid.slimes,
+            slain: S.cave.raid.slain,
+            stolen: S.cave.raid.stolenBread + S.cave.raid.stolenGrain,
+            live: S.cave.raid.live,
+          }
+        : null,
+      nextRaidInMin: Math.max(0, S.cave.nextRaidAt - S.minute),
+      raids: S.cave.raids,
+      raidsRepelled: S.cave.raidsRepelled,
+      last: S.cave.last ? { ...S.cave.last } : null,
+    },
+    gear: {
+      ore: P.loot.ore,
+      shards: P.loot.shards,
+      cores: P.loot.cores,
+      swordTier: P.swordTier,
+      swordMult: swordMult(cfg, P.swordTier),
+      standing: P.standing,
+      xp: P.xp,
+      level: martialLevel(cfg, P.xp),
+      xpNext: xpForNext(cfg, P.xp),
+      skills: P.skills.slice(),
+      kills: P.kills,
+    },
     player: {
       job: P.job,
       carry: carryText(P.carry),

@@ -264,7 +264,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
       cmd.jumpHeld = input.down('Space');
       cmd.dashPressed = input.pressed('ShiftLeft') || input.pressed('ShiftRight');
       cmd.boostHeld = input.down('ShiftLeft') || input.down('ShiftRight');
-      cmd.descendHeld = input.down('ControlLeft') || input.down('ControlRight') || input.down('KeyC');
+      cmd.descendHeld = input.down('ControlLeft') || input.down('ControlRight') || input.down('KeyZ');
       cmd.grapplePressed = input.pressed('KeyE') && !ctx.game.interactPrompt;
       cmd.flyTogglePressed = input.pressed('KeyF');
       cmd.aimOrigin = aimStart;

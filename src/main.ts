@@ -45,6 +45,8 @@ function boot(): void {
     modal: false,
     interactPrompt: false,
     perfMode: params.has('perf'),
+    skills: { unlocked: [false, false, false], cooldown: [0, 0, 0] },
+    hitStop: 0,
   };
 
   const input = new Input();
@@ -134,7 +136,13 @@ function boot(): void {
       fpsFrames = 0;
     }
     const t0 = performance.now();
-    if (!debug.paused) step(Math.min(MAX_FRAME_DT, Math.max(0, rawDt)));
+    let dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+    // Hit-stop: a few frames of near-freeze when a big blow lands.
+    if (game.hitStop > 0) {
+      game.hitStop = Math.max(0, game.hitStop - rawDt);
+      dt *= 0.06;
+    }
+    if (!debug.paused) step(dt);
     ctx.voxel.render();
     game.frameMs += (performance.now() - t0 - game.frameMs) * 0.1;
   };

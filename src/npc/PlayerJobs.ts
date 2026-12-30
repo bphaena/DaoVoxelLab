@@ -37,6 +37,8 @@ type Target =
 
 export class PlayerJobs {
   private target: Target | null = null;
+  /** Someone else (the Dojo Master) has the shared board open: leave it and the E key alone. */
+  external = false;
   private swingTimer = 0;
   private boardSource: 'chief' | 'board' = 'chief';
   private readonly beacon: Mesh;
@@ -408,7 +410,10 @@ export class PlayerJobs {
     this.time += dt;
     this.swingTimer -= dt;
 
-    if (hud.board.open) {
+    if (this.external) {
+      hud.prompt = null;
+      this.target = null;
+    } else if (hud.board.open) {
       hud.prompt = null;
       this.boardKeys();
     } else {

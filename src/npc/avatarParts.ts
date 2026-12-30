@@ -703,8 +703,8 @@ const FONT = "'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 const plateCache = new Map<string, CanvasTexture>();
 
 /** Name plate: bold name, small-caps role, dark pill with a role-coloured accent. */
-export function plateTexture(name: string, role: Role): CanvasTexture | null {
-  const key = `${role}|${name}`;
+export function plateTexture(name: string, role: Role, title?: string): CanvasTexture | null {
+  const key = `${role}|${name}|${title ?? ''}`;
   const hit = plateCache.get(key);
   if (hit) return hit;
   const made = makeCanvas(320, 96);
@@ -736,7 +736,7 @@ export function plateTexture(name: string, role: Role): CanvasTexture | null {
   g.fillText(name, 160, 30);
 
   // role in spaced small caps
-  const label = ROLE_LABEL[role].toUpperCase();
+  const label = (title ?? ROLE_LABEL[role]).toUpperCase();
   g.font = `700 17px ${FONT}`;
   const gap = 2.6;
   let width = 0;

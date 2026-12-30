@@ -524,7 +524,12 @@ export class MasterManager {
       new SkyMaster(ctx, projectiles, lm.skyMasterSpot),
     );
     for (const m of this.masters) this.root.add(m.group);
-    projectiles.setTargets(this.masters);
+    for (const m of this.masters) projectiles.register(m);
+  }
+
+  /** Stand the masters down (the Dojo Master is teaching or sparring). */
+  setPassive(on: boolean): void {
+    for (const m of this.masters) m.passive = on;
   }
 
   update(dt: number): void {

@@ -12,7 +12,7 @@
  *    barrage orbs.
  */
 import * as THREE from 'three';
-import type { GameContext, BurstOptions } from '../types';
+import type { GameContext, BurstOptions, CombatTarget, ProjectileSpec } from '../types';
 import { PLAYER_HEIGHT } from '../player/PlayerState';
 import {
   blastFalloff,
@@ -27,42 +27,16 @@ import {
 import { QI_GOLD, WHITE_HOT, glowTexture, hdr } from './gfx';
 import { type QiBallMaterial, makeQiBallMaterial, qiCometGeometry, setQiBallColor } from './QiBall';
 
-/** Anything a player projectile / slash can hurt (the training masters). */
-export interface CombatTarget {
-  /** Body centre (aim + hit point). */
-  readonly position: THREE.Vector3;
-  readonly hitRadius: number;
-  readonly alive: boolean;
-  takeDamage(amount: number, opts?: { crit?: boolean; from?: THREE.Vector3 }): void;
-}
+export type { CombatTarget } from '../types';
 
-export type ProjectileKind = 'rocket' | 'wave' | 'fireball' | 'skyOrb';
-export type ProjectileTeam = 'player' | 'enemy';
-
-export interface ProjectileSpawn {
-  kind: ProjectileKind;
-  team: ProjectileTeam;
-  /** The master that fired it (reflect target), if any. */
-  source?: CombatTarget | null;
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  /** Downward acceleration (ballistic arcs). */
-  gravity?: number;
-  radius: number;
-  damage: number;
-  /** Voxel crater radius on impact (0 = no crater). Rockets read tuning live instead. */
-  craterRadius: number;
-  color: number;
-  life: number;
-  /** Detonate (instead of fizzling) when the lifetime runs out. */
-  explodeOnExpire?: boolean;
-  /** Barrage orbs: world point they are aimed at (drives the telegraph ring). */
-  target?: THREE.Vector3;
-  /** Barrage orbs: burst in mid-air when they fall to the target altitude. */
-  airburst?: boolean;
-  /** Seconds the flight to `target` is expected to take (telegraph ring progress). */
-  flightTime?: number;
-}
+export type ProjectileKind = ProjectileSpec['kind'];
+export type ProjectileTeam = ProjectileSpec['team'];
+/**
+ * Spawn options (see ProjectileSpec in types.ts). `source` is whoever fired it (the reflect
+ * target); `gravity` bends it into a ballistic arc; `craterRadius` 0 = no crater (rockets read
+ * tuning live instead); `target` / `airburst` / `flightTime` drive barrage orbs.
+ */
+export type ProjectileSpawn = ProjectileSpec;
 
 export class Projectile {
   active = false;
@@ -81,6 +55,11 @@ export class Projectile {
   life = 0;
   age = 0;
   reflected = false;
+  reflectDamage = 90;
+  pierce = false;
+  onReflect: (() => void) | null = null;
+  /** Targets a piercing shot has already cut through. */
+  readonly pierced: CombatTarget[] = [];
   explodeOnExpire = false;
   homing: CombatTarget | null = null;
   readonly target = new THREE.Vector3();
@@ -114,8 +93,12 @@ export class ProjectileSystem {
   readonly pool: Projectile[] = [];
   /** Decides what happens when an enemy projectile touches the raised shield. */
   shieldHandler: ((p: Projectile, point: THREE.Vector3) => ShieldVerdict) | null = null;
+  /** Multiplier on rocket damage (unused for now; sword tempering scales slash + skills). */
+  damageMult = 1;
 
-  private targets: readonly CombatTarget[] = [];
+  /** Everything a player / ally projectile can hit (masters, villagers, monsters). */
+  readonly targets: CombatTarget[] = [];
+  private readonly knock = new THREE.Vector3();
   private readonly root = new THREE.Group();
   private readonly markers: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
   private readonly markerUsed: boolean[] = [];
@@ -205,8 +188,22 @@ export class ProjectileSystem {
     }
   }
 
-  setTargets(targets: readonly CombatTarget[]): void {
-    this.targets = targets;
+  register(t: CombatTarget): void {
+    if (this.targets.indexOf(t) < 0) this.targets.push(t);
+  }
+
+  unregister(t: CombatTarget): void {
+    const i = this.targets.indexOf(t);
+    if (i >= 0) this.targets.splice(i, 1);
+  }
+
+  /** Knockback for a direct projectile hit: along its flight, with a little lift. */
+  private knockOf(p: Projectile): THREE.Vector3 {
+    const k = this.knock.copy(p.velocity).setY(0);
+    const l = k.length();
+    if (l > 1e-4) k.multiplyScalar(Math.min(9, 3 + p.damage * 0.08) / l);
+    k.y = 2.5;
+    return k;
   }
 
   // ------------------------------------------------------------------ spawn / kill
@@ -238,6 +235,10 @@ export class ProjectileSystem {
     p.life = o.life;
     p.age = 0;
     p.reflected = false;
+    p.reflectDamage = o.reflectDamage ?? REFLECT_DAMAGE;
+    p.pierce = !!o.pierce;
+    p.onReflect = o.onReflect ?? null;
+    p.pierced.length = 0;
     p.explodeOnExpire = !!o.explodeOnExpire;
     p.homing = null;
     p.hasTarget = !!o.target;
@@ -309,6 +310,8 @@ export class ProjectileSystem {
     p.group.visible = false;
     p.homing = null;
     p.source = null;
+    p.onReflect = null;
+    p.pierced.length = 0;
     this.releaseMarker(p);
   }
 
@@ -343,10 +346,14 @@ export class ProjectileSystem {
     p.airburst = false;
     p.hasTarget = false;
     this.releaseMarker(p);
-    p.damage = REFLECT_DAMAGE;
+    p.damage = p.reflectDamage;
     p.color = QI_GOLD;
     p.radius = Math.max(p.radius, 0.4) * 1.15;
-    p.craterRadius = Math.max(p.craterRadius, 1.5);
+    // A shot that could not scar the village on the way in cannot on the way back either.
+    p.craterRadius = p.craterRadius > 0 ? Math.max(p.craterRadius, 1.5) : 0;
+    const cb = p.onReflect;
+    p.onReflect = null;
+    if (cb) cb();
     p.life = 4;
     p.explodeOnExpire = false;
     this.styleVisual(p);
@@ -444,7 +451,9 @@ export class ProjectileSystem {
         } else {
           for (let k = 0; k < this.targets.length; k++) {
             const m = this.targets[k];
-            if (!m.alive) continue;
+            if (!m.alive || m === p.source && !p.reflected) continue;
+            if (p.team === 'ally' && m.faction !== 'monster') continue;
+            if (p.pierce && p.pierced.indexOf(m) >= 0) continue;
             const t = segmentSphere(this.p0, this.p1, m.position, m.hitRadius + p.radius);
             if (t >= 0 && t < bestT) {
               bestT = t;
@@ -482,8 +491,16 @@ export class ProjectileSystem {
           if (p.kind === 'rocket') {
             this.detonate(p, p.position, false);
           } else {
-            master.takeDamage(p.damage, { crit: p.reflected, from: p.position });
-            this.ctx.game.crosshair.hitMarker = 0.15;
+            master.takeDamage(p.damage, { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: p.team === 'ally' ? 'guard' : 'player' });
+            if (p.pierce) {
+              // A piercing crescent cuts through and keeps flying.
+              p.pierced.push(master);
+              this.ctx.game.crosshair.hitMarker = 0.15;
+              this.ctx.audio.play('hit', 0.8, 1.2);
+              this.emitBurst(p.position, p.color, 10, 7, 0.35, 0.18, 0.2, null, 1);
+              continue;
+            }
+            if (p.team !== 'ally') this.ctx.game.crosshair.hitMarker = 0.15;
             this.ctx.audio.play('hit', 1, p.reflected ? 0.8 : 1.1);
             this.ctx.voxel.fx.flash(p.position, p.color, p.reflected ? 3 : 1.6, 0.2);
             this.emitBurst(p.position, p.color, p.reflected ? 26 : 12, 8, 0.45, 0.2, 0.2, null, 1);
@@ -609,7 +626,7 @@ export class ProjectileSystem {
     const isRocket = p.kind === 'rocket';
     const radius = isRocket ? ctx.tuning.rocketBlastRadius : p.craterRadius;
     const team = p.team;
-    const damage = isRocket ? ctx.tuning.rocketDamage : p.damage;
+    const damage = isRocket ? ctx.tuning.rocketDamage * this.damageMult : p.damage;
     const color = p.color;
     const reflected = p.reflected;
     this.kill(p);
@@ -627,23 +644,27 @@ export class ProjectileSystem {
 
     const dist = state.centerPosition(this.bodyC).distanceTo(pt);
     if (radius > 0) {
-      ctx.events.emit('explosion', { position: pt.clone(), radius, removed });
+      ctx.events.emit('explosion', { position: pt.clone(), radius, removed, source: team === 'player' && !reflected ? 'player' : 'enemy' });
       const vol = clamp01(1.15 - dist / 70) * (isRocket ? 1 : 0.45);
       if (vol > 0.02) ctx.audio.play('explosion', vol, isRocket ? 1 : 1.5);
       ctx.player.addShake((isRocket ? 0.75 : 0.22) * clamp01(1 - dist / (radius * 9 + 8)));
     }
 
-    if (team === 'player') {
+    if (team !== 'enemy') {
       // Splash on masters (rockets, wave, reflected shots that hit a wall beside the master).
       const reach = Math.max(0.1, radius * 1.6);
       for (let k = 0; k < this.targets.length; k++) {
         const m = this.targets[k];
-        if (!m.alive) continue;
+        if (!m.alive || (team === 'ally' && m.faction !== 'monster')) continue;
         const d = Math.max(0, m.position.distanceTo(pt) - m.hitRadius);
         const f = blastFalloff(d, reach);
         if (f <= 0) continue;
-        m.takeDamage(Math.max(1, Math.round(damage * (0.3 + 0.7 * f))), { crit: reflected || f > 0.85, from: pt });
-        ctx.game.crosshair.hitMarker = 0.15;
+        const push = this.knock.subVectors(m.position, pt).setY(0);
+        const pl = push.length();
+        if (pl > 1e-3) push.multiplyScalar(((isRocket ? 11 : 5) * f) / pl);
+        push.y = (isRocket ? 6 : 3) * f;
+        m.takeDamage(Math.max(1, Math.round(damage * (0.3 + 0.7 * f))), { crit: reflected || f > 0.85, from: pt, impulse: push, source: team === 'ally' ? 'guard' : 'player' });
+        if (team === 'player') ctx.game.crosshair.hitMarker = 0.15;
       }
       if (isRocket && state.hp > 0) {
         // Rocket jump — never any self damage, fun first.

@@ -75,7 +75,7 @@ export interface Travel {
   deadline: number;
 }
 
-export type PlanKind = 'none' | 'work' | 'eat' | 'sleep' | 'routine' | 'repair' | 'investigate';
+export type PlanKind = 'none' | 'work' | 'eat' | 'sleep' | 'routine' | 'repair' | 'investigate' | 'defend' | 'shelter';
 
 export type Step =
   | { k: 'go'; x: number; z: number; place?: PlaceId; node?: NodeRef; purpose: string }
@@ -224,6 +224,70 @@ export interface CrimeState {
   x: number;
   z: number;
   incidents: number;
+  /** Heat does not cool before this minute (the guards can still see the culprit). */
+  holdUntil: number;
+}
+
+// ---------------------------------------------------------------------------- cave, raids, martial progress
+
+export type ChamberId = 'grotto' | 'camp' | 'hall';
+export type MonsterKind = 'slime' | 'mini' | 'goblin' | 'slinger' | 'guardian';
+
+export interface ChamberState {
+  id: ChamberId;
+  /** Monsters a full chamber holds. */
+  total: number;
+  alive: number;
+  /** Minute the last monster fell, or -1 while anything lives. */
+  clearedAt: number;
+  respawns: number;
+}
+
+export interface RaidState {
+  id: number;
+  startedAt: number;
+  target: PlaceId;
+  goblins: number;
+  slimes: number;
+  /** True once the 3D world has put real raiders on the road; false = resolved by a dice roll. */
+  live: boolean;
+  /** Headless: the minute the roll happens. Live: the backstop that ends a raid nobody finished. */
+  resolveAt: number;
+  slain: number;
+  playerKills: number;
+  stolenBread: number;
+  stolenGrain: number;
+}
+
+export interface RaidSummary {
+  id: number;
+  day: number;
+  target: PlaceId;
+  size: number;
+  slain: number;
+  stolen: number;
+  repelled: boolean;
+  live: boolean;
+}
+
+export interface CaveState {
+  chambers: ChamberState[];
+  playerInside: boolean;
+  /** Minute the next raid sets out (if the cave is still populated then). */
+  nextRaidAt: number;
+  raid: RaidState | null;
+  nextRaidId: number;
+  raids: number;
+  raidsRepelled: number;
+  kills: number;
+  last: RaidSummary | null;
+}
+
+/** What a monster leaves behind / what the player carries that is NOT village stock (until donated). */
+export interface Loot {
+  ore: number;
+  shards: number;
+  cores: number;
 }
 
 export type PlayerJob = 'farm' | 'chop' | 'mine' | 'repair' | 'patrol';
@@ -245,6 +309,20 @@ export interface PlayerEconomy {
   owedToPlayer: number;
   earnedTotal: number;
   work: { kind: PlayerWorkKind; id: number; progress: number; lastMinute: number } | null;
+  /** Monster drops in the player's pouch. Outside the village books until donated. */
+  loot: Loot;
+  /** 0 untempered .. 3. */
+  swordTier: number;
+  /** Goodwill from donations and raid defence: speeds the cooling of crime heat. */
+  standing: number;
+  /** Martial XP (cave kills, raid defence, sparring). */
+  xp: number;
+  /** Skills Master Shen has taught: [C Slam, V Crescent Wave, Q Thunder Palm]. */
+  skills: boolean[];
+  /** Last day a spar loss / win paid XP (once per sim-day each). */
+  sparLossDay: number;
+  sparWinDay: number;
+  kills: number;
 }
 
 /** Milestone 2 hook: nothing writes here yet. */
@@ -260,6 +338,8 @@ export interface Audit {
   produced: Stock;
   consumed: Stock;
   imported: Stock;
+  /** Carried off by raiders (gone for good). */
+  stolen: Stock;
 }
 
 export interface Quotas {
@@ -286,6 +366,8 @@ export interface VillageStats {
   bankedAuto: number;
   maxHunger: number;
   starvingMinutes: number;
+  stolenFood: number;
+  shelterMinutes: number;
 }
 
 export interface VillageState {
@@ -312,6 +394,7 @@ export interface VillageState {
   nextJobId: number;
   wants: Want[];
   crime: CrimeState;
+  cave: CaveState;
   player: PlayerEconomy;
   social: SocialState;
   stats: VillageStats;
@@ -429,7 +512,41 @@ export interface SimConfig {
   crimeKo: number;
   crimeWarned: number;
   crimeHostile: number;
+  /** Heat cools by one point every this many sim-minutes (once the culprit is out of sight). */
+  crimeCoolEvery: number;
   investigateMin: number;
+  /** Sim-minutes civilians stay indoors after a street fight breaks out. */
+  shelterMin: number;
+  /** Extra heat cooled per minute for every this-much standing (0 = off). */
+  standingPerCool: number;
+
+  raidsEnabled: boolean;
+  /** Day of the first raid, then one every raidEveryMin..raidEveryMax days. */
+  raidFirstDay: number;
+  raidEveryMin: number;
+  raidEveryMax: number;
+  raidDawnAt: number;
+  raidDuskAt: number;
+  raidSizeMin: number;
+  raidSizeMax: number;
+  raidStealPer: number;
+  /** Sim-minutes from setting out to the dice roll when nobody is watching. */
+  raidHeadlessMin: number;
+  /** Backstop: a live raid is called off after this long. */
+  raidLiveMaxMin: number;
+  raidShelterRadius: number;
+  chamberRespawnDays: number;
+  bossRespawnDays: number;
+  chamberSize: Record<ChamberId, number>;
+  xpLevels: number[];
+  /** Martial level each skill is taught at. */
+  skillLevels: number[];
+  xpKill: Record<MonsterKind, number>;
+  xpRaidKillBonus: number;
+  xpRaidRepelled: number;
+  xpSparLoss: number;
+  xpSparWin: number;
+  temper: { shards: number; iron: number; cores: number; mult: number }[];
 
   /** Player pay in 1/120 coin per unit. */
   payPerGrain: number;
@@ -470,7 +587,12 @@ export type SimEvent =
   | { type: 'dayStarted'; day: number }
   | { type: 'stockChanged' }
   | { type: 'ordersIssued'; day: number; byChief: boolean }
-  | { type: 'surplusBanked'; day: number; byScribe: boolean };
+  | { type: 'surplusBanked'; day: number; byScribe: boolean }
+  | { type: 'raidStarted'; id: number; target: PlaceId; goblins: number; slimes: number; x: number; z: number }
+  | { type: 'raidEnded'; id: number; target: PlaceId; size: number; slain: number; stolen: number; repelled: boolean; live: boolean }
+  | { type: 'chamberCleared'; chamber: ChamberId }
+  | { type: 'caveRespawn'; chamber: ChamberId }
+  | { type: 'xpGained'; amount: number; reason: string; level: number; leveled: boolean };
 
 export type SimReport =
   | { type: 'arrived'; vid: number }
@@ -482,7 +604,13 @@ export type SimReport =
   | { type: 'placeIntegrity'; place: PlaceId; integrity: number }
   | { type: 'nodeDamaged'; kind: NodeKind; id: number; remaining?: number }
   | { type: 'witness'; crime: 'vandalism' | 'assault'; x: number; z: number; vid?: number }
-  | { type: 'villagerHit'; vid: number; dmg: number }
+  | { type: 'villagerHit'; vid: number; dmg: number; by?: 'player' | 'monster' }
+  | { type: 'crimeHold'; minutes: number }
+  | { type: 'playerDown' }
+  | { type: 'playerInCave'; inside: boolean }
+  | { type: 'raidLive'; id: number }
+  | { type: 'raidOver'; id: number }
+  | { type: 'raidAbandon'; id: number; remaining: number }
   | { type: 'worldReset' };
 
 // ---------------------------------------------------------------------------- ledger snapshot
@@ -539,6 +667,19 @@ export interface LedgerSnapshot {
   jobs: LedgerJobRow[];
   wants: { text: string; severity: number; good?: Good }[];
   alarm: { level: AlarmLevel; heat: number };
+  stolen: Stock;
+  cave: {
+    chambers: { id: ChamberId; alive: number; total: number; respawnInMin: number }[];
+    raid: { target: PlaceId; targetName: string; size: number; slain: number; stolen: number; live: boolean } | null;
+    nextRaidInMin: number;
+    raids: number;
+    raidsRepelled: number;
+    last: RaidSummary | null;
+  };
+  gear: {
+    ore: number; shards: number; cores: number; swordTier: number; swordMult: number; standing: number;
+    xp: number; level: number; xpNext: number; skills: boolean[]; kills: number;
+  };
   player: {
     job: PlayerJob | null;
     carry: string;

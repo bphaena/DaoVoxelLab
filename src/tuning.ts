@@ -40,6 +40,8 @@ export interface Tuning {
   slashDamage: number;
   rocketDamage: number;
   parryWindow: number; // seconds after raising shield that count as a GOLD parry
+  parryCooldown: number; // seconds after lowering the shield before a raise can GOLD parry again (anti-mash)
+  unlockAllSkills: number; // 0 / 1 sandbox toggle: C / V / Q skills usable without the Dojo Master
   hammerRadius: number; // voxels restored around the hit point
   hammerVoxelsPerSwing: number; // max voxels restored per swing
   // --- camera
@@ -78,6 +80,8 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   slashDamage: 28,
   rocketDamage: 60,
   parryWindow: 0.22,
+  parryCooldown: 0.45,
+  unlockAllSkills: 0,
   hammerRadius: 3.5,
   hammerVoxelsPerSwing: 90,
   fovBase: 78,
@@ -95,7 +99,9 @@ export interface TuningSliderMeta {
   min: number;
   max: number;
   step: number;
-  group: 'Movement' | 'Dash & Stamina' | 'Wall-Run' | 'Grapple' | 'Flying Sword' | 'Rocket & Hammer' | 'Camera';
+  group: 'Movement' | 'Dash & Stamina' | 'Wall-Run' | 'Grapple' | 'Flying Sword' | 'Rocket & Hammer' | 'Combat' | 'Camera';
+  /** Render as an on / off switch (value 0 or 1) instead of a slider. */
+  toggle?: boolean;
 }
 
 /** Slider definitions for the Feel Tuner drawer (UI renders these in order). */
@@ -119,6 +125,9 @@ export const TUNING_SLIDERS: readonly TuningSliderMeta[] = [
   { key: 'rocketJumpForce', label: 'Rocket-Jump Force', min: 0, max: 60, step: 0.5, group: 'Rocket & Hammer' },
   { key: 'rocketSpeed', label: 'Rocket Speed', min: 20, max: 140, step: 1, group: 'Rocket & Hammer' },
   { key: 'hammerRadius', label: 'Hammer Repair Radius', min: 1.5, max: 8, step: 0.1, group: 'Rocket & Hammer' },
+  { key: 'parryWindow', label: 'Gold-Parry Window (s)', min: 0.05, max: 0.6, step: 0.01, group: 'Combat' },
+  { key: 'parryCooldown', label: 'Gold-Parry Re-arm Cooldown (s)', min: 0, max: 1.5, step: 0.05, group: 'Combat' },
+  { key: 'unlockAllSkills', label: 'Unlock All Skills (C / V / Q)', min: 0, max: 1, step: 1, group: 'Combat', toggle: true },
   { key: 'fovBase', label: 'Field of View', min: 60, max: 100, step: 1, group: 'Camera' },
   { key: 'fovKick', label: 'FOV Kick', min: 0, max: 30, step: 0.5, group: 'Camera' },
 ];

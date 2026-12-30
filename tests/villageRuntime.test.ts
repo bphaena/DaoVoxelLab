@@ -138,3 +138,60 @@ describe('embodied village', () => {
     expect(coinTotal(rt.sim.state)).toBe(rt.sim.coinExpected);
   }, 120000);
 });
+
+describe('embodied village under attack', () => {
+  it('a struck villager is knocked back, hurt, and the witness makes the player WANTED', () => {
+    const { rt } = build();
+    run(rt, 240); // 09:30
+    const S = rt.sim.state;
+    const baker = S.villagers.find((v) => v.role === 'baker')!;
+    const a = rt.actors[baker.id];
+    const hp = baker.hp;
+    rt.hitVillager(baker.id, 20, 'player', { x: 4, y: 3, z: 0 });
+    expect(baker.hp).toBe(hp - 20);
+    expect(Math.hypot(a.body.velocity.x, a.body.velocity.y, a.body.velocity.z)).toBeGreaterThan(2);
+    expect(S.crime.level).toBe('hostile');
+    expect(S.crime.incidents).toBe(1);
+    // A monster's blow is nobody's crime.
+    const heat = S.crime.heat;
+    rt.hitVillager(baker.id, 5, 'monster');
+    expect(baker.hp).toBe(hp - 25);
+    expect(S.crime.heat).toBe(heat);
+    expect(S.crime.incidents).toBe(1);
+  }, 60000);
+
+  it('a live raid is handed to the 3D host, a guard can be taken over, and the result goes back', () => {
+    const { rt } = build();
+    run(rt, 240);
+    const S = rt.sim.state;
+    const log: string[] = [];
+    rt.raidHost = {
+      start: (e) => (log.push(`start ${e.goblins + e.slimes}`), true),
+      end: (e) => void log.push(`end ${e.repelled ? 'repelled' : 'robbed'}`),
+      abandon: () => 0,
+    };
+    expect(rt.sim.triggerRaid()).toBe(true);
+    rt.pump();
+    const raid = S.cave.raid!;
+    expect(raid.live).toBe(true);
+    expect(log.length).toBe(1);
+    // The brain takes a guard's body; the sim keeps its plan and catches up afterwards.
+    const guard = S.villagers.find((v) => v.role === 'guard' && v.planKind === 'defend')!;
+    expect(guard, 'a guard is called out to the raid').toBeTruthy();
+    const body = rt.actors[guard.id];
+    rt.setOverride(body, true);
+    run(rt, 20);
+    expect(body.override).toBe(true);
+    expect(S.cave.raid?.id, 'a live raid is not resolved by dice').toBe(raid.id);
+    for (let i = 0; i < raid.goblins + raid.slimes; i++) rt.sim.monsterSlain({ kind: i < raid.goblins ? 'goblin' : 'slime', raid: true, byPlayer: false });
+    rt.sim.report({ type: 'raidOver', id: raid.id });
+    rt.pump();
+    expect(S.cave.raid).toBeNull();
+    expect(log[1]).toBe('end repelled');
+    rt.setOverride(body, false);
+    run(rt, 120);
+    expect(coinTotal(S)).toBe(rt.sim.coinExpected);
+    expect(goodsBalanced(S)).toBe(true);
+    expect(allClear(rt.world, rt)).toBe(true);
+  }, 120000);
+});

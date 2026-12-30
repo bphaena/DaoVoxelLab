@@ -22,6 +22,9 @@ export function parseSave(json: string): SaveFile {
   if (!file || file.format !== 'dao-village-sim' || file.version !== 1 || !file.state || !file.config) {
     throw new Error('Not a village sim save (or an unsupported version)');
   }
+  if (!file.state.cave || !file.state.audit.stolen || !file.state.player.loot) {
+    throw new Error('This village save predates the monster cave and cannot be loaded');
+  }
   return file;
 }
 

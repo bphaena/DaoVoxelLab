@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import {
+  ParryGate,
   ROCKET_JUMP_REACH,
   blastFalloff,
   distanceToBodyAxis,
   inCone,
   inRing,
+  isGoldParry,
   isParry,
   leadTarget,
   reflectVelocity,
@@ -14,7 +16,8 @@ import {
   solveBallisticArc,
   subSteps,
 } from '../src/combat/combatMath';
-import { DEFAULT_TUNING } from '../src/tuning';
+import { DEFAULT_TUNING, TUNING_SLIDERS } from '../src/tuning';
+import { GUARD, GuardBrain, type GuardSense } from '../src/npc/GuardBrain';
 
 const finite = (v: Vector3) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 
@@ -26,6 +29,215 @@ describe('parry window', () => {
     expect(isParry(true, w + 0.001, w)).toBe(false);
     expect(isParry(false, 0.01, w)).toBe(false);
     expect(isParry(true, NaN, w)).toBe(false);
+  });
+});
+
+describe('GOLD parry anti-mash gate (the Sekiro rule)', () => {
+  const W = DEFAULT_TUNING.parryWindow, CD = DEFAULT_TUNING.parryCooldown, DT = 1 / 60;
+  /** Hold the shield up / down for `seconds`; returns whether a raise happened. */
+  function hold(g: ParryGate, up: boolean, seconds: number, cd = CD): boolean {
+    let raised = false;
+    for (let i = 0; i < Math.max(1, Math.round(seconds / DT)); i++) raised = g.step(up, DT, cd) || raised;
+    return raised;
+  }
+
+  it('the re-arm cooldown defaults to 0.45 s and is on the Feel Tuner', () => {
+    expect(CD).toBe(0.45);
+    const row = TUNING_SLIDERS.find((s) => s.key === 'parryCooldown');
+    expect(row).toBeDefined();
+    expect(row!.group).toBe('Combat');
+    expect(row!.min).toBeLessThanOrEqual(0);
+    expect(row!.max).toBeGreaterThanOrEqual(1);
+    const toggle = TUNING_SLIDERS.find((s) => s.key === 'unlockAllSkills');
+    expect(toggle?.toggle).toBe(true);
+    expect(DEFAULT_TUNING.unlockAllSkills).toBe(0);
+  });
+
+  it('the first raise is armed: a well-timed tap is a GOLD parry', () => {
+    const g = new ParryGate();
+    expect(hold(g, true, DT)).toBe(true);
+    expect(g.armed).toBe(true);
+    expect(isGoldParry(true, 0.05, W, g.armed)).toBe(true);
+    // Held past the window it is an ordinary block again.
+    expect(isGoldParry(true, W + 0.01, W, g.armed)).toBe(false);
+  });
+
+  it('mashing RMB never re-arms: every tap is only a normal block', () => {
+    const g = new ParryGate();
+    hold(g, true, 0.05);
+    let gold = 0, blocks = 0;
+    for (let tap = 0; tap < 40; tap++) {
+      hold(g, false, 0.06); // released for 60 ms...
+      expect(hold(g, true, DT)).toBe(true); // ...and straight back up
+      if (isGoldParry(true, DT, W, g.armed)) gold++;
+      else if (isParry(true, DT, W)) blocks++; // inside the old window: it WOULD have been free gold
+      hold(g, true, 0.05);
+    }
+    expect(gold).toBe(0);
+    expect(blocks).toBe(40);
+  });
+
+  it('the shield still goes up at once during the cooldown (a block, just not gold)', () => {
+    const g = new ParryGate();
+    hold(g, true, 0.1);
+    hold(g, false, 0.1);
+    expect(g.cooldownFrac(CD)).toBeGreaterThan(0.5);
+    expect(hold(g, true, DT)).toBe(true); // the raise itself is never refused
+    expect(g.armed).toBe(false);
+    expect(g.cooldownFrac(CD)).toBe(0);
+  });
+
+  it('waiting out the cooldown re-arms, and not a frame sooner', () => {
+    const early = new ParryGate();
+    hold(early, true, 0.1);
+    hold(early, false, CD - 0.05);
+    hold(early, true, DT);
+    expect(early.armed).toBe(false);
+
+    const patient = new ParryGate();
+    hold(patient, true, 0.1);
+    hold(patient, false, CD + 0.05);
+    expect(patient.cooldownFrac(CD)).toBe(0);
+    hold(patient, true, DT);
+    expect(patient.armed).toBe(true);
+    expect(isGoldParry(true, 0.02, W, patient.armed)).toBe(true);
+  });
+
+  it('a failed early raise restarts the wait (no creeping up on it)', () => {
+    const g = new ParryGate();
+    hold(g, true, 0.1);
+    for (let i = 0; i < 6; i++) {
+      hold(g, false, CD * 0.6);
+      hold(g, true, DT);
+      expect(g.armed).toBe(false);
+    }
+  });
+
+  it('the cooldown is live-tunable: 0 restores the old behaviour, reset() re-arms', () => {
+    const g = new ParryGate();
+    hold(g, true, 0.05, 0);
+    hold(g, false, DT, 0);
+    hold(g, true, DT, 0);
+    expect(g.armed).toBe(true);
+    const h = new ParryGate();
+    hold(h, true, 0.05);
+    hold(h, false, 0.05);
+    h.reset();
+    hold(h, true, DT);
+    expect(h.armed).toBe(true);
+  });
+});
+
+describe('guard brain', () => {
+  const DT = 1 / 60;
+  const sense = (over: Partial<GuardSense> = {}): GuardSense => ({ dt: DT, mode: 'hostile', dist: 1.5, dy: 0, visible: true, airborne: false, onGround: true, ...over });
+  function until(b: GuardBrain, s: () => GuardSense, pred: (it: ReturnType<GuardBrain['step']>) => boolean, max = 20): number {
+    let t = 0;
+    for (let i = 0; i < max * 60; i++, t += DT) if (pred(b.step(s()))) return t;
+    return -1;
+  }
+
+  it('his own bolts never dent the village: crater radius 0', () => {
+    expect(GUARD.boltCrater).toBe(0);
+    expect(GUARD.boltReflectDamage).toBeGreaterThan(GUARD.boltDamage);
+  });
+
+  it('calm: does nothing at all', () => {
+    const b = new GuardBrain();
+    for (let i = 0; i < 300; i++) {
+      const it = b.step(sense({ mode: 'calm' }));
+      expect(it.move === 'none' && it.telegraph === 'none' && !it.thrust && !it.bolt && !it.leap && !it.halt).toBe(true);
+    }
+  });
+
+  it('warned: runs over, shouts HALT once, and strikes no blow', () => {
+    const b = new GuardBrain();
+    expect(b.step(sense({ mode: 'warned', dist: 30 })).move).toBe('approach');
+    let halts = 0, blows = 0, graceOverAt = -1, t = 0;
+    for (let i = 0; i < 60 * 8; i++, t += DT) {
+      const it = b.step(sense({ mode: 'warned', dist: 6 }));
+      if (it.halt) halts++;
+      if (it.thrust || it.bolt || it.telegraph !== 'none') blows++;
+      if (it.graceOver && graceOverAt < 0) graceOverAt = t;
+    }
+    expect(halts).toBe(1);
+    expect(blows).toBe(0);
+    expect(graceOverAt).toBeGreaterThan(GUARD.graceSeconds - 0.2);
+    expect(graceOverAt).toBeLessThan(GUARD.graceSeconds + 0.2);
+  });
+
+  it('hostile, in reach: a telegraphed spear thrust (parryable), then a recovery', () => {
+    const b = new GuardBrain();
+    const start = until(b, () => sense(), (it) => it.telegraph === 'thrust');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const t = until(b, () => sense(), (it) => it.thrust);
+    expect(t).toBeGreaterThanOrEqual(GUARD.thrustTelegraph - 3 * DT);
+    expect(t).toBeLessThanOrEqual(GUARD.thrustTelegraph + 3 * DT);
+    let again = false;
+    for (let i = 0; i < Math.floor(GUARD.thrustRecover / DT) - 2; i++) if (b.step(sense()).thrust) again = true;
+    expect(again).toBe(false);
+    // A GOLD parry staggers him: nothing for parryStagger seconds.
+    b.stagger(GUARD.parryStagger);
+    let acted = false;
+    for (let i = 0; i < Math.floor(GUARD.parryStagger / DT) - 2; i++) {
+      const it = b.step(sense());
+      if (it.thrust || it.bolt || it.telegraph !== 'none' || it.move !== 'none') acted = true;
+    }
+    expect(acted).toBe(false);
+  });
+
+  it('hostile, at range: a telegraphed Qi bolt on a cooldown', () => {
+    const b = new GuardBrain();
+    const far = () => sense({ dist: 14 });
+    let bolts = 0, tell = 0, t = 0, first = -1, second = -1, tellStart = -1;
+    for (let i = 0; i < 60 * 8; i++, t += DT) {
+      const it = b.step(far());
+      if (it.telegraph === 'bolt') {
+        tell++;
+        if (tellStart < 0) tellStart = t;
+      }
+      if (it.bolt) {
+        bolts++;
+        if (first < 0) first = t;
+        else if (second < 0) second = t;
+      }
+      expect(it.thrust).toBe(false);
+    }
+    expect(bolts).toBeGreaterThanOrEqual(2);
+    expect(first - tellStart).toBeGreaterThanOrEqual(GUARD.boltTelegraph - 3 * DT);
+    expect(first - tellStart).toBeLessThanOrEqual(GUARD.boltTelegraph + 3 * DT);
+    expect(second - first).toBeGreaterThanOrEqual(GUARD.boltCooldown);
+    expect(tell).toBeGreaterThan(20);
+    // No line of sight: no bolt.
+    const blind = new GuardBrain();
+    let shot = false;
+    for (let i = 0; i < 600; i++) if (blind.step(sense({ dist: 14, visible: false })).bolt) shot = true;
+    expect(shot).toBe(false);
+  });
+
+  it('rooftops are not safe: he leaps (qinggong) at a target above him, on a cooldown', () => {
+    const b = new GuardBrain();
+    const roof = () => sense({ dist: 6, dy: 8 });
+    let leaps = 0, first = -1, second = -1, t = 0;
+    for (let i = 0; i < 60 * 10; i++, t += DT) {
+      if (b.step(roof()).leap) {
+        leaps++;
+        if (first < 0) first = t;
+        else if (second < 0) second = t;
+      }
+    }
+    expect(leaps).toBeGreaterThanOrEqual(2);
+    expect(second - first).toBeGreaterThanOrEqual(GUARD.leapCooldown - 0.05);
+    // A hovering sword-rider cannot be leapt onto: bolts instead.
+    const c = new GuardBrain();
+    let leapt = false, bolts = 0;
+    for (let i = 0; i < 60 * 6; i++) {
+      const it = c.step(sense({ dist: 10, dy: 12, airborne: true }));
+      if (it.leap) leapt = true;
+      if (it.bolt) bolts++;
+    }
+    expect(leapt).toBe(false);
+    expect(bolts).toBeGreaterThanOrEqual(2);
   });
 });
 

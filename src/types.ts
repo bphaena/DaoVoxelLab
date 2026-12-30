@@ -84,6 +84,10 @@ export interface GameState {
   interactPrompt: boolean;
   /** Launched with ?perf=1: show the perf readout. (main) */
   perfMode: boolean;
+  /** Qi skills C / V / Q: taught yet? + cooldown remaining as 0..1 (0 = ready). (village teaches, combat fires) */
+  skills: { unlocked: boolean[]; cooldown: number[] };
+  /** Seconds of hit-stop left: the main loop crawls while this is > 0. (combat) */
+  hitStop: number;
 }
 
 // ============================================================================
@@ -309,8 +313,76 @@ export interface IMaster {
   forceAttack(): void;
 }
 
+/** Who dealt a hit (crime attribution: only 'player' hits are ever a crime). */
+export type DamageSource = 'player' | 'guard' | 'monster' | 'world';
+
+export interface DamageInfo {
+  crit?: boolean;
+  /** World point the hit came from (knockback direction when no `impulse` is given). */
+  from?: Vector3;
+  /** Knockback velocity to add to the victim (voxels / second). */
+  impulse?: Vector3;
+  source?: DamageSource;
+}
+
+/** Anything a slash, skill or projectile can hurt: masters, villagers, guards, monsters. */
+export interface CombatTarget {
+  /** Body centre (aim + hit point). */
+  readonly position: Vector3;
+  readonly hitRadius: number;
+  readonly alive: boolean;
+  /** 'monster' targets are fair game for guards; 'villager' hits by the player are crimes. */
+  readonly faction?: 'master' | 'villager' | 'monster';
+  takeDamage(amount: number, info?: DamageInfo): void;
+}
+
+export type ProjectileKindName = 'rocket' | 'wave' | 'fireball' | 'skyOrb' | 'orb';
+
+/** What other modules need to fire a projectile (see combat/Projectiles.ts for the full system). */
+export interface ProjectileSpec {
+  kind: ProjectileKindName;
+  /** 'enemy' hits the player (shield / parry apply); 'player' hits every target; 'ally' (guards) hits monsters only. */
+  team: 'player' | 'enemy' | 'ally';
+  source?: CombatTarget | null;
+  position: Vector3;
+  velocity: Vector3;
+  gravity?: number;
+  radius: number;
+  damage: number;
+  craterRadius: number;
+  color: number;
+  life: number;
+  explodeOnExpire?: boolean;
+  target?: Vector3;
+  airburst?: boolean;
+  flightTime?: number;
+  /** Damage a GOLD-parried shot does when it lands back on its source (default 90). */
+  reflectDamage?: number;
+  /** Passes through targets (hits each once) instead of stopping at the first. */
+  pierce?: boolean;
+  /** Called once when the player GOLD-parries this shot. */
+  onReflect?: () => void;
+}
+
 export interface ICombat {
   readonly masters: readonly IMaster[];
+  /** Live list of everything that can be hit. */
+  readonly targets: readonly CombatTarget[];
+  registerTarget(t: CombatTarget): void;
+  unregisterTarget(t: CombatTarget): void;
+  /** Fire a projectile through the shared pooled system (null when the pool is full). */
+  spawnProjectile(spec: ProjectileSpec): unknown;
+  /**
+   * A melee blow aimed at the player. With the shield up it is blocked (or GOLD-parried inside the
+   * parry window) and no damage lands; otherwise the player takes `damage`. `unblockable` skips the shield.
+   */
+  strikePlayer(damage: number, from: Vector3, opts?: { unblockable?: boolean; knock?: number }): 'hit' | 'block' | 'parry' | 'miss';
+  /** Sword tempering multiplier applied to slash / wave / skill damage. */
+  swordMult: number;
+  /** Stand the dojo's ranged masters down (sparring, lesson panel). */
+  setMastersPassive(on: boolean): void;
+  /** Cast Qi skill 0 (C Slam) / 1 (V Crescent Wave) / 2 (Q Thunder Palm) as if its key was pressed. */
+  castSkill(index: number): boolean;
   /** Reads ctx.input (hotbar keys, LMB/RMB, scroll, R, G), ticks weapons, projectiles, masters. */
   update(dt: number): void;
   selectSlot(slot: number): void;
@@ -338,6 +410,8 @@ export interface VillageJobOption {
   wanted: boolean;
   /** The job the player currently holds. */
   active: boolean;
+  /** Extra tag after the title (e.g. "LEARNED"). */
+  tag?: string;
 }
 
 /** Perf probe numbers (shown with ?perf=1, read by scripts/screenshots.cjs). */
@@ -363,6 +437,10 @@ export interface VillageHudState {
   /** Coins the treasury still owes the player. */
   owed: number;
   alarm: 'calm' | 'warned' | 'hostile';
+  /** A monster raid is under way: where it is headed, else null. */
+  raid: string | null;
+  /** Monster loot, sword tier, standing and martial level (plan §4.3). */
+  gear: { ore: number; shards: number; cores: number; swordTier: number; standing: number; level: number; xp: number; xpNext: number };
   /** Chief's wants, most urgent first. */
   wants: { text: string; severity: number }[];
   /** "[E] Talk to Chief Wen" style prompt for whatever is in reach, or null. */

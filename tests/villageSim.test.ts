@@ -455,8 +455,12 @@ describe('village sim: alarm state and harm', () => {
     expect(ev.some((e) => e.type === 'shout' && e.kind === 'alarm' && e.vid === 2)).toBe(true);
     const onDuty = byRole(sim, 'guard').filter((g) => g.planKind === 'investigate');
     expect(onDuty.length).toBe(2); // two day guards; the night guard sleeps
+    // Heat cools one point every two sim-minutes: a single blast keeps the guards wary for a while.
     sim.tick(2);
+    expect(S.crime).toMatchObject({ heat: 24, level: 'warned' });
+    sim.tick(2 * (24 - sim.config.crimeWarned) + 2);
     expect(S.crime.level).toBe('calm');
+    expect(S.crime.heat).toBe(sim.config.crimeWarned - 1);
     sim.report({ type: 'witness', crime: 'assault', x: 140, z: 150 });
     expect(S.crime.level).toBe('hostile');
     expect(sim.snapshot().alarm).toEqual({ level: 'hostile', heat: S.crime.heat });
@@ -471,6 +475,75 @@ describe('village sim: alarm state and harm', () => {
     expect(onDuty.every((g) => g.planKind !== 'investigate')).toBe(true);
     ev = sim.drainEvents();
     expect(ev.filter((e) => e.type === 'alarmChanged').map((e) => e.type === 'alarmChanged' && e.level)).toEqual(['calm', 'hostile', 'warned', 'calm']);
+  });
+
+  it('three blasts make the player WANTED; heat holds while the guards can see them', () => {
+    const sim = createVillageSim({ seed: 1 });
+    const S = sim.state;
+    runTo(sim, 10 * 60);
+    sim.report({ type: 'witness', crime: 'vandalism', x: 128, z: 150, vid: 4 });
+    sim.report({ type: 'witness', crime: 'vandalism', x: 128, z: 150, vid: 4 });
+    expect(S.crime).toMatchObject({ heat: 50, level: 'warned' });
+    sim.report({ type: 'witness', crime: 'vandalism', x: 128, z: 150, vid: 4 });
+    expect(S.crime).toMatchObject({ heat: 75, level: 'hostile' });
+    // In sight: the heat does not cool.
+    sim.report({ type: 'crimeHold', minutes: 40 });
+    sim.tick(39);
+    expect(S.crime.heat).toBe(75);
+    // Out of sight: it cools, through wary, back to calm.
+    sim.tick(2 * (75 - sim.config.crimeHostile) + 2);
+    expect(S.crime.level).toBe('warned');
+    sim.tick(2 * 75);
+    expect(S.crime).toMatchObject({ heat: 0, level: 'calm' });
+    // A hold on a calm village does nothing; a knocked-down culprit is forgiven on the spot.
+    sim.report({ type: 'crimeHold', minutes: 40 });
+    expect(S.crime.holdUntil).toBeLessThanOrEqual(S.minute);
+    sim.report({ type: 'witness', crime: 'assault', x: 128, z: 150 });
+    sim.report({ type: 'crimeHold', minutes: 40 });
+    sim.report({ type: 'playerDown' });
+    expect(S.crime).toMatchObject({ heat: 0, level: 'calm' });
+    sim.tick(1);
+    expect(S.crime.heat).toBe(0);
+  });
+
+  it('standing earned by donations and raid defence cools the village faster', () => {
+    const cool = (standing: number) => {
+      const sim = createVillageSim({ seed: 1 });
+      runTo(sim, 10 * 60);
+      sim.state.player.standing = standing;
+      sim.report({ type: 'witness', crime: 'assault', x: 128, z: 150 });
+      let n = 0;
+      while (sim.state.crime.heat > 0 && n < 2000) {
+        sim.tick(1);
+        n++;
+      }
+      return n;
+    };
+    const stranger = cool(0), friend = cool(30);
+    expect(stranger).toBeGreaterThanOrEqual(118);
+    expect(stranger).toBeLessThanOrEqual(122);
+    expect(friend).toBeLessThan(stranger * 0.5);
+  });
+
+  it('a street fight sends the neighbours indoors until the village is calm again', () => {
+    const sim = createVillageSim({ seed: 1 });
+    const S = sim.state;
+    runTo(sim, 11 * 60);
+    const baker = byRole(sim, 'baker')[0];
+    const at = villagerPosition(baker, S.minute);
+    sim.report({ type: 'witness', crime: 'vandalism', x: at.x, z: at.z, vid: baker.id });
+    expect(S.villagers.some((v) => v.planKind === 'shelter'), 'a warning empties no street').toBe(false);
+    sim.report({ type: 'witness', crime: 'assault', x: at.x, z: at.z, vid: baker.id });
+    expect(S.crime.level).toBe('hostile');
+    const hiding = S.villagers.filter((v) => v.planKind === 'shelter');
+    expect(hiding.length).toBeGreaterThanOrEqual(1);
+    expect(hiding.some((v) => v.id === baker.id)).toBe(true);
+    expect(hiding.every((v) => v.role !== 'guard')).toBe(true);
+    sim.tick(2 * 100);
+    expect(S.crime.level).toBe('calm');
+    expect(S.villagers.some((v) => v.planKind === 'shelter')).toBe(false);
+    sim.tick(DAY);
+    expectHonest(sim);
   });
 
   it('nobody dies: 0 HP is a 60-minute knock-out, then back to the routine', () => {
@@ -860,6 +933,71 @@ describe('village sim: stress soaks (half the surplus is still required)', () =>
     expect(st.jobsClosed).toBeGreaterThanOrEqual(st.jobsOpened - 2);
     expect(st.forcedRepairs, 'builders, not the backstop, did the repairs').toBeLessThan(st.jobsClosed * 0.1);
     expect(sim.state.audit.consumed.wood).toBeGreaterThan(2500);
+  });
+
+  it('(e) raids every few days AND an alarm every day: the village bends, the books hold', () => {
+    const sim = createVillageSim({ seed: 2 });
+    const S = sim.state;
+    let liveRaids = 0, hostileDays = 0, maxStolen = 0, lastSeen = 0;
+    /** Every other raid is fought in the open (a live raid the 3D world resolves). */
+    const fight = (s: VillageSim) => {
+      const raid = s.state.cave.raid;
+      if (!raid || raid.live || raid.id % 2 !== 0) return;
+      s.report({ type: 'raidLive', id: raid.id });
+      // Two raiders reach the bin, one sack is won back, and the whole pack is cut down.
+      const a = s.raidSteal();
+      s.raidSteal();
+      s.raidRecover(raid.target, a.bread, a.grain);
+      for (let i = 0; i < raid.goblins + raid.slimes; i++) s.monsterSlain({ kind: i < raid.goblins ? 'goblin' : 'slime', raid: true, byPlayer: i % 2 === 0 });
+      s.report({ type: 'raidOver', id: raid.id });
+      liveRaids++;
+    };
+    soak(sim, 0.5, {
+      stress: true,
+      day(s, d) {
+        s.tick(20); // 05:50 — a dawn pack is on the road
+        fight(s);
+        s.tick(220); // 09:30 — somebody saw the player smash a wall; the guards investigate
+        const lp = s.layout.places[d % s.layout.places.length];
+        s.report({ type: 'witness', crime: 'vandalism', x: lp.x, z: lp.z, vid: d % 17 });
+        if (d % 2 === 0) {
+          // ...and every other day it turns into a street fight the guards have to chase down.
+          s.report({ type: 'witness', crime: 'assault', x: lp.x, z: lp.z });
+          s.report({ type: 'witness', crime: 'vandalism', x: lp.x, z: lp.z });
+          s.report({ type: 'crimeHold', minutes: 40 });
+          if (s.state.crime.level === 'hostile') hostileDays++;
+          s.report({ type: 'villagerHit', vid: (d * 3) % 17, dmg: 45 });
+        }
+        s.tick(610); // 19:40 — a dusk pack is on the road
+        fight(s);
+        const last = s.state.cave.last;
+        if (last && last.id !== lastSeen) {
+          lastSeen = last.id;
+          maxStolen = Math.max(maxStolen, last.stolen);
+        }
+      },
+    });
+    // Raids really happened, all through the hundred days, and some of them got through.
+    const C = S.cave;
+    expect(C.raids).toBeGreaterThanOrEqual(33);
+    expect(C.raids).toBeLessThanOrEqual(50);
+    expect(C.raidsRepelled).toBeGreaterThan(0);
+    expect(C.raids - C.raidsRepelled, 'raids that carried food off').toBeGreaterThan(10);
+    expect(liveRaids).toBeGreaterThanOrEqual(12);
+    expect(hostileDays).toBe(50);
+    expect(S.crime.incidents).toBe(200);
+    // Stolen food left the books honestly: stock + stolen still adds up (expectHonest ran daily).
+    const stolen = S.audit.stolen.bread + S.audit.stolen.grain;
+    expect(stolen).toBeGreaterThan(100);
+    expect(stolen).toBe(S.stats.stolenFood);
+    expect(maxStolen).toBeGreaterThan(0);
+    expect(maxStolen).toBeLessThanOrEqual(5 * sim.config.raidStealPer);
+    // Resilient: nobody starved, bread was still banked, every coin is where it should be.
+    expect(S.stats.starvingMinutes).toBe(0);
+    expect(S.stats.shelterMinutes).toBeGreaterThan(0);
+    expect(coinTotal(S)).toBe(436);
+    expect(S.player.xp).toBeGreaterThan(0);
+    expect(S.player.standing).toBeGreaterThan(0);
   });
 
   it('(c) the Chief and the Scribe have bodies that never report arriving', () => {

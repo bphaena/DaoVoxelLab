@@ -18,6 +18,8 @@ interface Row {
   /** Last value mirrored into the DOM (to pick up external changes to ctx.tuning). */
   shown: number;
   changed: boolean;
+  /** On / off pill for `meta.toggle` rows. */
+  toggle?: HTMLButtonElement;
 }
 
 function decimalsOf(step: number): number {
@@ -74,6 +76,16 @@ export class Tuner {
         el('div', 'dv-tn-group', body, group);
       }
       this.rows.push(this.buildRow(body, meta));
+      if (meta.key === 'unlockAllSkills') {
+        // Sandbox test button: do not wait two sim-days to see the guards defend the granary.
+        const raid = el('button', 'dv-tn-btn dv-tn-raid', body, 'Summon Raid Now');
+        raid.type = 'button';
+        raid.title = 'Send a goblin and slime pack from the cave at the village food stores';
+        raid.addEventListener('click', () => {
+          ctx.audio.play('ui');
+          ctx.events.emit('summonRaid', {});
+        });
+      }
     }
 
     // ---- sticky footer
@@ -195,6 +207,20 @@ export class Tuner {
     sliderWrap.style.setProperty('--d', String((DEFAULT_TUNING[meta.key] - meta.min) / span));
 
     const row: Row = { meta, root, sliderWrap, range, num, decimals: decimalsOf(meta.step), shown: NaN, changed: false };
+    if (meta.toggle) {
+      // An on / off switch: the number field and track are replaced by one checkbox-style pill.
+      root.classList.add('is-toggle');
+      const sw = el('button', 'dv-tr-switch', head);
+      sw.type = 'button';
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('aria-label', meta.label);
+      head.insertBefore(sw, reset);
+      sw.addEventListener('click', () => {
+        this.ctx.audio.play('ui');
+        this.apply(row, this.ctx.tuning[meta.key] >= 0.5 ? 0 : 1, true, true);
+      });
+      row.toggle = sw;
+    }
 
     // Real-time: every drag tick writes straight into ctx.tuning.
     range.addEventListener('input', () => this.apply(row, parseFloat(range.value), true, true));
@@ -241,6 +267,12 @@ export class Tuner {
     if (rewriteNumberField && row.num.value !== text) row.num.value = text;
     const p = Math.min(1, Math.max(0, (v - min) / (max - min || 1)));
     row.sliderWrap.style.setProperty('--p', p.toFixed(4));
+    if (row.toggle) {
+      const on = v >= 0.5;
+      row.toggle.textContent = on ? 'ON' : 'OFF';
+      row.toggle.classList.toggle('is-on', on);
+      row.toggle.setAttribute('aria-checked', String(on));
+    }
     const changed = Math.abs(v - DEFAULT_TUNING[key]) > step * 1e-3;
     if (changed !== row.changed) {
       row.changed = changed;

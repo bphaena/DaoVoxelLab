@@ -16,7 +16,7 @@ import type { Action, Good, Role } from '../sim/types';
 import {
   CARRY_Y, CARRY_Z, HAND_Y, HAT_TOP, HIP_X, HIP_Y, NECK_Y, PLATE_ASPECT, ROLE_TOOL, SHOULDER_X, SHOULDER_Y, WAIST_Y,
   armGeometry, carryGeometry, emoteTexture, goldMaterial, headGeometry, hipsGeometry, legGeometry, plateTexture,
-  toolSpec, torsoGeometry, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolSpec,
+  toolSpec, torsoGeometry, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolKind, type ToolSpec,
 } from './avatarParts';
 
 export type { EmoteKind } from './avatarParts';
@@ -26,6 +26,10 @@ export interface AvatarLook {
   id: number;
   name: string;
   role: Role;
+  /** Plate label instead of the role's ("Dojo Master"). */
+  title?: string;
+  /** Hand tool instead of the role's. */
+  tool?: ToolKind;
 }
 
 export interface AvatarPose {
@@ -107,6 +111,9 @@ export class VillagerAvatar {
   onStrike: (() => void) | null = null;
   /** World position of the tool head / right hand (refreshed on strikes and while visibly swinging). */
   readonly handWorld = new Vector3();
+  private combatKind: 'none' | 'ready' | 'thrust' | 'bolt' = 'none';
+  private combatFrac = 0;
+  private sinceStrike = 9;
 
   private readonly lift = new Group();
   private readonly waist = new Group();
@@ -192,7 +199,7 @@ export class VillagerAvatar {
     this.waist.add(this.armL, this.armR, this.head);
 
     // tool in the right hand
-    this.baseTool = toolSpec(ROLE_TOOL[role]);
+    this.baseTool = toolSpec(look.tool ?? ROLE_TOOL[role]);
     this.altTool = role === 'farmer' ? toolSpec('scythe') : null;
     this.tool = this.baseTool;
     this.toolPivot.position.set(0, HAND_Y, 0);
@@ -213,7 +220,7 @@ export class VillagerAvatar {
 
     // name plate + emote bubble (skipped without a DOM)
     this.plateY = (NECK_Y + HAT_TOP[role]) * this.heightScale + 0.34;
-    const plateTex = plateTexture(look.name, role);
+    const plateTex = plateTexture(look.name, role, look.title);
     if (plateTex) {
       this.plateMat = new SpriteMaterial({
         map: plateTex, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false, opacity: 0,
@@ -253,6 +260,20 @@ export class VillagerAvatar {
         this.tip.position.z = -next.tip;
       }
     }
+  }
+
+  /**
+   * Fighting pose over whatever clip is playing: 'ready' = weapon levelled, 'thrust' / 'bolt' =
+   * wind-up (`frac` 0..1), then `strike()` snaps the follow-through. 'none' returns to the routine.
+   */
+  setCombat(kind: 'none' | 'ready' | 'thrust' | 'bolt', frac = 0): void {
+    this.combatKind = kind;
+    this.combatFrac = frac;
+  }
+
+  /** The blow lands / the bolt leaves the palm now. */
+  strike(): void {
+    this.sinceStrike = 0;
   }
 
   /** Point the worker faces / reaches toward while standing (node, crater); null = keep `pose.yaw`. */
@@ -299,6 +320,7 @@ export class VillagerAvatar {
     const lying = act === 'sleep' || act === 'ko';
     const moving = pose.walkSpeed > MOVING_SPEED && !lying;
     this.time += dt;
+    this.sinceStrike += dt;
 
     // ---- position: follow the body closely, soften 1-block step pops
     if (!this.placed) {
@@ -646,6 +668,52 @@ export class VillagerAvatar {
           T[ARM_LZ] = 0.3;
           aim = 0.45; // weapon levelled
           break;
+      }
+    }
+
+    // ---- fighting (guards): overrides the arms and the weapon, keeps the legs' gait
+    const ck = this.combatKind;
+    if (ck !== 'none' && act !== 'ko' && act !== 'sleep') {
+      const f = this.combatFrac, since = this.sinceStrike;
+      toolShown = this.hasTool;
+      T[HEAD_Y] = 0;
+      T[HEAD_X] = 0;
+      if (ck === 'bolt') {
+        // Palm out, qi gathering; the spear grounded in the other hand.
+        T[ARM_LX] = 1.1 + 0.45 * f;
+        T[ARM_LZ] = 0.1;
+        T[ARM_RX] = 0.3;
+        T[ARM_RZ] = 0.12;
+        T[WAIST_Y_] = -0.25 * f;
+        aim = HALF_PI * 0.9;
+      } else if (since < 0.22) {
+        // The lunge: arm and spear driven straight out, body behind it.
+        T[ARM_RX] = 1.5;
+        T[ARM_RZ] = -0.1;
+        T[ARM_LX] = 0.9;
+        T[ARM_LZ] = 0.3;
+        T[WAIST_X] = -0.32;
+        T[WAIST_Y_] = -0.35;
+        if (!moving) {
+          T[LEG_L] = 0.5;
+          T[LEG_R] = -0.4;
+        }
+        aim = 0;
+      } else if (ck === 'thrust') {
+        // Drawn back and coiled: the tell.
+        T[ARM_RX] = 0.75 - 0.95 * f;
+        T[ARM_RZ] = 0.05;
+        T[ARM_LX] = 1.15;
+        T[ARM_LZ] = 0.35;
+        T[WAIST_Y_] = 0.55 * f;
+        T[WAIST_X] = -0.1;
+        aim = 0.08;
+      } else {
+        T[ARM_RX] = 0.7;
+        T[ARM_LX] = 0.85;
+        T[ARM_LZ] = 0.32;
+        T[WAIST_X] += -0.1;
+        aim = 0.12;
       }
     }
 
