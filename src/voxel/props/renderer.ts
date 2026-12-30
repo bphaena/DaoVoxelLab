@@ -8,14 +8,14 @@
  */
 import * as THREE from 'three';
 import { POINT_LIGHT_MARKER, type ChunkMaterials } from '../ChunkMaterial';
-import { FIELD_MAX, LANTERN_LIGHT_DECAY } from '../LanternLightField';
+import { FIELD_MAX, LANTERN_LIGHT_DECAY, LIGHT_VOLUME_PARS_FRAGMENT, createLightVolumeUniforms, pickLightVolumeUniforms, type LightVolumeUniforms } from '../LanternLightField';
 import { getProp } from './catalog';
 import { meshMicroGrid } from './mesher';
 import { propDims, propPivot, propToWorld, type PlacedProp, type Vec3 } from './placement';
 import { MICRO, MICRO_PER_VOXEL, type MicroPropDef } from './schema';
 import { cachedGrid, shatterPropsInRadius, stepDebris, type MicroDebris, type ShatterOptions, type ShatterResult } from './shatter';
 
-export type PropUniforms = Pick<ChunkMaterials['uniforms'], 'uEmissive' | 'uSeam' | 'uNight' | 'uNightTint' | 'uLightVol' | 'uLightVolInv' | 'uLantern'>;
+export type PropUniforms = Pick<ChunkMaterials['uniforms'], 'uEmissive' | 'uSeam' | 'uNight' | 'uNightTint'> & LightVolumeUniforms;
 
 export interface PropRendererOptions {
   /** Share the chunk material's uniforms to follow day / night and lantern light. */
@@ -61,9 +61,7 @@ uniform float uSeam;
 uniform float uNight;
 uniform vec3 uNightTint;
 uniform float uPropTime;
-uniform highp sampler3D uLightVol;
-uniform vec3 uLightVolInv;
-uniform float uLantern;
+${LIGHT_VOLUME_PARS_FRAGMENT}
 `;
 
 const COLOR_FRAGMENT = /* glsl */ `
@@ -93,25 +91,18 @@ const EMISSIVE_FRAGMENT = /* glsl */ `
 
 const LANTERN_FRAGMENT = /* glsl */ `
 {
-  vec3 lvP = vPropWorld * uLightVolInv;
-  vec3 lv = texture(uLightVol, lvP).rgb;
-  float lvIn = step(0.0, min(min(lvP.x, lvP.y), lvP.z)) * step(max(max(lvP.x, lvP.y), lvP.z), 1.0);
-  vec3 lvLit = lv * lv * (${FIELD_MAX.toFixed(1)} * uLantern * lvIn * (1.0 - smoothstep(0.5, 0.9, vPropGlow))) * diffuseColor.rgb;
+  vec3 lvLit = lanternVolume(vPropWorld) * (${FIELD_MAX.toFixed(1)} * uLantern * (1.0 - smoothstep(0.5, 0.9, vPropGlow))) * diffuseColor.rgb;
   reflectedLight.indirectDiffuse += lvLit / (1.0 + 0.7 * max(lvLit.r, max(lvLit.g, lvLit.b)));
 }
 `;
 
 function defaultUniforms(): PropUniforms {
-  const vol = new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1);
-  vol.needsUpdate = true;
   return {
     uEmissive: { value: 0.6 },
     uSeam: { value: 1 },
     uNight: { value: 0 },
     uNightTint: { value: new THREE.Color(0.5, 0.58, 0.78) },
-    uLightVol: { value: vol },
-    uLightVolInv: { value: new THREE.Vector3(1, 1, 1) },
-    uLantern: { value: 0 },
+    ...createLightVolumeUniforms(),
   };
 }
 
@@ -119,8 +110,8 @@ function createPropMaterial(uniforms: PropUniforms, time: { value: number }): TH
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.onBeforeCompile = (shader) => {
     // Picked one by one: the chunk set carries uniforms this shader does not declare.
-    const { uEmissive, uSeam, uNight, uNightTint, uLightVol, uLightVolInv, uLantern } = uniforms;
-    Object.assign(shader.uniforms, { uEmissive, uSeam, uNight, uNightTint, uLightVol, uLightVolInv, uLantern, uPropTime: time });
+    const { uEmissive, uSeam, uNight, uNightTint } = uniforms;
+    Object.assign(shader.uniforms, { uEmissive, uSeam, uNight, uNightTint, uPropTime: time }, pickLightVolumeUniforms(uniforms));
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${PARS_VERTEX}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${MAIN_VERTEX}`);

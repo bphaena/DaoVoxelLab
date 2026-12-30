@@ -10,6 +10,7 @@ import type { GameContext, IVoxelSystem, TownLandmarks, VoxelRecord } from '../t
 import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
 import { ChunkRenderer } from './ChunkRenderer';
+import { VIEW_RADIUS, clampViewRadius, curtainStart } from './ChunkStreamer';
 import { Effects } from './Effects';
 import { Environment } from './Environment';
 import { GhostVoxels } from './GhostVoxels';
@@ -29,18 +30,51 @@ export interface VoxelSystem extends IVoxelSystem {
   finishDayNightTransition(): void;
   /** Draw calls / triangles of the last frame, chunk quad count, lanterns, ghosts. */
   debugStats(): { calls: number; triangles: number; quads: number; lanterns: number; ghosts: number; prefabs: number };
+  /** The mesh streamer: what is loaded around the view and how the last frames went. */
+  streamStats(): StreamStats;
+  /** Forget the worst-case stream figures (`streamMsMax`, `backlogMax`). */
+  resetStreamStats(): void;
+}
+
+export interface StreamStats {
+  /** View radius in chunks, and the fog curtain's start distance in voxels. */
+  viewRadius: number;
+  curtainStart: number;
+  /** Chunk columns that have a mesh, and columns inside the radius still waiting for one. */
+  columns: number;
+  backlog: number;
+  /** The most columns the streamer can ever hold at this radius (about pi r^2, whatever the world size). */
+  maxColumns: number;
+  /** Dirty chunks of loaded columns waiting for a remesh. */
+  pendingEdits: number;
+  /** Columns that are not loaded although part of them is nearer than the curtain's start. */
+  unmeshedNear: number;
+  /** Milliseconds and columns of the last frame's streaming, and the worst since the last reset. */
+  streamMs: number;
+  streamColumns: number;
+  streamMsMax: number;
+  backlogMax: number;
+  /** Columns loaded / unloaded since boot. */
+  loads: number;
+  unloads: number;
+  /** Lantern halos drawn, halos left out by the cap, light-window re-bakes. */
+  halos: number;
+  halosDropped: number;
+  lightRebakes: number;
 }
 
 /** Furniture further than this from the camera is not drawn. */
 const PROP_DRAW_DISTANCE = 96;
 /** Real point lights shared by the glowing props nearest the camera. */
 const PROP_LIGHTS = 4;
-/**
- * Voxel chunks within this many chunk columns of the view stay dense. Further out, a chunk
- * nobody has written for `world.freezeAfterSweeps` frames (about two minutes) is run-length
- * coded by the sweeper, one chunk per frame. Freezing is lossless and invisible to readers.
- */
-const HOT_CHUNK_RADIUS = 14;
+
+/** `?view=N`: the view radius in chunks (for tests and screenshots; the tuner has the slider). */
+function viewRadiusParam(): number | null {
+  if (typeof location === 'undefined') return null;
+  const raw = new URLSearchParams(location.search).get('view');
+  const n = raw === null ? NaN : Number(raw);
+  return Number.isFinite(n) ? clampViewRadius(n) : null;
+}
 
 export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const { world, scene } = ctx;
@@ -60,9 +94,16 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   // ---- rendering
   const materials = createChunkMaterials();
-  const chunks = new ChunkRenderer(world, materials);
+  // Only meshes stream: the chunk columns around the view have one, the rest of the world is
+  // data. The radius comes from the tuner (`tuning.viewRadius`) or `?view=N`.
+  const viewParam = viewRadiusParam();
+  if (viewParam !== null) ctx.tuning.viewRadius = viewParam;
+  const chunks = new ChunkRenderer(world, materials, { radius: ctx.tuning.viewRadius ?? VIEW_RADIUS });
   scene.add(chunks.group);
-  const env = new Environment(ctx, materials);
+  const env = new Environment(ctx, materials, { home: landmarks.spawn, streamed: true });
+  env.setViewRadius(chunks.viewRadius);
+  chunks.onColumnLoad = (column) => env.lanterns.setColumnLoaded(column, true);
+  chunks.onColumnUnload = (column) => env.lanterns.setColumnLoaded(column, false);
   const fx = new Effects(world, ctx.camera, ctx.renderer);
   scene.add(fx.group);
   const ghosts = new GhostVoxels(ctx, prefabs);
@@ -78,17 +119,19 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   showProps();
   props.onChange(showProps);
 
-  chunks.flush();
+  // The view radius around the spawn point is meshed before the first frame.
+  chunks.flush(landmarks.spawn);
   ctx.game.isNight = false;
 
   const dustColor = new THREE.Color();
   const tmp = new THREE.Vector3();
 
-  let hotX = 0, hotZ = 0;
-  const keepHot = (cx: number, cz: number): boolean => {
-    const dx = cx - hotX, dz = cz - hotZ;
-    return dx * dx + dz * dz <= HOT_CHUNK_RADIUS * HOT_CHUNK_RADIUS;
-  };
+  /**
+   * Voxel chunks under a loaded mesh, and a margin beyond, stay dense. Further out, a chunk
+   * nobody has written for `world.freezeAfterSweeps` frames (about two minutes) is run-length
+   * coded by the sweeper, one chunk per frame. Freezing is lossless and invisible to readers.
+   */
+  const keepHot = (cx: number, cz: number): boolean => chunks.streamer.keepHot(cx, cz);
 
   function setNight(night: boolean): void {
     if (env.isNightTarget === night && ctx.game.isNight === night) return;
@@ -183,11 +226,15 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
       if (!ctx.village && ctx.input.pressed('KeyN')) setNight(!env.isNightTarget);
+      const radius = clampViewRadius(ctx.tuning.viewRadius ?? VIEW_RADIUS);
+      if (radius !== chunks.viewRadius) {
+        chunks.setViewRadius(radius);
+        env.setViewRadius(radius);
+      }
       env.setCave(caveAmount(env.viewPosition));
+      // Chunks first: columns that load or unload this frame tell the lantern halos at once.
+      chunks.update(env.viewPosition, dt);
       env.update(dt);
-      chunks.update(env.viewPosition);
-      hotX = Math.floor(env.viewPosition.x) >> 4;
-      hotZ = Math.floor(env.viewPosition.z) >> 4;
       world.sweep(keepHot, 1);
       fx.setDustBrightness(1 - 0.6 * env.darkness);
       fx.update(dt);
@@ -222,7 +269,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     explode,
 
     flushMeshes(): void {
-      chunks.flush();
+      chunks.flush(env.viewPosition);
     },
 
     debugCamera(pos, target): void {
@@ -242,6 +289,30 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         ghosts: ghosts.count,
         prefabs: prefabs.prefabs.length,
       };
+    },
+    streamStats() {
+      const view = env.viewPosition, near = curtainStart(chunks.viewRadius);
+      return {
+        viewRadius: chunks.viewRadius,
+        curtainStart: near,
+        columns: chunks.loadedColumns,
+        maxColumns: chunks.streamer.maxLoaded,
+        backlog: chunks.backlog,
+        pendingEdits: chunks.pendingCount,
+        unmeshedNear: chunks.streamer.unloadedWithin(view.x, view.z, near),
+        streamMs: chunks.streamMs,
+        streamColumns: chunks.streamColumns,
+        streamMsMax: chunks.streamMsMax,
+        backlogMax: chunks.backlogMax,
+        loads: chunks.loads,
+        unloads: chunks.unloads,
+        halos: env.lanterns.haloCount,
+        halosDropped: env.lanterns.halosDropped,
+        lightRebakes: env.lanterns.rebakes,
+      };
+    },
+    resetStreamStats(): void {
+      chunks.resetStreamStats();
     },
   };
 }

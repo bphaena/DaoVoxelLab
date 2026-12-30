@@ -41,6 +41,13 @@ export class PrefabRegistry implements IPrefabRegistry {
   private readonly owner: (Uint16Array | undefined)[] = [];
   /** Per prefab: world indices (`world.index`) of blueprint voxels that currently differ from the blueprint. */
   private readonly missing: Set<number>[] = [];
+  /**
+   * Ids of the prefabs that have missing voxels, ascending. Every "which prefab is damaged"
+   * query walks this list, so its cost follows the damage, not the number of prefabs in the world.
+   */
+  private readonly damaged: number[] = [];
+  private missingTotal = 0;
+  private readonly missingListeners = new Set<(prefab: PrefabInfo) => void>();
   /** Per prefab built on a sealed world: the cells its stamp carved (rooms, doorways), see `setCarved`. */
   private readonly carved = new Map<number, number[]>();
   private readonly unsubscribe: () => void;
@@ -60,6 +67,40 @@ export class PrefabRegistry implements IPrefabRegistry {
 
   dispose(): void {
     this.unsubscribe();
+    this.missingListeners.clear();
+  }
+
+  /**
+   * Called whenever a prefab's `missingVoxels` changed (damage, repair, release, resync).
+   * Lets a watcher follow the prefabs that changed instead of polling all of them. Returns
+   * the unsubscribe.
+   */
+  onMissingChanged(fn: (prefab: PrefabInfo) => void): () => void {
+    this.missingListeners.add(fn);
+    return () => {
+      this.missingListeners.delete(fn);
+    };
+  }
+
+  /** Bring `missingVoxels`, the damaged list and the total in step with a prefab's missing set. */
+  private sync(p: number): void {
+    const info = this.prefabs[p];
+    const now = this.missing[p].size, was = info.missingVoxels;
+    if (now === was) return;
+    info.missingVoxels = now;
+    this.missingTotal += now - was;
+    if (was === 0 || now === 0) {
+      const list = this.damaged;
+      let lo = 0, hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (list[mid] < p) lo = mid + 1;
+        else hi = mid;
+      }
+      if (was === 0) list.splice(lo, 0, p);
+      else if (list[lo] === p) list.splice(lo, 1);
+    }
+    if (this.missingListeners.size > 0) for (const fn of this.missingListeners) fn(info);
   }
 
   // ------------------------------------------------------------------ registration
@@ -126,7 +167,7 @@ export class PrefabRegistry implements IPrefabRegistry {
     const i = x + z * this.sx + y * this.sxz;
     const p = this.prefabs[o - 1];
     p.totalVoxels--;
-    if (this.missing[o - 1].delete(i)) p.missingVoxels = this.missing[o - 1].size;
+    if (this.missing[o - 1].delete(i)) this.sync(o - 1);
   }
 
   private onVoxelChanged(x: number, y: number, z: number, now: BlockId): void {
@@ -139,10 +180,10 @@ export class PrefabRegistry implements IPrefabRegistry {
     const i = x + z * this.sx + y * this.sxz;
     const set = this.missing[o - 1];
     if (now === this.blueprint[ck]![li]) {
-      if (set.delete(i)) this.prefabs[o - 1].missingVoxels = set.size;
+      if (set.delete(i)) this.sync(o - 1);
     } else if (!set.has(i)) {
       set.add(i);
-      this.prefabs[o - 1].missingVoxels = set.size;
+      this.sync(o - 1);
     }
   }
 
@@ -171,7 +212,7 @@ export class PrefabRegistry implements IPrefabRegistry {
       const set = this.missing[p];
       set.clear();
       for (let i = 0; i < list.length; i++) set.add(list[i]);
-      this.prefabs[p].missingVoxels = set.size;
+      this.sync(p);
     }
   }
 
@@ -230,9 +271,7 @@ export class PrefabRegistry implements IPrefabRegistry {
 
   /** Total missing voxels across all prefabs. */
   totalMissing(): number {
-    let n = 0;
-    for (let i = 0; i < this.prefabs.length; i++) n += this.prefabs[i].missingVoxels;
-    return n;
+    return this.missingTotal;
   }
 
   /** Prefab that owns the voxel, or null. */
@@ -269,9 +308,9 @@ export class PrefabRegistry implements IPrefabRegistry {
     const r2 = radius * radius;
     const sx = this.sx, sxz = this.sxz;
     let lowest = Infinity;
-    for (let p = 0; p < this.prefabs.length; p++) {
+    for (let k = 0; k < this.damaged.length; k++) {
+      const p = this.damaged[k];
       const set = this.missing[p];
-      if (set.size === 0) continue;
       if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > r2) continue;
       for (const idx of set) {
         const vy = Math.floor(idx / sxz);
@@ -388,9 +427,10 @@ export class PrefabRegistry implements IPrefabRegistry {
 
   repairAll(): number {
     let n = 0;
-    for (let p = 0; p < this.prefabs.length; p++) {
-      const set = this.missing[p];
-      if (set.size === 0) continue;
+    // A copy: every repaired prefab drops out of the damaged list while this runs.
+    const ids = this.damaged.slice();
+    for (let k = 0; k < ids.length; k++) {
+      const set = this.missing[ids[k]];
       const list = Array.from(set);
       for (let i = 0; i < list.length; i++) {
         const rec = this.record(list[i]);
@@ -405,9 +445,9 @@ export class PrefabRegistry implements IPrefabRegistry {
     let best: PrefabInfo | null = null;
     let bestD2 = maxDist * maxDist;
     const sx = this.sx, sxz = this.sxz;
-    for (let p = 0; p < this.prefabs.length; p++) {
+    for (let k = 0; k < this.damaged.length; k++) {
+      const p = this.damaged[k];
       const set = this.missing[p];
-      if (set.size === 0) continue;
       if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > bestD2) continue;
       // Distance to the nearest actually-missing voxel (big ground tiles would otherwise
       // always win just because the player is standing on them).
@@ -448,9 +488,9 @@ export class PrefabRegistry implements IPrefabRegistry {
     const sx = this.sx, sxz = this.sxz;
     let best: PrefabInfo | null = null;
     let bestScore = 0;
-    for (let p = 0; p < this.prefabs.length; p++) {
+    for (let k = 0; k < this.damaged.length; k++) {
+      const p = this.damaged[k];
       const set = this.missing[p];
-      if (set.size === 0) continue;
       if (PrefabRegistry.boxDistSq(this.prefabs[p], x, y, z) > r2) continue;
       let score = 0;
       for (const idx of set) {

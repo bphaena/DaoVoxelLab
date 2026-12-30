@@ -113,6 +113,17 @@ export class VillageRuntime {
   private fx: RuntimeFx[] = [];
   private readonly claims = new Map<string, number>();
   private lastMissing: Int32Array;
+  /**
+   * Prefabs whose repair work may differ from `lastMissing`: the damage watcher looks at these
+   * only (the registry and the prop field say which changed), so it does not poll every prefab
+   * in the world. `watchAll` asks for one full pass (start, restart).
+   */
+  private readonly watch = new Set<number>();
+  private watchAll = true;
+  private watched = 0;
+  private readonly watchIds: number[] = [];
+  private readonly watchIncremental: boolean;
+  private readonly unsubscribeMissing: () => void;
   /** The furniture: shattered props are repair work for the building that owns them. */
   private readonly field: PropField;
   /** Cells of the props that are in pieces right now: builders must not stand where one comes back. */
@@ -144,7 +155,12 @@ export class VillageRuntime {
     this.paths = new PathService(world, { expansionsPerUpdate: opts.expansionsPerUpdate ?? 0 });
     this.lastMissing = new Int32Array(prefabs.prefabs.length);
     this.field = manifest.props;
+    // A registry that announces changes (PrefabRegistry does) lets the watcher follow them.
+    const announcing = prefabs as IPrefabRegistry & { onMissingChanged?: (fn: (p: PrefabInfo) => void) => () => void };
+    this.watchIncremental = typeof announcing.onMissingChanged === 'function';
+    this.unsubscribeMissing = announcing.onMissingChanged?.((p) => this.watch.add(p.id)) ?? (() => {});
     this.unsubscribeProps = this.field.onChange((prop, shattered) => {
+      this.watch.add(prop.prefabId);
       for (const c of prop.cells) {
         const k = world.index(c.x, c.y, c.z);
         if (shattered) this.propGaps.add(k);
@@ -174,6 +190,7 @@ export class VillageRuntime {
   dispose(): void {
     this.unsubscribe();
     this.unsubscribeProps();
+    this.unsubscribeMissing();
     this.paths.dispose();
   }
 
@@ -210,6 +227,7 @@ export class VillageRuntime {
     for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
     for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
     for (const p of this.prefabs.prefabs) this.lastMissing[p.id] = 0; // any standing damage is re-reported
+    this.watchAll = true;
     this.reconcile();
   }
 
@@ -362,7 +380,10 @@ export class VillageRuntime {
           // The furniture comes back with the walls. (Villagers caught inside are pushed out by
           // their own bodies; a prop the player stands in stays down and is reported again.)
           if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined);
-          if (p) this.lastMissing[p.id] = p.missingVoxels;
+          if (p) {
+            this.lastMissing[p.id] = p.missingVoxels;
+            this.watch.add(p.id); // shattered furniture left standing is reported again
+          }
           for (const a of this.actors) if (this.sim.state.villagers[a.vid].jobId < 0) a.site = null;
           break;
         }
@@ -817,35 +838,56 @@ export class VillageRuntime {
       this.lastMissing = grown;
     }
     let reported = false;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      if (p.kind === 'wild') continue;
-      const was = this.lastMissing[p.id], is = this.missingOf(p);
-      if (was === is) continue;
-      this.lastMissing[p.id] = is;
-      const hint = this.lastDamageAt[p.id] ?? { x: (p.min.x + p.max.x) >> 1, y: (p.min.y + p.max.y) >> 1, z: (p.min.z + p.max.z) >> 1 };
-      let m = is > 0 ? this.prefabs.nearestMissing(p.id, hint.x, hint.y, hint.z) ?? hint : hint;
-      // Only furniture is broken: the job points at the nearest shattered prop.
-      if (p.missingVoxels === 0 && is > 0) {
-        const prop = this.field.nearestShattered(p.id, hint.x, hint.y, hint.z);
-        if (prop) {
-          const c = this.field.centerOf(prop.id);
-          m = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
-        }
-      }
-      this.stats.damageReports++;
-      this.sim.report({
-        type: 'damage', prefabId: p.id, name: p.name, kind: p.kind === 'ground' ? 'ground' : 'structure',
-        x: m.x, z: m.z, missing: is, place: this.placeByPrefab.get(p.id),
-      });
-      this.reportIntegrity(p);
-      reported = true;
-      if (is > was + 3 && this.blameTimer > 0) {
-        this.witness(m.x, m.z);
-        this.onBlamedDamage?.(this.placeByPrefab.get(p.id), is - was, m.x, m.y, m.z);
+    if (this.watchAll || !this.watchIncremental) {
+      this.watch.clear();
+      this.watchAll = false;
+      this.watched = list.length;
+      for (let i = 0; i < list.length; i++) if (this.checkDamage(list[i])) reported = true;
+    } else if (this.watch.size > 0 || this.watched < list.length) {
+      // Only what changed, plus anything registered since the last pass, in id order (the order
+      // a full pass reports in).
+      for (let i = this.watched; i < list.length; i++) this.watch.add(i);
+      this.watched = list.length;
+      const ids = this.watchIds;
+      ids.length = 0;
+      for (const id of this.watch) ids.push(id);
+      this.watch.clear();
+      ids.sort((a, b) => a - b);
+      for (let i = 0; i < ids.length; i++) {
+        const p = list[ids[i]];
+        if (p && this.checkDamage(p)) reported = true;
       }
     }
     if (reported) this.handleEvents(this.sim.drainEvents());
+  }
+
+  /** Report a prefab whose repair work changed since it was last looked at. True when it had. */
+  private checkDamage(p: PrefabInfo): boolean {
+    if (p.kind === 'wild') return false;
+    const was = this.lastMissing[p.id], is = this.missingOf(p);
+    if (was === is) return false;
+    this.lastMissing[p.id] = is;
+    const hint = this.lastDamageAt[p.id] ?? { x: (p.min.x + p.max.x) >> 1, y: (p.min.y + p.max.y) >> 1, z: (p.min.z + p.max.z) >> 1 };
+    let m = is > 0 ? this.prefabs.nearestMissing(p.id, hint.x, hint.y, hint.z) ?? hint : hint;
+    // Only furniture is broken: the job points at the nearest shattered prop.
+    if (p.missingVoxels === 0 && is > 0) {
+      const prop = this.field.nearestShattered(p.id, hint.x, hint.y, hint.z);
+      if (prop) {
+        const c = this.field.centerOf(prop.id);
+        m = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
+      }
+    }
+    this.stats.damageReports++;
+    this.sim.report({
+      type: 'damage', prefabId: p.id, name: p.name, kind: p.kind === 'ground' ? 'ground' : 'structure',
+      x: m.x, z: m.z, missing: is, place: this.placeByPrefab.get(p.id),
+    });
+    this.reportIntegrity(p);
+    if (is > was + 3 && this.blameTimer > 0) {
+      this.witness(m.x, m.z);
+      this.onBlamedDamage?.(this.placeByPrefab.get(p.id), is - was, m.x, m.y, m.z);
+    }
+    return true;
   }
 
   /** Deliver whatever the sim has queued (after a report made from outside `update`). */

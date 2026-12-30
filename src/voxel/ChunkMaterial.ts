@@ -7,13 +7,13 @@
  *   - gently rippling, fresnel-tinted water.
  */
 import * as THREE from 'three';
-import { FIELD_MAX, LANTERN_LIGHT_DECAY } from './LanternLightField';
+import { FIELD_MAX, LANTERN_LIGHT_DECAY, LIGHT_VOLUME_PARS_FRAGMENT, createLightVolumeUniforms, type LightVolumeUniforms } from './LanternLightField';
 
 export interface ChunkMaterials {
   opaque: THREE.MeshLambertMaterial;
   water: THREE.MeshPhongMaterial;
-  /** Shared uniforms — mutate `.value`. */
-  uniforms: {
+  /** Shared uniforms — mutate `.value`. The lantern light volume's are in `LightVolumeUniforms`. */
+  uniforms: LightVolumeUniforms & {
     uEmissive: { value: number };
     uTime: { value: number };
     uSkyTint: { value: THREE.Color };
@@ -22,10 +22,6 @@ export interface ChunkMaterials {
     uNight: { value: number };
     /** Albedo multiplier bright surfaces (plaster) fade to at night. */
     uNightTint: { value: THREE.Color };
-    /** Baked lantern light (LanternLightField), 1 / world size, and its strength (0 by day). */
-    uLightVol: { value: THREE.Data3DTexture };
-    uLightVolInv: { value: THREE.Vector3 };
-    uLantern: { value: number };
   };
 }
 
@@ -52,9 +48,7 @@ uniform vec3 uSkyTint;
 uniform float uSeam;
 uniform float uNight;
 uniform vec3 uNightTint;
-uniform highp sampler3D uLightVol;
-uniform vec3 uLightVolInv;
-uniform float uLantern;
+${LIGHT_VOLUME_PARS_FRAGMENT}
 float voxHash2(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -120,12 +114,10 @@ const VOXEL_EMISSIVE_FRAGMENT = /* glsl */ `
 /** Lantern light from the baked field, sampled a little off the face so it reads the open air. */
 const VOXEL_LANTERN_FRAGMENT = /* glsl */ `
 {
-  vec3 lvP = (vVoxPos + vVoxNormal * 0.7) * uLightVolInv;
-  vec3 lv = texture(uLightVol, lvP).rgb;
-  float lvIn = step(0.0, min(min(lvP.x, lvP.y), lvP.z)) * step(max(max(lvP.x, lvP.y), lvP.z), 1.0);
+  vec3 lv = lanternVolume(vVoxPos + vVoxNormal * 0.7);
   // glowing blocks already show their own light
   float lvSelf = 1.0 - smoothstep(0.5, 0.9, vVoxData.x);
-  vec3 lvLit = lv * lv * (${FIELD_MAX.toFixed(1)} * uLantern * lvIn * lvSelf) * diffuseColor.rgb;
+  vec3 lvLit = lv * (${FIELD_MAX.toFixed(1)} * uLantern * lvSelf) * diffuseColor.rgb;
   // roll off the strongest channel so vermilion pillars beside a lantern never turn neon
   reflectedLight.indirectDiffuse += lvLit / (1.0 + 0.7 * max(lvLit.r, max(lvLit.g, lvLit.b)));
 }
@@ -164,11 +156,8 @@ export function createChunkMaterials(): ChunkMaterials {
     uSeam: { value: 1 },
     uNight: { value: 0 },
     uNightTint: { value: new THREE.Color(0.5, 0.58, 0.78) },
-    uLightVol: { value: new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1) },
-    uLightVolInv: { value: new THREE.Vector3(1, 1, 1) },
-    uLantern: { value: 0 },
+    ...createLightVolumeUniforms(),
   };
-  uniforms.uLightVol.value.needsUpdate = true;
 
   const opaque = new THREE.MeshLambertMaterial({ vertexColors: true });
   opaque.onBeforeCompile = (shader) => {

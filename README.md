@@ -329,7 +329,10 @@ which is what makes ghost-voxel repair and one-key town reset possible.
 `ctx.village.debug` holds the village runtime (`sim`, `skipTo(minuteOfDay)`, `setSpeed(i)`, …) and
 `ctx.village.debug.society` the society layer (`debug.bridge()`, `duels`, `talk`, `desk`).
 Append `?shot=1` to the URL to hide the click-to-play overlay (used for automated screenshots),
-`?perf=1` for a small frame / sim / pathfinding cost plate, `?seed=7` for a different village.
+`?perf=1` for a small frame / sim / pathfinding cost plate, `?seed=7` for a different village,
+`?view=10` for a different view distance in 16-voxel chunks (default 14; the Feel Tuner's
+**View Distance** slider does the same live). Terrain is meshed only inside that distance and a
+fog curtain closes just before its edge; `ctx.voxel.streamStats()` reports what is loaded.
 
 The six screenshots above are regenerated with headless Chromium (Playwright must be available to Node):
 
@@ -339,4 +342,5 @@ node scripts/screenshots.cjs   # in another; writes docs/screenshots/*.jpg
 node scripts/village-shots.cjs # the village scenes + perf probe -> docs/screenshots/village/
 node scripts/combat-shots.cjs  # guards, raids, cave, boss, dojo, skills + perf -> docs/screenshots/combat/
 node scripts/society-shots.cjs # furnished rooms, talk, court, jail, the Chief + perf -> docs/screenshots/society/
+node scripts/stream-check.cjs  # flies the camera round the world: streaming budgets, leaks, page errors (exit 1 on a breach)
 ```

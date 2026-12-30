@@ -7,9 +7,9 @@
  */
 import * as THREE from 'three';
 import { POINT_LIGHT_MARKER, type ChunkMaterials } from '../ChunkMaterial';
-import { FIELD_MAX, LANTERN_LIGHT_DECAY } from '../LanternLightField';
+import { FIELD_MAX, LANTERN_LIGHT_DECAY, LIGHT_VOLUME_PARS_FRAGMENT, createLightVolumeUniforms, pickLightVolumeUniforms, type LightVolumeUniforms } from '../LanternLightField';
 
-export type EntityUniforms = Pick<ChunkMaterials['uniforms'], 'uEmissive' | 'uNight' | 'uNightTint' | 'uLightVol' | 'uLightVolInv' | 'uLantern'>;
+export type EntityUniforms = Pick<ChunkMaterials['uniforms'], 'uEmissive' | 'uNight' | 'uNightTint'> & LightVolumeUniforms;
 
 const PARS_VERTEX = /* glsl */ `
 attribute float aEmissive;
@@ -34,9 +34,7 @@ varying vec3 vEntWorld;
 uniform float uEmissive;
 uniform float uNight;
 uniform vec3 uNightTint;
-uniform highp sampler3D uLightVol;
-uniform vec3 uLightVolInv;
-uniform float uLantern;
+${LIGHT_VOLUME_PARS_FRAGMENT}
 `;
 
 const COLOR_FRAGMENT = /* glsl */ `
@@ -59,24 +57,17 @@ totalEmissiveRadiance += vColor.rgb * max(vEntGlow, 0.0) * uEmissive;
 
 const LANTERN_FRAGMENT = /* glsl */ `
 {
-  vec3 lvP = vEntWorld * uLightVolInv;
-  vec3 lv = texture(uLightVol, lvP).rgb;
-  float lvIn = step(0.0, min(min(lvP.x, lvP.y), lvP.z)) * step(max(max(lvP.x, lvP.y), lvP.z), 1.0);
-  vec3 lvLit = lv * lv * (${FIELD_MAX.toFixed(1)} * uLantern * lvIn * (1.0 - smoothstep(0.5, 0.9, vEntGlow))) * diffuseColor.rgb;
+  vec3 lvLit = lanternVolume(vEntWorld) * (${FIELD_MAX.toFixed(1)} * uLantern * (1.0 - smoothstep(0.5, 0.9, vEntGlow))) * diffuseColor.rgb;
   reflectedLight.indirectDiffuse += lvLit / (1.0 + 0.7 * max(lvLit.r, max(lvLit.g, lvLit.b)));
 }
 `;
 
 function defaultUniforms(): EntityUniforms {
-  const vol = new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1);
-  vol.needsUpdate = true;
   return {
     uEmissive: { value: 0.6 },
     uNight: { value: 0 },
     uNightTint: { value: new THREE.Color(0.5, 0.58, 0.78) },
-    uLightVol: { value: vol },
-    uLightVolInv: { value: new THREE.Vector3(1, 1, 1) },
-    uLantern: { value: 0 },
+    ...createLightVolumeUniforms(),
   };
 }
 
@@ -85,8 +76,8 @@ export function createEntityMaterial(uniforms: EntityUniforms = defaultUniforms(
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.name = 'dao-entity';
   mat.onBeforeCompile = (shader) => {
-    const { uEmissive, uNight, uNightTint, uLightVol, uLightVolInv, uLantern } = uniforms;
-    Object.assign(shader.uniforms, { uEmissive, uNight, uNightTint, uLightVol, uLightVolInv, uLantern });
+    const { uEmissive, uNight, uNightTint } = uniforms;
+    Object.assign(shader.uniforms, { uEmissive, uNight, uNightTint }, pickLightVolumeUniforms(uniforms));
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${PARS_VERTEX}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${MAIN_VERTEX}`);

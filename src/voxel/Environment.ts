@@ -3,6 +3,11 @@
  * shadows, hemisphere fill, gradient sky dome with sun, moon and stars, exponential fog,
  * drifting clouds, hazy karst peaks on the horizon, lantern glow, tone mapping and bloom.
  *
+ * The backdrop belongs to the camera, not to the world: the sky dome, the clouds and the peaks
+ * follow it on X / Z, and a fog curtain (see FogCurtain) hides where the meshed chunks end, so
+ * nothing here depends on how large the world is. Only the meadow and its tree clumps are tied
+ * to the world: they ring its bounding box.
+ *
  * Day and night are two parameter sets blended by a single eased factor, so the `N`
  * toggle is a smooth ~1.5 s transition. Owns `render()` (post-processing with a plain
  * `renderer.render` fallback) and `resize()`.
@@ -16,6 +21,8 @@ import type { GameContext } from '../types';
 import { BlockId } from './blocks';
 import { BLOCK_TOP_LINEAR } from './ChunkMesher';
 import type { ChunkMaterials } from './ChunkMaterial';
+import { VIEW_RADIUS, clampViewRadius, curtainEnd } from './ChunkStreamer';
+import { installFogCurtain, setFogCurtainRadius } from './FogCurtain';
 import { LanternGlow } from './LanternGlow';
 import { GROUND_Y } from './TownGenerator';
 
@@ -23,6 +30,14 @@ const TRANSITION_SECONDS = 1.5;
 const SHADOW_HALF = 66;
 const SHADOW_MAP = 2048;
 const SHADOW_DISTANCE = 150;
+/** Clouds wrap around the camera inside a square of this edge. */
+const CLOUD_SPAN = 880;
+/** The peaks stand this far beyond their band distance from the camera. */
+const PEAK_RING = 64;
+/** The meadow scenery was laid out around a square world of this half-edge; larger worlds stretch the ring. */
+const SCENERY_HALF = 128;
+/** How far the haze floor reaches (beyond the camera's far plane). */
+const HAZE_FLOOR_REACH = 900;
 
 interface Look {
   sunColor: THREE.Color;
@@ -266,6 +281,9 @@ export class Environment {
   private readonly cloudData: { x: number; y: number; z: number; sx: number; sy: number; sz: number }[] = [];
   private readonly mountainMat: THREE.ShaderMaterial;
   private readonly sceneryMat: THREE.MeshLambertMaterial;
+  private readonly peaks: THREE.Mesh;
+  private readonly hazeFloor: THREE.Mesh;
+  private viewRadius = VIEW_RADIUS;
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly lightDir = new THREE.Vector3().copy(SUN_DIR);
@@ -284,10 +302,21 @@ export class Environment {
   /** Optional camera override applied at render time (debug / screenshots). */
   private debugCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
-  constructor(private readonly ctx: GameContext, private readonly materials: ChunkMaterials) {
+  /**
+   * @param options.home where play starts (the spawn point): the lantern light window opens there.
+   * @param options.streamed a ChunkRenderer reports loaded columns to `lanterns.setColumnLoaded`.
+   */
+  constructor(
+    private readonly ctx: GameContext,
+    private readonly materials: ChunkMaterials,
+    options: { home?: { x: number; y: number; z: number }; streamed?: boolean } = {},
+  ) {
     this.centerX = ctx.world.sizeX / 2;
     this.centerZ = ctx.world.sizeZ / 2;
     const { scene, renderer, world } = ctx;
+    // Before any program compiles: every fogged material gets the curtain.
+    installFogCurtain();
+    setFogCurtainRadius(this.viewRadius);
 
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -386,7 +415,7 @@ export class Environment {
     this.clouds.renderOrder = -50;
     this.clouds.name = 'clouds';
     scene.add(this.clouds);
-    this.placeClouds(0);
+    this.placeClouds(0, this.centerX, this.centerZ);
 
     // ---- horizon: three layers of stepped ink-wash peaks, each hazier and bluer
     this.mountainMat = new THREE.ShaderMaterial({
@@ -401,7 +430,9 @@ export class Environment {
       fragmentShader: PEAK_FRAG,
       fog: false,
     });
-    scene.add(this.buildMountains(rnd));
+    this.peaks = this.buildMountains(rnd);
+    this.peaks.position.set(this.centerX, 0, this.centerZ);
+    scene.add(this.peaks);
 
     // ---- endless meadow around the 128 x 128 town (same voxel shader, so it matches the
     // chunks) with scattered tree clumps and low terraces so it never reads as a bare plane
@@ -409,11 +440,18 @@ export class Environment {
     this.sceneryMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     scene.add(this.buildScenery(rnd, world.sizeX, world.sizeZ));
 
+    // ---- haze floor: past the fog curtain there is no mesh to carry the fog colour (inside a
+    // world wider than the view), so a flat ring from the curtain's far edge outward does. It
+    // lies wholly in the opaque part of the curtain, so it is exactly the colour of the haze.
+    this.hazeFloor = new THREE.Mesh(this.hazeFloorGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }));
+    this.hazeFloor.name = 'haze-floor';
+    this.hazeFloor.frustumCulled = false;
+    this.hazeFloor.position.set(this.centerX, GROUND_Y + 0.5, this.centerZ);
+    scene.add(this.hazeFloor);
+
     // ---- lantern glow
-    this.lanterns = new LanternGlow(world);
+    this.lanterns = new LanternGlow(world, { uniforms: materials.uniforms, center: options.home, streamed: options.streamed });
     scene.add(this.lanterns.group);
-    materials.uniforms.uLightVol.value = this.lanterns.field.texture;
-    materials.uniforms.uLightVolInv.value.set(1 / world.sizeX, 1 / world.sizeY, 1 / world.sizeZ);
 
     // Count draw calls across all post-processing passes (reset manually per frame).
     renderer.info.autoReset = false;
@@ -423,16 +461,33 @@ export class Environment {
 
   // ------------------------------------------------------------------ construction helpers
 
-  private placeClouds(time: number): void {
-    const span = 880;
+  /** Clouds drift along X and wrap on both axes around the view, so the sky is never empty. */
+  private placeClouds(time: number, viewX: number, viewZ: number): void {
+    const span = CLOUD_SPAN;
     for (let i = 0; i < this.cloudData.length; i++) {
       const c = this.cloudData[i];
-      let x = c.x + time * 1.1;
-      x = ((((x + span / 2 - this.centerX) % span) + span) % span) - span / 2 + this.centerX;
-      this.m4.makeScale(c.sx, c.sy, c.sz).setPosition(x, c.y, c.z);
+      const x = ((((c.x + time * 1.1 + span / 2 - viewX) % span) + span) % span) - span / 2 + viewX;
+      const z = ((((c.z + span / 2 - viewZ) % span) + span) % span) - span / 2 + viewZ;
+      this.m4.makeScale(c.sx, c.sy, c.sz).setPosition(x, c.y, z);
       this.clouds.setMatrixAt(i, this.m4);
     }
     this.clouds.instanceMatrix.needsUpdate = true;
+  }
+
+  private hazeFloorGeometry(): THREE.BufferGeometry {
+    const geo = new THREE.RingGeometry(curtainEnd(this.viewRadius), HAZE_FLOOR_REACH, 64, 1);
+    geo.rotateX(-Math.PI / 2);
+    return geo;
+  }
+
+  /** View radius in chunks: moves the fog curtain (and the haze floor behind it). */
+  setViewRadius(radius: number): void {
+    const r = clampViewRadius(radius);
+    if (r === this.viewRadius) return;
+    this.viewRadius = r;
+    setFogCurtainRadius(r);
+    this.hazeFloor.geometry.dispose();
+    this.hazeFloor.geometry = this.hazeFloorGeometry();
   }
 
   private buildMountains(rnd: () => number): THREE.Mesh {
@@ -483,7 +538,8 @@ export class Environment {
       for (let p = 0; p < count; p++) {
         const ang = ((p + rnd() * 0.7) / count) * Math.PI * 2 + layer * 1.3;
         const dist = d0 + rnd() * dd;
-        const px = this.centerX + Math.cos(ang) * (dist + this.centerX - 64), pz = this.centerZ + Math.sin(ang) * (dist + this.centerZ - 64);
+        // Around the origin: the mesh is moved to the camera every frame.
+        const px = Math.cos(ang) * (dist + PEAK_RING), pz = Math.sin(ang) * (dist + PEAK_RING);
         const spire = layer > 0 && rnd() < 0.35;
         const height = h0 + rnd() * dh;
         const width = (w0 + rnd() * dw) * (spire ? 0.6 : 1);
@@ -512,10 +568,25 @@ export class Environment {
     const items: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number; shade: number }[] = [];
     const outside = (x: number, z: number, m: number) => x < -m || x > sizeX + m || z < -m || z > sizeZ + m;
     const groundY = GROUND_Y + 1;
+    const halfX = sizeX / 2, halfZ = sizeZ / 2;
+    /**
+     * A point `dist` along the bearing `ang`, measured as on the square world the scenery was
+     * laid out around: where the ray leaves that square is mapped onto this world's bounding box
+     * and the rest of the way is walked outward. On a world of that size this is plain polar
+     * placement; on a larger one the same ring wraps the larger box.
+     */
+    const ringPoint = (ang: number, dist: number): { x: number; z: number } => {
+      const c = Math.cos(ang), s = Math.sin(ang);
+      const exit = SCENERY_HALF / Math.max(Math.abs(c), Math.abs(s), 1e-6);
+      const u = (c * exit) / SCENERY_HALF, v = (s * exit) / SCENERY_HALF;
+      return { x: halfX + u * halfX + c * (dist - exit), z: halfZ + v * halfZ + s * (dist - exit) };
+    };
+    // The same density along a longer edge: counts grow with the perimeter.
+    const scale = (sizeX + sizeZ) / (4 * SCENERY_HALF);
     // terraces: wide, very low grass steps
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0, n = Math.round(26 * scale); i < n; i++) {
       const ang = rnd() * Math.PI * 2, dist = 100 + rnd() * 190;
-      const x = sizeX / 2 + Math.cos(ang) * dist, z = sizeZ / 2 + Math.sin(ang) * dist;
+      const { x, z } = ringPoint(ang, dist);
       const w = 26 + rnd() * 44, d = 20 + rnd() * 36;
       if (!outside(x, z, Math.max(w, d) * 0.5 + 6)) continue;
       const h = 1 + Math.floor(rnd() * 3);
@@ -523,9 +594,9 @@ export class Environment {
       if (rnd() < 0.6) items.push({ x: x + (rnd() - 0.5) * 8, y: groundY + h + 0.5, z: z + (rnd() - 0.5) * 8, sx: w * 0.55, sy: 1, sz: d * 0.55, color: 0x7da84a, shade: 0.96 + rnd() * 0.12 });
     }
     // tree clumps: pines (two stacked canopies) and bamboo / broadleaf tufts
-    for (let c = 0; c < 46; c++) {
+    for (let c = 0, n = Math.round(46 * scale); c < n; c++) {
       const ang = rnd() * Math.PI * 2, dist = 78 + rnd() * 215;
-      const cx = sizeX / 2 + Math.cos(ang) * dist, cz = sizeZ / 2 + Math.sin(ang) * dist;
+      const { x: cx, z: cz } = ringPoint(ang, dist);
       const bamboo = rnd() < 0.3;
       const trees = 3 + Math.floor(rnd() * 6);
       for (let t = 0; t < trees; t++) {
@@ -720,7 +791,8 @@ export class Environment {
     const time = this.ctx.game.time;
     this.skyMat.uniforms.uTime.value = time;
     this.materials.uniforms.uTime.value = time;
-    this.placeClouds(time);
+    const view = this.viewPosition;
+    this.placeClouds(time, view.x, view.z);
     this.lanterns.update(dt, time, this.darkness, this.viewPosition);
     this.materials.uniforms.uLantern.value = LANTERN_FIELD_GAIN * this.darkness;
   }
@@ -775,6 +847,11 @@ export class Environment {
     const { renderer, scene, camera } = this.ctx;
     this.aimView();
     this.sky.position.copy(camera.position);
+    // The backdrop follows the camera on X / Z: peaks on the horizon, haze floor under them.
+    this.peaks.position.set(camera.position.x, 0, camera.position.z);
+    this.peaks.updateMatrixWorld();
+    this.hazeFloor.position.set(camera.position.x, GROUND_Y + 0.5, camera.position.z);
+    this.hazeFloor.updateMatrixWorld();
     this.updateShadowFrustum();
     renderer.info.reset();
     if (this.composer) {

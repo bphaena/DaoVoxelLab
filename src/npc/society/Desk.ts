@@ -18,6 +18,8 @@ import type { Society } from './Society';
 
 const BOUNTY: Good[] = ['grain', 'wood', 'ore'];
 const TOWN = { x: 128, z: 120 };
+/** How near a meadow a footprint must be to matter to a plot search (findPlot keeps 3 clear). */
+const PLOT_REACH = 4;
 /** What a village wants first: homes and trades before palaces and bandit dens. */
 const CATEGORY_ORDER = ['home', 'civic', 'workshop', 'defense', 'sect', 'palace', 'bandit'];
 
@@ -66,6 +68,8 @@ export class ChiefDesk {
   private openedAt = 0;
   private frames = 0;
   private refreshTimer = 0;
+  private readonly takenRects: RectXZ[] = [];
+  private takenSeen = 0;
 
   constructor(private readonly soc: Society) {
     this.view = soc.hud.desk;
@@ -104,13 +108,21 @@ export class ChiefDesk {
 
   // ------------------------------------------------------------------ building orders
 
+  /**
+   * Footprints a new building must keep clear of: everything built on or beside a meadow.
+   * Prefabs are only ever added, so the list is extended from where it stopped instead of
+   * being rebuilt from every prefab in the world on each call.
+   */
   private taken(): RectXZ[] {
-    const out: RectXZ[] = [];
-    for (const p of this.soc.ctx.voxel.prefabs.prefabs) {
+    const prefabs = this.soc.ctx.voxel.prefabs.prefabs;
+    if (this.takenSeen > prefabs.length) this.takenSeen = this.takenRects.length = 0;
+    for (; this.takenSeen < prefabs.length; this.takenSeen++) {
+      const p = prefabs[this.takenSeen];
       if (p.kind === 'wild') continue;
-      out.push({ x0: p.min.x, z0: p.min.z, x1: p.max.x, z1: p.max.z });
+      const r = { x0: p.min.x, z0: p.min.z, x1: p.max.x, z1: p.max.z };
+      if (MEADOWS.some((m) => r.x0 - PLOT_REACH <= m.x1 && r.x1 + PLOT_REACH >= m.x0 && r.z0 - PLOT_REACH <= m.z1 && r.z1 + PLOT_REACH >= m.z0)) this.takenRects.push(r);
     }
-    return out;
+    return this.takenRects;
   }
 
   /** Where `bp` would stand in the chosen meadow (null = no room). */

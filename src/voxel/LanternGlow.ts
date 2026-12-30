@@ -1,25 +1,46 @@
 /**
  * LanternGlow — makes Lantern / SpiritLantern voxels the heroes at night.
  *
- *  - tracks every lantern voxel (initial scan + `world.onChange`, so destroyed lanterns
- *    go dark and repaired ones light up again),
- *  - one instanced draw call of additive camera-facing halo sprites,
+ *  - tracks every lantern voxel, indexed per chunk column (initial scan + `world.onChange`, so
+ *    destroyed lanterns go dark and repaired ones light up again),
+ *  - one instanced draw call of additive camera-facing halo sprites, built only for the columns
+ *    that currently have a mesh (`setColumnLoaded`, driven by the ChunkRenderer),
  *  - a baked light field (see LanternLightField) so every lantern lights the voxels around
- *    it at any distance,
+ *    it at any distance. In a world larger than LIGHT_WINDOW the field is a window that follows
+ *    the camera: when the camera has moved WINDOW_REBAKE voxels from the window's centre a second
+ *    field is baked over a few frames, then cross-faded in,
  *  - a small fixed pool of shadow-less PointLights handed to the lanterns nearest the
  *    camera for the things the field cannot reach (avatars, props), cross-faded so
  *    reassignment never pops. The chunk shader ignores these lights.
+ *
+ * Nothing here scans the world or the whole lantern set per frame: halos follow the loaded
+ * columns, the light pool looks at the columns around the camera, a re-bake walks the window.
  */
 import * as THREE from 'three';
 import { BlockId } from './blocks';
-import { LANTERN_LIGHT_DECAY, LanternLightField } from './LanternLightField';
-import type { VoxelWorld } from './VoxelWorld';
+import { fogCurtainUniform } from './FogCurtain';
+import {
+  LANTERN_LIGHT_DECAY, LIGHT_RADIUS, LIGHT_WINDOW, LIGHT_WINDOW_FADE, LanternLightField, createLightVolumeUniforms, type LightVolumeUniforms,
+} from './LanternLightField';
+import { CHUNK_SIZE, type VoxelWorld } from './VoxelWorld';
 
-const MAX_LANTERNS = 1024;
+/** Halos drawn at once. More glowing voxels than this in view: the nearest columns keep theirs. */
+const MAX_HALOS = 1024;
 const LIGHT_POOL = 10;
 /** Candidates considered for a real light, and how far apart two lit ones must be (a crystal cluster gets one light, not ten). */
 const LIGHT_CANDIDATES = 48;
 const LIGHT_SPACING = 5;
+/** Lanterns further than this from the camera never get a real light. */
+const LIGHT_REACH = 70;
+/** The light window is re-baked once its ideal position is this many voxels from where it is. */
+const WINDOW_REBAKE = 48;
+/** Window origins snap to this many voxels. */
+const WINDOW_SNAP = 16;
+/** Work per frame while a window bakes: lanterns added, and columns looked at. */
+const BAKE_LANTERNS = 24;
+const BAKE_COLUMNS = 160;
+/** Seconds the re-baked window takes to fade in. */
+const WINDOW_FADE_SECONDS = 0.6;
 const WARM = new THREE.Color(0xffa348);
 const SPIRIT = new THREE.Color(0x6ff2e0);
 const EMBER = new THREE.Color(0xff7a2a);
@@ -31,6 +52,7 @@ attribute float iSize;
 uniform float uSize;
 uniform float uTime;
 uniform float uNight;
+uniform vec2 fogCurtain;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vFlicker;
@@ -44,6 +66,9 @@ void main() {
   // shrink halos that are right in the player's face so they never white out the view
   float nearFade = smoothstep(1.5, 14.0, -mv.z);
   vNear = 0.7 + 0.3 * nearFade;
+  // a halo sinks into the fog curtain with the lantern it belongs to
+  float curtain = clamp((length(mv.xyz) - fogCurtain.x) * fogCurtain.y, 0.0, 1.0);
+  vNear *= 1.0 - curtain * curtain * (3.0 - 2.0 * curtain);
   // far lanterns (rooftops seen from across town) keep a readable glow at night
   float farGrow = 1.0 + clamp(-mv.z - 14.0, 0.0, 130.0) * 0.011 * uNight;
   mv.xy += position.xy * uSize * iSize * vFlicker * (0.75 + 0.25 * nearFade) * farGrow;
@@ -80,18 +105,53 @@ interface LightSlot {
   level: number;
 }
 
+export interface LanternGlowOptions {
+  /** The light-volume uniforms the materials read (default: a private set). */
+  uniforms?: LightVolumeUniforms;
+  /** Where the light window starts out (the spawn point). Default: the world's origin corner. */
+  center?: { x: number; y: number; z: number };
+  /**
+   * True when a ChunkRenderer reports its columns through `setColumnLoaded`: halos are then drawn
+   * for those columns only. Default false: every column counts as loaded (galleries, tests).
+   */
+  streamed?: boolean;
+}
+
 export class LanternGlow {
   readonly group = new THREE.Group();
-  /** Light every lantern throws on the voxels, sampled by the chunk shader. */
-  readonly field: LanternLightField;
+  /** Halos left out of the last rebuild because more than MAX_HALOS were in view. */
+  halosDropped = 0;
+  /** Light-window re-bakes finished since start (0 for ever in a world one window covers). */
+  rebakes = 0;
   /** world index -> block id */
   private readonly lanterns = new Map<number, BlockId>();
+  /** chunk column -> its glowing voxels, each `world index * 256 + block id`. */
+  private readonly byColumn = new Map<number, number[]>();
+  /** 1 for every column that has a mesh. */
+  private readonly columnLoaded: Uint8Array;
+  /** Loaded columns that hold at least one glowing voxel, and how many those hold together. */
+  private readonly lit = new Set<number>();
+  private litCount = 0;
+  private readonly uniforms: LightVolumeUniforms;
+  /** The field the shaders read; the one fading out; the one being baked; one kept for reuse. */
+  private front: LanternLightField;
+  private prev: LanternLightField | null = null;
+  private back: LanternLightField | null = null;
+  private spare: LanternLightField | null = null;
+  private readonly window: readonly [number, number, number];
+  private readonly follows: boolean;
+  /** Column range of the bake in progress and how many of its columns are done. */
+  private bakeX0 = 0;
+  private bakeZ0 = 0;
+  private bakeNX = 0;
+  private bakeNZ = 0;
+  private bakeCursor = 0;
   private readonly halos: THREE.Mesh;
   private readonly haloGeo: THREE.InstancedBufferGeometry;
   private readonly haloMat: THREE.ShaderMaterial;
-  private readonly iPos = new Float32Array(MAX_LANTERNS * 3);
-  private readonly iColor = new Float32Array(MAX_LANTERNS * 3);
-  private readonly iSize = new Float32Array(MAX_LANTERNS);
+  private readonly iPos = new Float32Array(MAX_HALOS * 3);
+  private readonly iColor = new Float32Array(MAX_HALOS * 3);
+  private readonly iSize = new Float32Array(MAX_HALOS);
   private readonly slots: LightSlot[] = [];
   private dirty = true;
   private assignTimer = 0;
@@ -99,10 +159,27 @@ export class LanternGlow {
   private readonly wanted: number[] = [];
   private readonly wantedDist: number[] = [];
   private readonly picked: number[] = [];
+  private readonly order: number[] = [];
+  private readonly focus = new THREE.Vector3();
 
-  constructor(private readonly world: VoxelWorld) {
+  constructor(private readonly world: VoxelWorld, options: LanternGlowOptions = {}) {
     this.group.name = 'lantern-glow';
-    this.field = new LanternLightField(world.sizeX, world.sizeY, world.sizeZ);
+    this.uniforms = options.uniforms ?? createLightVolumeUniforms();
+    this.columnLoaded = new Uint8Array(world.chunksX * world.chunksZ);
+    if (!options.streamed) this.columnLoaded.fill(1);
+    this.window = [Math.min(world.sizeX, LIGHT_WINDOW[0]), Math.min(world.sizeY, LIGHT_WINDOW[1]), Math.min(world.sizeZ, LIGHT_WINDOW[2])];
+    this.follows = this.window[0] < world.sizeX || this.window[1] < world.sizeY || this.window[2] < world.sizeZ;
+    this.front = new LanternLightField(this.window[0], this.window[1], this.window[2]);
+    if (options.center) this.focus.set(options.center.x, options.center.y, options.center.z);
+    const u = this.uniforms;
+    u.uLightVolInv.value.set(1 / this.front.sizeX, 1 / this.front.sizeY, 1 / this.front.sizeZ);
+    // Hard edge where the window is the whole world (as it always was); a soft one where it is not.
+    u.uLightVolEdge.value.set(
+      this.window[0] < world.sizeX ? this.front.sizeX / LIGHT_WINDOW_FADE : 1e6,
+      this.window[1] < world.sizeY ? this.front.sizeY / LIGHT_WINDOW_FADE : 1e6,
+      this.window[2] < world.sizeZ ? this.front.sizeZ / LIGHT_WINDOW_FADE : 1e6,
+    );
+
     const plane = new THREE.PlaneGeometry(1, 1);
     this.haloGeo = new THREE.InstancedBufferGeometry();
     this.haloGeo.index = plane.index;
@@ -119,7 +196,7 @@ export class LanternGlow {
     this.haloGeo.setAttribute('iSize', sizeAttr);
     this.haloGeo.instanceCount = 0;
     this.haloMat = new THREE.ShaderMaterial({
-      uniforms: { uSize: { value: 4 }, uIntensity: { value: 0.2 }, uTime: { value: 0 }, uNight: { value: 0 } },
+      uniforms: { uSize: { value: 4 }, uIntensity: { value: 0.2 }, uTime: { value: 0 }, uNight: { value: 0 }, fogCurtain: fogCurtainUniform() },
       vertexShader: HALO_VERT,
       fragmentShader: HALO_FRAG,
       transparent: true,
@@ -143,18 +220,76 @@ export class LanternGlow {
       const isL = glows(newId);
       if (!wasL && !isL) return;
       const idx = world.index(x, y, z);
-      if (wasL) this.light(idx, oldId, -1);
+      const col = (x >> 4) + (z >> 4) * world.chunksX;
+      if (wasL) {
+        this.light(idx, oldId, -1, col);
+        this.unindex(idx, oldId, col);
+      }
       if (isL) {
-        this.lanterns.set(idx, newId);
-        this.light(idx, newId, 1);
-      } else this.lanterns.delete(idx);
-      this.dirty = true;
+        this.index(idx, newId, col);
+        this.light(idx, newId, 1, col);
+      }
     });
     this.rescan();
   }
 
+  /** The light field the shaders currently read. */
+  get field(): LanternLightField {
+    return this.front;
+  }
+
+  /** Glowing voxels in the whole world. */
   get count(): number {
     return this.lanterns.size;
+  }
+
+  /** Halos drawn (glowing voxels in loaded columns, up to MAX_HALOS). */
+  get haloCount(): number {
+    return this.haloGeo.instanceCount;
+  }
+
+  /** The ChunkRenderer reports every column that gained or lost its mesh: halos follow. */
+  setColumnLoaded(column: number, loaded: boolean): void {
+    const flag = loaded ? 1 : 0;
+    if (this.columnLoaded[column] === flag) return;
+    this.columnLoaded[column] = flag;
+    const list = this.byColumn.get(column);
+    if (!list || list.length === 0) return;
+    if (loaded) {
+      this.lit.add(column);
+      this.litCount += list.length;
+    } else {
+      this.lit.delete(column);
+      this.litCount -= list.length;
+    }
+    this.dirty = true;
+  }
+
+  private index(idx: number, id: number, col: number): void {
+    this.lanterns.set(idx, id);
+    let list = this.byColumn.get(col);
+    if (!list) this.byColumn.set(col, (list = []));
+    list.push(idx * 256 + id);
+    if (this.columnLoaded[col] === 1) {
+      this.lit.add(col);
+      this.litCount++;
+      this.dirty = true;
+    }
+  }
+
+  private unindex(idx: number, id: number, col: number): void {
+    this.lanterns.delete(idx);
+    const list = this.byColumn.get(col);
+    const at = list ? list.indexOf(idx * 256 + id) : -1;
+    if (!list || at < 0) return;
+    list[at] = list[list.length - 1];
+    list.pop();
+    if (list.length === 0) this.byColumn.delete(col);
+    if (this.columnLoaded[col] === 1) {
+      if (list.length === 0) this.lit.delete(col);
+      this.litCount--;
+      this.dirty = true;
+    }
   }
 
   /**
@@ -163,7 +298,16 @@ export class LanternGlow {
    */
   rescan(): void {
     this.lanterns.clear();
-    this.field.clear();
+    this.byColumn.clear();
+    this.lit.clear();
+    this.litCount = 0;
+    // A window that was baking or fading in is dropped: the front field is rebuilt in place.
+    this.spare = this.spare ?? this.back ?? this.prev;
+    this.back = null;
+    this.prev = null;
+    const o = this.windowOrigin(this.focus, scratch);
+    this.front.reset(o.x, o.y, o.z);
+    this.showFront();
     const world = this.world;
     /** voxel key * 256 + block id, so one numeric sort orders by key. */
     const found: number[] = [];
@@ -175,23 +319,30 @@ export class LanternGlow {
         if (glows(id)) found.push(world.index(c.x0 + (li & 15), c.y0 + (li >> 8), c.z0 + ((li >> 4) & 15)) * 256 + id);
       }
     });
-    // Ascending voxel key, exactly as a flat scan found them: the halo cap keeps the same
-    // lanterns and the light field sums in the same order.
+    // Ascending voxel key, exactly as a flat scan found them: the light field sums in the same order.
     found.sort((a, b) => a - b);
+    const p = scratch3;
     for (let n = 0; n < found.length; n++) {
       const id = found[n] % 256, idx = (found[n] - id) / 256;
-      this.lanterns.set(idx, id);
-      this.light(idx, id, 1);
+      this.decode(idx, p);
+      const col = (p.x >> 4) + (p.z >> 4) * world.chunksX;
+      this.index(idx, id, col);
+      this.light(idx, id, 1, col);
     }
     this.dirty = true;
   }
 
-  /** Add or remove one glowing voxel's contribution to the light field. */
-  private light(idx: number, id: number, sign: number): void {
+  /** Add or remove one glowing voxel's contribution to every live light field. */
+  private light(idx: number, id: number, sign: number, col: number): void {
     const p = this.decode(idx, scratch3);
     const c = glowColor(id);
     const gain = lightGain(id);
-    this.field.add(p.x, p.y, p.z, c.r * gain, c.g * gain, c.b * gain, sign);
+    const r = c.r * gain, g = c.g * gain, b = c.b * gain;
+    this.front.add(p.x, p.y, p.z, r, g, b, sign);
+    if (this.prev) this.prev.add(p.x, p.y, p.z, r, g, b, sign);
+    // The window being baked takes the change now if it has passed this column; otherwise it
+    // will find the lantern in the index (or not find it) when it gets there.
+    if (this.back && this.bakedColumn(col)) this.back.add(p.x, p.y, p.z, r, g, b, sign);
   }
 
   private decode(idx: number, out: THREE.Vector3): THREE.Vector3 {
@@ -203,20 +354,128 @@ export class LanternGlow {
     return out.set(rem - z * w.sizeX + 0.5, y + 0.5, z + 0.5);
   }
 
-  private rebuildHalos(): void {
-    const p = new THREE.Vector3();
-    let n = 0;
-    for (const [idx, id] of this.lanterns) {
-      if (n >= MAX_LANTERNS) break;
-      this.decode(idx, p);
-      const c = glowColor(id);
-      this.iPos[n * 3] = p.x; this.iPos[n * 3 + 1] = p.y; this.iPos[n * 3 + 2] = p.z;
-      // Cave crystals and fires come in clusters: a small, soft halo each so they add up to a glow, not a white-out.
-      const soft = id === BlockId.SpiritCrystal ? 0.16 : id === BlockId.OvenGlow ? 0.45 : id === BlockId.SpiritLantern ? 0.75 : 1;
-      this.iColor[n * 3] = c.r * soft; this.iColor[n * 3 + 1] = c.g * soft; this.iColor[n * 3 + 2] = c.b * soft;
-      this.iSize[n] = id === BlockId.SpiritCrystal ? 0.42 : id === BlockId.OvenGlow ? 0.6 : id === BlockId.SpiritLantern ? 0.9 : 1;
-      n++;
+  // ------------------------------------------------------------------ the light window
+
+  /** Minimum corner of the window that best covers `focus`: centred, snapped, kept inside the world. */
+  private windowOrigin(focus: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    const w = this.world, win = this.window;
+    return out.set(snapOrigin(focus.x, win[0], w.sizeX), snapOrigin(focus.y, win[1], w.sizeY), snapOrigin(focus.z, win[2], w.sizeZ));
+  }
+
+  /** Point the shaders at the front field alone. */
+  private showFront(): void {
+    const u = this.uniforms, f = this.front;
+    u.uLightVol.value = f.texture;
+    u.uLightVolOrigin.value.set(f.originX, f.originY, f.originZ);
+    u.uLightVolPrev.value = f.texture;
+    u.uLightVolPrevOrigin.value.set(f.originX, f.originY, f.originZ);
+    u.uLightVolBlend.value = 1;
+  }
+
+  private bakedColumn(col: number): boolean {
+    const cx = col % this.world.chunksX, cz = (col - cx) / this.world.chunksX;
+    const i = cx - this.bakeX0, k = cz - this.bakeZ0;
+    return i >= 0 && k >= 0 && i < this.bakeNX && k < this.bakeNZ && i + k * this.bakeNX < this.bakeCursor;
+  }
+
+  /** Follow the camera: start a bake when the window is off-centre, advance it, fade it in. */
+  private updateWindow(dt: number): void {
+    const u = this.uniforms;
+    if (this.prev) {
+      u.uLightVolBlend.value = Math.min(1, u.uLightVolBlend.value + dt / WINDOW_FADE_SECONDS);
+      if (u.uLightVolBlend.value >= 1) {
+        this.spare = this.prev;
+        this.prev = null;
+        this.showFront();
+      }
+      return;
     }
+    const world = this.world;
+    if (!this.back) {
+      const o = this.windowOrigin(this.focus, scratch);
+      const f = this.front;
+      const dx = o.x - f.originX, dy = o.y - f.originY, dz = o.z - f.originZ;
+      if (dx * dx + dy * dy + dz * dz < WINDOW_REBAKE * WINDOW_REBAKE) return;
+      const fresh = this.spare ?? new LanternLightField(this.window[0], this.window[1], this.window[2]);
+      this.spare = null;
+      fresh.reset(o.x, o.y, o.z);
+      this.back = fresh;
+      // Every column a lantern could light the window from.
+      this.bakeX0 = Math.max(0, Math.floor((o.x - LIGHT_RADIUS) / CHUNK_SIZE));
+      this.bakeZ0 = Math.max(0, Math.floor((o.z - LIGHT_RADIUS) / CHUNK_SIZE));
+      this.bakeNX = Math.min(world.chunksX - 1, Math.floor((o.x + fresh.sizeX + LIGHT_RADIUS) / CHUNK_SIZE)) - this.bakeX0 + 1;
+      this.bakeNZ = Math.min(world.chunksZ - 1, Math.floor((o.z + fresh.sizeZ + LIGHT_RADIUS) / CHUNK_SIZE)) - this.bakeZ0 + 1;
+      this.bakeCursor = 0;
+    }
+    const back = this.back;
+    const total = this.bakeNX * this.bakeNZ;
+    const p = scratch3;
+    let lanterns = 0, columns = 0;
+    while (this.bakeCursor < total && lanterns < BAKE_LANTERNS && columns < BAKE_COLUMNS) {
+      const i = this.bakeCursor % this.bakeNX, k = (this.bakeCursor - i) / this.bakeNX;
+      const list = this.byColumn.get(this.bakeX0 + i + (this.bakeZ0 + k) * world.chunksX);
+      this.bakeCursor++;
+      columns++;
+      if (!list) continue;
+      for (let n = 0; n < list.length; n++) {
+        const id = list[n] % 256;
+        this.decode((list[n] - id) / 256, p);
+        if (!back.reaches(p.x, p.y, p.z)) continue;
+        const c = glowColor(id), gain = lightGain(id);
+        back.add(p.x, p.y, p.z, c.r * gain, c.g * gain, c.b * gain, 1);
+        lanterns++;
+      }
+    }
+    if (this.bakeCursor < total) return;
+    // Baked: the new window fades in over the old one, so no pool of light switches on or off.
+    this.prev = this.front;
+    this.front = back;
+    this.back = null;
+    this.bakeNX = this.bakeNZ = 0;
+    u.uLightVolPrev.value = this.prev.texture;
+    u.uLightVolPrevOrigin.value.set(this.prev.originX, this.prev.originY, this.prev.originZ);
+    u.uLightVol.value = this.front.texture;
+    u.uLightVolOrigin.value.set(this.front.originX, this.front.originY, this.front.originZ);
+    u.uLightVolBlend.value = 0;
+    this.rebakes++;
+  }
+
+  // ------------------------------------------------------------------ halos
+
+  private rebuildHalos(): void {
+    const p = scratch3;
+    const world = this.world;
+    let columns: Iterable<number> = this.lit;
+    if (this.litCount > MAX_HALOS) {
+      // Too many to draw: nearest columns first, so the ones left out are the furthest.
+      const order = this.order, f = this.focus;
+      order.length = 0;
+      for (const col of this.lit) order.push(col);
+      const d = (col: number): number => {
+        const cx = col % world.chunksX, cz = (col - cx) / world.chunksX;
+        const dx = (cx + 0.5) * CHUNK_SIZE - f.x, dz = (cz + 0.5) * CHUNK_SIZE - f.z;
+        return dx * dx + dz * dz;
+      };
+      order.sort((a, b) => d(a) - d(b));
+      columns = order;
+    }
+    let n = 0;
+    fill: for (const col of columns) {
+      const list = this.byColumn.get(col)!;
+      for (let i = 0; i < list.length; i++) {
+        if (n >= MAX_HALOS) break fill;
+        const id = list[i] % 256;
+        this.decode((list[i] - id) / 256, p);
+        const c = glowColor(id);
+        this.iPos[n * 3] = p.x; this.iPos[n * 3 + 1] = p.y; this.iPos[n * 3 + 2] = p.z;
+        // Cave crystals and fires come in clusters: a small, soft halo each so they add up to a glow, not a white-out.
+        const soft = id === BlockId.SpiritCrystal ? 0.16 : id === BlockId.OvenGlow ? 0.45 : id === BlockId.SpiritLantern ? 0.75 : 1;
+        this.iColor[n * 3] = c.r * soft; this.iColor[n * 3 + 1] = c.g * soft; this.iColor[n * 3 + 2] = c.b * soft;
+        this.iSize[n] = id === BlockId.SpiritCrystal ? 0.42 : id === BlockId.OvenGlow ? 0.6 : id === BlockId.SpiritLantern ? 0.9 : 1;
+        n++;
+      }
+    }
+    this.halosDropped = this.litCount - n;
     this.haloGeo.instanceCount = n;
     this.haloGeo.attributes.iPos.needsUpdate = true;
     this.haloGeo.attributes.iColor.needsUpdate = true;
@@ -226,9 +485,11 @@ export class LanternGlow {
 
   /**
    * @param night 0 (day) .. 1 (night) blend
-   * @param focus point the light pool should favour (camera position)
+   * @param focus point the light pool and the light window favour (camera position)
    */
   update(dt: number, time: number, night: number, focus: THREE.Vector3): void {
+    this.focus.copy(focus);
+    if (this.follows) this.updateWindow(dt);
     if (this.dirty) {
       this.dirty = false;
       this.rebuildHalos();
@@ -248,18 +509,29 @@ export class LanternGlow {
       wanted.length = 0;
       wd.length = 0;
       const p = scratch;
-      for (const idx of this.lanterns.keys()) {
-        const d = this.decode(idx, p).distanceToSquared(focus);
-        if (d > 70 * 70) continue;
-        // insertion into a small sorted list of the nearest candidates
-        let i = wanted.length;
-        if (i >= LIGHT_CANDIDATES && d >= wd[i - 1]) continue;
-        while (i > 0 && wd[i - 1] > d) i--;
-        wanted.splice(i, 0, idx);
-        wd.splice(i, 0, d);
-        if (wanted.length > LIGHT_CANDIDATES) {
-          wanted.length = LIGHT_CANDIDATES;
-          wd.length = LIGHT_CANDIDATES;
+      const world = this.world;
+      // Only the columns within reach of the camera are looked at, never the whole lantern set.
+      const cx0 = Math.max(0, Math.floor((focus.x - LIGHT_REACH) / CHUNK_SIZE)), cx1 = Math.min(world.chunksX - 1, Math.floor((focus.x + LIGHT_REACH) / CHUNK_SIZE));
+      const cz0 = Math.max(0, Math.floor((focus.z - LIGHT_REACH) / CHUNK_SIZE)), cz1 = Math.min(world.chunksZ - 1, Math.floor((focus.z + LIGHT_REACH) / CHUNK_SIZE));
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const list = this.byColumn.get(cx + cz * world.chunksX);
+          if (!list) continue;
+          for (let n = 0; n < list.length; n++) {
+            const idx = Math.floor(list[n] / 256);
+            const d = this.decode(idx, p).distanceToSquared(focus);
+            if (d > LIGHT_REACH * LIGHT_REACH) continue;
+            // insertion into a small sorted list of the nearest candidates (ties: lower voxel key first)
+            let i = wanted.length;
+            if (i >= LIGHT_CANDIDATES && d >= wd[i - 1]) continue;
+            while (i > 0 && (wd[i - 1] > d || (wd[i - 1] === d && wanted[i - 1] > idx))) i--;
+            wanted.splice(i, 0, idx);
+            wd.splice(i, 0, d);
+            if (wanted.length > LIGHT_CANDIDATES) {
+              wanted.length = LIGHT_CANDIDATES;
+              wd.length = LIGHT_CANDIDATES;
+            }
+          }
         }
       }
       // Nearest first, but never two lights within LIGHT_SPACING of each other.
@@ -301,7 +573,10 @@ export class LanternGlow {
 
   dispose(): void {
     this.unsubscribe();
-    this.field.dispose();
+    this.front.dispose();
+    this.prev?.dispose();
+    this.back?.dispose();
+    this.spare?.dispose();
     this.haloGeo.dispose();
     this.haloMat.dispose();
   }
@@ -323,4 +598,11 @@ function glows(id: number): boolean {
 
 function glowColor(id: number): THREE.Color {
   return id === BlockId.SpiritLantern || id === BlockId.SpiritCrystal ? SPIRIT : id === BlockId.OvenGlow ? EMBER : WARM;
+}
+
+/** One axis of a window origin: centred on `focus`, snapped, clamped into the world, on a field texel. */
+function snapOrigin(focus: number, windowSize: number, worldSize: number): number {
+  if (windowSize >= worldSize) return 0;
+  const o = Math.max(0, Math.min(worldSize - windowSize, Math.round((focus - windowSize / 2) / WINDOW_SNAP) * WINDOW_SNAP));
+  return o - (o % 2);
 }
