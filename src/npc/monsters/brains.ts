@@ -27,6 +27,9 @@ export const GUARDIAN = {
   exposedSeconds: 4, exposedDamageMult: 2,
   chargeTelegraph: 0.7, chargeSpeed: 14, chargeMax: 2.4, chargeDamage: 22, chargeFrom: 15, selfStun: 2,
   phase2At: 0.5, idle: 1.0, idlePhase2: 0.65,
+  // Crater-leap (`guardianEscape`): how it gets itself out of a rocket crater in its arena.
+  pitDepth: 1.5, stallSeconds: 2.5, stallMove: 1, stallCloser: 0.5,
+  leapTelegraph: 0.9, leapSeconds: 0.7, leapRadius: 5, leapCooldown: 4, leapMin: 3, leapBias: 0.5,
 } as const;
 
 /** What a body perceives this frame. */
@@ -257,7 +260,7 @@ export class SlingerBrain {
 
 export type GuardianState =
   | 'dormant' | 'idle' | 'slamWindup' | 'slamRecover' | 'orbWindup' | 'volley' | 'watch'
-  | 'chargeWindup' | 'charging' | 'selfStun' | 'exposed';
+  | 'chargeWindup' | 'charging' | 'selfStun' | 'exposed' | 'leapWindup' | 'leaping';
 
 export interface GuardianSlam {
   /** The shield does NOTHING against the slam: dash, jump or fly out of the ring. */
@@ -286,6 +289,10 @@ export interface GuardianIntent {
   telegraphFrac: number;
   slam: GuardianSlam | null;
   orb: GuardianOrb | null;
+  /** Crater-leap: true on the single frame the wind-up ends (the body hops now). */
+  leap: boolean;
+  /** Crater-leap: the shockwave on the frame it lands. Unblockable like the slam, but `crater` is 0. */
+  landing: GuardianSlam | null;
   /** Core exposed: stunned, takes `damageMult`. */
   exposed: boolean;
   stunned: boolean;
@@ -306,7 +313,7 @@ export class GuardianBrain {
   private fired = 0;
   private reflected = 0;
   private readonly out: GuardianIntent = {
-    move: 'none', telegraph: 'none', telegraphFrac: 0, slam: null, orb: null, exposed: false, stunned: false,
+    move: 'none', telegraph: 'none', telegraphFrac: 0, slam: null, orb: null, leap: false, landing: null, exposed: false, stunned: false,
     phase: 1, enraged: false, damageMult: 1,
   };
 
@@ -334,6 +341,18 @@ export class GuardianBrain {
     this.timer = GUARDIAN.selfStun;
   }
 
+  /**
+   * Start a crater-leap (`guardianEscape` said so): 0.9 s of ring at the landing spot, the hop,
+   * then a shockwave that carves nothing. Only out of `idle`; returns false when it is busy.
+   */
+  beginLeap(): boolean {
+    if (this.state !== 'idle') return false;
+    this.slamsInARow = 0;
+    this.state = 'leapWindup';
+    this.timer = this.telegraphTotal = GUARDIAN.leapTelegraph;
+    return true;
+  }
+
   reset(): void {
     this.state = 'dormant';
     this.phase = 1;
@@ -358,6 +377,8 @@ export class GuardianBrain {
     o.telegraphFrac = 0;
     o.slam = null;
     o.orb = null;
+    o.leap = false;
+    o.landing = null;
     o.enraged = false;
     if (this.phase === 1 && s.hpFrac <= GUARDIAN.phase2At && this.state !== 'dormant') {
       this.phase = 2;
@@ -465,6 +486,31 @@ export class GuardianBrain {
         this.timer -= s.dt;
         if (this.timer <= 0) this.toIdle();
         break;
+      case 'leapWindup':
+        this.timer -= s.dt;
+        o.telegraph = 'slam';
+        o.telegraphFrac = clamp01(1 - this.timer / this.telegraphTotal);
+        if (this.timer <= 0) {
+          o.leap = true;
+          this.state = 'leaping';
+          this.timer = GUARDIAN.leapSeconds;
+        }
+        break;
+      case 'leaping':
+        // Fists stay overhead through the arc; the ring stays on the floor where it comes down.
+        this.timer -= s.dt;
+        o.telegraph = 'slam';
+        o.telegraphFrac = 1;
+        if (this.timer <= 0) {
+          o.telegraph = 'none';
+          o.landing = {
+            unblockable: true, radius: GUARDIAN.leapRadius, damage: GUARDIAN.slamDamage,
+            telegraph: GUARDIAN.leapTelegraph, crater: 0,
+          };
+          this.state = 'slamRecover';
+          this.timer = GUARDIAN.slamRecover;
+        }
+        break;
     }
     o.exposed = this.state === 'exposed';
     o.stunned = this.state === 'exposed' || this.state === 'selfStun';
@@ -472,4 +518,130 @@ export class GuardianBrain {
     o.damageMult = o.exposed ? GUARDIAN.exposedDamageMult : 1;
     return o;
   }
+}
+
+// ---------------------------------------------------------------------------- Stone Guardian: crater-leap
+
+/** The hall's open fighting floor (`manifest.cave.arena`): centre, feet height of the floor, radius. */
+export interface GuardianArena {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+/** The Guardian's own stall timer. The body's unstuck watchdog cannot serve: every re-aim resets it. */
+export interface GuardianProgress {
+  /** Seconds until it may leap again. */
+  cooldown: number;
+  /** Seconds it has wanted to close in without getting anywhere (held, not reset, through its attacks). */
+  stalled: number;
+  /** Closest it has been to its target since the timer last restarted. */
+  best: number;
+  /** Where it stood when the timer last restarted. */
+  ax: number;
+  az: number;
+}
+
+export function createGuardianProgress(): GuardianProgress {
+  return { cooldown: 0, stalled: 0, best: Infinity, ax: 0, az: 0 };
+}
+
+export interface GuardianEscapeInput {
+  dt: number;
+  state: GuardianState;
+  /** A hop arc is still playing on the body. */
+  hopping: boolean;
+  /** Feet position. */
+  x: number;
+  y: number;
+  z: number;
+  arena: GuardianArena;
+  /** It is trying to close in on its target and has not arrived. */
+  seeking: boolean;
+  /** The latest route search for that approach found no way (`NpcBody.planState`). */
+  unreachable: boolean;
+  /** Horizontal distance to the target. */
+  dist: number;
+}
+
+/** Standing in a hole in the arena floor: feet more than `pitDepth` below it, inside the ring. */
+export function guardianPitted(x: number, y: number, z: number, arena: GuardianArena): boolean {
+  return y < arena.y - GUARDIAN.pitDepth && Math.hypot(x - arena.x, z - arena.z) <= arena.radius;
+}
+
+/**
+ * Feet height the approach aims for: the arena floor, never its own pit level. Only a Guardian
+ * that has walked down out of the hall (low, and outside the ring) aims at its own level.
+ */
+export function guardianGoalY(x: number, y: number, z: number, arena: GuardianArena): number {
+  return y >= arena.y - GUARDIAN.pitDepth || guardianPitted(x, y, z, arena) ? arena.y : y;
+}
+
+function restartProgress(p: GuardianProgress, i: GuardianEscapeInput): void {
+  p.stalled = 0;
+  p.best = i.dist;
+  p.ax = i.x;
+  p.az = i.z;
+}
+
+/**
+ * Should the Guardian leap out? Call once a frame. It is stuck when it stands in a pit in the
+ * arena floor, or (while closing in) when no route exists or it has got nowhere for
+ * `stallSeconds`: neither `stallCloser` nearer its target nor `stallMove` from where it stood.
+ * Only ever out of `idle`, so never during a wind-up, an attack, a charge, a stun or a leap, and
+ * not within `leapCooldown` of the last landing.
+ */
+export function guardianEscape(i: GuardianEscapeInput, p: GuardianProgress): 'none' | 'leap' {
+  const leaping = i.state === 'leapWindup' || i.state === 'leaping' || i.hopping;
+  if (!leaping && p.cooldown > 0) p.cooldown = Math.max(0, p.cooldown - i.dt);
+  if (i.state !== 'idle' || i.hopping) return 'none';
+  let stuck = guardianPitted(i.x, i.y, i.z, i.arena);
+  if (!i.seeking) restartProgress(p, i);
+  else {
+    if (i.dist <= p.best - GUARDIAN.stallCloser || Math.hypot(i.x - p.ax, i.z - p.az) >= GUARDIAN.stallMove) restartProgress(p, i);
+    else p.stalled += i.dt;
+    if (i.unreachable || p.stalled >= GUARDIAN.stallSeconds) stuck = true;
+  }
+  if (!stuck || p.cooldown > 0) return 'none';
+  p.cooldown = GUARDIAN.leapCooldown;
+  restartProgress(p, i);
+  return 'leap';
+}
+
+/**
+ * Where a crater-leap comes down: the arena-floor cell nearest the Guardian (at least `leapMin`
+ * away, so the leap goes somewhere), leaning toward its target, whose whole 3 x 3 footing is
+ * standable at the arena floor height — so never in a crater or on its crumbling lip. Null when
+ * no such floor is left. `standable` is `Pathfinder.isStandable` on the live world.
+ */
+export function guardianLanding(
+  arena: GuardianArena,
+  from: { x: number; z: number },
+  toward: { x: number; z: number },
+  standable: (x: number, y: number, z: number) => boolean,
+): { x: number; y: number; z: number } | null {
+  const reach = arena.radius - 1.5; // the footing stays inside the ring
+  const x0 = Math.floor(arena.x - reach), x1 = Math.ceil(arena.x + reach);
+  const z0 = Math.floor(arena.z - reach), z1 = Math.ceil(arena.z + reach);
+  let best: { x: number; y: number; z: number } | null = null;
+  let bestScore = Infinity;
+  for (let z = z0; z <= z1; z++)
+    for (let x = x0; x <= x1; x++) {
+      const cx = x + 0.5, cz = z + 0.5;
+      if (Math.hypot(cx - arena.x, cz - arena.z) > reach) continue;
+      const far = Math.hypot(cx - from.x, cz - from.z);
+      if (far < GUARDIAN.leapMin) continue;
+      const score = far + GUARDIAN.leapBias * Math.hypot(cx - toward.x, cz - toward.z);
+      if (score >= bestScore) continue;
+      let sound = true;
+      for (let dz = -1; dz <= 1 && sound; dz++) for (let dx = -1; dx <= 1; dx++) if (!standable(x + dx, arena.y, z + dz)) {
+        sound = false;
+        break;
+      }
+      if (!sound) continue;
+      bestScore = score;
+      best = { x, y: arena.y, z };
+    }
+  return best;
 }

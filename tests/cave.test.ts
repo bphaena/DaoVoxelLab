@@ -9,9 +9,14 @@ import {
   restoreVillageSim, swordMult, xpForNext,
 } from '../src/sim';
 import type { SimEvent, VillageSim } from '../src/sim';
-import { GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, type Sense } from '../src/npc/monsters/brains';
-import { findPath, isStandable } from '../src/npc/Pathfinder';
-import { SOLID } from '../src/voxel/blocks';
+import {
+  GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
+  guardianGoalY, guardianLanding, guardianPitted, type GuardianArena, type GuardianEscapeInput, type GuardianProgress,
+  type GuardianState, type Sense,
+} from '../src/npc/monsters/brains';
+import { NpcBody } from '../src/npc/NpcBody';
+import { PathService, findPath, isStandable } from '../src/npc/Pathfinder';
+import { BlockId, SOLID } from '../src/voxel/blocks';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { generateRegion, type RegionManifest } from '../src/voxel/RegionGenerator';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
@@ -282,6 +287,248 @@ describe('Stone Guardian brain', () => {
     expect(it.move).toBe('none');
     const hidden = new GuardianBrain();
     expect(run(hidden, () => sense({ dist: 9, visible: false }), (o) => o.telegraph === 'charge')).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('Stone Guardian crater-leap', () => {
+  const ARENA: GuardianArena = { x: 32, y: 12, z: 32, radius: 12 };
+  const BUSY: GuardianState[] = ['dormant', 'slamWindup', 'slamRecover', 'orbWindup', 'volley', 'watch', 'chargeWindup', 'charging', 'selfStun', 'exposed', 'leapWindup', 'leaping'];
+
+  /** Idle on sound arena floor, closing in on a target 10 away: nothing wrong yet. */
+  function input(over: Partial<GuardianEscapeInput> = {}): GuardianEscapeInput {
+    return { dt: DT, state: 'idle', hopping: false, x: 30.5, y: ARENA.y, z: 30.5, arena: ARENA, seeking: true, unreachable: false, dist: 10, ...over };
+  }
+
+  /** Step until it decides to leap; returns the seconds it took (or -1). */
+  function until(p: GuardianProgress, i: (t: number) => GuardianEscapeInput, max = 10): number {
+    let t = 0;
+    for (let k = 0; k < max * 60; k++, t += DT) if (guardianEscape(i(t), p) === 'leap') return t;
+    return -1;
+  }
+
+  /** A flat stone arena with one rocket-sized crater in it, west of centre. */
+  function pitArena() {
+    const world = new VoxelWorld(64, 32, 64);
+    world.fill(0, 0, 0, 63, ARENA.y - 1, 63, BlockId.Stone);
+    const crater = { x: 28.5, y: ARENA.y - 0.5, z: 30.5, r: 4 };
+    world.carveSphere(crater.x, crater.y, crater.z, crater.r);
+    let feet = ARENA.y;
+    while (!world.isSolid(28, feet - 1, 30)) feet--;
+    const standable = (x: number, y: number, z: number): boolean => isStandable(world, x, y, z);
+    return { world, crater, standable, bottom: { x: 28, y: feet, z: 30 }, from: { x: 28.5, z: 30.5 } };
+  }
+
+  function worldHash(world: VoxelWorld): number {
+    let h = 2166136261;
+    for (let y = 0; y < world.sizeY; y++) for (let z = 0; z < world.sizeZ; z++) for (let x = 0; x < world.sizeX; x++) h = Math.imul(h ^ world.getBlock(x, y, z), 16777619);
+    return h >>> 0;
+  }
+
+  it('pitted: feet more than 1.5 below the arena floor, inside the ring, and it leaps at once', () => {
+    expect(GUARDIAN.pitDepth).toBe(1.5);
+    expect(guardianPitted(30.5, ARENA.y - 1.5, 30.5, ARENA)).toBe(false);
+    expect(guardianPitted(30.5, ARENA.y - 1.6, 30.5, ARENA)).toBe(true);
+    // Even with the player right beside the crater (nothing to walk toward).
+    expect(guardianEscape(input({ y: ARENA.y - 3, seeking: false, dist: 2 }), createGuardianProgress())).toBe('leap');
+    // On the floor, or up on its dais: not pitted.
+    expect(until(createGuardianProgress(), () => input({ seeking: false }), 5)).toBe(-1);
+    expect(until(createGuardianProgress(), () => input({ y: ARENA.y + 1, seeking: false }), 5)).toBe(-1);
+    // Low but outside the ring is the Ascent, not a crater: it walked down there.
+    expect(guardianPitted(ARENA.x + ARENA.radius + 5, ARENA.y - 6, ARENA.z, ARENA)).toBe(false);
+    expect(until(createGuardianProgress(), () => input({ x: ARENA.x + ARENA.radius + 5, y: ARENA.y - 6, seeking: false }), 5)).toBe(-1);
+  });
+
+  it('unreachable: no route to the target while it is closing in, and it leaps at once', () => {
+    expect(guardianEscape(input({ unreachable: true }), createGuardianProgress())).toBe('leap');
+    // A stale answer while it is not trying to get anywhere means nothing.
+    expect(until(createGuardianProgress(), () => input({ unreachable: true, seeking: false }), 5)).toBe(-1);
+  });
+
+  it('stalled: 2.5 s of closing in without getting anywhere, on its own timer', () => {
+    expect(GUARDIAN.stallSeconds).toBe(2.5);
+    const t = until(createGuardianProgress(), () => input());
+    expect(t).toBeGreaterThanOrEqual(GUARDIAN.stallSeconds - 3 * DT);
+    expect(t).toBeLessThanOrEqual(GUARDIAN.stallSeconds + 3 * DT);
+    // Walking (at its own 2.6 a second) is progress, even after a player who keeps the same distance.
+    expect(until(createGuardianProgress(), (s) => input({ x: 30.5 + GUARDIAN.speed * s }))).toBe(-1);
+    // So is the gap closing.
+    expect(until(createGuardianProgress(), (s) => input({ dist: 40 - s }))).toBe(-1);
+    // Shuffling on the spot is not.
+    expect(until(createGuardianProgress(), (s) => input({ x: 30.5 + 0.3 * Math.sin(s * 9) }))).toBeGreaterThan(0);
+    // Standing where it meant to stand (arrived, or not closing in at all) is not a stall.
+    expect(until(createGuardianProgress(), () => input({ seeking: false }))).toBe(-1);
+  });
+
+  it('the stall timer is held through its attacks, not reset by them', () => {
+    // Its idles are only a second long: 1 s idle, a volley, 1 s idle, a slam, then the last 0.5 s.
+    const p = createGuardianProgress();
+    const script = (s: number): GuardianState => (s < 1 ? 'idle' : s < 3 ? 'volley' : s < 4 ? 'idle' : s < 6 ? 'slamWindup' : 'idle');
+    const t = until(p, (s) => input({ state: script(s) }));
+    expect(t).toBeGreaterThanOrEqual(6.5 - 4 * DT);
+    expect(t).toBeLessThanOrEqual(6.5 + 4 * DT);
+  });
+
+  it('never during a wind-up, an attack, a charge, a stun or a leap already in progress', () => {
+    for (const state of BUSY) {
+      const p = createGuardianProgress();
+      expect(until(p, () => input({ state, y: ARENA.y - 3, unreachable: true }), 6), state).toBe(-1);
+      // ... and the moment it is idle again, it goes.
+      expect(guardianEscape(input({ y: ARENA.y - 3 }), p), state).toBe('leap');
+    }
+    // The hop arc is still playing on the body.
+    expect(until(createGuardianProgress(), () => input({ hopping: true, y: ARENA.y - 3, unreachable: true }), 6)).toBe(-1);
+  });
+
+  it('cannot chain leaps: 4 s must pass after it lands', () => {
+    expect(GUARDIAN.leapCooldown).toBe(4);
+    const p = createGuardianProgress();
+    const pit = () => input({ y: ARENA.y - 3, unreachable: true });
+    expect(guardianEscape(pit(), p)).toBe('leap');
+    // The leap itself (wind-up + arc) does not run the cooldown down.
+    for (let k = 0; k < 2 * 60; k++) expect(guardianEscape({ ...pit(), state: k < 60 ? 'leapWindup' : 'leaping' }, p)).toBe('none');
+    // It does run through the second of recovery after the landing, and then 3 more of being stuck.
+    for (let k = 0; k < 60; k++) expect(guardianEscape({ ...pit(), state: 'slamRecover' }, p)).toBe('none');
+    const t = until(p, pit);
+    expect(t).toBeGreaterThanOrEqual(GUARDIAN.leapCooldown - 1 - 3 * DT);
+    expect(t).toBeLessThanOrEqual(GUARDIAN.leapCooldown - 1 + 3 * DT);
+    // Straight after that second leap it is on cooldown again.
+    expect(until(p, pit, 3.9)).toBe(-1);
+  });
+
+  it('brain: 0.9 s of slam ring, the hop, then an unblockable landing that carves nothing', () => {
+    const b = new GuardianBrain();
+    const far = () => sense({ dist: 10 });
+    expect(b.beginLeap()).toBe(false); // dormant
+    b.step(far());
+    expect(b.state).toBe('idle');
+    expect(b.beginLeap()).toBe(true);
+    expect(b.state).toBe('leapWindup');
+    expect(b.beginLeap()).toBe(false); // one at a time
+    let t = 0, frac = 0, hops = 0, slams = 0, hopAt = -1, landAt = -1;
+    let landing: ReturnType<GuardianBrain['step']>['landing'] = null;
+    for (let i = 0; i < 4 * 60 && landAt < 0; i++, t += DT) {
+      const it = b.step(far());
+      if (it.slam || it.orb || it.move !== 'none') slams++;
+      if (hopAt < 0) {
+        expect(it.telegraph).toBe('slam'); // the slam's ring and raised fists
+        frac = Math.max(frac, it.telegraphFrac);
+      }
+      if (it.leap) {
+        hops++;
+        hopAt = t;
+        expect(b.state).toBe('leaping');
+      }
+      if (it.landing) {
+        landing = { ...it.landing };
+        landAt = t;
+      }
+    }
+    expect(GUARDIAN.leapTelegraph).toBeCloseTo(0.9);
+    expect(hopAt).toBeGreaterThanOrEqual(GUARDIAN.leapTelegraph - 3 * DT);
+    expect(hopAt).toBeLessThanOrEqual(GUARDIAN.leapTelegraph + 3 * DT);
+    expect(frac).toBeGreaterThan(0.9);
+    expect(hops).toBe(1);
+    expect(slams).toBe(0);
+    expect(landAt - hopAt).toBeGreaterThanOrEqual(GUARDIAN.leapSeconds - 3 * DT);
+    expect(landAt - hopAt).toBeLessThanOrEqual(GUARDIAN.leapSeconds + 3 * DT);
+    expect(landing).toEqual({ unblockable: true, radius: GUARDIAN.leapRadius, damage: GUARDIAN.slamDamage, telegraph: GUARDIAN.leapTelegraph, crater: 0 });
+    expect(GUARDIAN.leapRadius).toBeCloseTo(5);
+    // It recovers like after a slam, then carries on with the fight.
+    expect(b.state).toBe('slamRecover');
+    expect(b.beginLeap()).toBe(false);
+    for (let i = 0; i < 2 * 60 && b.state !== 'idle'; i++) b.step(far());
+    expect(b.state).toBe('idle');
+    // Not out of a wind-up either.
+    const c = new GuardianBrain();
+    for (let i = 0; i < 10 * 60 && c.state !== 'slamWindup'; i++) c.step(sense({ dist: 3 }));
+    expect(c.state).toBe('slamWindup');
+    expect(c.beginLeap()).toBe(false);
+    expect(c.state).toBe('slamWindup');
+  });
+
+  it('lands on sound arena floor beside the crater, on the side its target is on', () => {
+    const t = pitArena();
+    expect(guardianPitted(t.from.x, t.bottom.y, t.from.z, ARENA)).toBe(true);
+    expect(isStandable(t.world, t.bottom.x, ARENA.y, t.bottom.z)).toBe(false); // nothing to stand on at floor level
+    for (const side of [1, -1]) {
+      const toward = { x: t.from.x + side * 9, z: t.from.z + 2 };
+      const cell = guardianLanding(ARENA, t.from, toward, t.standable)!;
+      expect(cell, `side ${side}`).not.toBeNull();
+      expect(cell.y).toBe(ARENA.y);
+      expect(isStandable(t.world, cell.x, cell.y, cell.z)).toBe(true);
+      expect(Math.hypot(cell.x + 0.5 - ARENA.x, cell.z + 0.5 - ARENA.z)).toBeLessThanOrEqual(ARENA.radius);
+      // Not in the crater, nor on its lip: the whole 3 x 3 footing is floor, with room above it.
+      expect(Math.hypot(cell.x + 0.5 - t.crater.x, cell.z + 0.5 - t.crater.z)).toBeGreaterThan(t.crater.r);
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        expect(SOLID[t.world.getBlock(cell.x + dx, ARENA.y - 1, cell.z + dz)], `floor ${dx},${dz}`).toBe(1);
+        expect(SOLID[t.world.getBlock(cell.x + dx, ARENA.y, cell.z + dz)], `feet ${dx},${dz}`).toBe(0);
+      }
+      // The nearest such floor, on the target's side of the crater.
+      expect(Math.sign(cell.x + 0.5 - t.from.x)).toBe(side);
+      expect(Math.hypot(cell.x + 0.5 - t.from.x, cell.z + 0.5 - t.from.z)).toBeLessThan(t.crater.r + 3);
+      expect(Math.hypot(cell.x + 0.5 - toward.x, cell.z + 0.5 - toward.z)).toBeLessThan(Math.hypot(t.from.x - toward.x, t.from.z - toward.z));
+    }
+    // A target outside the ring does not pull the landing out of it.
+    const out = guardianLanding(ARENA, t.from, { x: ARENA.x - 40, z: ARENA.z }, t.standable)!;
+    expect(Math.hypot(out.x + 0.5 - ARENA.x, out.z + 0.5 - ARENA.z)).toBeLessThanOrEqual(ARENA.radius);
+    // From sound floor (a stall) the leap still goes somewhere.
+    const on = guardianLanding(ARENA, { x: 38.5, z: 36.5 }, { x: 30.5, z: 36.5 }, t.standable)!;
+    expect(Math.hypot(on.x + 0.5 - 38.5, on.z + 0.5 - 36.5)).toBeGreaterThanOrEqual(GUARDIAN.leapMin);
+    // No floor left at all: no landing (the live Guardian falls back to its dais).
+    expect(guardianLanding(ARENA, t.from, { x: 40, z: 30 }, () => false)).toBeNull();
+  });
+
+  it('the approach aims at the arena floor, not at the bottom of the crater it stands in', () => {
+    const t = pitArena();
+    expect(t.bottom.y).toBeLessThan(ARENA.y - GUARDIAN.pitDepth);
+    expect(guardianGoalY(t.from.x, t.bottom.y, t.from.z, ARENA)).toBe(ARENA.y);
+    expect(guardianGoalY(t.from.x, ARENA.y, t.from.z, ARENA)).toBe(ARENA.y);
+    expect(guardianGoalY(t.from.x, ARENA.y + 1, t.from.z, ARENA)).toBe(ARENA.y); // on its dais
+    // Down the Ascent after the player (low, outside the ring) it keeps aiming at its own level.
+    expect(guardianGoalY(ARENA.x + ARENA.radius + 6, ARENA.y - 7, ARENA.z, ARENA)).toBe(ARENA.y - 7);
+  });
+
+  it('the leap puts a body from the crater floor onto the arena floor and removes no voxel', () => {
+    const t = pitArena();
+    const paths = new PathService(t.world, { expansionsPerUpdate: 4000 });
+    const body = new NpcBody(t.world, paths, { speed: GUARDIAN.speed });
+    body.placeAt(t.bottom);
+    for (let i = 0; i < 30; i++) body.update(DT);
+    expect(body.position.y).toBeLessThan(ARENA.y - GUARDIAN.pitDepth);
+    // It cannot walk out: this is the pit the leap exists for.
+    const cell = guardianLanding(ARENA, body.position, { x: 44.5, z: 30.5 }, t.standable)!;
+    expect(paths.solveSync(body.cell(), cell).reachable).toBe(false);
+    const before = worldHash(t.world), revision = t.world.revision;
+    body.hopTo(cell, GUARDIAN.leapSeconds);
+    expect(body.hopping).toBe(true);
+    for (let i = 0; i < 90; i++) {
+      paths.update();
+      body.update(DT);
+    }
+    expect(body.hopping).toBe(false);
+    expect(body.cell()).toEqual(cell);
+    expect(body.position.y).toBeCloseTo(ARENA.y, 3);
+    expect(body.onGround).toBe(true);
+    expect(guardianPitted(body.position.x, body.position.y, body.position.z, ARENA)).toBe(false);
+    expect(t.world.revision).toBe(revision);
+    expect(worldHash(t.world)).toBe(before);
+  });
+
+  it('the live leap and its landing never call a voxel-removing function', () => {
+    const raw = import.meta.glob('../src/npc/monsters/Monsters.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(raw)).toHaveLength(1);
+    const src = Object.values(raw)[0];
+    // `stepGuardianLeap` is the last method of the file: everything the leap does is in it.
+    const start = src.indexOf('private stepGuardianLeap(');
+    expect(start).toBeGreaterThan(0);
+    const leap = src.slice(start);
+    for (const call of ['guardianEscape(', 'guardianLanding(', 'hopTo(', 'it.landing', 'strikePlayer(', 'unblockable: true', 'addShake(']) expect(leap, call).toContain(call);
+    expect(/\n  (private |public |protected )?\w+\(/.test(leap.slice(1)), 'still the last method').toBe(false);
+    expect(/\.explode\(|carveSphere\(|setBlock\(|emit\('explosion'/.test(leap)).toBe(false);
+    // Control: the same scan does see the slam's and the charge's craters above it.
+    expect(src.slice(0, start).match(/\.explode\(/g)!.length).toBeGreaterThanOrEqual(2);
+    // And the Guardian is routed through it every frame it has someone to fight.
+    expect(src.slice(0, start)).toContain('this.stepGuardianLeap(m, s, it, t)');
   });
 });
 

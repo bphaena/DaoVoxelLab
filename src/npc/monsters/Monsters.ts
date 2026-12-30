@@ -11,11 +11,14 @@ import type { ChamberId, MonsterKind, PlaceId, SimEvent } from '../../sim';
 import { NamePlate } from '../../combat/gfx';
 import { leadTarget, solveBallisticArc } from '../../combat/combatMath';
 import { NpcBody } from '../NpcBody';
-import { nearestStandable, type Cell } from '../Pathfinder';
+import { isStandable, nearestStandable, type Cell } from '../Pathfinder';
 import type { Actor, RaidHost, VillageRuntime } from '../VillageRuntime';
 import { GUARD } from '../GuardBrain';
 import type { Pickups } from '../Pickups';
-import { GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, type Sense } from './brains';
+import {
+  GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
+  guardianGoalY, guardianLanding, type GuardianEscapeInput, type GuardianIntent, type Sense,
+} from './brains';
 import { GoblinView, GuardianView, SlimeView, type MobView, type ViewState } from './MonsterViews';
 
 const ACTIVE_RANGE = 80; // cave monsters beyond this from the player sleep (no AI, no draw)
@@ -74,6 +77,9 @@ export class Mob implements CombatTarget {
   chargeDir = new THREE.Vector3();
   charging = false;
   stall = 0;
+  // guardian crater-leap: its own stall timer, and where the leap in progress comes down
+  readonly escape = createGuardianProgress();
+  leapTo: Cell | null = null;
   wasTelegraph = false;
   damageMult = 1;
   onDamaged: ((m: Mob, dealt: number, info?: DamageInfo) => void) | null = null;
@@ -164,6 +170,9 @@ export class Monsters implements RaidHost {
   private slamHintShown = false;
   private readonly mouth: Cell;
   private readonly sense: Sense = { dt: 0, hasTarget: false, dist: 0, dy: 0, visible: false, hpFrac: 1, onGround: true };
+  private readonly escapeIn: GuardianEscapeInput = {
+    dt: 0, state: 'dormant', hopping: false, x: 0, y: 0, z: 0, arena: { x: 0, y: 0, z: 0, radius: 0 }, seeking: false, unreachable: false, dist: 0,
+  };
   private readonly v1 = new THREE.Vector3();
   private readonly v2 = new THREE.Vector3();
   private readonly v3 = new THREE.Vector3();
@@ -867,12 +876,17 @@ export class Monsters implements RaidHost {
         m.charging = false;
         body.impulse(-body.velocity.x, 0, -body.velocity.z);
       }
-      if (it.move === 'approach') this.goTo(m, t.x, p.y, t.z, 3.2);
+      // Aim at the arena floor under the foe, not at its own level: from the bottom of a crater
+      // its own level is the crater.
+      if (it.move === 'approach') this.goTo(m, t.x, guardianGoalY(p.x, p.y, p.z, ctx.voxel.manifest.cave.arena), t.z, 3.2);
       else {
         body.setGoal(null);
         if (!it.stunned && !it.exposed && it.telegraph !== 'slam') this.face(m, t.x, t.z);
       }
     }
+    // A route answer only counts for the approach it was asked for.
+    if (it.move !== 'approach') body.planState = 'none';
+    const leapRing = this.stepGuardianLeap(m, s, it, t);
 
     // ---- crystal orb volley (parryable: reflect the whole volley to crack the core open)
     if (it.orb) {
@@ -888,8 +902,8 @@ export class Monsters implements RaidHost {
     }
 
     // ---- the unblockable slam
-    let ring = false;
-    if (it.telegraph === 'slam') {
+    let ring = leapRing;
+    if (it.telegraph === 'slam' && !leapRing) {
       ring = true;
       // Painted on the floor the ring actually crosses (the Guardian may be up on its dais, and a
       // ring at its own feet would hang in the air over everyone standing below).
@@ -929,5 +943,81 @@ export class Monsters implements RaidHost {
       }
     }
     return ring;
+  }
+
+  /** Is a point inside the Guardian's Hall: over its floor ellipse, between pit depth and the vault? */
+  private inHall(x: number, y: number, z: number): boolean {
+    const hall = this.ctx.voxel.manifest.cave.chambers.find((c) => c.id === 'hall');
+    if (!hall) return false;
+    const c = hall.center, ex = (x - c.x) / hall.rx, ez = (z - c.z) / hall.rz;
+    return ex * ex + ez * ez <= 1 && y > c.y - 8 && y < c.y + hall.height;
+  }
+
+  /**
+   * Crater-leap: how the Guardian gets out of a rocket crater in its own arena. It cannot climb,
+   * so when `guardianEscape` finds it pitted, cut off or stalled it paints the slam ring where it
+   * will come down, leaps there, and lands with an unblockable shockwave. The landing removes no
+   * voxels (tests/cave.test.ts scans this method): it must not dig itself straight back in.
+   * Returns true while that ring is on the floor.
+   */
+  private stepGuardianLeap(m: Mob, s: Sense, it: GuardianIntent, t: { x: number; y: number; z: number }): boolean {
+    const ctx = this.ctx, brain = m.guardian!, body = m.body, p = body.position;
+    const arena = ctx.voxel.manifest.cave.arena;
+    const e = this.escapeIn;
+    e.dt = s.dt;
+    e.state = brain.state;
+    e.hopping = body.hopping;
+    e.x = p.x;
+    e.y = p.y;
+    e.z = p.z;
+    e.arena = arena;
+    // A leap back into the arena only helps while the fight is still in the hall.
+    e.seeking = it.move === 'approach' && body.state !== 'idle' && this.inHall(t.x, t.y, t.z);
+    e.unreachable = body.planState === 'unreachable';
+    e.dist = s.dist;
+    if (guardianEscape(e, m.escape) === 'leap' && brain.beginLeap()) {
+      const world = ctx.world;
+      m.leapTo = guardianLanding(arena, p, t, (x, y, z) => isStandable(world, x, y, z)) ?? m.home;
+      body.setGoal(null);
+      this.face(m, m.leapTo.x + 0.5, m.leapTo.z + 0.5);
+    }
+    const to = m.leapTo;
+    if (!to) return false;
+    if (it.leap) {
+      body.planState = 'none';
+      body.hopTo(to, GUARDIAN.leapSeconds);
+      ctx.audio.play('dash', 0.8, 0.5);
+    }
+    if (it.landing) {
+      const fx = ctx.voxel.fx, at = this.v1.set(p.x, p.y + 0.3, p.z);
+      m.leapTo = null;
+      m.vs.sinceStrike = 0;
+      fx.shockwave(at, SLAM_COLOR, it.landing.radius + 1, 0.45);
+      fx.shockwave(at, 0xffd76a, it.landing.radius * 0.6, 0.3);
+      fx.burst({ position: at, color: 0x8a8690, count: 24, speed: 6, life: 0.7, size: 0.3, gravity: 0.5, glow: false });
+      fx.flash(this.v2.set(p.x, p.y + 0.9, p.z), SLAM_COLOR, 6, 0.3);
+      ctx.audio.play('explosion', 0.9, 0.55);
+      ctx.player.addShake(0.7);
+      // Same rule as the slam: out of the ring or well above the floor = safe; a shield does nothing.
+      if (s.dist <= it.landing.radius && s.dy < 3.2 && s.dy > -3) {
+        ctx.combat.strikePlayer(it.landing.damage, m.position, { unblockable: true, knock: 11 });
+      }
+      return false;
+    }
+    if (brain.state !== 'leapWindup' && brain.state !== 'leaping') {
+      m.leapTo = null; // the leap was called off (nobody left to fight)
+      return false;
+    }
+    // The slam's ring and filling disc, painted where it will land.
+    const x = to.x + 0.5, y = to.y + 0.12, z = to.z + 0.5;
+    const pulse = 0.65 + 0.35 * Math.sin(this.time * 22);
+    this.ring.visible = this.disc.visible = true;
+    this.ring.position.set(x, y, z);
+    this.ring.scale.setScalar(GUARDIAN.leapRadius);
+    this.ring.material.opacity = 0.7 + 0.3 * pulse;
+    this.disc.position.set(x, y - 0.03, z);
+    this.disc.scale.setScalar(Math.max(0.05, GUARDIAN.leapRadius * it.telegraphFrac));
+    this.disc.material.opacity = 0.1 + 0.2 * it.telegraphFrac;
+    return true;
   }
 }
