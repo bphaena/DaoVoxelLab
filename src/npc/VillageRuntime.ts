@@ -81,6 +81,8 @@ export const MINUTES_PER_SECOND = 2;
 export const SPEEDS = [0, 1, 2, 4, 8] as const;
 
 const SWING_SECONDS = 0.9;
+/** Where inmates stand, relative to the middle of the cell. */
+const JAIL_SLOTS = [{ x: 0, z: 0 }, { x: -1, z: -1 }, { x: 1, z: -1 }, { x: -1, z: 1 }, { x: 1, z: 1 }];
 /** Voxels of repair work a shattered prop adds to its building's job. */
 const PROP_COST = PROP_REPAIR_COST;
 const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
@@ -99,6 +101,13 @@ export class VillageRuntime {
   simMs = 0;
   npcMs = 0;
   readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0, propsRestored: 0 };
+
+  /** Every sim event, the moment it is drained (the social bridge listens here). */
+  onSimEvents: ((events: SimEvent[], headless: boolean) => void) | null = null;
+  /** The player's blast just cost a building `lost` voxels (place is undefined for walls and paths). */
+  onBlamedDamage: ((place: PlaceId | undefined, lost: number, x: number, y: number, z: number) => void) | null = null;
+  /** The player struck a villager. */
+  onAssault: ((vid: number) => void) | null = null;
 
   private acc = 0;
   private fx: RuntimeFx[] = [];
@@ -321,6 +330,7 @@ export class VillageRuntime {
   // ------------------------------------------------------------------ sim events
 
   private handleEvents(events: SimEvent[], headless = false): void {
+    if (events.length > 0) this.onSimEvents?.(events, headless);
     for (const e of events) {
       switch (e.type) {
         case 'forceArrive': {
@@ -394,6 +404,13 @@ export class VillageRuntime {
       const v = S.villagers[a.vid];
       if (a.override) {
         a.action = v.action;
+        continue;
+      }
+      // Freed: the bailiff unlocks the door (a body cannot path through intact bars).
+      if (v.action !== 'jailed' && v.action !== 'ko' && !a.body.hopping && this.inCell(a) && this.field.allIntact('jail_bars')) {
+        a.body.hopTo(this.manifest.jail.front, 0.5);
+        a.legKey = null;
+        a.spotKey = '';
         continue;
       }
       const t = v.travel;
@@ -583,6 +600,11 @@ export class VillageRuntime {
       return this.nodeCell(a, node, k);
     }
     if (v.action === 'patrol' || v.action === 'investigate' || v.action === 'ko') return null;
+    if (v.action === 'jailed') return this.jailSpot(a);
+    if (v.action === 'court') {
+      const c = this.courtSpot(a);
+      if (c) return this.claimSpot(a, [c]);
+    }
     const place = v.actionPlace ?? v.at;
     if (!place) return null;
     const station = place === v.work ? this.place(place)?.stations?.[v.action] : undefined;
@@ -590,7 +612,53 @@ export class VillageRuntime {
     return this.placeSpot(a, v, place, WORK_AT_PLACE.has(v.action) && place === v.work);
   }
 
+  private inCell(a: Actor): boolean {
+    const c = this.manifest.jail.cell, b = a.body.position;
+    return Math.abs(b.x - (c.x + 0.5)) <= 1.6 && Math.abs(b.z - (c.z + 0.5)) <= 1.6 && Math.abs(b.y - c.y) < 2;
+  }
+
+  /** An inmate walks to the barred door, is put inside, and keeps to his own corner of the cell. */
+  private jailSpot(a: Actor): Cell {
+    const J = this.manifest.jail, inmates = this.sim.state.justice.inmates;
+    let k = 0;
+    for (let i = 0; i < inmates.length; i++) if (inmates[i].vid === a.vid) k = i;
+    const off = JAIL_SLOTS[k % JAIL_SLOTS.length];
+    const cell = { x: J.cell.x + off.x, y: J.cell.y, z: J.cell.z + off.z };
+    if (this.inCell(a) || !this.field.allIntact('jail_bars')) return cell;
+    const b = a.body.position;
+    if (Math.hypot(b.x - (J.front.x + 0.5), b.z - (J.front.z + 0.5)) < 1.8 && Math.abs(b.y - J.front.y) < 1.5) {
+      this.release(a);
+      a.body.hopTo(cell, 0.5);
+      a.spotKey = cellKey(cell);
+      return cell;
+    }
+    return J.front;
+  }
+
+  /** Court is in session: the magistrate behind the desk, the accused before it, the bailiff at his elbow. */
+  private courtSpot(a: Actor): Cell | null {
+    const cases = this.sim.state.justice.cases, C = this.manifest.court;
+    for (let i = cases.length - 1; i >= 0; i--) {
+      const c = cases[i];
+      if (c.state !== 'summoned' && c.state !== 'hearing') continue;
+      if (c.magistrate === a.vid) return C.bench;
+      if (c.suspect === a.vid) return C.dock;
+      if (c.bailiff === a.vid) return { x: C.dock.x + 2, y: C.dock.y, z: C.dock.z + 1 };
+      return null;
+    }
+    return null;
+  }
+
   private focusOf(v: Villager): { x: number; y: number; z: number } | null {
+    if (v.action === 'court') {
+      const C = this.manifest.court, cases = this.sim.state.justice.cases;
+      for (let i = cases.length - 1; i >= 0; i--) {
+        const c = cases[i];
+        if (c.state !== 'summoned' && c.state !== 'hearing') continue;
+        const at = c.magistrate === v.id ? C.dock : C.bench;
+        return { x: at.x + 0.5, y: at.y + 1.4, z: at.z + 0.5 };
+      }
+    }
     const N = this.manifest.nodes, node = v.actionNode;
     if (node) {
       if (node.kind === 'tree') {
@@ -772,7 +840,10 @@ export class VillageRuntime {
       });
       this.reportIntegrity(p);
       reported = true;
-      if (is > was + 3 && this.blameTimer > 0) this.witness(m.x, m.z);
+      if (is > was + 3 && this.blameTimer > 0) {
+        this.witness(m.x, m.z);
+        this.onBlamedDamage?.(this.placeByPrefab.get(p.id), is - was, m.x, m.y, m.z);
+      }
     }
     if (reported) this.handleEvents(this.sim.drainEvents());
   }
@@ -808,6 +879,7 @@ export class VillageRuntime {
     if (impulse) a.body.impulse(impulse.x, impulse.y, impulse.z);
     this.sim.report({ type: 'villagerHit', vid, dmg: Math.max(0, dmg), by });
     if (by === 'player') {
+      this.onAssault?.(vid);
       const p = a.body.position;
       let seen = v.role === 'guard' ? vid : -1, bestD = 34;
       if (seen < 0) {
