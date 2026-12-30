@@ -9,7 +9,7 @@
  */
 
 import {
-  addFact, believes, describeFact, factOf, factText, findFact, focusOf, involves, isCrime, knownFactsOf, knows,
+  addFact, believes, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
   learnFact, livingKnowers, materializeClaim, partsText,
 } from './facts';
 import { actOnCrime, canReopen, debunk, makeLovers, makePeace, makeRivals, onLearn, tellFact, wed } from './react';
@@ -23,7 +23,7 @@ import type {
   MockTarget, OfferWhat, Part, Person, PersonId, PlaceId, Reason, Reply, RequestWhat, SliderId, SocialState,
   RelevantOption, SpeakCtx, Suggestion, Suggestions, TieDelta, Topic, VoiceId,
 } from './types';
-import { DAY_LINES, FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, roleClassOf, say, wantLine, type LineKey } from './voices';
+import { DAY_LINES, FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, inTownWords, roleClassOf, say, wantLine, type LineKey } from './voices';
 import { blockerOf, stanceOf, storyFit, storyScore, voiceMore, voiceSource, voiceStance, voiceWhere, voiceYou } from './stance';
 import { concernKey, concernsOf, hasAired, markAired, waryOf, type Concern } from './context';
 
@@ -401,6 +401,7 @@ function answerNews(T: Turn): void {
   const wary: PersonId[] = [];
   for (let i = 0; i < near.length; i++) if (waryOf(state, toId, near[i]).score > 0) wary.push(near[i]);
   const eavesdropper = (f: Fact): PersonId => {
+    if (impersonal(f)) return -1;
     const ids = [f.subject, f.object];
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
@@ -531,7 +532,11 @@ function doAsk(T: Turn, topic: Topic): void {
       }
       const src = to.heardFrom[f.id];
       const how = to.disbelieved.has(f.id) ? 'lie' : (!f.truth && f.sourceId === toId) || src === -1 || src === undefined ? 'saw' : 'heard';
-      for (const p of voiceSource(state, toId, f, how, how === 'heard' ? pLink(T, src) : null, T.salt)) r.parts.push(p);
+      // Nobody here saw what happened in another town: at best they had it from the carrier's own mouth.
+      const carried = how === 'saw' && f.afar === true;
+      const told = voiceSource(state, toId, f, carried ? 'heard' : how, carried ? tx('a carrier off the road') : how === 'heard' ? pLink(T, src) : null, T.salt);
+      if (carried && told.length > 0 && told[0].text.indexOf('a carrier') === 0) told[0] = { ...told[0], text: 'A' + told[0].text.slice(1) };
+      for (const p of told) r.parts.push(p);
       if (f.supportId !== null && how !== 'lie' && believes(state, toId, f.supportId) && (T.from.knownFacts.has(f.supportId) || shareGate(state, toId, fromId, factOf(state, f.supportId)).ok)) {
         r.parts.push(tx(' ' + say(to.voice, 'proof', T.salt) + ' '));
         for (const p of factParts(T, factOf(state, f.supportId), true)) r.parts.push(p);
@@ -1331,6 +1336,15 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
     case 'offer': doOffer(T, block.what, block.amount, block.factId ?? null); break;
   }
   if (r.outcome === 'invalid') return r;
+  if (state.words) {
+    // Stock lines, said the way this town says them. Names of people and places are never reworded.
+    for (const list of [r.said, r.parts]) {
+      for (let i = 0; i < list.length; i++) {
+        const part = list[i];
+        if (part.t === 'text' || part.t === 'fact') list[i] = { ...part, text: inTownWords(state.words, part.text) };
+      }
+    }
+  }
 
   if (!r.summary) r.summary = `${from.name} asked ${to.name}: "${partsText(r.said)}"`;
   from.recent.push({ card: block.verb, targetId: toId, day: state.day });

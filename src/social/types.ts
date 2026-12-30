@@ -151,7 +151,9 @@ export type FactVerb =
   | 'repaired' | 'slew' | 'defended' | 'gifted' | 'bested' | 'weirded' | 'punished'
   | 'memory' | 'skims' | 'loves' | 'affair_with'
   | 'lovers' | 'wed' | 'feud' | 'friends' | 'confided'
-  | 'saw_ghost' | 'kissed' | 'humiliated' | 'lied_to' | 'needs_repair';
+  | 'saw_ghost' | 'kissed' | 'humiliated' | 'lied_to' | 'needs_repair'
+  /** Deeds worth carrying to the next town, and word that came back down the road. */
+  | 'exposed' | 'rose_to_chief' | 'tidings';
 
 export interface Fact {
   id: FactId;
@@ -182,6 +184,11 @@ export interface Fact {
   /** Benefits or harms the whole village rather than one person. */
   communal: boolean;
   resolved: boolean;
+  /**
+   * It happened in another town and came here by carrier: nobody in this town saw it, whoever
+   * holds it "first-hand" has it from the carrier's mouth. Absent on everything local.
+   */
+  afar?: boolean;
 }
 
 export interface ClaimSpec {
@@ -420,6 +427,28 @@ export interface SocialState {
    *    ("only a whisper, and no proof") instead of taking it to the watch on their own.
    */
   world?: { courts: boolean; hush: number };
+  /** This town's own wording, where it differs from the stock lines (absent = speak them as written). */
+  words?: TownWords;
+  /**
+   * The player is in another town: still a person of this society (what people think of them
+   * keeps), but nobody here can go looking for them. Absent = they are here.
+   */
+  playerAway?: boolean;
+}
+
+/**
+ * The lines in voices.ts and stanceLines.ts are written once, in stock wording ("the Elder",
+ * "the valley"). A town that is not a valley village under an Elder says them its own way.
+ */
+export interface TownWords {
+  /** Where charges are heard, as a guard would write it: "the pavilion". */
+  court?: string;
+  /** Where the watch locks people up: "the Watchtower cell". */
+  cell?: string;
+  /** What the town calls the Chief's keeper of the books: "steward". */
+  steward?: string;
+  /** Stock phrase -> this town's phrase, applied in order to every spoken line. */
+  say?: [string, string][];
 }
 
 export const TIE_AXES: readonly TieAxis[] = ['trust', 'affection', 'respect', 'fear', 'romance', 'awkwardness'];

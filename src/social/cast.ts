@@ -1,20 +1,21 @@
 /**
- * The cast: the 17 named villagers of Milestone 1 (names and roles from
- * docs/MILESTONE1_PLAN.md section 3.2), the "Dead Husband's Ghost" demo preset, and a seeded
- * generator for arbitrary villagers.
+ * The cast: how a town's society is built from a spec (`createSociety`; the towns themselves live
+ * in `casts/`), the "Dead Husband's Ghost" demo preset, and a seeded generator for arbitrary
+ * villagers.
  *
  * Personalities can never contradict themselves: every want, trait and voice carries a slider
  * rule, authored and generated people are both checked against the same table, and
  * findContradictions() is asserted empty in the tests.
  */
 
-import { addFact } from './facts';
+import { EMERALD_HOLLOW_CAST, EMERALD_HOLLOW_SOCIETY, emeraldHollowPlaces } from './casts/emeraldHollow';
+import { addFact, type FactSpec } from './facts';
 import { settleTrust } from './react';
 import { rngInt, rngPick, rngRange, rngShuffle } from './rng';
 import { addKin, adjustTie, remember } from './ties';
 import {
-  type KinKind, type Person, type PersonId, type Place, type PlaceId, type Sex, type Sliders, type SocialState,
-  type TieDelta, type TraitId, type VoiceId, type WantId,
+  type FactKind, type FactVerb, type KinKind, type Person, type PersonId, type Place, type PlaceId, type Sex, type Sliders,
+  type SocialState, type TieDelta, type TownWords, type TraitId, type VoiceId, type WantId,
 } from './types';
 
 // ---------------------------------------------------------------- consistency rules
@@ -206,106 +207,117 @@ export function relate(state: SocialState, a: PersonId, b: PersonId, kind: KinKi
   adjustTie(state, b, a, KIN_TIES[kind === 'parent' ? 'child' : kind === 'child' ? 'parent' : kind]);
 }
 
-// ---------------------------------------------------------------- the village
+// ---------------------------------------------------------------- a town's society
 
-/** Places from MILESTONE1_PLAN.md section 2.3 (ids match the sim's PlaceId strings). */
-export function villagePlaces(): Place[] {
-  const P = (id: PlaceId, name: string, kind: Place['kind'], blurb: string): Place => ({ id, name, kind, ownerId: null, blurb });
-  return [
-    P('inn', 'Drunken Crane Inn', 'public', 'Supper, wages and every rumor in the valley.'),
-    P('hall', 'Jade Cloud Pavilion', 'public', 'The town hall. The Elder holds court there.'),
-    P('bakery', 'Golden Wheat Bakery', 'work', 'Bread for the whole village, hot from the brick oven.'),
-    P('forge', 'Iron Crane Forge', 'work', 'Tools, nails and the odd blade.'),
-    P('barracks', 'Crane Watchtower', 'work', 'Where the watch sleeps and sharpens spears.'),
-    P('guardpost', 'South Gate Guard Post', 'work', 'Weapon rack, brazier, and a bored sentry.'),
-    P('scripture', 'Moonlit Scripture Hall', 'home', 'Scrolls, dust and the Steward.'),
-    P('teahouse', 'Plum Blossom Teahouse', 'public', 'Quiet tea and builders arguing about joinery.'),
-    P('barn', 'Harvest Barn', 'work', "The village's grain and the builders' timber yard."),
-    P('farm', 'Wheat Fields', 'work', 'Twelve plots either side of the south road.'),
-    P('farmstead', 'Farmstead Cottage', 'home', 'Home of the farmers.'),
-    P('woods', 'Whispering Pine Wood', 'work', 'Pines, bamboo and the sound of axes.'),
-    P('lodge', "Woodcutters' Lodge", 'home', 'Home of the Lin brothers.'),
-    P('mine', 'Redstone Quarry', 'work', 'Six iron veins in a red cliff.'),
-    P('bunkhouse', "Miners' Bunkhouse", 'home', 'Home of the miners.'),
-    P('cave', 'Hollow of the Stone Guardian', 'public', 'Monsters. Nobody sensible goes in.'),
-  ];
+/** One step of a cast's starting history, by name. Applied in the order written. */
+export type TieOp =
+  | { op: 'relate'; a: string; b: string; kind: KinKind }
+  /** Feelings both ways (`ba` defaults to `ab`). */
+  | { op: 'bond'; a: string; b: string; ab: TieDelta; ba?: TieDelta }
+  /** Feelings one way only. */
+  | { op: 'tie'; from: string; to: string; delta: TieDelta };
+
+/** A fact the town starts with, by name (a buried secret, an old debt, an oath everyone heard). */
+export interface FactSeed {
+  verb: FactVerb;
+  subject: string;
+  object?: string;
+  place?: PlaceId;
+  detail?: string;
+  kind?: FactKind;
+  tpl?: string;
+  secret?: boolean;
+  valence?: number;
+  weight?: number;
+  /** Names, or 'everyone' for the whole cast. */
+  knowers: string[] | 'everyone';
 }
 
-/** Section 3.2 of the plan: exact names and roles. Personalities are this engine's invention. */
-export const VILLAGE_CAST: readonly PersonSpec[] = [
-  { name: 'Elder Bai Songhe', short: 'Elder Bai', role: 'Chief', sex: 'm', status: 95, sliders: [10, 70, 20, 40, 45], voice: 'courtly', wants: ['status', 'peace'], traits: ['honorable', 'proud'], home: 'hall', work: 'hall', coin: 80 },
-  { name: 'Steward Wen Zhu', short: 'Wen Zhu', role: 'Scribe', sex: 'm', status: 70, sliders: [65, -45, -30, -10, 80], voice: 'sly', wants: ['wealth', 'status'], traits: ['greedy', 'crooked', 'shrewd'], home: 'scripture', work: 'hall', coin: 90 },
-  { name: 'Auntie Mai Xiang', short: 'Auntie Mai', role: 'Baker', sex: 'f', status: 55, sliders: [-45, 40, 0, 85, -10], voice: 'pious', wants: ['family', 'craft'], traits: ['generous', 'kind', 'gossip'], home: 'bakery', work: 'bakery', coin: 40 },
-  { name: 'Tie Dachui', short: 'Dachui', role: 'Blacksmith', sex: 'm', status: 55, sliders: [0, 55, 60, 20, -30], voice: 'blunt', wants: ['craft', 'love'], traits: ['honorable', 'brave', 'proud'], home: 'forge', work: 'forge', coin: 45 },
-  { name: 'Madam Hu', short: 'Madam Hu', role: 'Innkeeper', sex: 'f', status: 60, sliders: [45, 5, 40, 45, 65], voice: 'sly', wants: ['wealth', 'knowledge'], traits: ['shrewd', 'gossip'], home: 'inn', work: 'inn', coin: 70 },
-  { name: 'Tian Da', role: 'Farmer', sex: 'm', status: 30, sliders: [20, 45, 10, 30, -20], voice: 'blunt', wants: ['family', 'peace'], traits: ['proud'], home: 'farmstead', work: 'farm' },
-  { name: 'Tian Er', role: 'Farmer', sex: 'm', status: 25, sliders: [-10, 20, 45, 50, 0], voice: 'hothead', wants: ['love', 'glory'], traits: ['kind', 'romantic', 'hot_tempered'], home: 'farmstead', work: 'farm' },
-  { name: 'He Miao', role: 'Farmer', sex: 'f', status: 25, sliders: [-20, 35, -45, 60, 10], voice: 'shy', wants: ['love', 'safety'], traits: ['timid', 'kind', 'romantic'], home: 'farmstead', work: 'farm' },
-  { name: 'Lin Fu', role: 'Woodcutter', sex: 'm', status: 30, sliders: [35, -10, 55, -20, 15], voice: 'hothead', wants: ['glory', 'wealth'], traits: ['brave', 'hot_tempered', 'proud'], home: 'lodge', work: 'woods' },
-  { name: 'Lin Song', role: 'Woodcutter', sex: 'm', status: 25, sliders: [-30, 50, -10, 40, -45], voice: 'pious', wants: ['peace', 'family'], traits: ['honorable', 'devout', 'guileless'], home: 'lodge', work: 'woods' },
-  { name: 'Shi Tou', role: 'Miner', sex: 'm', status: 25, sliders: [15, 10, 35, -45, -20], voice: 'blunt', wants: ['revenge', 'freedom'], traits: ['cold', 'jealous'], home: 'bunkhouse', work: 'mine' },
-  { name: 'Kuang Liang', role: 'Miner', sex: 'm', status: 25, sliders: [55, -25, -15, 10, 40], voice: 'sly', wants: ['wealth', 'safety'], traits: ['greedy', 'gossip'], home: 'bunkhouse', work: 'mine' },
-  { name: 'Mu Jiang', role: 'Builder', sex: 'm', status: 35, sliders: [-15, 60, 25, 35, 5], voice: 'courtly', wants: ['craft', 'justice'], traits: ['honorable', 'devout'], home: 'teahouse', work: 'barn' },
-  { name: 'Zhu Ping', role: 'Builder', sex: 'f', status: 30, sliders: [5, 15, 50, 55, 20], voice: 'hothead', wants: ['craft', 'freedom'], traits: ['brave', 'kind', 'romantic'], home: 'teahouse', work: 'barn' },
-  { name: 'Captain Yue Feng', short: 'Captain Yue', role: 'Guard Captain', sex: 'f', status: 80, sliders: [-20, 85, 75, 5, 30], voice: 'blunt', wants: ['justice', 'glory'], traits: ['honorable', 'brave', 'proud'], home: 'barracks', work: 'barracks', isGuard: true, coin: 50 },
-  { name: 'Luo Gang', role: 'Guard', sex: 'm', status: 45, sliders: [30, 25, 55, 15, -10], voice: 'hothead', wants: ['glory', 'wealth'], traits: ['brave', 'hot_tempered'], home: 'barracks', work: 'guardpost', isGuard: true },
-  { name: 'Han Shan', role: 'Guard', sex: 'm', status: 40, sliders: [-25, 65, 5, 45, -15], voice: 'shy', wants: ['love', 'justice'], traits: ['honorable', 'romantic'], home: 'barracks', work: 'guardpost', isGuard: true },
-];
+/**
+ * Everything that makes one town's society that town's: its places, its people, who owns what,
+ * who sits in the seat and who commands the watch, the history they start with, and the words
+ * they use where the stock lines would name another town's people or landmarks.
+ */
+export interface SocietySpec {
+  /** The town's name, as the sim's settlement carries it. */
+  town: string;
+  /** A fresh list each call (ids match the sim's PlaceId strings). */
+  places: () => Place[];
+  /** Where the player stands on arrival. */
+  playerAt: PlaceId;
+  /** In the sim cast's order: the bridge aligns the two by index and by name. */
+  cast: readonly PersonSpec[];
+  owners: readonly (readonly [PlaceId, string])[];
+  /** Everyone starts out knowing their place around these two. */
+  chief: string;
+  captain: string;
+  ties: readonly TieOp[];
+  facts: readonly FactSeed[];
+  words?: TownWords;
+}
 
 function byName(state: SocialState, name: string): PersonId {
   for (let i = 0; i < state.people.length; i++) if (state.people[i].name === name) return i;
   throw new Error(`social: no villager named ${name}`);
 }
 
-/** The 17 villagers with a little starting history, so day 1 already has hooks to pull on. */
-export function createVillage(seed = 1): SocialState {
-  const state = createState(seed, villagePlaces());
-  state.people[0].home = 'inn';
-  state.people[0].work = 'inn';
-  state.people[0].at = 'inn';
-  for (const spec of VILLAGE_CAST) addPerson(state, spec);
+/** A town's people with a little starting history, so day 1 already has hooks to pull on. */
+export function createSociety(spec: SocietySpec, seed = 1): SocialState {
+  const state = createState(seed, spec.places());
+  state.people[0].home = spec.playerAt;
+  state.people[0].work = spec.playerAt;
+  state.people[0].at = spec.playerAt;
+  for (const p of spec.cast) addPerson(state, p);
   const id = (n: string) => byName(state, n);
-  const own = (place: PlaceId, n: string) => {
-    for (const pl of state.places) if (pl.id === place) pl.ownerId = id(n);
-  };
-  own('hall', 'Elder Bai Songhe'); own('bakery', 'Auntie Mai Xiang'); own('forge', 'Tie Dachui'); own('inn', 'Madam Hu');
-  own('barracks', 'Captain Yue Feng'); own('scripture', 'Steward Wen Zhu'); own('farmstead', 'Tian Da'); own('farm', 'Tian Da');
-  own('lodge', 'Lin Fu'); own('bunkhouse', 'Shi Tou'); own('teahouse', 'Mu Jiang'); own('guardpost', 'Luo Gang');
+  for (const [place, owner] of spec.owners) {
+    for (const pl of state.places) if (pl.id === place) pl.ownerId = id(owner);
+  }
 
-  // Everyone knows their place around the Elder and the Captain; workmates rub along.
-  const elder = id('Elder Bai Songhe');
-  const captain = id('Captain Yue Feng');
+  // Everyone knows their place around the Chief and the Captain; workmates rub along.
+  const chief = id(spec.chief);
+  const captain = id(spec.captain);
   for (let a = 1; a < state.people.length; a++) {
-    if (a !== elder) adjustTie(state, a, elder, { respect: 40, trust: 20 });
+    if (a !== chief) adjustTie(state, a, chief, { respect: 40, trust: 20 });
     if (a !== captain) adjustTie(state, a, captain, { respect: 30, trust: 15, fear: 10 });
     for (let b = a + 1; b < state.people.length; b++) {
       if (state.people[a].work === state.people[b].work) bond(state, a, b, { affection: 20, trust: 20 });
     }
   }
-  relate(state, id('Tian Da'), id('Tian Er'), 'sibling');
-  relate(state, id('Lin Fu'), id('Lin Song'), 'sibling');
-  relate(state, id('Mu Jiang'), id('Zhu Ping'), 'friend');
-  relate(state, id('Auntie Mai Xiang'), id('Madam Hu'), 'friend');
-  relate(state, id('Lin Fu'), id('Shi Tou'), 'rival');
-  bond(state, id('Luo Gang'), id('Han Shan'), { affection: 35, trust: 40 });
-  bond(state, id('Luo Gang'), captain, { respect: 25, trust: 25 }, { respect: 20, trust: 30 });
-  bond(state, id('Tie Dachui'), id('Madam Hu'), { affection: 35, romance: 32, trust: 25 }, { affection: 30, romance: 28, trust: 20 });
-  bond(state, id('Tian Er'), id('He Miao'), { affection: 40, romance: 38, trust: 30 }, { affection: 40, romance: 42, trust: 35 });
-  bond(state, id('Han Shan'), captain, { affection: 50, romance: 60, respect: 40, trust: 30 }, { affection: 15, respect: 20, trust: 30 });
-  adjustTie(state, elder, id('Steward Wen Zhu'), { trust: 50, respect: 30 });
-  adjustTie(state, id('Steward Wen Zhu'), elder, { trust: -10, respect: -30 });
-
-  // Three buried secrets.
-  addFact(state, { verb: 'skims', subject: id('Steward Wen Zhu'), knowers: [id('Steward Wen Zhu'), id('Madam Hu')] });
-  addFact(state, { verb: 'loves', subject: id('Han Shan'), object: captain, knowers: [id('Han Shan'), id('Luo Gang')] });
-  addFact(state, {
-    verb: 'memory', subject: id('Lin Fu'), object: id('Shi Tou'), kind: 'secret', valence: -35, weight: 50,
-    tpl: "{S} [gambled away] {O}'s whole season of wages at dice and never repaid a coin",
-    knowers: [id('Lin Fu'), id('Shi Tou'), id('Kuang Liang')],
-  });
+  for (const t of spec.ties) {
+    if (t.op === 'relate') relate(state, id(t.a), id(t.b), t.kind);
+    else if (t.op === 'bond') bond(state, id(t.a), id(t.b), t.ab, t.ba);
+    else adjustTie(state, id(t.from), id(t.to), t.delta);
+  }
+  for (const s of spec.facts) {
+    const knowers: PersonId[] = [];
+    if (s.knowers === 'everyone') for (let i = 1; i < state.people.length; i++) knowers.push(i);
+    else for (const k of s.knowers) knowers.push(id(k));
+    const f: FactSpec = { verb: s.verb, subject: id(s.subject), knowers };
+    if (s.object !== undefined) f.object = id(s.object);
+    if (s.place !== undefined) f.place = s.place;
+    if (s.detail !== undefined) f.detail = s.detail;
+    if (s.kind !== undefined) f.kind = s.kind;
+    if (s.tpl !== undefined) f.tpl = s.tpl;
+    if (s.secret !== undefined) f.secret = s.secret;
+    if (s.valence !== undefined) f.valence = s.valence;
+    if (s.weight !== undefined) f.weight = s.weight;
+    addFact(state, f);
+  }
   state.day = 1;
+  if (spec.words) state.words = { ...spec.words };
   settleTrust(state);
   return state;
+}
+
+// ---------------------------------------------------------------- the first village
+
+/** Emerald Hollow's places and people, under the names the engine has always exported. */
+export const villagePlaces = emeraldHollowPlaces;
+export const VILLAGE_CAST = EMERALD_HOLLOW_CAST;
+
+/** Emerald Hollow: the 17 villagers of Milestone 1. */
+export function createVillage(seed = 1): SocialState {
+  return createSociety(EMERALD_HOLLOW_SOCIETY, seed);
 }
 
 export interface GhostScenario {

@@ -11,7 +11,7 @@
  */
 
 import { openCrimeOf } from './crime';
-import { believes, describeFact, involves } from './facts';
+import { believes, describeFact, impersonal, involves } from './facts';
 import { div, hash32 } from './rng';
 import {
   CRIME_TALK, CROOK_VEILED, SOURCE_LINES, WHERE_LINES, DEFIANT, GRIEF_HELD, HUSH_ALLY, HUSH_CROOK, HUSH_LOVER, HUSH_RIVAL, LOVER_DENIED, PRAISE_NEARBY,
@@ -79,6 +79,7 @@ export function isAllyOf(state: SocialState, w: PersonId, id: PersonId): boolean
  * from anyone who is not already in on it.
  */
 export function blockerOf(state: SocialState, f: Fact, bystanders: PersonId[], strict: boolean): PersonId {
+  if (impersonal(f)) return -1;
   for (let i = 0; i < bystanders.length; i++) {
     const w = bystanders[i];
     const touchy = f.secret || f.valence < 0;
@@ -466,7 +467,7 @@ export function voiceWhere(state: SocialState, speakerId: PersonId, aboutId: Per
 
 /** "How do you know that?": first-hand, from someone, or not true at all. */
 export function voiceSource(state: SocialState, speakerId: PersonId, f: Fact, how: 'saw' | 'heard' | 'lie', source: Part | null, salt: number): Part[] {
-  const mine = f.subject === speakerId;
+  const mine = f.subject === speakerId && !impersonal(f);
   const q = { ...plainSlots(state, speakerId, f.subject, salt), source, fact: f };
   return renderLine(pick(SOURCE_LINES[mine && how === 'saw' ? 'mine' : how][person(state, speakerId).voice], salt, 41), q);
 }

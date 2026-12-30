@@ -52,6 +52,9 @@ export const VERBS: Record<FactVerb, VerbInfo> = {
   humiliated: { kind: 'memory', tpl: '{S} [humiliated] {O} in public', valence: -30, weight: 35 },
   lied_to: { kind: 'memory', tpl: '{S} [lied to] {O}', valence: -35, weight: 40 },
   needs_repair: { kind: 'need', tpl: '{P} [lay in ruins], waiting on a repair', valence: 0, weight: 20 },
+  exposed: { kind: 'deed', tpl: '{S} [exposed] {O} before the court', valence: 45, weight: 60 },
+  rose_to_chief: { kind: 'deed', tpl: '{S} [rose to Chief] of {D}', valence: 20, weight: 65 },
+  tidings: { kind: 'rumor', tpl: 'The road [brought word] that {D}', valence: 0, weight: 45, communal: true },
 };
 
 export interface FactSpec {
@@ -73,6 +76,8 @@ export interface FactSpec {
   valence?: number;
   weight?: number;
   communal?: boolean;
+  /** Brought in by a carrier from another town (see `Fact.afar`). */
+  afar?: boolean;
 }
 
 export function addFact(state: SocialState, spec: FactSpec): Fact {
@@ -98,6 +103,7 @@ export function addFact(state: SocialState, spec: FactSpec): Fact {
     communal: spec.communal ?? info.communal ?? false,
     resolved: false,
   };
+  if (spec.afar) f.afar = true;
   state.facts.push(f);
   const knowers = spec.knowers ?? [];
   for (let i = 0; i < knowers.length; i++) learnFact(state, knowers[i], f.id, spec.firsthand === false ? knowers[0] : -1);
@@ -175,8 +181,17 @@ export function focusOf(f: Fact): PersonId {
   return f.verb === 'saw_ghost' && f.object !== null ? f.object : f.subject;
 }
 
+/**
+ * Word of the wider world (a famine two days down the road, a tariff). Its `subject` is only
+ * whoever first had it in this town: nobody here did it, so nobody is blamed, thanked, shielded
+ * or shamed by it.
+ */
+export function impersonal(f: Fact): boolean {
+  return f.verb === 'tidings';
+}
+
 export function involves(f: Fact, pid: PersonId): boolean {
-  return f.subject === pid || f.object === pid;
+  return !impersonal(f) && (f.subject === pid || f.object === pid);
 }
 
 // ---------------------------------------------------------------- rendering
@@ -358,13 +373,13 @@ export function verifyClaim(state: SocialState, speakerId: PersonId, listenerId:
   const lies = countMemories(state, listenerId, origin, 'lied_to');
   if (lies > 0) add('Has caught them lying before', -20 * lies);
   if (!extraordinary && (origin === speakerId || person(state, speakerId).heardFrom[claim.id] === -1)) {
-    add('Says they saw it themselves', 10);
+    add(claim.afar ? 'Word a carrier brought in' : 'Says they saw it themselves', 10);
     if (L.isGuard && claim.valence <= -40) add('Duty: the watch must take a witness seriously', 10);
   }
 
   // Emotional stake: people believe what they ache (or dread) to believe.
   const focus = focusOf(claim);
-  if (focus !== listenerId) {
+  if (focus !== listenerId && !impersonal(claim)) {
     const tf = peekTie(state, listenerId, focus);
     const fname = nameOf(state, focus);
     if (extraordinary) {

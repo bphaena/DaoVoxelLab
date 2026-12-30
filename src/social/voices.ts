@@ -6,7 +6,7 @@
  */
 
 import { hash32 } from './rng';
-import type { EscalateMove, FlatterTarget, MockTarget, VoiceId, WantId } from './types';
+import type { EscalateMove, FlatterTarget, MockTarget, TownWords, VoiceId, WantId } from './types';
 
 type Lines = Record<VoiceId, string | string[]>;
 
@@ -530,6 +530,21 @@ export function say(voice: VoiceId, key: LineKey, salt: number, x?: string): str
   const entry: string | string[] = LINES[key][voice];
   const line = typeof entry === 'string' ? entry : entry[hash32(salt, key.length, voice.length) % entry.length];
   return x === undefined ? line : line.split('{x}').join(x);
+}
+
+/**
+ * A spoken line in this town's own words. Every line in the engine is written once, in stock
+ * wording; a town whose spec carries `words.say` swaps the stock phrases for its own ("the
+ * Elder" -> "the Forge-Matron"). A town without any says the line as written.
+ */
+export function inTownWords(words: TownWords | undefined, line: string): string {
+  const swaps = words ? words.say : undefined;
+  if (!swaps) return line;
+  let out = line;
+  for (let i = 0; i < swaps.length; i++) {
+    if (out.indexOf(swaps[i][0]) >= 0) out = out.split(swaps[i][0]).join(swaps[i][1]);
+  }
+  return out;
 }
 
 export const FLATTER_FRAGMENT: Record<FlatterTarget, string> = {

@@ -395,7 +395,7 @@ export class Society {
         case 'chiefChanged':
           if (e.holder === PLAYER) {
             this.ctx.audio.play('repairComplete', 0.9, 0.8);
-            this.toast('YOU ARE VILLAGE CHIEF · the Chief\'s Desk is yours at the Jade Cloud Pavilion ([O] from the Ledger)', 'good');
+            this.toast(`YOU ARE VILLAGE CHIEF · the Chief's Desk is yours at the ${this.bridge.placeName('hall')} ([O] from the Ledger)`, 'good');
           }
           break;
         case 'commissionDone':
@@ -455,7 +455,7 @@ export class Society {
             avatars[e.guard]?.emote('alert', 3);
           }
           if (e.suspect === PLAYER) this.toast('REPORTED · someone told the watch what you did', 'bad');
-          else if (e.caseId >= 0) this.toast(`CHARGE FILED · ${e.text} — the court will hear it at the Jade Cloud Pavilion`, 'neutral');
+          else if (e.caseId >= 0) this.toast(`CHARGE FILED · ${e.text} — the court will hear it at the ${this.bridge.placeName('hall')}`, 'neutral');
           break;
         case 'heat':
           this.toast(`HEAT +${e.amount} · ${e.text}`, 'bad');
@@ -592,7 +592,7 @@ export class Society {
           if (input.pressed('KeyP')) this.payFine();
           else if (input.pressed('KeyK')) this.surrender();
         }
-      } else lines.push(`Find a guard or the Jade Cloud Pavilion to pay ${q.fine} coin or surrender`);
+      } else lines.push(`Find a guard or the ${this.bridge.placeName('hall')} to pay ${q.fine} coin or surrender`);
       if (hostile) lines.push('Beaten down while WANTED = dragged to the cell');
       this.hud.law = { tone: hostile ? 'bad' : 'neutral', title: hostile ? 'WANTED' : 'THE WATCH IS LOOKING AT YOU', lines };
       return;
@@ -602,7 +602,7 @@ export class Society {
     if (hearing) {
       this.hud.law = {
         tone: 'neutral', title: hearing.state === 'hearing' ? 'COURT IN SESSION' : `COURT AT ${clockString(hearing.hearingAt)}`,
-        lines: [`${this.nameOf(hearing.suspect)}: ${hearing.label}`, 'Jade Cloud Pavilion'],
+        lines: [`${this.nameOf(hearing.suspect)}: ${hearing.label}`, this.bridge.placeName('hall')],
       };
       return;
     }
@@ -610,7 +610,7 @@ export class Society {
     if (el) {
       this.hud.law = {
         tone: 'neutral', title: `VOTE FOR THE SEAT · closes ${clockString(el.closesAt)}`,
-        lines: [el.candidates.map((c) => (c === PLAYER ? 'You' : this.nameOf(c))).join('  vs  '), el.candidates.indexOf(PLAYER) >= 0 ? 'Win them over before the count' : 'Talk to the Elder to stand'],
+        lines: [el.candidates.map((c) => (c === PLAYER ? 'You' : this.nameOf(c))).join('  vs  '), el.candidates.indexOf(PLAYER) >= 0 ? 'Win them over before the count' : 'Talk to the Chief to stand'],
       };
       return;
     }

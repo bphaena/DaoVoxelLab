@@ -5,7 +5,7 @@
  */
 
 import { isVictim, trustCap, trustCeiling, trustCrater, holdsOffice } from './crime';
-import { addFact, believes, describeFact, factOf, factText, isCrime, knows, learnFact, noteDoubt, partsText, verifyClaim } from './facts';
+import { addFact, believes, describeFact, factOf, factText, impersonal, isCrime, knows, learnFact, noteDoubt, partsText, verifyClaim } from './facts';
 import { clamp, div } from './rng';
 import {
   addKin, adjustTie, badgeOf, emit, hasKin, isBloodKin, kinKinds, log, nameIn, nameOf, peekTie, person, placeOf, possOf,
@@ -112,7 +112,13 @@ export function wed(state: SocialState, a: PersonId, b: PersonId): Fact {
 export function onLearn(state: SocialState, pid: PersonId, f: Fact, fromId: PersonId): Badge[] {
   const L = person(state, pid);
   const badges: Badge[] = [];
-  if (L.isPlayer || !L.alive || f.subject === pid) return badges;
+  if (L.isPlayer || !L.alive) return badges;
+  if (impersonal(f)) {
+    // Word from the road: it lifts or sinks the mood (hardest for those who answer for the town), and no tie moves.
+    shiftMood(state, pid, div(f.valence * (holdsOffice(L) ? 8 : 5), 25));
+    return badges;
+  }
+  if (f.subject === pid) return badges;
   const S = f.subject;
   const O = f.object;
   const push = (label: string, about: PersonId, applied: TieDelta, tone: Badge['tone']) => {
@@ -238,6 +244,32 @@ export function onLearn(state: SocialState, pid: PersonId, f: Fact, fromId: Pers
     }
     case 'weirded': {
       push(`Wary of ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { respect: -4, trust: -3 }), 'bad');
+      break;
+    }
+    case 'exposed': {
+      // Whoever brings a true charge earns the regard of the lawful; the crooked mark them and keep their distance.
+      const honor = L.sliders.honor;
+      if (O === pid) {
+        // ...and whoever was exposed does not forget who did it.
+        push(`Resents ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { affection: -25, trust: -20, fear: 8 }), 'bad');
+      } else if (holdsOffice(L) || honor >= 30) {
+        push(`Respects ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { respect: 10 + div(Math.max(0, honor), 10), trust: 6 }), 'good');
+      } else if (honor <= -30) {
+        push(`Wary of ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { respect: 2, trust: -6, fear: 6 }), 'bad');
+      } else {
+        push(`Approves of ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { respect: 4 }), 'good');
+      }
+      break;
+    }
+    case 'rose_to_chief': {
+      // A seat is standing. Everyone marks it; whoever holds a seat of their own weighs a new peer.
+      if (L.role === 'Chief') {
+        const proud = L.traits.indexOf('proud') >= 0;
+        push(proud ? `Measures ${nameIn(state, S)} as a rival` : `Greets ${nameIn(state, S)} as a peer`, S,
+          adjustTie(state, pid, S, proud ? { respect: 12, trust: -8, affection: -6 } : { respect: 12, trust: 4 }), proud ? 'neutral' : 'good');
+      } else {
+        push(`Looks up to ${nameIn(state, S)}`, S, adjustTie(state, pid, S, { respect: 8 + (L.wants.indexOf('status') >= 0 ? 4 : 0) }), 'good');
+      }
       break;
     }
     case 'confided':
@@ -393,7 +425,7 @@ export function addHeat(state: SocialState, suspectId: PersonId, amount: number)
 
 /**
  * A guard who believes a crime acts on it: raises heat, briefs the rest of the watch and, for
- * a villager suspect, hauls them before the Elder. Returns the severity.
+ * a villager suspect, hauls them before the Chief. Returns the severity.
  */
 export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: PersonId, f: Fact): number {
   if (!isCrime(f)) return 0;
@@ -415,7 +447,7 @@ export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: Pe
     // A real court sits in this village: the guard files the charge and the bench does the rest.
     f.secret = false;
     shiftMood(state, suspect, -20);
-    log(state, guardId, suspect, 'Justice', `${guard.name} wrote up a charge against ${S.name}: ${factText(state, f)}. The court at the pavilion will hear it.`, [], ['justice', 'crime']);
+    log(state, guardId, suspect, 'Justice', `${guard.name} wrote up a charge against ${S.name}: ${factText(state, f)}. The court at ${state.words?.court ?? 'the pavilion'} will hear it.`, [], ['justice', 'crime']);
     adjustTie(state, suspect, guardId, { fear: 15, affection: -10 });
     for (let i = 0; i < state.people.length; i++) {
       const J = state.people[i];

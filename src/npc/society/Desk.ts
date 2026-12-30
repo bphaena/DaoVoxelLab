@@ -219,7 +219,7 @@ export class ChiefDesk {
 
     const sup = bridge.support();
     V.title = "THE CHIEF'S DESK";
-    V.subtitle = `Jade Cloud Pavilion · you hold the seat · ${sup.backers}/${sup.voters} villagers stand behind you`;
+    V.subtitle = `${bridge.placeName('hall')} · you hold the seat · ${sup.backers}/${sup.voters} villagers stand behind you`;
     V.sections = sections;
     V.footer = this.message || 'Esc to close';
     V.serial++;

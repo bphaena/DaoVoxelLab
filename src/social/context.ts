@@ -15,7 +15,7 @@
  * grievance does not open every conversation.
  */
 
-import { believes, involves, knownFactsOf } from './facts';
+import { believes, impersonal, involves, knownFactsOf } from './facts';
 import { hasKin, kinSince, peekTie, person } from './ties';
 import { MAX_AIRED } from './types';
 import type { Fact, FactId, FactVerb, PersonId, SocialState } from './types';
@@ -41,7 +41,11 @@ export interface Concern {
 }
 
 /** Events big enough to be the first thing out of someone's mouth. */
-const CRISIS_VERBS: readonly FactVerb[] = ['blew_up', 'damaged', 'assaulted', 'stole_from', 'repaired', 'slew', 'defended', 'kissed'];
+const CRISIS_VERBS: readonly FactVerb[] = [
+  'blew_up', 'damaged', 'assaulted', 'stole_from', 'repaired', 'slew', 'defended', 'kissed', 'exposed', 'rose_to_chief', 'tidings',
+];
+/** Word from elsewhere is a crisis only when it is plainly good or bad news; the rest is ordinary gossip. */
+const TIDINGS_STIR = 20;
 /** How long a crisis stays the talk of the village. */
 const CRISIS_DAYS = 6;
 /** Bonds made on the first day are the authored backstory, not news. */
@@ -130,17 +134,29 @@ export function concernsOf(
   for (let i = 0; i < known.length; i++) {
     const f = known[i];
     if (CRISIS_VERBS.indexOf(f.verb) < 0 || state.day - f.day > CRISIS_DAYS) continue;
-    if (f.subject === speakerId || !believes(state, speakerId, f.id)) continue;
+    if (!believes(state, speakerId, f.id)) continue;
+    // Word from the road is nobody's doing: whoever knows it talks of it, and blames no one.
+    const news = impersonal(f);
+    if (news ? Math.abs(f.valence) < TIDINGS_STIR : f.subject === speakerId) continue;
     const mine = f.object === speakerId || (f.place !== null && (f.place === me.work || f.place === me.home));
+    // A good deed to the town was no kindness to the one it was done to: the exposed do not give thanks.
+    const sore = f.verb === 'exposed' && f.object === speakerId;
     let kind: ConcernKind;
-    if (f.subject === listenerId) {
-      if (f.valence < 0) {
+    if (news) {
+      kind = f.valence < 0 ? 'crisis_bad' : 'crisis_good';
+    } else if (sore && f.subject !== listenerId) {
+      continue;
+    } else if (f.subject === listenerId) {
+      if (f.valence < 0 || sore) {
         // The meek do not confront someone who frightens them.
         if (toListener.fear >= 50 && me.sliders.boldness < 40) continue;
         kind = 'blame';
       } else {
         if (toListener.affection < -20) continue;
-        kind = 'thanks';
+        // One Chief does not cheer another into a seat.
+        if (f.verb === 'rose_to_chief' && me.role === 'Chief') continue;
+        // Thanks are for what was done for us. A seat won, or a deed done in another town, is simply good to hear.
+        kind = f.afar || f.verb === 'rose_to_chief' ? 'crisis_good' : 'thanks';
       }
     } else {
       // A secret stays a secret: only vent it to someone they would tell anyway.
@@ -150,8 +166,8 @@ export function concernsOf(
       kind = f.valence < 0 ? 'crisis_bad' : 'crisis_good';
     }
     push({
-      tier: 2, kind, aboutId: f.subject, factId: f.id,
-      score: f.weight + (mine ? 30 : 0) + (f.subject === listenerId ? 25 : 0) + (CRISIS_DAYS - (state.day - f.day)) * 4,
+      tier: 2, kind, aboutId: news ? null : f.subject, factId: f.id,
+      score: f.weight + (mine ? 30 : 0) + (!news && f.subject === listenerId ? 25 : 0) + (CRISIS_DAYS - (state.day - f.day)) * 4,
       key: concernKey('fact', listenerId, f.id), again: -1,
     });
   }

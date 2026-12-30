@@ -8,7 +8,7 @@
  * identical rules, and every action lands in the chronicle.
  */
 
-import { addFact, believes, factText, focusOf, involves, isCrime, knownFactsOf, pruneFacts } from './facts';
+import { addFact, believes, factText, focusOf, impersonal, involves, isCrime, knownFactsOf, pruneFacts } from './facts';
 import { duelReady, speak } from './legoTalk';
 import { actOnCrime, canReopen, makeFriends, makePeace, makeRivals, onLearn, roomForRival, settleTrust } from './react';
 import { clamp, div, hash32, rngInt, rngShuffle } from './rng';
@@ -224,7 +224,7 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
   }
 
   // ---- the player: only kind things come looking for you
-  if (player.alive) {
+  if (player.alive && !state.playerAway) {
     const tp = peekTie(state, pid, player.id);
     if (tp.romance >= 35 && !committedElsewhere(state, pid, player.id)) {
       offer('Flirt', player.id, new Scorer().add('Smitten with you', div(tp.romance, 2)).add('Boldness', div(s.boldness, 6)),
@@ -251,7 +251,7 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
     const culprit = f.subject;
 
     const goodDeed = f.verb === 'repaired' || f.verb === 'slew' || f.verb === 'defended';
-    if (!done && goodDeed && f.valence >= 30 && culprit !== pid && person(state, culprit).alive) {
+    if (!done && goodDeed && f.valence >= 30 && culprit !== pid && person(state, culprit).alive && !(state.playerAway && culprit === player.id)) {
       const mineToo = f.object === pid || (f.place !== null && (me.work === f.place || me.home === f.place || placeOf(state, f.place).ownerId === pid));
       if (mineToo || (f.communal && s.warmth >= 0)) {
         offer('ThankBenefactor', culprit, new Scorer().add('A good turn deserves thanks', 40).add('It was done for me', mineToo ? 10 : 0)
@@ -301,14 +301,16 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
     if (f.weight < 20 || f.verb === 'confided') continue;
     if (involves(f, pid) && f.valence < 0 && !ownLie) continue;
     const tf = peekTie(state, pid, focus);
+    // Word from the road has no one in it to spare or to spite.
+    const personal = !impersonal(f);
     const base = new Scorer().add('Juicy', div(f.weight, 2)).add('Loves gossip', has(me, 'gossip') ? 20 : 0).add('Stale', -clamp((state.day - f.day) * 2, 0, 60))
       .add('Sworn to secrecy', f.secret && s.honor > 0 ? -div(s.honor, 2) - 10 : 0)
-      .add('Would hurt someone dear', f.valence < 0 && tf.affection >= 40 ? -60 : 0)
-      .add('Would hurt someone they dislike', f.valence < 0 && tf.affection <= -20 ? 15 : 0)
+      .add('Would hurt someone dear', personal && f.valence < 0 && tf.affection >= 40 ? -60 : 0)
+      .add('Would hurt someone they dislike', personal && f.valence < 0 && tf.affection <= -20 ? 15 : 0)
       .add('Proud of it', ownLie ? 10 : 0).add('Not one for chatter', -12);
     for (let k = 0; k < present.length; k++) {
       const T = present[k];
-      if (T.knownFacts.has(f.id) || T.unsure.has(f.id) || T.id === focus) continue;
+      if (T.knownFacts.has(f.id) || T.unsure.has(f.id) || (personal && T.id === focus)) continue;
       const t = peekTie(state, pid, T.id);
       if (t.affection < -10) continue;
       const total = base.score + div(t.affection, 5) + div(t.trust, 5) + (T.group === me.group ? 4 : 0);

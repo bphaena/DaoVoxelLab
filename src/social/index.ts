@@ -26,15 +26,15 @@ export {
   log, nameOf, overhearers, peekTie, person, placeOf, presentAt, recalls, remember, shiftMood, spouseOf, stanceOf, tieOf,
 } from './ties';
 export {
-  VERBS, addFact, believes, describeFact, factOf, factText, findFact, focusOf, involves, isCrime, knownFactsOf, knows,
+  VERBS, addFact, believes, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
   learnFact, livingKnowers, materializeClaim, partsText, pruneFacts, verifyClaim,
 } from './facts';
 export type { FactSpec, Pov } from './facts';
 export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, roomForRival, tellFact, wed } from './react';
 export type { TellResult } from './react';
 export {
-  DAY_LINES, FLATTER_FRAGMENT, LINES, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, ROLE_CLASSES, ROLE_FORBIDDEN, VOICE_BLURB, WANT_LINES, roleClassOf,
-  roleLineIssues, say, wantLine,
+  DAY_LINES, FLATTER_FRAGMENT, LINES, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, ROLE_CLASSES, ROLE_FORBIDDEN, VOICE_BLURB, WANT_LINES, inTownWords,
+  roleClassOf, roleLineIssues, say, wantLine,
 } from './voices';
 export type { LineKey, RoleClass } from './voices';
 // Two different questions: `stanceOf(state, a, b)` (ties.ts) is the one-word attitude the 3D world reacts to;
@@ -52,9 +52,12 @@ export { duelReady, explain, finishDuel, followUps, relevantAskTopics, shareGate
 export type { RelevantTopics, ShareGate } from './legoTalk';
 export {
   EXCLUSIVE, TRAIT_RULES, VILLAGE_CAST, VOICE_RULES, WANT_RULES, addPerson, createGhostScenario, createRandomVillage,
-  createState, createVillage, findContradictions, generatePerson, relate, villagePlaces,
+  createSociety, createState, createVillage, findContradictions, generatePerson, relate, villagePlaces,
 } from './cast';
-export type { GhostScenario, PersonSpec } from './cast';
+export type { FactSeed, GhostScenario, PersonSpec, SocietySpec, TieOp } from './cast';
+export { EMERALD_HOLLOW_SOCIETY } from './casts/emeraldHollow';
+export { REDSTONE_GORGE_SOCIETY } from './casts/redstoneGorge';
+export { SOCIETIES, societyOf } from './casts/index';
 export { ALL_CARDS, actNpc, advanceDay, advanceDays, advancePhase, endOfDay, positionPeople, runPhase, scoreCards, supperPlace } from './brain';
 export type { CardId, CardOption } from './brain';
 export { applyWorldEvent, stakeholders } from './events';

@@ -1,5 +1,6 @@
 /**
- * The bridge between the two pure halves of the village:
+ * The bridge between the two pure halves of ONE town (a realm has one bridge per settlement;
+ * `WorldBridge` owns them and carries the news between them):
  *
  *   src/sim     who is where, who owns which coin, the courts, the cell, the Chief's seat
  *   src/social  who knows what, who feels what about whom, what they say and do about it
@@ -25,10 +26,13 @@
  */
 import type { CourtCase, Election, Party, SimEvent, VillageSim } from '../sim';
 import { DAY, PLAYER, TREASURY, dayOf, minuteOfDay } from '../sim';
-import type { Block, Fact, Part, PersonId, Reply, SocialEffect, SocialState, Stance, Suggestion, Suggestions } from '../social';
+import type {
+  Block, Fact, FactVerb, Part, PersonId, Reply, SocialEffect, SocialState, SocietySpec, Stance, Suggestion, Suggestions,
+} from '../social';
 import {
-  actNpc, actOnCrime, addFact, adjustTie, applyWorldEvent, createVillage, deserialize, div, drainEffects, endOfDay, factText,
-  followUps, isCrime, log, onLearn, openCrimeOf, partsText, peekTie, rngShuffle, serialize, speak, stanceOf, stateHash, suggestBlocks,
+  EMERALD_HOLLOW_SOCIETY, actNpc, actOnCrime, addFact, adjustTie, applyWorldEvent, believes, createSociety, deserialize, div,
+  drainEffects, endOfDay, factText, followUps, isCrime, learnFact, log, onLearn, openCrimeOf, partsText, peekTie, roleClassOf,
+  rngShuffle, serialize, societyOf, speak, stanceOf, stateHash, suggestBlocks, tellFact,
 } from '../social';
 
 // ------------------------------------------------------------------ ids
@@ -82,6 +86,40 @@ interface BridgeState {
   turnsTaken: number;
   coinToTreasury: number;
   coinDiscarded: number;
+  /** Story key -> the local fact word from the road was minted as (absent until the first news arrives). */
+  heard?: Record<string, number>;
+}
+
+/** What a saved bridge is restored from (`SocialBridge.serialize()`). */
+export interface SavedBridge {
+  social: string;
+  bridge: string;
+}
+
+/**
+ * Word from another town, ready to become a fact of this one. Every id in the fact is local:
+ * the player is this town's player, and anyone or anything foreign is free text in `detail`.
+ */
+export interface Tidings {
+  /** The same story under the same key is one fact: a second carrier adds support, not a duplicate. */
+  key: string;
+  verb: FactVerb;
+  /** The player did it (a deed, a crime). Otherwise nobody here did: the fact is impersonal. */
+  aboutPlayer: boolean;
+  detail: string;
+  tpl?: string;
+  valence?: number;
+  weight?: number;
+  /** Who brought it, as the chronicle should name them ("The Green Banner caravan"). */
+  carrier: string;
+}
+
+export interface TidingsResult {
+  factId: number;
+  /** False when the town had this story already and the carrier only added support. */
+  fresh: boolean;
+  /** People who came to believe it from this telling. */
+  told: number;
 }
 
 const DAY_TURNS: [number, number] = [390, 1020]; // 06:30 - 17:00
@@ -95,7 +133,17 @@ const HUSH_DAYS = 14;
 const HUSH_EARLY = 90;
 const HUSH_LATE = 20;
 const ROAD = 'road';
+/** Where the player is while they are in another town: a place of this society nobody else ever stands in. */
+const AFAR = 'afar';
+/** A story heard again within this many days is the same story; later than that it is news again. */
+const STORY_DAYS = 8;
+/** Where a carrier's news is told aloud: the inn and the market square. */
+const NEWS_PLACES: readonly string[] = ['inn', 'plaza'];
 
+/**
+ * Street places the sim has and a society spec may leave out. The name comes from the sim's own
+ * layout when it has one; these are the fallbacks.
+ */
 const EXTRA_PLACES: { id: string; name: string; blurb: string }[] = [
   { id: 'plaza', name: 'Central Plaza', blurb: 'The crossroads, the well, and the Needs Board.' },
   { id: 'gate', name: 'South Gate', blurb: 'Where the road leaves the village.' },
@@ -125,13 +173,21 @@ export class SocialBridge {
   private mute = false;
   private depth = 0;
 
-  constructor(sim: VillageSim, saved?: { social: string; bridge: string }) {
+  /**
+   * One bridge per settlement: the settlement's sim, and its society.
+   *
+   * `society` may be a fresh `SocialState` (from `createSociety`), a `SocietySpec` to raise one
+   * from with the sim's seed, or a saved bridge. Left out, the society written for a town of the
+   * sim's name is raised (`societyOf(sim.name)`; Emerald Hollow's when nobody wrote one).
+   */
+  constructor(sim: VillageSim, society?: SocialState | SocietySpec | SavedBridge) {
     this.sim = sim;
-    if (saved) {
-      this.social = deserialize(saved.social);
-      this.st = JSON.parse(saved.bridge) as BridgeState;
+    if (society && 'bridge' in society) {
+      this.social = deserialize(society.social);
+      this.st = JSON.parse(society.bridge) as BridgeState;
     } else {
-      this.social = createVillage(sim.state.seed);
+      this.social = society && 'people' in society ? society
+        : createSociety(society ?? societyOf(sim.name) ?? EMERALD_HOLLOW_SOCIETY, sim.state.seed);
       this.st = {
         minute: sim.state.minute, turns: [], throttle: {}, caseFact: {}, pendingDuel: -1, playerPlace: 'plaza',
         turnsTaken: 0, coinToTreasury: 0, coinDiscarded: 0,
@@ -153,7 +209,7 @@ export class SocialBridge {
     }
     for (let i = 0; i < EXTRA_PLACES.length; i++) {
       const x = EXTRA_PLACES[i];
-      if (!this.hasPlace(x.id)) soc.places.push({ id: x.id, name: x.name, kind: 'public', ownerId: null, blurb: x.blurb });
+      if (!this.hasPlace(x.id)) soc.places.push({ id: x.id, name: this.simPlaceName(x.id) ?? x.name, kind: 'public', ownerId: null, blurb: x.blurb });
     }
     for (let i = 0; i < S.villagers.length; i++) {
       const v = S.villagers[i], p = soc.people[i + 1];
@@ -166,7 +222,7 @@ export class SocialBridge {
     soc.effects = [];
   }
 
-  serialize(): { social: string; bridge: string } {
+  serialize(): SavedBridge {
     return { social: serialize(this.social), bridge: JSON.stringify(this.st) };
   }
 
@@ -201,6 +257,30 @@ export class SocialBridge {
     return this.hasPlace(id) ? id : ROAD;
   }
 
+  /** What the sim's layout calls a place, if it has it. */
+  private simPlaceName(id: string): string | null {
+    const P = this.sim.layout.places;
+    for (let i = 0; i < P.length; i++) if (P[i].id === id) return P[i].name;
+    return null;
+  }
+
+  /** What this town calls a place ("Jade Cloud Pavilion"). */
+  placeName(id: string): string {
+    const P = this.social.places;
+    for (let i = 0; i < P.length; i++) if (P[i].id === id) return P[i].name;
+    return this.simPlaceName(id) ?? id;
+  }
+
+  /** The town's name, as the sim's settlement carries it. */
+  get town(): string {
+    return this.sim.name;
+  }
+
+  /** Where the watch locks people up, as the town says it. */
+  private get cell(): string {
+    return this.social.words?.cell ?? 'the Watchtower cell';
+  }
+
   private placeIndex(id: string): number {
     const P = this.social.places;
     for (let i = 0; i < P.length; i++) if (P[i].id === id) return i;
@@ -232,12 +312,34 @@ export class SocialBridge {
     const me = soc.people[soc.playerId];
     me.coin = S.player.coin;
     me.at = this.hasPlace(this.st.playerPlace) ? this.st.playerPlace : ROAD;
+    if (soc.playerAway) me.group = -1; // no circle here has them in it
   }
 
-  /** Tell the bridge where the player is standing (a sim place id, or null for the open road). */
+  /** Tell the bridge where the player is standing (a sim place id, or null for the open road). They are in this town. */
   setPlayerPlace(place: string | null): void {
+    if (this.social.playerAway) delete this.social.playerAway;
     this.st.playerPlace = this.place(place);
     this.social.people[this.social.playerId].at = this.st.playerPlace;
+  }
+
+  /**
+   * The player has left for another town. They stay a person of this society (what people here
+   * think of them keeps), but nobody here can see, greet or overhear them until they come back
+   * (`setPlayerPlace`).
+   */
+  setPlayerAway(): void {
+    const soc = this.social;
+    if (!this.hasPlace(AFAR)) soc.places.push({ id: AFAR, name: 'the far end of the road', kind: 'public', ownerId: null, blurb: 'Out of sight and out of earshot.' });
+    soc.playerAway = true;
+    this.st.playerPlace = AFAR;
+    const me = soc.people[soc.playerId];
+    me.at = AFAR;
+    me.group = -1;
+  }
+
+  /** False while the player is in another town. */
+  get playerHere(): boolean {
+    return !this.social.playerAway;
   }
 
   // ---------------------------------------------------------------- the one door into the social engine
@@ -287,8 +389,9 @@ export class SocialBridge {
           if (delta[to] <= 0) g++;
           if (moved <= 0) break;
         }
-        // Coin that left a purse and reached nobody (a fine): the village chest takes it.
-        if (owe > 0) this.st.coinToTreasury += this.sim.transfer(partyOf(from), TREASURY, owe, 'fine');
+        // Coin that left a purse and reached nobody (a gift laid on the table): the village chest takes it.
+        // Booked as a gift, never as a fine: paying the watch closes a crime, and a present must not.
+        if (owe > 0) this.st.coinToTreasury += this.sim.transfer(partyOf(from), TREASURY, owe, 'gift');
       }
       // Coin from nowhere is not coin.
       for (let i = 0; i < gainers.length; i++) if (delta[gainers[i]] > 0) this.st.coinDiscarded += delta[gainers[i]];
@@ -498,7 +601,7 @@ export class SocialBridge {
         this.out.push({ type: 'notice', tone: 'neutral', text: `${S.villagers[e.suspect].name} is summoned to court: ${e.label}.` });
         break;
       case 'courtOpened':
-        this.out.push({ type: 'notice', tone: 'neutral', text: `Court is in session at the Jade Cloud Pavilion: ${S.villagers[e.suspect].name} stands accused.` });
+        this.out.push({ type: 'notice', tone: 'neutral', text: `Court is in session at the ${this.placeName('hall')}: ${S.villagers[e.suspect].name} stands accused.` });
         break;
       case 'verdict': {
         const sus = personOf(e.suspect), c = this.simCase(e.caseId);
@@ -513,16 +616,20 @@ export class SocialBridge {
             const pf = addFact(soc, { verb: 'punished', subject: mag, object: sus, aboutId: about ? about.id : null, knowers: all });
             soc.people[sus].status = Math.max(0, soc.people[sus].status - 10);
             const hours = Math.round(e.jailMin / 60);
-            log(soc, mag, sus, 'Court', `The court at the Jade Cloud Pavilion found ${who} guilty: ${e.label}. Fined ${e.fine} coin${e.jailMin > 0 ? ` and ${hours} hour${hours === 1 ? '' : 's'} in the Watchtower cell` : ''}.`, [], ['justice', 'crime', 'court']);
+            log(soc, mag, sus, 'Court', `The court at the ${this.placeName('hall')} found ${who} guilty: ${e.label}. Fined ${e.fine} coin${e.jailMin > 0 ? ` and ${hours} hour${hours === 1 ? '' : 's'} in ${this.cell}` : ''}.`, [], ['justice', 'crime', 'court']);
             for (let k = 0; k < all.length; k++) if (all[k] !== mag && all[k] !== sus) onLearn(soc, all[k], pf, mag);
             // Whoever brought a true charge is thanked for it; the Chief whose steward stole is not.
             if (e.reporter === PLAYER) {
               for (let k = 1; k < soc.people.length; k++) if (k !== sus) adjustTie(soc, k, soc.playerId, { respect: 10, trust: 8 });
+              // And it is a deed the town can speak of (and a carrier can take down the road). Everyone
+              // here saw the court sit, so nobody learns it twice: the thanks above are the reaction.
+              addFact(soc, { verb: 'exposed', subject: soc.playerId, object: sus, aboutId: about ? about.id : null, knowers: all });
             }
             const holder = S.office.holder;
             if (S.villagers[e.suspect].role === 'scribe' && holder >= 0 && holder !== e.suspect) {
               for (let k = 1; k < soc.people.length; k++) if (k !== personOf(holder)) adjustTie(soc, k, personOf(holder), { respect: -22, trust: -12 });
-              log(soc, personOf(holder), sus, 'Scandal', `The Chief's own steward had his hand in the chest. The village looks at ${soc.people[personOf(holder)].name} differently tonight.`, [], ['scandal', 'court']);
+              const their = soc.people[sus].sex === 'm' ? 'his' : soc.people[sus].sex === 'f' ? 'her' : 'their';
+              log(soc, personOf(holder), sus, 'Scandal', `The Chief's own ${soc.words?.steward ?? 'steward'} had ${their} hand in the chest. The village looks at ${soc.people[personOf(holder)].name} differently tonight.`, [], ['scandal', 'court']);
             }
           });
           this.out.push({ type: 'notice', tone: 'good', text: `Guilty: ${who} - fined ${e.fine} coin${e.jailMin > 0 ? ', sent to the cell' : ''}.` });
@@ -539,10 +646,10 @@ export class SocialBridge {
       }
       case 'jailed':
         if (e.who === PLAYER) {
-          log(soc, soc.playerId, null, 'Jail', `You were locked in the Watchtower cell (${e.reason}).`, [], ['justice', 'jail']);
-          this.out.push({ type: 'notice', tone: 'bad', text: 'You are locked in the Watchtower cell.' });
+          log(soc, soc.playerId, null, 'Jail', `You were locked in ${this.cell} (${e.reason}).`, [], ['justice', 'jail']);
+          this.out.push({ type: 'notice', tone: 'bad', text: `You are locked in ${this.cell}.` });
         } else {
-          log(soc, personOf(e.who), null, 'Jail', `${S.villagers[e.who].name} was marched to the Watchtower cell.`, [], ['justice', 'jail']);
+          log(soc, personOf(e.who), null, 'Jail', `${S.villagers[e.who].name} was marched to ${this.cell}.`, [], ['justice', 'jail']);
         }
         break;
       case 'released': {
@@ -566,7 +673,7 @@ export class SocialBridge {
         const el = S.office.election;
         if (el) this.sim.castBallots(this.ballots(el));
         const names = e.candidates.map((c) => (c === PLAYER ? 'you' : S.villagers[c].name)).join(' against ');
-        const why = e.reason === 'scandal' ? 'After the scandal, a' : e.reason === 'ambition' ? 'Steward Wen Zhu has demanded a' : e.reason === 'vacancy' ? 'The seat is empty: a' : 'A';
+        const why = e.reason === 'scandal' ? 'After the scandal, a' : e.reason === 'ambition' ? `${e.calledBy >= 0 ? S.villagers[e.calledBy].name : 'The Scribe'} has demanded a` : e.reason === 'vacancy' ? 'The seat is empty: a' : 'A';
         log(soc, e.calledBy === PLAYER ? soc.playerId : personOf(Math.max(0, e.calledBy)), null, 'Election', `${why} vote for Village Chief has been called: ${names}.`, [], ['election', 'chief']);
         this.out.push({ type: 'notice', tone: 'neutral', text: `A vote for Village Chief has been called: ${names}.` });
         break;
@@ -582,6 +689,8 @@ export class SocialBridge {
         if (e.holder === PLAYER) {
           soc.people[soc.playerId].status = Math.max(soc.people[soc.playerId].status, 90);
           log(soc, soc.playerId, null, 'Chief', `You are Village Chief now (${e.how}).`, [], ['chief']);
+          // A fact as well as a line in the chronicle: the town can talk about it, and so can the next town.
+          addFact(soc, { verb: 'rose_to_chief', subject: soc.playerId, detail: this.town, knowers: this.everyone() });
           this.out.push({ type: 'notice', tone: 'good', text: `You are the Village Chief (${e.how}).` });
         } else if (e.holder >= 0) {
           log(soc, personOf(e.holder), null, 'Chief', `${S.villagers[e.holder].name} is Village Chief now (${e.how}).`, [], ['chief']);
@@ -733,6 +842,111 @@ export class SocialBridge {
   /** Villager the player has a duel pending with, or -1. */
   get pendingDuel(): number {
     return this.st.pendingDuel < 0 ? -1 : this.st.pendingDuel - 1;
+  }
+
+  // ---------------------------------------------------------------- word from the road
+
+  /** Whoever keeps the inn (every carrier's first stop), or the best stand-in the town has. */
+  private newsKeeper(crowd: PersonId[]): PersonId {
+    const soc = this.social, me = soc.playerId;
+    for (let i = 1; i < soc.people.length; i++) {
+      const p = soc.people[i];
+      if (p.alive && roleClassOf(p.role, p.isGuard) === 'innkeeper') return i;
+    }
+    for (let i = 0; i < soc.places.length; i++) {
+      const owner = soc.places[i].ownerId;
+      if (soc.places[i].id === 'inn' && owner !== null && owner !== me && soc.people[owner].alive) return owner;
+    }
+    for (let i = 0; i < crowd.length; i++) if (crowd[i] !== me) return crowd[i];
+    const holder = this.sim.state.office.holder;
+    if (holder >= 0 && soc.people[personOf(holder)].alive) return personOf(holder);
+    for (let i = 1; i < soc.people.length; i++) if (soc.people[i].alive) return i;
+    return -1;
+  }
+
+  /** Everyone awake at the inn or in the market square right now (the player too, if they are standing there). */
+  private newsCrowd(): PersonId[] {
+    const soc = this.social, S = this.sim.state;
+    const out: PersonId[] = [];
+    for (let i = 0; i < soc.people.length; i++) {
+      const p = soc.people[i];
+      if (!p.alive || NEWS_PLACES.indexOf(p.at) < 0) continue;
+      if (p.isPlayer ? !soc.playerAway : this.awake(i - 1) && S.villagers[i - 1].planKind !== 'jailed') out.push(i);
+    }
+    return out;
+  }
+
+  /**
+   * A carrier has come in with word from another town. It becomes a fact of THIS town (minted
+   * here, with this town's ids) that the innkeeper has straight from the carrier, and it is told
+   * to whoever is at the inn or in the square through the same `tellFact` everyone's gossip uses:
+   * each listener judges it, and a guard who believes word of a crime acts on it. From there it
+   * is ordinary gossip. The same story from a second carrier mints nothing: someone who was not
+   * yet sure hears it first-hand and tells it again, so the doubters have now heard it twice.
+   */
+  hearTidings(t: Tidings): TidingsResult {
+    return this.run(() => {
+      const soc = this.social, me = soc.playerId;
+      const heard = this.st.heard ?? (this.st.heard = {});
+      // A story the town has forgotten is no longer a story it has heard.
+      for (const key of Object.keys(heard)) if (key !== t.key && !this.fact(heard[key])) delete heard[key];
+      const crowd = this.newsCrowd();
+      let f = heard[t.key] !== undefined ? this.fact(heard[t.key]) : null;
+      if (f && soc.day - f.day > STORY_DAYS) f = null;
+      const fresh = f === null;
+      let teller = -1;
+      if (f === null) {
+        teller = this.newsKeeper(crowd);
+        if (teller < 0) return { factId: -1, fresh: false, told: 0 };
+        f = addFact(soc, {
+          verb: t.verb, subject: t.aboutPlayer ? me : teller, detail: t.detail, tpl: t.tpl, valence: t.valence, weight: t.weight,
+          communal: t.aboutPlayer ? false : undefined, afar: true, knowers: t.aboutPlayer ? [teller, me] : [teller],
+        });
+        heard[t.key] = f.id;
+        // Whoever holds a seat elsewhere is somebody here too.
+        if (t.aboutPlayer && t.verb === 'rose_to_chief') soc.people[me].status = Math.max(soc.people[me].status, 75);
+        onLearn(soc, teller, f, -1);
+        log(soc, teller, null, 'News', `${t.carrier} brought word to ${soc.people[teller].name}: ${factText(soc, f)}.`, [], ['news', 'road']);
+      } else {
+        for (let i = 0; i < crowd.length && teller < 0; i++) if (crowd[i] !== me && !soc.people[crowd[i]].knownFacts.has(f.id)) teller = crowd[i];
+        if (teller >= 0) {
+          if (learnFact(soc, teller, f.id, -1)) onLearn(soc, teller, f, -1);
+        } else {
+          for (let i = 0; i < crowd.length && teller < 0; i++) if (crowd[i] !== me && believes(soc, crowd[i], f.id)) teller = crowd[i];
+          if (teller < 0) teller = this.newsKeeper(crowd);
+          if (teller < 0 || !believes(soc, teller, f.id)) return { factId: f.id, fresh: false, told: 0 };
+        }
+        log(soc, teller, null, 'News', `${t.carrier} brought the same word again: ${factText(soc, f)}.`, [], ['news', 'road']);
+      }
+      let told = 0;
+      const act = (guard: PersonId, reporter: PersonId): void => {
+        const g = soc.people[guard];
+        if (g.isGuard && isCrime(f as Fact) && g.handled.indexOf((f as Fact).id) < 0 && (f as Fact).subject !== guard) actOnCrime(soc, guard, reporter, f as Fact);
+      };
+      act(teller, teller);
+      for (let i = 0; i < crowd.length; i++) {
+        const c = crowd[i];
+        if (c === teller || believes(soc, c, f.id)) continue;
+        if (tellFact(soc, teller, c, f, null, []).status !== 'believed') continue;
+        told++;
+        if (c !== me) act(c, teller);
+      }
+      return { factId: f.id, fresh, told };
+    });
+  }
+
+  /** A line for this town's chronicle about the wider realm (a caravan in, a famine down the road). */
+  noteRealm(text: string, tags: string[]): void {
+    const soc = this.social, holder = this.sim.state.office.holder;
+    let by = holder >= 0 && soc.people[personOf(holder)].alive ? personOf(holder) : -1;
+    for (let i = 1; i < soc.people.length && by < 0; i++) if (soc.people[i].alive) by = i;
+    log(soc, by < 0 ? soc.playerId : by, null, 'Realm', text, [], tags);
+  }
+
+  /** The local fact a story from the road was minted as, or null if this town has not heard it. */
+  heardFact(key: string): Fact | null {
+    const id = this.st.heard ? this.st.heard[key] : undefined;
+    return id === undefined ? null : this.fact(id);
   }
 
   // ---------------------------------------------------------------- conversation (the player speaks)

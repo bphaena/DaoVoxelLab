@@ -87,20 +87,23 @@ describe('src/sim purity', () => {
 
 // ---------------------------------------------------------------- social engine + bridge
 
-const LAYERS: { name: string; prefix: string; raw: Record<string, string>; allowed: string[]; min: number }[] = [
+const LAYERS: { name: string; prefix: string; raw: Record<string, string>; allowed: string[]; min: number; has: string[] }[] = [
   {
     name: 'src/social',
     prefix: '../src/social/',
     raw: import.meta.glob('../src/social/**/*.{ts,tsx,js,mjs}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
     allowed: ['../src/social/'],
     min: 10,
+    // The per-town casts live one directory down: the scan must reach them.
+    has: ['cast.ts', 'casts/index.ts', 'casts/emeraldHollow.ts', 'casts/redstoneGorge.ts'],
   },
   {
     name: 'src/bridge',
     prefix: '../src/bridge/',
     raw: import.meta.glob('../src/bridge/**/*.{ts,tsx,js,mjs}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
     allowed: ['../src/bridge/', '../src/sim/', '../src/social/'],
-    min: 1,
+    min: 3,
+    has: ['SocialBridge.ts', 'WorldBridge.ts', 'index.ts'],
   },
 ];
 
@@ -109,6 +112,7 @@ for (const layer of LAYERS) {
     const names = Object.keys(layer.raw).sort();
     it('has files to scan', () => {
       expect(names.length).toBeGreaterThanOrEqual(layer.min);
+      for (const rel of layer.has) expect(names, `${layer.name}/${rel} is not scanned`).toContain(layer.prefix + rel);
     });
     for (const file of names) {
       const rel = file.slice(layer.prefix.length);
