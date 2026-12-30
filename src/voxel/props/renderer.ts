@@ -69,7 +69,7 @@ uniform float uLantern;
 const COLOR_FRAGMENT = /* glsl */ `
 {
   // Dark lacquer and iron are lifted further at night, or small props sink into the floor.
-  diffuseColor.rgb = pow(diffuseColor.rgb, vec3(mix(0.86, 0.72, uNight)));
+  diffuseColor.rgb = pow(diffuseColor.rgb, vec3(mix(0.86, 0.79, uNight)));
   float propLum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
   diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * 0.6 * smoothstep(0.22, 0.6, propLum) * (1.0 - step(0.2, vPropGlow)));
   vec3 propF = fract(vPropPos);
@@ -167,6 +167,7 @@ interface LightSource {
   color: THREE.Color;
   power: number;
 }
+const AMBER = new THREE.Color(0xffa348);
 const lightCache = new Map<string, LightSource | null>();
 function lightSource(def: MicroPropDef, variant?: string): LightSource | null {
   const key = `${def.id}:${variant ?? ''}`;
@@ -182,7 +183,8 @@ function lightSource(def: MicroPropDef, variant?: string): LightSource | null {
   });
   const source = total === 0 ? null : {
     at: { x: at.x / total, y: at.y / total, z: at.z / total },
-    color: color.multiplyScalar(1 / Math.max(color.r, color.g, color.b)),
+    // Fire and red paper cast the same amber as the town's lanterns, not the red of the paper.
+    color: color.multiplyScalar(1 / Math.max(color.r, color.g, color.b)).lerp(AMBER, color.r > color.b ? 0.7 : 0),
     // A single incense ember is a spark; a lantern or a firebox lights the room.
     power: Math.min(1, total / 18),
   };
@@ -269,7 +271,7 @@ export class PropRenderer {
       for (const batch of this.batches.values()) this.fill(batch);
       this.assignLights();
     }
-    const strength = 1.5 + this.uniforms.uNight.value * 9;
+    const strength = 1.5 + this.uniforms.uNight.value * 20;
     for (const light of this.lights) {
       const power = (light.userData.power as number | undefined) ?? 0;
       light.intensity = power * strength * (0.94 + 0.06 * Math.sin(this.time.value * 6.3 + light.position.x * 2.1 + light.position.z));
@@ -317,7 +319,7 @@ export class PropRenderer {
     if (n > 0) batch.mesh.computeBoundingSphere();
   }
 
-  /** The nearest glowing props get the real lights. */
+  /** Real lights go to the nearest glowing props, strong ones first: a lantern outranks an ember. */
   private assignLights(): void {
     if (this.lights.length === 0) return;
     const lit: { at: Vec3; source: LightSource; d: number }[] = [];
@@ -326,13 +328,13 @@ export class PropRenderer {
       if (!source) continue;
       for (const p of props) {
         const at = propToWorld(def, p, source.at.x, source.at.y, source.at.z);
-        lit.push({ at, source, d: this.culledAt.distanceToSquared(at) });
+        lit.push({ at, source, d: this.culledAt.distanceTo(at) / source.power });
       }
     }
     lit.sort((a, b) => a.d - b.d);
     this.lights.forEach((light, i) => {
       const l = lit[i];
-      light.userData.power = l && l.d < this.maxDistance * this.maxDistance ? l.source.power : 0;
+      light.userData.power = l && l.d * l.source.power < this.maxDistance ? l.source.power : 0;
       if (!l) return;
       light.position.set(l.at.x, l.at.y, l.at.z);
       light.color.copy(l.source.color);

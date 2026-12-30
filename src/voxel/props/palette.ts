@@ -25,17 +25,14 @@ export const BRASS = 0xc98f34;
 export const BRONZE = 0x9a6a36;
 export const BRONZE_LIGHT = 0xc08a48;
 export const BRONZE_DARK = 0x6a4526;
-export const VERDIGRIS = 0x5f9c82;
 export const IRON = 0x4c505a;
 export const IRON_DARK = 0x31343c;
 export const IRON_LIGHT = 0x757b88;
 export const STEEL = 0xcfd8e2;
-export const STEEL_SHADE = 0x98a4b4;
 
 // Cloth, paper, porcelain
 export const SILK_RED = 0xd0332a;
 export const SILK_DEEP = 0x9c1f22;
-export const SILK_PINK = 0xf08a80;
 export const INDIGO = 0x34508e;
 export const LINEN = 0xf4ead2;
 export const PARCHMENT = 0xf0dcae;
@@ -49,8 +46,6 @@ export const JADE_DARK = 0x267654;
 export const TEA = 0xa8742c;
 export const STRAW = 0xdcbc6a;
 export const STRAW_DARK = 0xb8923f;
-export const BURLAP = 0xc8a570;
-export const BURLAP_DARK = 0x9c7a4a;
 
 // Stone and earth
 export const STONE = 0x9a9a98;
@@ -59,7 +54,6 @@ export const STONE_DARK = 0x72747a;
 export const MOSS = 0x7f9c56;
 export const CLAY = 0xa85c38;
 export const CLAY_DARK = 0x7d4028;
-export const SOIL = block(BlockId.TilledSoil);
 export const SLATE = 0x4d5868;
 export const SLATE_DARK = 0x38414f;
 
@@ -79,13 +73,13 @@ export const EMBER = glow(block(BlockId.OvenGlow), 1.7);
 export const EMBER_DEEP = glow(0xe0431a, 1.1);
 export const FLAME = glow(0xffc04a, 1.9);
 export const HOT_METAL = glow(0xffa030, 1.8);
-export const LANTERN_RED = glow(0xff5a2c, 1.15);
-export const LANTERN_RIB = glow(0xd83a1e, 0.8);
+export const LANTERN_BRIGHT = glow(0xff7a34, 1.3);
+export const LANTERN_RIB = glow(0xd83a1e, 0.85);
 export const LANTERN_CORE = glow(block(BlockId.Lantern), 1.4);
 export const QI_CYAN = glow(0x46e6e6, 1.35);
 export const QI_GOLD = glow(0xffd05a, 1.5);
-export const CRYSTAL = glow(block(BlockId.SpiritCrystal), 0.85);
+export const CRYSTAL = glow(block(BlockId.SpiritCrystal), 0.75);
 export const CRYSTAL_DEEP = glow(0x1f8fbc, 0.6);
-export const CRYSTAL_TIP = glow(0x9ff4fa, 1.15);
+export const CRYSTAL_TIP = glow(0x86ecf6, 0.95);
 export const STEAM = 0xf2eee6;
 export const STEAM_THIN = 0xd6d6da;

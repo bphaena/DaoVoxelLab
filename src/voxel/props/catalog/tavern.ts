@@ -10,14 +10,10 @@ export const teaTableSet = defineProp({
   build(g) {
     for (const x of [0, 8]) for (const z of [0, 6]) g.set(x, 0, z, C.EBONY);
     g.box(0, 1, 0, 8, 1, 6, C.TIMBER).box(1, 1, 1, 7, 1, 5, C.WALNUT);
-    // Teapot: squat porcelain belly with a cobalt band, lid knob, spout right, handle left.
-    g.box(3, 2, 1, 5, 2, 3, C.PORCELAIN);
-    for (let x = 3; x <= 5; x++) g.face(x, 2, 3, '+z', C.COBALT).face(x, 2, 1, '-z', C.COBALT);
-    for (let z = 1; z <= 3; z++) g.face(3, 2, z, '-x', C.COBALT);
-    g.plan(3, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.PORCELAIN });
-    g.set(4, 4, 2, C.COBALT);
-    g.set(6, 2, 2, C.PORCELAIN).set(7, 3, 2, C.PORCELAIN).face(7, 3, 2, '+x', C.STONE_LIGHT);
-    g.set(2, 3, 2, C.COBALT);
+    // White porcelain teapot: round belly, blue lid knob, spout rising to the right, handle left.
+    g.box(3, 2, 1, 5, 3, 2, C.PORCELAIN).set(4, 4, 2, C.COBALT);
+    g.box(6, 2, 2, 7, 2, 2, C.PORCELAIN).set(7, 3, 2, C.PORCELAIN);
+    g.set(2, 3, 2, C.PORCELAIN);
     // Two cups of tea.
     for (const x of [2, 6]) g.set(x, 2, 5, C.PORCELAIN).face(x, 2, 5, '+y', C.TEA);
   },
@@ -48,16 +44,15 @@ export const tavernBanquetTable = defineProp({
     // Roast duck on a white platter: glazed body, a paler drumstick at each end.
     g.box(2, 3, 4, 5, 3, 5, C.PORCELAIN);
     g.box(3, 4, 4, 4, 4, 5, C.CRUST_DARK).set(5, 4, 5, C.CRUST_LIGHT).set(2, 4, 4, C.CRUST_LIGHT);
-    // A flat dish of greens and one of steamed buns.
-    g.box(7, 3, 5, 8, 3, 6, C.COBALT);
-    for (const x of [7, 8]) for (const z of [5, 6]) g.face(x, 3, z, '+y', C.JADE);
+    // A white platter of greens and two steamed buns.
+    g.box(7, 3, 5, 9, 3, 6, C.PORCELAIN).set(8, 4, 5, C.JADE).set(8, 4, 6, C.JADE_DARK);
     g.set(7, 3, 3, C.RICE).set(9, 3, 3, C.RICE);
     // Rice bowls at the places.
     bowl(g, 1, 3, 6, C.CELADON, C.RICE);
     bowl(g, 12, 3, 6, C.CELADON, C.RICE);
     bowl(g, 1, 3, 3, C.CELADON, C.BROTH);
-    // Wine flagon: wide clay belly, narrow neck, red stopper.
-    g.box(10, 3, 4, 11, 3, 5, C.CLAY).set(11, 4, 4, C.CLAY).set(11, 5, 4, C.SILK_RED);
+    // Dark glazed wine flagon: wide belly, tall narrow neck.
+    g.box(10, 3, 3, 11, 3, 4, C.CLAY_DARK).set(11, 4, 3, C.CLAY_DARK).set(11, 5, 3, C.CLAY);
   },
 });
 
@@ -145,8 +140,8 @@ export const steamingHearthPot = defineProp({
     g.face(3, 4, 4, '+y', C.CRUST_LIGHT).face(5, 4, 3, '+y', C.JADE);
     for (const x of [2, 6]) g.set(x, 5, 3, C.IRON);
     g.box(2, 6, 3, 6, 6, 3, C.IRON);
-    // Steam.
-    g.set(4, 5, 4, C.STEAM).set(4, 6, 4, C.STEAM).set(5, 7, 4, C.STEAM_THIN);
+    // Steam curling up in front of the beam.
+    g.set(4, 5, 4, C.STEAM).set(5, 6, 4, C.STEAM).set(5, 7, 5, C.STEAM_THIN);
   },
 });
 

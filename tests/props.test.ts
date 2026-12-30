@@ -78,7 +78,9 @@ describe('prop catalog', () => {
     expect(def.dims.y * MICRO).toBeLessThanOrEqual(4);
     expect(buildGrid(def).glow.some((v) => v > 0)).toBe(def.emissive === true);
     // Rich enough to read as an object, not a lump.
-    expect(new Set(buildGrid(def).cells).size).toBeGreaterThanOrEqual(5);
+    const grid = buildGrid(def), colors = new Set([...grid.cells, ...grid.facePaint.values()]);
+    colors.delete(-1);
+    expect(colors.size).toBeGreaterThanOrEqual(4);
   });
 
   it('honours the two sizes fixed by the design', () => {

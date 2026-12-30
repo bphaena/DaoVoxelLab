@@ -254,7 +254,7 @@ function furnish() {
 
 function hallView(night, settle) {
   const target = new THREE.Vector3(MID, FLOOR + 0.6, MID - 0.4);
-  return shoot(target.clone().addScaledVector(dirOf(-0.2, 0.68), 27), target, night, 36, settle);
+  return shoot(target.clone().addScaledVector(dirOf(-0.2, 0.68), 30), target, night, 36, settle);
 }
 
 const SHEETS = {

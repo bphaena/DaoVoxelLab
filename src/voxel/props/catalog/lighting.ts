@@ -13,14 +13,11 @@ export const hangingPaperLantern = defineProp({
   solid: false,
   mount: 'ceiling',
   build(g) {
-    // Cord, gold cap, ribbed paper globe, gold knot, tassel.
-    g.set(2, 8, 2, C.OAK);
-    g.plan(7, 1, 1, ['.g.', 'ggg', '.g.'], { g: C.GOLD });
-    const ribs: Paint = (x, _y, z) => ((x + z) % 2 ? C.LANTERN_RIB : C.LANTERN_RED);
-    g.box(1, 6, 1, 3, 6, 3, ribs).disc(0, 0, 4, 5, 5, ribs).box(1, 3, 1, 3, 3, 3, ribs);
-    // The candle shows through the middle of the paper.
-    for (const [x, z] of [[2, 0], [2, 4], [0, 2], [4, 2]]) g.set(x, 4, z, C.LANTERN_CORE);
-    g.set(2, 2, 2, C.GOLD).set(2, 1, 2, C.SILK_RED).set(2, 0, 2, C.SILK_RED);
+    // Thin cord, gold caps, a barrel of paper with full-height ribs, a silk tassel.
+    g.set(2, 8, 2, C.EBONY).box(1, 7, 1, 3, 7, 3, C.GOLD).box(1, 2, 1, 3, 2, 3, C.GOLD);
+    const ribs: Paint = (x, _y, z) => ((Math.abs(x - 2) >= Math.abs(z - 2) ? z : x) === 2 ? C.LANTERN_BRIGHT : C.LANTERN_RIB);
+    g.disc(0, 0, 3, 6, 5, ribs);
+    g.set(2, 1, 2, C.SILK_RED).set(2, 0, 2, C.SILK_RED);
   },
 });
 
@@ -50,27 +47,21 @@ export const crateAndBarrelStack = defineProp({
   id: 'crate_and_barrel_stack',
   name: 'Crates, Barrel & Sack',
   category: 'lighting',
-  dims: { x: 11, y: 7, z: 9 },
+  dims: { x: 11, y: 5, z: 9 },
   build(g) {
-    // Big crate: pale planks in a dark frame with a diagonal brace on every side.
+    // Big crate: planks in a pale frame with a diagonal brace on every side.
     g.box(0, 0, 0, 4, 4, 4, (x, y, z) => {
       const edges = [x, y, z].filter((v) => v === 0 || v === 4).length;
       const across = x === 0 || x === 4 ? z : x;
-      return edges >= 2 || across === y ? C.WALNUT : C.END_GRAIN;
+      return edges >= 2 || (y < 4 && across === y) ? C.END_GRAIN : C.PLANK;
     });
-    // On top of it, an open tray of peaches.
-    g.box(0, 5, 0, 3, 5, 3, C.WALNUT);
-    for (let x = 0; x <= 3; x++) g.face(x, 5, 3, '+z', C.OAK);
-    for (let z = 0; z <= 3; z++) g.face(0, 5, z, '-x', C.OAK).face(3, 5, z, '+x', C.OAK);
-    g.box(1, 6, 1, 2, 6, 2, (x, _y, z) => (x === z ? 0xf0a070 : C.BLOSSOM_DEEP)).set(2, 6, 1, C.JADE);
     // Barrel: staves, two iron hoops, a lid.
     const staves: Paint = (x, _y, z) => ((x + z) % 2 ? C.PLANK : C.WALNUT);
     g.disc(6, 0, 0, 4, 5, staves);
     g.disc(6, 0, 1, 1, 5, C.IRON).disc(6, 0, 3, 3, 5, C.IRON);
     for (let x = 6; x <= 10; x++) for (let z = 0; z <= 4; z++) if (g.has(x, 4, z)) g.face(x, 4, z, '+y', x === 6 || x === 10 || z === 0 || z === 4 ? C.WALNUT : x % 2 ? C.OAK : C.PALE_WOOD);
-    // Plump grain sack in front: rounded belly, shoulders, neck tied with cord, flared mouth.
-    g.disc(4, 5, 0, 1, 4, BURLAP);
-    g.box(5, 2, 6, 6, 2, 7, BURLAP).box(5, 3, 6, 6, 3, 6, C.BARK).box(5, 4, 6, 6, 4, 6, BURLAP);
+    // Plump grain sack in front: rounded belly, neck tied with rope, gathered mouth.
+    g.disc(4, 5, 0, 2, 4, BURLAP).box(5, 3, 6, 6, 3, 7, C.BARK).box(5, 4, 6, 6, 4, 7, BURLAP);
   },
 });
 

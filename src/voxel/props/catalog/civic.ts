@@ -20,20 +20,17 @@ export const magistrateDesk = defineProp({
     for (let x = 4; x <= 10; x++) g.face(x, 2, 5, '+z', C.SILK_RED).face(x, 2, 5, '+y', C.SILK_RED).face(x, 0, 4, '+z', C.GOLD);
     for (const x of [6, 7, 8]) g.face(x, 1, 4, '+z', C.GOLD);
     g.face(7, 2, 5, '+z', C.GOLD);
-    // Two scrolls with a third on top.
-    const roll = (y: number, z: number): void => {
-      g.box(1, y, z, 4, y, z, C.PARCHMENT).set(1, y, z, C.SILK_DEEP).set(4, y, z, C.SILK_DEEP);
-    };
-    roll(3, 1); roll(3, 2); roll(4, 1);
+    // Three scrolls in a pyramid, rod ends to the front.
+    for (const [x, y] of [[1, 3], [3, 3], [2, 4]]) g.box(x, y, 1, x, y, 3, C.PARCHMENT).face(x, y, 3, '+z', C.SILK_DEEP).face(x, y, 1, '-z', C.SILK_DEEP);
     // Open case file, then an inkstone with its black pool.
     for (const x of [6, 7]) for (const z of [2, 3]) g.face(x, 2, z, '+y', x === 7 && z === 3 ? C.PARCHMENT_SHADE : C.PARCHMENT);
     g.box(9, 3, 3, 10, 3, 3, C.STONE_DARK).face(9, 3, 3, '+y', C.INK);
     // Gavel block near the judge's hand.
-    g.set(3, 3, 4, C.LACQUER).face(3, 3, 4, '+y', C.GOLD);
-    // Open brush rack: two posts and a bar, two brushes hanging tip down.
+    g.box(4, 3, 4, 5, 3, 4, C.EBONY).face(4, 3, 4, '+y', C.GOLD);
+    // Brush rack: three brushes hanging tip down from a bar.
     for (const x of [10, 14]) g.box(x, 3, 1, x, 6, 1, C.TIMBER);
     g.box(11, 6, 1, 13, 6, 1, C.TIMBER);
-    for (const x of [11, 13]) g.set(x, 5, 1, C.END_GRAIN).set(x, 4, 1, C.INK);
+    for (const x of [11, 12, 13]) g.set(x, 5, 1, x === 12 ? C.LACQUER : C.EBONY).set(x, 4, 1, C.LINEN);
   },
 });
 
@@ -68,15 +65,15 @@ export const noticeBoardProp = defineProp({
     for (const x of [1, 11]) g.box(x, 0, 2, x, 9, 2, C.WALNUT).set(x, 0, 1, C.STONE_DARK).set(x, 0, 3, C.STONE_DARK);
     // One dark board in a paler frame, so the paper pops.
     g.box(2, 2, 2, 10, 8, 2, C.TIMBER).box(2, 2, 2, 10, 2, 2, C.WALNUT).box(2, 9, 2, 10, 9, 2, C.TIMBER);
-    // Sheets of different sizes at staggered heights: t = a line of writing, s = red seal.
+    // Three sheets of different sizes: t = a stroke of ink, s = red seal.
     g.mural(2, 2, 3, [
-      'ppp......',
-      'ptp..www.',
-      'ppp..wtw.',
-      'pps..www.',
-      '.....wws.',
-      '.qqq.....',
-    ], { p: C.PARCHMENT, w: C.RICE, q: C.PARCHMENT_SHADE, t: 0xb5a588, s: C.SILK_RED });
+      'ppppp..qq',
+      'ptptp..qs',
+      'ptptp....',
+      'ppspp.www',
+      '......wtw',
+      '......wtw',
+    ], { p: C.PARCHMENT, w: C.RICE, q: C.PARCHMENT_SHADE, t: 0x6a5a48, s: C.SILK_RED });
     // Slate roof: two slopes and a ridge with upturned gold ends.
     const tile: Paint = (x) => (x % 2 ? C.SLATE : C.SLATE_DARK);
     g.box(0, 9, 0, 12, 9, 1, tile).box(0, 9, 3, 12, 9, 4, tile);
@@ -89,24 +86,31 @@ export const noticeBoardProp = defineProp({
 const strap = (x: number): boolean => x === 1 || x === 5;
 const banded: Paint = (x) => (strap(x) ? C.IRON : C.PLANK);
 
+/** Plank box with a flush gold lock plate, 7 x 2 x 5. */
+const strongbox = (g: MicroGrid): void => {
+  g.box(0, 0, 0, 6, 1, 4, banded);
+  for (const x of [2, 3, 4]) g.face(x, 1, 4, '+z', C.GOLD);
+};
+
 export const treasuryChest = defineProp({
   id: 'treasury_chest',
   name: 'Treasury Strongbox',
   category: 'civic',
-  dims: { x: 7, y: 4, z: 6 },
+  dims: { x: 7, y: 5, z: 5 },
   build(g) {
-    // Plank box, dark iron rim where the lid closes, domed lid.
-    g.box(0, 0, 0, 6, 1, 4, banded).box(0, 2, 0, 6, 2, 4, C.IRON_DARK).box(0, 3, 1, 6, 3, 3, banded);
-    for (let x = 0; x < 7; x++) for (const z of [0, 4]) g.face(x, 2, z, '+y', strap(x) ? C.IRON : C.OAK);
-    // Gold clasp over the rim.
-    g.set(3, 2, 5, C.GOLD_LIGHT).set(3, 1, 5, C.GOLD);
+    strongbox(g);
+    // Dark iron seam, then the lid rounding off front and back with the straps running over it.
+    g.box(0, 2, 0, 6, 2, 4, C.IRON_DARK).box(0, 3, 0, 6, 3, 4, banded).box(0, 4, 1, 6, 4, 3, banded);
+    // Lock plate over the seam, with its keyhole.
+    for (const x of [2, 3, 4]) g.face(x, 2, 4, '+z', C.GOLD_LIGHT);
+    g.face(3, 1, 4, '+z', C.INK);
   },
   variants: {
     open: {
-      dims: { x: 7, y: 6, z: 6 },
+      dims: { x: 7, y: 6, z: 5 },
       build(g) {
-        g.box(0, 0, 0, 6, 1, 4, banded).box(0, 2, 0, 6, 2, 4, C.IRON_DARK);
-        g.set(3, 1, 5, C.GOLD);
+        strongbox(g);
+        g.box(0, 2, 0, 6, 2, 4, C.IRON_DARK);
         // Lid thrown back against its hinges, plain wood inside.
         g.box(0, 3, 0, 6, 5, 0, banded).box(0, 5, 0, 6, 5, 0, C.IRON_DARK);
         for (let x = 1; x <= 5; x++) for (const y of [3, 4]) g.face(x, y, 0, '+z', C.WALNUT);
