@@ -1,0 +1,17 @@
+/** The micro-prop catalog: 24 props, looked up by id. Pure data. */
+import type { MicroPropDef } from '../schema';
+import { CIVIC_PROPS } from './civic';
+import { CRAFT_PROPS } from './craft';
+import { HOME_PROPS } from './home';
+import { LIGHTING_PROPS } from './lighting';
+import { TAVERN_PROPS } from './tavern';
+
+export const PROPS: readonly MicroPropDef[] = [...HOME_PROPS, ...TAVERN_PROPS, ...CRAFT_PROPS, ...CIVIC_PROPS, ...LIGHTING_PROPS];
+
+const BY_ID = new Map(PROPS.map((p) => [p.id, p]));
+
+export function getProp(id: string): MicroPropDef {
+  const def = BY_ID.get(id);
+  if (!def) throw new Error(`unknown prop '${id}'`);
+  return def;
+}
