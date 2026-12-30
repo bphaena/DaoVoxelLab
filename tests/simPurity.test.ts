@@ -100,7 +100,7 @@ const LAYERS: { name: string; prefix: string; raw: Record<string, string>; allow
     prefix: '../src/bridge/',
     raw: import.meta.glob('../src/bridge/**/*.{ts,tsx,js,mjs}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
     allowed: ['../src/bridge/', '../src/sim/', '../src/social/'],
-    min: 0,
+    min: 1,
   },
 ];
 

@@ -412,6 +412,14 @@ export interface SocialState {
   heat: Record<number, number>;
   talkCount: number;
   stats: SocialStats;
+  /**
+   * Set by a host world that has institutions of its own (absent in the stand-alone engine):
+   *  - `courts`: a charge against a villager goes to a real court. The guard who hears it files it
+   *    (the `crime_reported` effect) and leaves the fining and the shaming to the verdict.
+   *  - `hush`: how strongly villagers sit on a *secret* crime that is not theirs to avenge
+   *    ("only a whisper, and no proof") instead of taking it to the watch on their own.
+   */
+  world?: { courts: boolean; hush: number };
 }
 
 export const TIE_AXES: readonly TieAxis[] = ['trust', 'affection', 'respect', 'fear', 'romance', 'awkwardness'];

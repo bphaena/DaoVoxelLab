@@ -23,7 +23,7 @@ export * from './types';
 export { clamp, div, hash32, rngInt, rngNext, rngPick, rngRange, rngShuffle } from './rng';
 export {
   addKin, adjustTie, attractionOk, badgeText, chemistry, committedElsewhere, hasKin, isBloodKin, kinKinds, kinOfKind,
-  nameOf, overhearers, peekTie, person, placeOf, presentAt, recalls, remember, spouseOf, stanceOf, tieOf,
+  log, nameOf, overhearers, peekTie, person, placeOf, presentAt, recalls, remember, shiftMood, spouseOf, stanceOf, tieOf,
 } from './ties';
 export {
   VERBS, addFact, believes, describeFact, factOf, factText, findFact, focusOf, involves, isCrime, knownFactsOf, knows,
@@ -55,7 +55,7 @@ export {
   createState, createVillage, findContradictions, generatePerson, relate, villagePlaces,
 } from './cast';
 export type { GhostScenario, PersonSpec } from './cast';
-export { ALL_CARDS, actNpc, advanceDay, advanceDays, advancePhase, positionPeople, runPhase, scoreCards, supperPlace } from './brain';
+export { ALL_CARDS, actNpc, advanceDay, advanceDays, advancePhase, endOfDay, positionPeople, runPhase, scoreCards, supperPlace } from './brain';
 export type { CardId, CardOption } from './brain';
 export { applyWorldEvent, stakeholders } from './events';
 

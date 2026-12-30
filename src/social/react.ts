@@ -411,7 +411,19 @@ export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: Pe
     if (learnFact(state, g.id, f.id, guardId)) onLearn(state, g.id, f, guardId);
   }
   const S = person(state, suspect);
-  if (!S.isPlayer && S.alive && suspect !== guardId) {
+  if (!S.isPlayer && S.alive && suspect !== guardId && state.world && state.world.courts) {
+    // A real court sits in this village: the guard files the charge and the bench does the rest.
+    f.secret = false;
+    shiftMood(state, suspect, -20);
+    log(state, guardId, suspect, 'Justice', `${guard.name} wrote up a charge against ${S.name}: ${factText(state, f)}. The court at the pavilion will hear it.`, [], ['justice', 'crime']);
+    adjustTie(state, suspect, guardId, { fear: 15, affection: -10 });
+    for (let i = 0; i < state.people.length; i++) {
+      const J = state.people[i];
+      if (!J.alive || J.isPlayer || J.id === suspect || J.id === guardId || J.knownFacts.has(f.id) || !(holdsOffice(J) || isVictim(state, J, f))) continue;
+      if (!f.truth) tellFact(state, guardId, J.id, f, null, []);
+      else if (learnFact(state, J.id, f.id, guardId)) onLearn(state, J.id, f, guardId);
+    }
+  } else if (!S.isPlayer && S.alive && suspect !== guardId) {
     const fine = clamp(S.coin, 0, 20);
     S.coin -= fine;
     S.status = clamp(S.status - 10, 0, 100);

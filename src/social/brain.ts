@@ -267,7 +267,8 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
       const sc = new Scorer().add('A crime should be answered', 30).add('Honor', div(s.honor, 2)).add('Severity', div(-f.valence, 4))
         .add('It hit home', personal ? 15 : 0).add('Fond of the culprit', -div(Math.max(0, tc.affection), 2))
         .add('Afraid of the culprit', -div(tc.fear, 2)).add('The culprit is kin', kinKinds(state, pid, culprit).some((k) => k !== 'rival') ? -40 : 0)
-        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0).add('Fined, and never made it good', reopen ? 12 : 0);
+        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0).add('Fined, and never made it good', reopen ? 12 : 0)
+        .add('Only a whisper, and no proof', f.secret && !personal && state.world ? -state.world.hush : 0);
       if (me.isGuard) {
         offer('Arrest', culprit, sc.add('It is my duty', 30), null, `Act on the crime: ${factText(state, f)}`, {}, f.id);
       } else if (guard && guard.id !== culprit && (reopen || guard.handled.indexOf(f.id) < 0)) {
@@ -491,7 +492,8 @@ export function runPhase(state: SocialState): void {
   }
 }
 
-function endOfDay(state: SocialState): void {
+/** Night falls: moods settle, grudges cool, friendships and feuds are declared. (Exported for the sim bridge, which keeps its own clock.) */
+export function endOfDay(state: SocialState): void {
   const n = state.people.length;
   for (let i = 0; i < n; i++) {
     const p = state.people[i];
