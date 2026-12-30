@@ -129,16 +129,11 @@ export class ResourceNodes {
   /** cell index -> node reference (kind * 4096 + id), for the change listener. */
   private owner = new Map<number, number>();
   private unsubscribe: (() => void) | null = null;
-  private sx: number;
-  private sxz: number;
 
   constructor(
     private world: VoxelWorld,
     readonly layout: VillageLayout,
   ) {
-    this.sx = world.sizeX;
-    this.sxz = world.sizeX * world.sizeZ;
-
     for (const p of layout.plots) {
       const cells: { x: number; z: number }[] = [];
       for (let z = p.rect.z0, row = 0; z <= p.rect.z1; z++, row++) {
@@ -192,7 +187,7 @@ export class ResourceNodes {
 
   private index(): void {
     this.owner.clear();
-    const key = (x: number, y: number, z: number): number => x + z * this.sx + y * this.sxz;
+    const key = (x: number, y: number, z: number): number => this.world.index(x, y, z);
     for (const p of this.plots)
       for (const c of p.cells) {
         this.owner.set(key(c.x, FEET, c.z), 0 * 4096 + p.id);
@@ -207,7 +202,7 @@ export class ResourceNodes {
     if (this.unsubscribe) return;
     this.unsubscribe = this.world.onChange((x, y, z, oldId, newId) => {
       if (this.writing) return;
-      const ref = this.owner.get(x + z * this.sx + y * this.sxz);
+      const ref = this.owner.get(this.world.index(x, y, z));
       if (ref === undefined) return;
       this.onOutsideChange(ref >> 12, ref & 4095, x, y, z, oldId, newId);
     });

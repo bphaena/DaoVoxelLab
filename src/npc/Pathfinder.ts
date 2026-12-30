@@ -68,12 +68,11 @@ const HEURISTIC_WEIGHT = 1.2;
  * non-solid (water counts as non-solid), inside the map.
  */
 export function isStandable(world: VoxelWorld, x: number, y: number, z: number): boolean {
-  if (x < 0 || z < 0 || x >= world.sizeX || z >= world.sizeZ || y < 1 || y >= world.sizeY) return false;
-  const sx = world.sizeX, sxz = sx * world.sizeZ;
-  const i = x + z * sx + y * sxz;
-  const d = world.data;
-  if (WALKABLE[d[i - sxz]] !== 1 || SOLID[d[i]] === 1) return false;
-  return y + 1 >= world.sizeY || SOLID[d[i + sxz]] !== 1;
+  // Written so that NaN fails the test: the unchecked reads below need real in-bounds coordinates.
+  if (!(x >= 0 && z >= 0 && x < world.sizeX && z < world.sizeZ && y >= 1 && y < world.sizeY)) return false;
+  // Floor, feet and head in one chunk lookup (above the world reads as Air, which is not solid).
+  const c = world.getColumn3(x, y, z);
+  return WALKABLE[c & 255] === 1 && SOLID[(c >> 8) & 255] !== 1 && SOLID[c >> 16] !== 1;
 }
 
 /**
@@ -229,7 +228,6 @@ export class SearchContext {
     const world = this.world;
     const sx = this.sx, sxz = this.sxz;
     const sizeZ = world.sizeZ;
-    const data = world.data;
     const allowDrop = this.allowDrop;
     let left = budget;
     while (left > 0) {
@@ -283,12 +281,11 @@ export class SearchContext {
           cost = 1 + STEP_UP_EXTRA;
         } else {
           // Step down / drop: the column we walk out into must be open at feet + head height.
-          const ni = nx + nz * sx + y * sxz;
-          if (SOLID[data[ni]] === 1 || (y + 1 < world.sizeY && SOLID[data[ni + sxz]] === 1)) continue;
+          if (SOLID[world.getBlockUnchecked(nx, y, nz)] === 1 || (y + 1 < world.sizeY && SOLID[world.getBlockUnchecked(nx, y + 1, nz)] === 1)) continue;
           let drop = 0;
           for (let k = 1; k <= allowDrop; k++) {
             if (y - k < 1) break;
-            if (SOLID[data[ni - k * sxz]] === 1) break; // floor reached without a standable cell above it
+            if (SOLID[world.getBlockUnchecked(nx, y - k, nz)] === 1) break; // floor reached without a standable cell above it
             if (isStandable(world, nx, y - k, nz)) {
               drop = k;
               break;
@@ -299,7 +296,7 @@ export class SearchContext {
           cost = 1 + (drop === 1 ? STEP_DOWN_EXTRA : drop * DROP_EXTRA_PER_CELL);
         }
         const nkey = nx + nz * sx + ny * sxz;
-        if (data[nkey] === BlockId.Water) cost *= WATER_COST;
+        if (world.getBlockUnchecked(nx, ny, nz) === BlockId.Water) cost *= WATER_COST;
         const ng = g + cost;
         const existing = this.lookup(nkey);
         if (existing >= 0) {
@@ -507,7 +504,7 @@ interface CacheEntry {
  *
  * Call `update()` once per frame. Requests are answered FIFO; a long search is time-sliced
  * across frames. Cached routes are dropped when any voxel changes in a chunk column they
- * cross. `world.restore()` bypasses change listeners, but it bumps `world.revision`, which
+ * cross. `world.restoreBox()` bypasses change listeners, but it bumps `world.revision`, which
  * the service notices on its next call and treats as "everything changed".
  */
 export class PathService {
@@ -554,7 +551,7 @@ export class PathService {
     return this.queue.length + (this.active ? 1 : 0);
   }
 
-  /** Treat every column as changed (also called automatically after `world.restore()`). */
+  /** Treat every column as changed (also called automatically after `world.restoreBox()`). */
   invalidateAll(): void {
     this.epoch++;
     this.cache.clear();

@@ -266,7 +266,7 @@ describe('prefab blueprints + hammer repair', () => {
     world.carveSphere(20, 4, 15, 3);
     const damaged = hut.missingVoxels + prefabs.prefabs[1].missingVoxels;
     expect(damaged).toBeGreaterThan(40);
-    expect(worldsEqual(world.data, snap)).toBe(false);
+    expect(worldsEqual(world.snapshot(), snap)).toBe(false);
 
     let swings = 0, restoredTotal = 0, lastIntegrity = prefabs.integrity(hut.id);
     while (prefabs.totalMissing() > 0 && swings < 500) {
@@ -285,7 +285,7 @@ describe('prefab blueprints + hammer repair', () => {
     expect(prefabs.integrity(hut.id)).toBe(1);
     expect(prefabs.integrity(prefabs.prefabs[1].id)).toBe(1);
     expect(hut.missingVoxels).toBe(0);
-    expect(worldsEqual(world.data, snap)).toBe(true);
+    expect(worldsEqual(world.snapshot(), snap)).toBe(true);
     expect(prefabs.repairNear(20, 7, 20, 14, 12)).toEqual([]);
     expect(prefabs.nearestDamaged(20, 7, 20, 100)).toBeNull();
   });
@@ -332,7 +332,7 @@ describe('prefab blueprints + hammer repair', () => {
     expect(removed).toBeGreaterThan(100);
     expect(prefabs.repairAll()).toBe(removed);
     expect(prefabs.totalMissing()).toBe(0);
-    expect(worldsEqual(world.data, snap)).toBe(true);
+    expect(worldsEqual(world.snapshot(), snap)).toBe(true);
     expect(prefabs.repairAll()).toBe(0);
   });
 
@@ -398,7 +398,7 @@ describe('town generator', () => {
 
   it('is deterministic', () => {
     const again = buildTown();
-    expect(worldsEqual(town.world.data, again.world.data)).toBe(true);
+    expect(worldsEqual(town.world.snapshot(), again.world.snapshot())).toBe(true);
     expect(again.prefabs.prefabs.map((p) => p.name)).toEqual(town.prefabs.prefabs.map((p) => p.name));
     expect(again.landmarks.spawn.equals(town.landmarks.spawn)).toBe(true);
     expect(again.landmarks.rooftopSpot.equals(town.landmarks.rooftopSpot)).toBe(true);
@@ -512,6 +512,58 @@ describe('town generator', () => {
     while (prefabs.totalMissing() > 0 && guard++ < 1000) prefabs.repairNear(c.x, c.y, c.z + 8, 9, 24);
     expect(prefabs.totalMissing()).toBe(0);
     expect(prefabs.integrity(near!.id)).toBe(1);
-    expect(worldsEqual(world.data, snap)).toBe(true);
+    expect(worldsEqual(world.snapshot(), snap)).toBe(true);
+  });
+});
+
+describe('chunk store, seen from outside', () => {
+  it('a new world is a bedrock layer under uniform air, and holds one chunk layer of bytes', () => {
+    const w = new VoxelWorld(64, 48, 32);
+    expect([w.chunksX, w.chunksY, w.chunksZ]).toEqual([4, 3, 2]);
+    expect(w.chunkCount).toBe(24);
+    const s = w.stats();
+    expect(s).toMatchObject({ chunks: 24, uniform: 16, dense: 8, frozen: 0, edited: 0, pristineBytes: 0 });
+    expect(s.residentBytes).toBe(8 * CHUNK_SIZE ** 3);
+    expect('data' in w).toBe(false); // the flat array is gone: getBlock / setBlock and the bulk API only
+    expect(w.sealed).toBe(false);
+  });
+
+  it('index() is still the canonical key: x + z * sizeX + y * sizeX * sizeZ, read back by getBlockByIndex', () => {
+    const w = new VoxelWorld(64, 48, 32);
+    expect(w.index(0, 0, 0)).toBe(0);
+    expect(w.index(5, 0, 0)).toBe(5);
+    expect(w.index(0, 0, 3)).toBe(3 * 64);
+    expect(w.index(0, 7, 0)).toBe(7 * 64 * 32);
+    expect(w.index(63, 47, 31)).toBe(64 * 48 * 32 - 1);
+    w.setBlock(21, 33, 17, BlockId.Lantern);
+    expect(w.getBlockByIndex(w.index(21, 33, 17))).toBe(BlockId.Lantern);
+    expect(w.getBlockByIndex(w.index(20, 33, 17))).toBe(BlockId.Air);
+    expect(w.getBlockByIndex(w.index(9, 0, 9))).toBe(BlockId.Bedrock);
+    expect(w.chunkCoords(w.chunkKey(3, 2, 1))).toEqual({ cx: 3, cy: 2, cz: 1 });
+  });
+
+  it('the town meshes to the same quads from frozen chunks as from dense ones', () => {
+    const { world } = buildTown();
+    const meshAll = (): number[] => {
+      const out: number[] = [];
+      for (let cy = 0; cy < world.chunksY; cy++)
+        for (let cz = 0; cz < world.chunksZ; cz++)
+          for (let cx = 0; cx < world.chunksX; cx++) {
+            const m = meshChunk(world, cx, cy, cz);
+            let h = m.opaque.quadCount * 31 + m.water.quadCount;
+            for (let i = 0; i < m.opaque.positions.length; i++) h = (Math.imul(h, 16777619) ^ (m.opaque.positions[i] * 16)) >>> 0;
+            for (let i = 0; i < m.opaque.colors.length; i++) h = (Math.imul(h, 16777619) ^ (m.opaque.colors[i] * 255)) >>> 0;
+            out.push(h);
+          }
+      return out;
+    };
+    const dense = meshAll();
+    const hash = world.hash();
+    world.freezeAfterSweeps = 0;
+    for (let n = 0; n < world.chunkCount; n++) world.sweep(() => false, 8);
+    expect(world.stats().dense).toBe(0);
+    expect(world.stats().frozen).toBeGreaterThan(20);
+    expect(meshAll()).toEqual(dense);
+    expect(world.hash()).toBe(hash);
   });
 });

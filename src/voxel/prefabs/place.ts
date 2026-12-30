@@ -256,7 +256,15 @@ export function registerStamp(
       for (let x = info.min.x; x <= info.max.x; x++) {
         if (!stamp.voxels.has(world.index(x, y, z)) && registry.prefabAt(x, y, z)?.id === info.id) registry.release(x, y, z);
       }
+  // Built after generation (a commission): the pristine world still has the ground this stamp
+  // dug out, so the registry keeps the carved cells to stand the building up again after a reset.
+  if (world.sealed && remembersCarving(registry)) registry.setCarved(info.id, stamp.carved);
   return info;
+}
+
+/** A registry that can re-apply a stamp's carved cells (`PrefabRegistry` does). */
+function remembersCarving(r: IPrefabRegistry): r is IPrefabRegistry & { setCarved(prefabId: number, cells: readonly number[]): void } {
+  return typeof (r as { setCarved?: unknown }).setCarved === 'function';
 }
 
 /** Give up registry ownership of every cell a stamp uses (built or carved). */

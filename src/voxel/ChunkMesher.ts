@@ -209,16 +209,23 @@ let foliageInChunk = false;
 function loadPadded(world: VoxelWorld, ox: number, oy: number, oz: number): number {
   let filled = 0;
   foliageInChunk = false;
+  // Open sky: nothing to draw, whatever the neighbours hold.
+  if (world.isChunkUniform(ox >> 4, oy >> 4, oz >> 4, BlockId.Air)) return 0;
+  // One bulk copy (row by row out of the chunk store) instead of 5832 bounds-checked lookups.
+  world.readBox(ox - 1, oy - 1, oz - 1, PAD, PAD, PAD, padded);
   for (let y = -1; y <= CS; y++) {
     for (let z = -1; z <= CS; z++) {
       let p = (z + 1) * PAD + (y + 1) * PAD2;
       const inner = y >= 0 && y < CS && z >= 0 && z < CS;
       for (let x = -1; x <= CS; x++, p++) {
-        let id = world.getBlock(ox + x, oy + y, oz + z);
+        const id = padded[p];
+        if (id === 0) continue;
         // Invisible collision: meshed as air, so it draws nothing, hides nothing and casts no AO.
-        if (id === BlockId.Barrier) id = 0;
-        padded[p] = id;
-        if (id !== 0 && inner && x >= 0 && x < CS) {
+        if (id === BlockId.Barrier) {
+          padded[p] = 0;
+          continue;
+        }
+        if (inner && x >= 0 && x < CS) {
           filled++;
           if (FOLIAGE[id] === 1) foliageInChunk = true;
         }

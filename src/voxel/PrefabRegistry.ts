@@ -2,14 +2,21 @@
  * PrefabRegistry — blueprint tracking + hammer repair. Pure logic (no three.js / DOM).
  *
  * Every structure registers the voxels inside its bounds as its original blueprint.
- * A world-sized `owner` table maps each claimed voxel to its prefab (first registered
- * wins on overlap), and the registry subscribes to `world.onChange`, so ANY edit by
- * anyone (rockets, fireballs, repairs, direct setBlock) keeps the per-prefab set of
- * missing voxels up to date incrementally — no rescans on the hot path.
+ * An `owner` table maps each claimed voxel to its prefab (first registered wins on
+ * overlap), and the registry subscribes to `world.onChange`, so ANY edit by anyone
+ * (rockets, fireballs, repairs, direct setBlock) keeps the per-prefab set of missing
+ * voxels up to date incrementally — no rescans on the hot path.
+ *
+ * The `owner` and `blueprint` tables are per 16^3 chunk and exist only for chunks that hold
+ * an owned voxel (open sky costs nothing). Like the voxels themselves they are data-tier:
+ * never discarded, whatever is or is not meshed. Prefab ids are append-only.
  */
 import type { IPrefabRegistry, PrefabInfo, PrefabKind, Vec3i } from '../types';
 import { BlockId, SOLID } from './blocks';
-import type { VoxelRecord, VoxelWorld } from './VoxelWorld';
+import type { ChunkView, VoxelRecord, VoxelWorld } from './VoxelWorld';
+
+/** Voxels in one chunk table (local index `x | z << 4 | y << 8`, as in `VoxelWorld`). */
+const TABLE = 4096;
 
 interface Avoid {
   minX: number;
@@ -28,22 +35,26 @@ interface Candidate {
 export class PrefabRegistry implements IPrefabRegistry {
   readonly prefabs: PrefabInfo[] = [];
 
-  /** Blueprint block id per world voxel (only meaningful where owner != 0). */
-  private readonly blueprint: Uint8Array;
-  /** Prefab id + 1 that owns each voxel, 0 = unowned. */
-  private readonly owner: Uint16Array;
-  /** Per prefab: world indices of blueprint voxels that currently differ from the blueprint. */
+  /** Per chunk key: blueprint block id per voxel (only meaningful where owner != 0). */
+  private readonly blueprint: (Uint8Array | undefined)[] = [];
+  /** Per chunk key: prefab id + 1 that owns each voxel, 0 = unowned. Missing table = nothing owned in the chunk. */
+  private readonly owner: (Uint16Array | undefined)[] = [];
+  /** Per prefab: world indices (`world.index`) of blueprint voxels that currently differ from the blueprint. */
   private readonly missing: Set<number>[] = [];
+  /** Per prefab built on a sealed world: the cells its stamp carved (rooms, doorways), see `setCarved`. */
+  private readonly carved = new Map<number, number[]>();
   private readonly unsubscribe: () => void;
   private readonly sx: number;
   private readonly sxz: number;
+  private readonly cx: number;
+  private readonly cxz: number;
   private candidates: Candidate[] = [];
 
   constructor(private readonly world: VoxelWorld) {
-    this.blueprint = new Uint8Array(world.data.length);
-    this.owner = new Uint16Array(world.data.length);
     this.sx = world.sizeX;
     this.sxz = world.sizeX * world.sizeZ;
+    this.cx = world.chunksX;
+    this.cxz = world.chunksX * world.chunksZ;
     this.unsubscribe = world.onChange((x, y, z, _old, now) => this.onVoxelChanged(x, y, z, now));
   }
 
@@ -60,20 +71,35 @@ export class PrefabRegistry implements IPrefabRegistry {
     const z0 = Math.max(0, Math.min(min.z, max.z)), z1 = Math.min(w.sizeZ - 1, Math.max(min.z, max.z));
     const id = this.prefabs.length;
     let total = 0;
-    for (let y = y0; y <= y1; y++) {
-      for (let z = z0; z <= z1; z++) {
-        let i = x0 + z * this.sx + y * this.sxz;
-        for (let x = x0; x <= x1; x++, i++) {
-          const block = w.data[i];
-          // Bedrock can never be removed, so it is not worth tracking. Barrier belongs to the
-          // PropField (furniture collision) and is never part of a building's blueprint.
-          if (block === BlockId.Air || block === BlockId.Bedrock || block === BlockId.Barrier || this.owner[i] !== 0) continue;
-          this.owner[i] = id + 1;
-          this.blueprint[i] = block;
-          total++;
+    // Which voxel a prefab gets does not depend on the order they are visited in, so the box
+    // is walked chunk by chunk and chunks of open air are skipped without a table.
+    const claim = (c: ChunkView): void => {
+      if (c.uniform === BlockId.Air || c.uniform === BlockId.Bedrock || c.uniform === BlockId.Barrier) return;
+      const d = c.data;
+      const ax = Math.max(x0 - c.x0, 0), bx = Math.min(x1 - c.x0, 15);
+      const ay = Math.max(y0 - c.y0, 0), by = Math.min(y1 - c.y0, 15);
+      const az = Math.max(z0 - c.z0, 0), bz = Math.min(z1 - c.z0, 15);
+      let own = this.owner[c.key], bp = this.blueprint[c.key];
+      for (let ly = ay; ly <= by; ly++) {
+        for (let lz = az; lz <= bz; lz++) {
+          let li = ax | (lz << 4) | (ly << 8);
+          for (let lx = ax; lx <= bx; lx++, li++) {
+            const block = d[li];
+            // Bedrock can never be removed, so it is not worth tracking. Barrier belongs to the
+            // PropField (furniture collision) and is never part of a building's blueprint.
+            if (block === BlockId.Air || block === BlockId.Bedrock || block === BlockId.Barrier) continue;
+            if (own === undefined) {
+              own = this.owner[c.key] = new Uint16Array(TABLE);
+              bp = this.blueprint[c.key] = new Uint8Array(TABLE);
+            } else if (own[li] !== 0) continue;
+            own[li] = id + 1;
+            bp![li] = block;
+            total++;
+          }
         }
       }
-    }
+    };
+    if (x0 <= x1 && y0 <= y1 && z0 <= z1) w.forEachChunk({ min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } }, claim);
     const info: PrefabInfo = {
       id,
       name,
@@ -91,21 +117,28 @@ export class PrefabRegistry implements IPrefabRegistry {
   /** Give up ownership of one voxel (resource nodes). The voxel stops counting as blueprint. */
   release(x: number, y: number, z: number): void {
     if (!this.world.inBounds(x, y, z)) return;
-    const i = x + z * this.sx + y * this.sxz;
-    const o = this.owner[i];
+    const own = this.owner[(x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz];
+    if (own === undefined) return;
+    const li = (x & 15) | ((z & 15) << 4) | ((y & 15) << 8);
+    const o = own[li];
     if (o === 0) return;
-    this.owner[i] = 0;
+    own[li] = 0;
+    const i = x + z * this.sx + y * this.sxz;
     const p = this.prefabs[o - 1];
     p.totalVoxels--;
     if (this.missing[o - 1].delete(i)) p.missingVoxels = this.missing[o - 1].size;
   }
 
   private onVoxelChanged(x: number, y: number, z: number, now: BlockId): void {
-    const i = x + z * this.sx + y * this.sxz;
-    const o = this.owner[i];
+    const ck = (x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz;
+    const own = this.owner[ck];
+    if (own === undefined) return;
+    const li = (x & 15) | ((z & 15) << 4) | ((y & 15) << 8);
+    const o = own[li];
     if (o === 0) return;
+    const i = x + z * this.sx + y * this.sxz;
     const set = this.missing[o - 1];
-    if (now === this.blueprint[i]) {
+    if (now === this.blueprint[ck]![li]) {
       if (set.delete(i)) this.prefabs[o - 1].missingVoxels = set.size;
     } else if (!set.has(i)) {
       set.add(i);
@@ -114,17 +147,77 @@ export class PrefabRegistry implements IPrefabRegistry {
   }
 
   /**
-   * Recompute every missing set from scratch. Needed after `world.restore()` (which
-   * bypasses change listeners), e.g. on town reset.
+   * Recompute every missing set from scratch. Needed after `world.restoreBox()` /
+   * `world.restore()` (which bypass change listeners), e.g. on town reset. Walks chunk by
+   * chunk and skips every chunk that has no owner table.
    */
   resync(): void {
-    for (const s of this.missing) s.clear();
-    const data = this.world.data, owner = this.owner, bp = this.blueprint;
-    for (let i = 0; i < data.length; i++) {
-      const o = owner[i];
-      if (o !== 0 && data[i] !== bp[i]) this.missing[o - 1].add(i);
+    const world = this.world;
+    const found: number[][] = [];
+    for (let p = 0; p < this.prefabs.length; p++) found.push([]);
+    world.forEachChunk(null, (c) => {
+      const own = this.owner[c.key];
+      if (own === undefined) return;
+      const bp = this.blueprint[c.key]!, d = c.data;
+      for (let li = 0; li < TABLE; li++) {
+        const o = own[li];
+        if (o !== 0 && d[li] !== bp[li]) found[o - 1].push(world.index(c.x0 + (li & 15), c.y0 + (li >> 8), c.z0 + ((li >> 4) & 15)));
+      }
+    });
+    for (let p = 0; p < this.prefabs.length; p++) {
+      // Ascending voxel key, the order a flat scan fills the sets in (ties in the queries
+      // below go to the first voxel a set yields).
+      const list = found[p].sort((a, b) => a - b);
+      const set = this.missing[p];
+      set.clear();
+      for (let i = 0; i < list.length; i++) set.add(list[i]);
+      this.prefabs[p].missingVoxels = set.size;
     }
-    for (let p = 0; p < this.prefabs.length; p++) this.prefabs[p].missingVoxels = this.missing[p].size;
+  }
+
+  // ------------------------------------------------------------------ structures built after generation
+
+  /**
+   * Remember the cells a structure's stamp carved out (rooms, doorways). Carved cells are not
+   * blueprint voxels — nothing owns them — so without this a pristine restore would fill a
+   * commissioned building's rooms back in with the meadow it was dug into. `registerStamp`
+   * calls this for stamps placed on a sealed world.
+   */
+  setCarved(prefabId: number, cells: readonly number[]): void {
+    if (!this.prefabs[prefabId]) return;
+    if (cells.length > 0) this.carved.set(prefabId, cells.slice());
+    else this.carved.delete(prefabId);
+  }
+
+  /**
+   * Stand a prefab up exactly as built: its carved cells are emptied (where no prefab owns
+   * them) and every blueprint voxel is put back. Returns the number of voxels changed.
+   */
+  rebuild(prefabId: number): number {
+    if (!this.prefabs[prefabId]) return 0;
+    let n = 0;
+    const cells = this.carved.get(prefabId);
+    if (cells) {
+      for (let i = 0; i < cells.length; i++) {
+        const idx = cells[i];
+        const y = Math.floor(idx / this.sxz);
+        const rem = idx - y * this.sxz;
+        const z = Math.floor(rem / this.sx);
+        const x = rem - z * this.sx;
+        if (this.prefabAt(x, y, z) === null && this.world.setBlock(x, y, z, BlockId.Air)) n++;
+      }
+    }
+    return n + this.repairPrefab(prefabId, Infinity).length;
+  }
+
+  /**
+   * After the world was put back to pristine (and `resync()` has run): re-apply every prefab
+   * registered since `firstId`, i.e. everything built after generation. Returns voxels changed.
+   */
+  rebuildFrom(firstId: number): number {
+    let n = 0;
+    for (let id = Math.max(0, firstId); id < this.prefabs.length; id++) n += this.rebuild(id);
+    return n;
   }
 
   // ------------------------------------------------------------------ queries
@@ -145,15 +238,20 @@ export class PrefabRegistry implements IPrefabRegistry {
   /** Prefab that owns the voxel, or null. */
   prefabAt(x: number, y: number, z: number): PrefabInfo | null {
     if (!this.world.inBounds(x, y, z)) return null;
-    const o = this.owner[x + z * this.sx + y * this.sxz];
+    const own = this.owner[(x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz];
+    if (own === undefined) return null;
+    const o = own[(x & 15) | ((z & 15) << 4) | ((y & 15) << 8)];
     return o === 0 ? null : this.prefabs[o - 1];
   }
 
   /** Blueprint block id at a voxel (Air when unowned). */
   blueprintAt(x: number, y: number, z: number): BlockId {
     if (!this.world.inBounds(x, y, z)) return BlockId.Air;
-    const i = x + z * this.sx + y * this.sxz;
-    return this.owner[i] === 0 ? BlockId.Air : (this.blueprint[i] as BlockId);
+    const ck = (x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz;
+    const own = this.owner[ck];
+    if (own === undefined) return BlockId.Air;
+    const li = (x & 15) | ((z & 15) << 4) | ((y & 15) << 8);
+    return own[li] === 0 ? BlockId.Air : (this.blueprint[ck]![li] as BlockId);
   }
 
   private static boxDistSq(p: PrefabInfo, x: number, y: number, z: number): number {
@@ -194,7 +292,10 @@ export class PrefabRegistry implements IPrefabRegistry {
     const y = Math.floor(idx / this.sxz);
     const rem = idx - y * this.sxz;
     const z = Math.floor(rem / this.sx);
-    return { x: rem - z * this.sx, y, z, id: this.blueprint[idx] as BlockId };
+    const x = rem - z * this.sx;
+    // Only ever called for indices taken from a missing set, so the chunk has a table.
+    const bp = this.blueprint[(x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz]!;
+    return { x, y, z, id: bp[(x & 15) | ((z & 15) << 4) | ((y & 15) << 8)] as BlockId };
   }
 
   missingNear(x: number, y: number, z: number, radius: number, limit?: number): VoxelRecord[] {

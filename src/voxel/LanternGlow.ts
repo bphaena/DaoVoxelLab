@@ -157,16 +157,31 @@ export class LanternGlow {
     return this.lanterns.size;
   }
 
-  /** Full rescan (startup and after `world.restore`, which bypasses change listeners). */
+  /**
+   * Full rescan (startup and after `world.restoreBox`, which bypasses change listeners). Walks
+   * chunk by chunk and skips uniform ones (open sky and solid rock hold no lanterns).
+   */
   rescan(): void {
     this.lanterns.clear();
     this.field.clear();
-    const data = this.world.data;
-    for (let i = 0; i < data.length; i++) {
-      const id = data[i];
-      if (!glows(id)) continue;
-      this.lanterns.set(i, id);
-      this.light(i, id, 1);
+    const world = this.world;
+    /** voxel key * 256 + block id, so one numeric sort orders by key. */
+    const found: number[] = [];
+    world.forEachChunk(null, (c) => {
+      if (c.uniform >= 0 && !glows(c.uniform)) return;
+      const d = c.data;
+      for (let li = 0; li < d.length; li++) {
+        const id = d[li];
+        if (glows(id)) found.push(world.index(c.x0 + (li & 15), c.y0 + (li >> 8), c.z0 + ((li >> 4) & 15)) * 256 + id);
+      }
+    });
+    // Ascending voxel key, exactly as a flat scan found them: the halo cap keeps the same
+    // lanterns and the light field sums in the same order.
+    found.sort((a, b) => a - b);
+    for (let n = 0; n < found.length; n++) {
+      const id = found[n] % 256, idx = (found[n] - id) / 256;
+      this.lanterns.set(idx, id);
+      this.light(idx, id, 1);
     }
     this.dirty = true;
   }

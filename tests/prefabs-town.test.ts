@@ -26,7 +26,7 @@ function meadow(size = 96): VoxelWorld {
 /** Nothing but rock up to y = 40. */
 function mountain(size = 64): VoxelWorld {
   const w = new VoxelWorld(size, 64, size);
-  w.data.fill(BlockId.Stone, w.sizeX * w.sizeZ, w.sizeX * w.sizeZ * 41);
+  w.fillRaw(0, 1, 0, w.sizeX - 1, 40, w.sizeZ - 1, BlockId.Stone);
   return w;
 }
 
@@ -271,7 +271,7 @@ describe('town snapPlacement', () => {
     for (const i of a.voxels.keys()) expect(b.voxels.has(i)).toBe(false);
     for (const i of a.carved) expect(b.voxels.has(i)).toBe(false);
     for (const i of b.carved) expect(a.voxels.has(i)).toBe(false);
-    for (const p of [a, b]) for (const [i, id] of p.voxels) expect(world.data[i]).toBe(id);
+    for (const p of [a, b]) for (const [i, id] of p.voxels) expect(world.getBlockByIndex(i)).toBe(id);
     return b;
   }
 
@@ -316,8 +316,8 @@ describe('town stamping and the prefab registry', () => {
       expect(registry.integrity(info.id)).toBeLessThan(1);
       registry.repairAll();
       expect(registry.integrity(info.id)).toBe(1);
-      for (const [i, id] of stamp.voxels) if (world.data[i] !== id) throw new Error(`${bp.id}: voxel ${i} not repaired`);
-      for (const i of stamp.carved) if (world.data[i] !== BlockId.Air) throw new Error(`${bp.id}: room filled in`);
+      for (const [i, id] of stamp.voxels) if (world.getBlockByIndex(i) !== id) throw new Error(`${bp.id}: voxel ${i} not repaired`);
+      for (const i of stamp.carved) if (world.getBlockByIndex(i) !== BlockId.Air) throw new Error(`${bp.id}: room filled in`);
       registry.dispose();
     }
   });
@@ -331,10 +331,10 @@ describe('town stamping and the prefab registry', () => {
       const second = swapBlueprint(world, first, town(id), registry);
       const direct = meadow(64);
       stampBlueprint(direct, town(id), { x: 16, y: FLOOR, z: 16 }, 3);
-      expect(sameBytes(world.data, direct.data)).toBe(true);
+      expect(sameBytes(world.snapshot(), direct.snapshot())).toBe(true);
       expect(registry.totalMissing()).toBe(0);
       removeStamp(world, second, registry);
-      expect(sameBytes(world.data, before)).toBe(true);
+      expect(sameBytes(world.snapshot(), before)).toBe(true);
       registry.dispose();
     }
   });

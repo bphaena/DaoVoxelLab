@@ -164,11 +164,11 @@ export interface TerrainInfo {
 }
 
 /**
- * Fill the whole world with terrain. Writes `world.data` directly (no listeners, no
- * per-voxel dirty marking) — call before anything subscribes, then `markAllDirty()`.
+ * Fill the whole world with terrain. Uses the raw bulk API (no listeners, no per-voxel
+ * dirty marking) — call before anything subscribes; it ends with `markAllDirty()`.
  */
 export function generateTerrain(world: VoxelWorld): TerrainInfo {
-  const sx = world.sizeX, sz = world.sizeZ, sxz = sx * sz;
+  const sx = world.sizeX, sz = world.sizeZ;
   const height = new Uint8Array(sx * sz);
   const mount = new Float32Array(sx * sz);
   for (let z = 0; z < sz; z++)
@@ -177,7 +177,6 @@ export function generateTerrain(world: VoxelWorld): TerrainInfo {
       mount[x + z * sx] = mountainHeight(x, z);
     }
   const layout = defaultLayout();
-  const data = world.data;
   const hAt = (x: number, z: number): number => height[Math.max(0, Math.min(sx - 1, x)) + Math.max(0, Math.min(sz - 1, z)) * sx];
 
   for (let z = 0; z < sz; z++)
@@ -206,15 +205,20 @@ export function generateTerrain(world: VoxelWorld): TerrainInfo {
       for (const p of layout.plots) if (inRect(p.rect, x, z)) top = B.TilledSoil;
 
       // ---- column
-      let i = c + sxz; // y = 1
-      for (let y = 1; y <= h; y++, i += sxz) {
-        let id: B;
-        if (y === h) id = top;
-        else if (m > 6 && h - y >= 5) id = B.CaveStone;
-        else if (y <= 4 || rocky || h - y > 3) id = B.Stone;
-        else id = B.Dirt;
-        data[i] = id;
+      // Bottom to top the column is at most three runs under its surface block: deep rock
+      // (cave stone inside a mountain), plain stone, then a few voxels of dirt.
+      let y = 1;
+      if (m > 6 && h - 5 >= y) {
+        world.fillColumn(x, z, y, h - 5, B.CaveStone);
+        y = h - 4;
       }
+      const stoneTop = rocky ? h - 1 : Math.max(4, h - 4);
+      if (stoneTop >= y && y <= h - 1) {
+        world.fillColumn(x, z, y, Math.min(stoneTop, h - 1), B.Stone);
+        y = Math.min(stoneTop, h - 1) + 1;
+      }
+      if (y <= h - 1) world.fillColumn(x, z, y, h - 1, B.Dirt);
+      if (h >= 1) world.setBlockRaw(x, h, z, top);
     }
   world.revision++;
   world.markAllDirty();

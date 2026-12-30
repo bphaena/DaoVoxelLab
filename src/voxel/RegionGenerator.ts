@@ -428,7 +428,13 @@ function ringSpots(world: VoxelWorld, x: number, z: number, radius: number, coun
   return out;
 }
 
-export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): RegionManifest {
+/** Optional observation points inside `generateRegion` (golden-hash tests). They must not edit the world. */
+export interface RegionHooks {
+  /** Called once, right before the resource-node stage (terrain, cave, town, village and ground tiles are done). */
+  beforeNodes?(world: VoxelWorld): void;
+}
+
+export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hooks?: RegionHooks): RegionManifest {
   if (world.sizeX !== 256 || world.sizeZ !== 256) throw new Error('generateRegion needs a 256 x 256 world');
   const layout = defaultLayout();
 
@@ -473,6 +479,7 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
     }
 
   // ---------------------------------------------------------------- resource nodes (after the tiles: crops and trees stay unowned)
+  hooks?.beforeNodes?.(world);
   const nodes = new ResourceNodes(world, layout);
   nodes.build(prefabs);
 
@@ -523,6 +530,8 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
   };
   // ---------------------------------------------------------------- furniture (last: it needs every spot and prefab)
   const props = furnish(world, prefabs, base);
+  // Generation is over: this is the pristine world a reset puts back.
+  world.seal();
   return { ...base, props, jail: jailSite(props), court: courtSite(props) };
 }
 

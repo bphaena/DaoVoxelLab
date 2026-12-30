@@ -56,7 +56,8 @@ describe('furnish', () => {
     expect(furnishRejects(a.field)).toEqual([]);
     expect(JSON.stringify(a.field.props)).toBe(JSON.stringify(b.field.props));
     let differing = 0;
-    for (let i = 0; i < a.world.data.length; i++) if (a.world.data[i] !== b.world.data[i]) differing++;
+    const va = a.world.snapshot(), vb = b.world.snapshot();
+    for (let i = 0; i < va.length; i++) if (va[i] !== vb[i]) differing++;
     expect(differing).toBe(0);
     expect(a.manifest.jail).toEqual(b.manifest.jail);
     expect(a.manifest.court).toEqual(b.manifest.court);

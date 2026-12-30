@@ -34,6 +34,12 @@ export interface VoxelSystem extends IVoxelSystem {
 const PROP_DRAW_DISTANCE = 96;
 /** Real point lights shared by the glowing props nearest the camera. */
 const PROP_LIGHTS = 4;
+/**
+ * Voxel chunks within this many chunk columns of the view stay dense. Further out, a chunk
+ * nobody has written for `world.freezeAfterSweeps` frames (about two minutes) is run-length
+ * coded by the sweeper, one chunk per frame. Freezing is lossless and invisible to readers.
+ */
+const HOT_CHUNK_RADIUS = 14;
 
 export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const { world, scene } = ctx;
@@ -42,7 +48,10 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const prefabs = new PrefabRegistry(world);
   const manifest: RegionManifest = generateRegion(world, prefabs);
   const landmarks: TownLandmarks = manifest.landmarks;
-  const pristine = world.snapshot();
+  // `generateRegion` sealed the world: that is the pristine state `resetTown` restores. Any
+  // prefab registered after this point was built during play (a Chief's commission).
+  const generatedPrefabs = prefabs.prefabs.length;
+  const wholeWorld = { min: { x: 0, y: 0, z: 0 }, max: { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 } };
   manifest.nodes.watch();
   const resetListeners: (() => void)[] = [];
 
@@ -71,6 +80,12 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   const dustColor = new THREE.Color();
   const tmp = new THREE.Vector3();
+
+  let hotX = 0, hotZ = 0;
+  const keepHot = (cx: number, cz: number): boolean => {
+    const dx = cx - hotX, dz = cz - hotZ;
+    return dx * dx + dz * dz <= HOT_CHUNK_RADIUS * HOT_CHUNK_RADIUS;
+  };
 
   function setNight(night: boolean): void {
     if (env.isNightTarget === night && ctx.game.isNight === night) return;
@@ -129,9 +144,12 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   }
 
   function resetTown(): void {
-    world.restore(pristine, { diff: true });
+    world.restoreBox(wholeWorld.min, wholeWorld.max);
     props.reset();
     prefabs.resync();
+    // The pristine world predates every commission, so stand those buildings back up from
+    // their blueprints (the sim closes their jobs on `worldReset`, so each one is "done").
+    prefabs.rebuildFrom(generatedPrefabs);
     manifest.nodes.reapplyAll();
     env.lanterns.rescan();
     fx.clear();
@@ -164,6 +182,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       env.setCave(caveAmount(env.viewPosition));
       env.update(dt);
       chunks.update(env.viewPosition);
+      hotX = Math.floor(env.viewPosition.x) >> 4;
+      hotZ = Math.floor(env.viewPosition.z) >> 4;
+      world.sweep(keepHot, 1);
       fx.setDustBrightness(1 - 0.6 * env.darkness);
       fx.update(dt);
       ghosts.update(dt);

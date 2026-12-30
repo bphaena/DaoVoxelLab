@@ -24,7 +24,7 @@ function meadow(size = 96): VoxelWorld {
 /** Nothing but rock up to y = 40. */
 function mountain(size = 80): VoxelWorld {
   const w = new VoxelWorld(size, 64, size);
-  w.data.fill(BlockId.Stone, w.sizeX * w.sizeZ, w.sizeX * w.sizeZ * 41);
+  w.fillRaw(0, 1, 0, w.sizeX - 1, 40, w.sizeZ - 1, BlockId.Stone);
   return w;
 }
 
@@ -243,7 +243,7 @@ describe('snapPlacement', () => {
     for (const i of a.voxels.keys()) expect(b.voxels.has(i)).toBe(false);
     for (const i of a.carved) expect(b.voxels.has(i)).toBe(false);
     for (const i of b.carved) expect(a.voxels.has(i)).toBe(false);
-    for (const p of [a, b]) for (const [i, id] of p.voxels) expect(world.data[i]).toBe(id);
+    for (const p of [a, b]) for (const [i, id] of p.voxels) expect(world.getBlockByIndex(i)).toBe(id);
     return b;
   }
 
@@ -300,12 +300,13 @@ describe('underground stamping', () => {
       expect(stamp.carved.length).toBeGreaterThan(200);
       for (const i of stamp.carved) {
         expect(before[i]).toBe(BlockId.Stone);
-        expect(world.data[i]).toBe(BlockId.Air);
+        expect(world.getBlockByIndex(i)).toBe(BlockId.Air);
       }
       let lights = 0;
       for (const id of stamp.voxels.values()) if (EMISSIVE[id] >= 1) lights++;
       expect(lights).toBeGreaterThanOrEqual(4);
-      for (let i = 0; i < before.length; i++) if (!stamp.previous.has(i)) expect(world.data[i] === before[i]).toBe(true);
+      const after = world.snapshot();
+      for (let i = 0; i < before.length; i++) if (!stamp.previous.has(i)) expect(after[i] === before[i]).toBe(true);
       // The room is sealed: no void touches bare mountain except straight out through a socket.
       const mouths = new Set(bp.sockets.flatMap((s) => socketCells(stamp, s, -1).map((c) => world.index(c.x, c.y, c.z))));
       const steps = [1, -1, world.sizeX, -world.sizeX, world.sizeX * world.sizeZ, -world.sizeX * world.sizeZ];
@@ -362,8 +363,8 @@ describe('surface stamping and the prefab registry', () => {
       expect(registry.integrity(info.id)).toBeLessThan(1);
       registry.repairAll();
       expect(registry.integrity(info.id)).toBe(1);
-      for (const [i, id] of stamp.voxels) if (world.data[i] !== id) throw new Error(`${bp.id}: voxel ${i} not repaired`);
-      for (const i of stamp.carved) if (world.data[i] !== BlockId.Air) throw new Error(`${bp.id}: room filled in`);
+      for (const [i, id] of stamp.voxels) if (world.getBlockByIndex(i) !== id) throw new Error(`${bp.id}: voxel ${i} not repaired`);
+      for (const i of stamp.carved) if (world.getBlockByIndex(i) !== BlockId.Air) throw new Error(`${bp.id}: room filled in`);
       registry.dispose();
     }
   });
@@ -390,11 +391,11 @@ describe('surface stamping and the prefab registry', () => {
     const tea = swapBlueprint(world, smithy, getPrefab('courtyard_teahouse'), registry);
     const direct = meadow(64);
     stampBlueprint(direct, getPrefab('courtyard_teahouse'), { x: 16, y: FLOOR, z: 16 }, 3);
-    expect(sameBytes(world.data, direct.data)).toBe(true);
+    expect(sameBytes(world.snapshot(), direct.snapshot())).toBe(true);
     expect(registry.totalMissing()).toBe(0);
     expect(() => swapBlueprint(world, tea, getPrefab('woodland_cabin'))).toThrow(/does not fit the plot/);
     removeStamp(world, tea, registry);
-    expect(sameBytes(world.data, before)).toBe(true);
+    expect(sameBytes(world.snapshot(), before)).toBe(true);
   });
 });
 

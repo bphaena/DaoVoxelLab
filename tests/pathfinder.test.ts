@@ -13,6 +13,7 @@ import {
 } from '../src/npc/Pathfinder';
 import { BlockId } from '../src/voxel/blocks';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
+import { FlatVoxelWorld } from './helpers/flatWorld';
 import { bodyClear, buildTestWorld, DT, hasEvent, lcg, simulate, type PointName } from './helpers/npcWorld';
 
 /** Set PATH_BENCH=1 to print route timings and the fuzz tally. */
@@ -317,6 +318,53 @@ function makeBody(tw: ReturnType<typeof buildTestWorld>, at: Cell): { paths: Pat
 function digColumn(world: VoxelWorld, x: number, z: number, top: number, bottom: number): void {
   for (let y = top; y >= bottom; y--) world.setBlock(x, y, z, BlockId.Air);
 }
+
+describe('Pathfinder on the chunk-backed world', () => {
+  /**
+   * Every ordered pair of the named points: 156 routes across the region. The counts were
+   * recorded on the flat-array world before the chunk store replaced it, so a change in either
+   * means the search no longer sees the same world (or the map itself changed: re-record then).
+   */
+  const ROUTE_EXPANSIONS = 21363, ROUTE_CELLS = 9182;
+
+  it('searches the same cells as on a flat array and is not slower in kind', () => {
+    const tw = buildTestWorld();
+    const flat = new FlatVoxelWorld(tw.world.sizeX, tw.world.sizeY, tw.world.sizeZ);
+    flat.data.set(tw.world.snapshot());
+    const names = Object.keys(tw.points) as PointName[];
+    const run = (world: VoxelWorld): { expansions: number; cells: number; ms: number; routes: string } => {
+      let best = Infinity, expansions = 0, cells = 0, routes = '';
+      for (let rep = 0; rep < 5; rep++) {
+        expansions = 0; cells = 0; routes = '';
+        const t0 = performance.now();
+        for (const a of names) for (const b of names) {
+          if (a === b) continue;
+          const r = findPath(world, tw.points[a], tw.points[b], { maxExpansions: 120000 });
+          expansions += r.expansions;
+          cells += r.cells.length;
+          if (rep === 0) routes += r.cells.map((c) => `${c.x},${c.y},${c.z}`).join(' ') + '\n';
+        }
+        best = Math.min(best, performance.now() - t0);
+        if (rep === 0) run.routes = routes;
+      }
+      return { expansions, cells, ms: best, routes: run.routes };
+    };
+    run.routes = '';
+    const chunked = run(tw.world);
+    const oracle = run(flat as unknown as VoxelWorld);
+    expect(chunked.expansions).toBe(ROUTE_EXPANSIONS);
+    expect(chunked.cells).toBe(ROUTE_CELLS);
+    expect(oracle.expansions).toBe(ROUTE_EXPANSIONS);
+    expect(oracle.cells).toBe(ROUTE_CELLS);
+    expect(chunked.routes).toBe(oracle.routes); // cell for cell
+    if (BENCH) console.log(`[pathfinder bench] 156 routes: chunked ${chunked.ms.toFixed(1)} ms, flat ${oracle.ms.toFixed(1)} ms`);
+    // Time, loosely. Measured best-of-7 on an idle 4-core box: 15.6-17.0 ms on the flat array
+    // before the chunk store, 17-19 ms after (two chunk lookups per neighbour instead of one
+    // array read). The bound is five times that: it lets a loaded CI machine through and still
+    // catches a change in kind, such as a thaw or an allocation per read.
+    expect(chunked.ms).toBeLessThan(90);
+  });
+});
 
 describe('NpcBody on the town', () => {
   it('the named points are standable and mutually reachable', () => {

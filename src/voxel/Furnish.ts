@@ -235,18 +235,17 @@ const ROOMS: Room[] = [
 
 const EPS = 0.05;
 const span = (lo: number, hi: number): [number, number] => [Math.floor(lo + EPS), Math.ceil(hi - EPS) - 1];
-const key = (x: number, y: number, z: number): number => x + z * 256 + y * 65536;
 const touching = (a: Bounds, b: Bounds): boolean =>
   a.max.x > b.min.x + EPS && a.min.x < b.max.x - EPS && a.max.y > b.min.y + EPS && a.min.y < b.max.y - EPS && a.max.z > b.min.z + EPS && a.min.z < b.max.z - EPS;
 
 /** Every feet cell somebody is sent to stand on: furniture must never take one. */
-function reservedCells(m: FurnishInput): Set<number> {
+function reservedCells(world: VoxelWorld, m: FurnishInput): Set<number> {
   const out = new Set<number>();
   const add = (c: { x: number; y: number; z: number } | undefined | null): void => {
     if (!c) return;
     const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z);
-    out.add(key(x, y, z));
-    out.add(key(x, y + 1, z));
+    out.add(world.index(x, y, z));
+    out.add(world.index(x, y + 1, z));
   };
   for (const p of Object.values(m.places)) {
     add(p.arrive);
@@ -305,7 +304,7 @@ function problem(world: VoxelWorld, seed: PropSeed, hanging: boolean, reserved: 
     const cx = Math.floor((box.min.x + box.max.x) / 2), cz = Math.floor((box.min.z + box.max.z) / 2);
     if (WALKABLE[world.getBlock(cx, y1 + 1, cz)] !== 1) return `no ceiling over ${cx},${y1},${cz}`;
   }
-  for (const c of barrierCells(def, seed)) if (reserved.has(key(c.x, c.y, c.z))) return `stands on the spot ${c.x},${c.y},${c.z}`;
+  for (const c of barrierCells(def, seed)) if (reserved.has(world.index(c.x, c.y, c.z))) return `stands on the spot ${c.x},${c.y},${c.z}`;
   if (placed.some((b) => touching(b, box))) return 'overlaps another prop';
   return null;
 }
@@ -319,7 +318,7 @@ export const furnishRejects = (field: PropField): readonly string[] => rejects.g
  * Call after every prefab is registered: props look up the prefab that owns them by name.
  */
 export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: FurnishInput): PropField {
-  const reserved = reservedCells(manifest);
+  const reserved = reservedCells(world, manifest);
   const seeds: PropSeed[] = [], boxes: Bounds[] = [], skipped: string[] = [];
   for (const room of ROOMS) {
     const prefabId = room.prefab === null ? -1 : registry.prefabs.find((p) => p.name === room.prefab)?.id ?? -1;

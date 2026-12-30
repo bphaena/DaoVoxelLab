@@ -37,7 +37,7 @@ describe('region generation', () => {
   it('is deterministic', () => {
     const w2 = new VoxelWorld(256, 64, 256);
     generateRegion(w2, new PrefabRegistry(w2));
-    expect(fnv(w2.data)).toBe(fnv(world.data));
+    expect(fnv(w2.snapshot())).toBe(fnv(world.snapshot()));
   });
 
   it('generates within the load budget', () => {
@@ -76,7 +76,7 @@ describe('region generation', () => {
 
   it('stays inside the glow budget (lanterns + crystals + fires)', () => {
     let n = 0;
-    for (const id of world.data) if (id === BlockId.Lantern || id === BlockId.SpiritLantern || id === BlockId.SpiritCrystal || id === BlockId.OvenGlow) n++;
+    for (const id of world.snapshot()) if (id === BlockId.Lantern || id === BlockId.SpiritLantern || id === BlockId.SpiritCrystal || id === BlockId.OvenGlow) n++;
     expect(n).toBeGreaterThan(150);
     expect(n).toBeLessThan(1024);
   });
@@ -122,7 +122,7 @@ describe('resource nodes', () => {
         for (let x = p.rect.x0; x <= p.rect.x1; x++) expect(world.getBlock(x, GROUND_Y, z)).toBe(BlockId.TilledSoil);
     }
     let ripe = 0;
-    for (const id of world.data) if (id === BlockId.WheatRipe) ripe++;
+    for (const id of world.snapshot()) if (id === BlockId.WheatRipe) ripe++;
     expect(ripe).toBeGreaterThan(100);
   });
 
@@ -452,13 +452,13 @@ describe('open battleground meadows', () => {
 describe('diff restore', () => {
   it('puts back exactly the voxels that changed', () => {
     const pristine = world.snapshot();
-    const hash = fnv(world.data);
+    const hash = fnv(world.snapshot());
     const removed = world.carveSphere(128.5, 12.5, 100.5, 6).length + world.carveSphere(115.5, 12.5, 171.5, 5).length;
     expect(removed).toBeGreaterThan(200);
-    expect(fnv(world.data)).not.toBe(hash);
+    expect(fnv(world.snapshot())).not.toBe(hash);
     const changed = world.restore(pristine, { diff: true });
     expect(changed).toBe(removed);
-    expect(fnv(world.data)).toBe(hash);
+    expect(fnv(world.snapshot())).toBe(hash);
     prefabs.resync();
     expect(prefabs.prefabs.every((p) => p.missingVoxels === 0)).toBe(true);
     expect(world.restore(pristine, { diff: true })).toBe(0);

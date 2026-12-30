@@ -146,7 +146,7 @@ export class VillageRuntime {
     this.field = manifest.props;
     this.unsubscribeProps = this.field.onChange((prop, shattered) => {
       for (const c of prop.cells) {
-        const k = c.x + c.z * world.sizeX + c.y * world.sizeX * world.sizeZ;
+        const k = world.index(c.x, c.y, c.z);
         if (shattered) this.propGaps.add(k);
         else this.propGaps.delete(k);
       }
@@ -532,7 +532,7 @@ export class VillageRuntime {
             // Never stand where the blueprint wants a block back (the builder would be entombed).
             if (avoidBlueprint && (this.prefabs.blueprintAt(cx, y, cz) !== 0 || this.prefabs.blueprintAt(cx, y + 1, cz) !== 0)) break;
             // ... nor where a shattered prop is about to be put back.
-            if (avoidBlueprint && this.propGaps.size > 0 && (this.propGaps.has(cx + cz * w.sizeX + y * w.sizeX * w.sizeZ) || this.propGaps.has(cx + cz * w.sizeX + (y + 1) * w.sizeX * w.sizeZ))) break;
+            if (avoidBlueprint && this.propGaps.size > 0 && (this.propGaps.has(w.index(cx, y, cz)) || this.propGaps.has(w.index(cx, y + 1, cz)))) break;
             const d = dx * dx + dz * dz + Math.abs(y - FEET_Y) * 3;
             if (d < bestD) (bestD = d), (best = { x: cx, y, z: cz });
             break;

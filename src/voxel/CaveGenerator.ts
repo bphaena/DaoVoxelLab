@@ -12,7 +12,7 @@
  * crystal pillars stand out toward the rim, the dais is at the north end, a narrow crevasse
  * runs along the east wall and a skylight shaft opens the crown of the vault.
  *
- * Carving writes `world.data` directly, so run it before anything subscribes to the world.
+ * Carving uses raw writes (`setBlockRaw`: no listeners), so run it before anything subscribes to the world.
  * Everything here is ordinary destructible terrain; the region registers it as `wild`
  * prefabs so the player's hammer can put it back.
  */
@@ -87,13 +87,10 @@ const PILLARS: readonly (readonly [number, number])[] = [
 ];
 
 export function generateCave(world: VoxelWorld): CaveManifest {
-  const sx = world.sizeX, sxz = world.sizeX * world.sizeZ;
-  const data = world.data;
   const bounds = { x0: 999, y0: 999, z0: 999, x1: -1, y1: -1, z1: -1 };
-  const idx = (x: number, y: number, z: number): number => x + z * sx + y * sxz;
   const put = (x: number, y: number, z: number, id: B): void => {
     if (x < 1 || z < 1 || y < 2 || x >= world.sizeX - 1 || z >= world.sizeZ - 1 || y >= world.sizeY) return;
-    data[idx(x, y, z)] = id;
+    world.setBlockRaw(x, y, z, id);
     if (x < bounds.x0) bounds.x0 = x;
     if (y < bounds.y0) bounds.y0 = y;
     if (z < bounds.z0) bounds.z0 = z;

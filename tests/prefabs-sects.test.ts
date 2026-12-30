@@ -23,7 +23,7 @@ function meadow(size = 64): VoxelWorld {
 /** Nothing but rock up to y = 45. */
 function mountain(size = 64): VoxelWorld {
   const w = new VoxelWorld(size, 64, size);
-  w.data.fill(BlockId.Stone, w.sizeX * w.sizeZ, w.sizeX * w.sizeZ * 46);
+  w.fillRaw(0, 1, 0, w.sizeX - 1, 45, w.sizeZ - 1, BlockId.Stone);
   return w;
 }
 
@@ -218,13 +218,13 @@ describe('sect pack', () => {
         world.carveSphere((stamp.min.x + stamp.max.x) / 2, stamp.origin.y + 3, (stamp.min.z + stamp.max.z) / 2, 7);
         expect(registry.integrity(info.id)).toBeLessThan(1);
         registry.repairAll();
-        for (const [i, id] of stamp.voxels) if (world.data[i] !== id) throw new Error(`voxel ${i} not repaired`);
-        for (const i of stamp.carved) if (world.data[i] !== BlockId.Air) throw new Error('room filled in');
+        for (const [i, id] of stamp.voxels) if (world.getBlockByIndex(i) !== id) throw new Error(`voxel ${i} not repaired`);
+        for (const i of stamp.carved) if (world.getBlockByIndex(i) !== BlockId.Air) throw new Error('room filled in');
         registry.dispose();
         const plain = stampBlueprint(terrain(bp), bp, { x: 16, y: FLOOR, z: 16 }, 1);
         const fresh = terrain(bp);
         removeStamp(fresh, stampBlueprint(fresh, bp, plain.origin, 1));
-        expect(fresh.data.every((v, i) => v === before[i])).toBe(true);
+        expect(fresh.snapshot().every((v, i) => v === before[i])).toBe(true);
       });
     });
   }
@@ -239,11 +239,12 @@ describe('underground carving', () => {
         const stamp = stampBlueprint(world, bp, { x: 16, y: 10, z: 16 }, r);
         expect(stamp.mode).toBe('underground');
         expect(stamp.carved.length).toBeGreaterThan(150);
-        for (const i of stamp.carved) expect([before[i], world.data[i]]).toEqual([BlockId.Stone, BlockId.Air]);
+        for (const i of stamp.carved) expect([before[i], world.getBlockByIndex(i)]).toEqual([BlockId.Stone, BlockId.Air]);
         let lights = 0;
         for (const id of stamp.voxels.values()) if (EMISSIVE[id] >= 1) lights++;
         expect(lights).toBeGreaterThanOrEqual(4);
-        for (let i = 0; i < before.length; i++) if (!stamp.previous.has(i) && world.data[i] !== before[i]) throw new Error(`rock ${i} disturbed`);
+        const after = world.snapshot();
+        for (let i = 0; i < before.length; i++) if (!stamp.previous.has(i) && after[i] !== before[i]) throw new Error(`rock ${i} disturbed`);
         // No void touches bare mountain except straight out through a socket.
         const mouths = new Set(bp.sockets.flatMap((s) => socketCells(stamp, s, -1).map((c) => world.index(c.x, c.y, c.z))));
         const steps = [1, -1, world.sizeX, -world.sizeX, world.sizeX * world.sizeZ, -world.sizeX * world.sizeZ];
