@@ -1,5 +1,6 @@
 /** People, directed ties, kin links, memories, chronicle and effect queue helpers. */
 
+import { trustCap } from './crime';
 import { clamp, div, hash32 } from './rng';
 import {
   MAX_CHRONICLE, MAX_MEMORIES, MAX_TIES, TIE_AXES,
@@ -102,7 +103,12 @@ export function adjustTie(state: SocialState, a: PersonId, b: PersonId, delta: T
     const outward = (d > 0 && cur >= 60) || (d < 0 && cur <= -60);
     if (outward && Math.abs(d) > 1) d = div(d, 2);
     const [lo, hi] = axisRange(axis);
-    const next = clamp(cur + d, lo, hi);
+    let next = clamp(cur + d, lo, hi);
+    if (axis === 'trust' && d > 0) {
+      // No amount of charm buys back trust while a crime they believe in stands open.
+      const cap = trustCap(state, a, b);
+      if (cap !== null) next = Math.min(next, Math.max(cur, cap));
+    }
     if (next !== cur) {
       t[axis] = next;
       applied[axis] = next - cur;

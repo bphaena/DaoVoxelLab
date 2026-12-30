@@ -132,6 +132,8 @@ function playgroundUI() {
     smitten: 'you', grief: 'a grief', gossip: 'village gossip', guarded: 'something they will not share yet', quiet: 'nothing pressing (a quiet day)',
   };
   const leadHtml = (r) => (r.lead && LEAD[r.lead] ? `<span class="badge lead" title="Small talk leads with whatever matters most to them right now">On their mind: ${esc(LEAD[r.lead])}</span>` : '');
+  const DELIVERY = { open: '', hushed: ', hushed', veiled: ', reason withheld', denied: ', denied', defiant: ', loud and clear', teasing: ', within earshot' };
+  const stanceHtml = (r) => (r.stance ? `<span class="badge lead" title="The one stance this whole reply was voiced from">Stance: ${esc(r.stance.kind.replace(/_/g, ' ') + DELIVERY[r.stance.delivery])}</span>` : '');
 
   function partsHtml(parts, entry) {
     return parts.map((p, i) => {
@@ -304,7 +306,7 @@ function playgroundUI() {
       return `<div class="turn ${idx === 0 ? 'latest' : ''}">
         <div class="said"><span class="who">You</span> ${partsHtml(r.said) || '<i>(nothing)</i>'}${r.witnesses.length ? ` <span class="sub">overheard by ${esc(r.witnesses.map((w) => P(w).short).join(', '))}</span>` : ' <span class="sub">in private</span>'}</div>
         <div class="reply"><span class="who">${esc(to.name)}</span> ${partsHtml(r.parts, e)}</div>
-        <div class="badges">${leadHtml(r)}${r.badges.map(badgeHtml).join('')}</div>${why}${follow}
+        <div class="badges">${leadHtml(r)}${stanceHtml(r)}${r.badges.map(badgeHtml).join('')}</div>${why}${follow}
       </div>`;
     }).join('');
   }

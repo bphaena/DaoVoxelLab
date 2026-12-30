@@ -83,6 +83,8 @@ export function applyWorldEvent(state: SocialState, ev: WorldEvent): Fact | null
       for (let i = 0; i < state.facts.length; i++) {
         const n = state.facts[i];
         if (n.verb === 'needs_repair' && n.place === ev.place) n.resolved = true;
+        // Whoever broke it has put it right: the crime is made good.
+        if ((n.verb === 'blew_up' || n.verb === 'damaged') && n.place === ev.place && n.subject === ev.actorId) n.resolved = true;
       }
       const f = addFact(state, { verb: 'repaired', subject: ev.actorId, place: ev.place, knowers: [ev.actorId, ...seen] });
       witnessed(state, f, seen, 'World', ['world', 'deed']);

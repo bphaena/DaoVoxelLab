@@ -4,12 +4,14 @@
  * Player talk, NPC gossip and world events all funnel through these same functions.
  */
 
+import { isVictim, trustCap, trustCeiling, trustCrater, holdsOffice } from './crime';
 import { addFact, believes, describeFact, factOf, factText, isCrime, knows, learnFact, noteDoubt, partsText, verifyClaim } from './facts';
 import { clamp, div } from './rng';
 import {
   addKin, adjustTie, badgeOf, emit, hasKin, isBloodKin, kinKinds, log, nameIn, nameOf, peekTie, person, placeOf, possOf,
-  remember, removeKin, shiftMood, spouseOf,
+  remember, removeKin, shiftMood, spouseOf, tieOf,
 } from './ties';
+import { MAX_RIVALS, MAX_RIVALS_PETTY } from './types';
 import type { Badge, Fact, FactId, PersonId, SocialState, TieDelta, Verdict } from './types';
 
 function closeness(state: SocialState, pid: PersonId, f: Fact): number {
@@ -21,11 +23,30 @@ function closeness(state: SocialState, pid: PersonId, f: Fact): number {
     if (pl.ownerId !== null && pl.ownerId !== f.subject && peekTie(state, pid, pl.ownerId).affection >= 30) return 6;
   }
   if (f.object !== null && (peekTie(state, pid, f.object).affection >= 30 || kinKinds(state, pid, f.object).length > 0)) return 6;
+  if (f.communal && f.valence < 0 && holdsOffice(L)) return 8;
   return f.communal ? 5 : 3;
 }
 
-export function makeRivals(state: SocialState, a: PersonId, b: PersonId, why: string): boolean {
-  if (a === b || hasKin(state, a, b, 'rival')) return false;
+function rivalCount(state: SocialState, pid: PersonId): number {
+  const kin = person(state, pid).kin;
+  let n = 0;
+  for (let i = 0; i < kin.length; i++) if (kin[i].kind === 'rival' && state.people[kin[i].to].alive && !state.people[kin[i].to].isPlayer) n++;
+  return n;
+}
+
+/**
+ * Has either of them the heart for another sworn enemy? A villager keeps up a couple of petty
+ * feuds at most (one more for a real betrayal); past that they are merely disliked. Quarrels
+ * with the player are always personal.
+ */
+export function roomForRival(state: SocialState, a: PersonId, b: PersonId, grave = false): boolean {
+  if (person(state, a).isPlayer || person(state, b).isPlayer) return true;
+  const cap = grave ? MAX_RIVALS : MAX_RIVALS_PETTY;
+  return rivalCount(state, a) < cap && rivalCount(state, b) < cap;
+}
+
+export function makeRivals(state: SocialState, a: PersonId, b: PersonId, why: string, grave = false): boolean {
+  if (a === b || hasKin(state, a, b, 'rival') || !roomForRival(state, a, b, grave)) return false;
   removeKin(state, a, b, 'friend');
   addKin(state, a, b, 'rival');
   state.stats.rivalries++;
@@ -114,6 +135,13 @@ export function onLearn(state: SocialState, pid: PersonId, f: Fact, fromId: Pers
         affection: div(v * c * 25, 1000),
       };
       if (violent && v < 0) delta.fear = div(div(-v * c, 50) * (100 - L.sliders.boldness), 200);
+      if (isCrime(f) && !f.resolved) {
+        // Trust does not erode over a crime, it caves in: past the ceiling in one go.
+        const cur = peekTie(state, pid, S).trust;
+        // One crime leaves them furious rather than silent (below -60 they stop talking); a second one can do that.
+        const target = Math.min(cur - trustCrater(state, L, f), trustCeiling(state, L, f));
+        delta.trust = cur > -45 ? Math.max(target, -55) - cur : -15;
+      }
       const applied = adjustTie(state, pid, S, delta);
       shiftMood(state, pid, div(v * c, 25));
       if (c >= 6 || person(state, S).isPlayer) {
@@ -134,7 +162,7 @@ export function onLearn(state: SocialState, pid: PersonId, f: Fact, fromId: Pers
         push(`Hates ${nameIn(state, other)}`, other, adjustTie(state, pid, other, { trust: -30, affection: -45, respect: -20 }), 'bad');
         shiftMood(state, pid, -45);
         remember(state, pid, { aboutId: cheater, tag: 'betrayed', text: factText(state, f), feeling: -90, factId: f.id });
-        makeRivals(state, pid, other, `${nameOf(state, other)} came between ${nameOf(state, pid)} and ${nameOf(state, cheater)}`);
+        makeRivals(state, pid, other, `${nameOf(state, other)} came between ${nameOf(state, pid)} and ${nameOf(state, cheater)}`, true);
       } else if (O !== pid) {
         const scorn = L.sliders.honor > -20 ? 8 + div(Math.max(0, L.sliders.honor), 10) : 0;
         const blood = isBloodKin(state, S, O) ? 10 : 0;
@@ -162,7 +190,7 @@ export function onLearn(state: SocialState, pid: PersonId, f: Fact, fromId: Pers
           push(`Jealous of ${nameOf(state, rival)}`, rival, adjustTie(state, pid, rival, { affection: -20, trust: -10 }), 'bad');
           adjustTie(state, pid, who, { romance: -15 });
           if (L.traits.indexOf('jealous') >= 0 || L.sliders.boldness > 30) {
-            makeRivals(state, pid, rival, `both wanted ${nameOf(state, who)}`);
+            makeRivals(state, pid, rival, `both wanted ${nameOf(state, who)}`, true);
           }
         }
       }
@@ -232,6 +260,8 @@ export function debunk(state: SocialState, pid: PersonId, f: Fact): TieDelta {
   const first = L.heardFrom[f.id];
   if (learnFact(state, pid, f.id, -1) && first !== undefined) L.heardFrom[f.id] = first;
   L.disbelieved.add(f.id);
+  // The accused is cleared, and gets back the trust the story cost them.
+  if (had && isCrime(f) && f.subject !== pid) adjustTie(state, pid, f.subject, { trust: trustCrater(state, L, f), affection: 8 });
   const liar = f.sourceId;
   if (liar === null || liar === pid) return {};
   const applied = adjustTie(state, pid, liar, had ? { trust: -45, affection: -30, respect: -15 } : { trust: -25, respect: -10 });
@@ -326,6 +356,34 @@ export function tellFact(state: SocialState, fromId: PersonId, toId: PersonId, f
   return result;
 }
 
+/** Trust left over from before a crime came to light never outlives it. Run nightly, and once at the start. */
+export function settleTrust(state: SocialState): void {
+  for (let i = 0; i < state.facts.length; i++) {
+    const f = state.facts[i];
+    if (!isCrime(f) || f.resolved) continue;
+    for (let k = 0; k < state.people.length; k++) {
+      const p = state.people[k];
+      if (!p.alive || p.isPlayer || peekTie(state, k, f.subject).trust <= -25) continue;
+      const cap = trustCap(state, k, f.subject);
+      if (cap !== null && peekTie(state, k, f.subject).trust > cap) tieOf(state, k, f.subject).trust = cap;
+    }
+  }
+}
+
+const REOPEN_DAYS = 60;
+
+/** Fined once and never made good: after a couple of months somebody may bring the case again (once). */
+export function canReopen(state: SocialState, f: Fact): boolean {
+  if (f.resolved || !isCrime(f) || person(state, f.subject).isPlayer || !person(state, f.subject).alive) return false;
+  let trials = 0;
+  let last = f.day;
+  for (let i = 0; i < state.facts.length; i++) {
+    const k = state.facts[i];
+    if (k.verb === 'punished' && k.aboutId === f.id) { trials++; last = k.day; }
+  }
+  return trials === 1 && state.day - last >= REOPEN_DAYS;
+}
+
 /** Guard attention on a suspect; mirrored to the world as a 'heat' effect. */
 export function addHeat(state: SocialState, suspectId: PersonId, amount: number): void {
   const total = clamp((state.heat[suspectId] ?? 0) + amount, 0, 100);
@@ -367,6 +425,15 @@ export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: Pe
       if (everyone[i] !== guardId && everyone[i] !== suspect) onLearn(state, everyone[i], pf, guardId);
     }
     adjustTie(state, suspect, guardId, { fear: 20, affection: -15 });
+    // The charge is heard before the Chief, whoever keeps the books, and whoever it was done to.
+    // A true one sticks; a false one is judged like any other story.
+    for (let i = 0; i < everyone.length; i++) {
+      const j = everyone[i];
+      const J = person(state, j);
+      if (J.isPlayer || j === suspect || j === guardId || J.knownFacts.has(f.id) || !(holdsOffice(J) || isVictim(state, J, f))) continue;
+      if (!f.truth) tellFact(state, guardId, j, f, null, []);
+      else if (learnFact(state, j, f.id, guardId)) onLearn(state, j, f, guardId);
+    }
   }
   return severity;
 }

@@ -130,6 +130,18 @@ export interface Place {
 
 // ---------------------------------------------------------------- facts
 
+/** What one villager makes of another, all things considered (see stance.ts). */
+export type StanceKind =
+  | 'crook_rival' | 'known_crook' | 'crook_kin'
+  | 'sworn_rival' | 'bitter' | 'wary_acquaintance'
+  | 'secret_lover' | 'sweetheart' | 'beloved_spouse' | 'strained_spouse' | 'hidden_crush'
+  | 'trusted_friend' | 'strained_friend' | 'blood_kin_warm' | 'blood_kin_strained'
+  | 'admired_hero' | 'warm_acquaintance' | 'acquaintance' | 'stranger'
+  | 'late_beloved' | 'late_neighbor' | 'late_ill';
+export type StanceTone = 'cold' | 'wary' | 'neutral' | 'warm' | 'mixed' | 'grief';
+/** How it comes out, given who can hear: plainly, in a hush, with the reason withheld, ... */
+export type StanceDelivery = 'open' | 'hushed' | 'veiled' | 'denied' | 'defiant' | 'teasing';
+
 export type FactKind =
   | 'witnessed_crime' | 'witnessed_scandal' | 'deed' | 'secret'
   | 'relationship' | 'rumor' | 'memory' | 'need';
@@ -281,6 +293,8 @@ export interface Reply {
    * 'rival', ... or 'quiet' when nothing is pressing). Absent for other blocks.
    */
   lead?: string;
+  /** When asked about a person: the one stance the whole reply was voiced from, and how it came out. */
+  stance?: { kind: StanceKind; tone: StanceTone; delivery: StanceDelivery };
 }
 
 export interface ComposerOption<T> {
@@ -407,5 +421,8 @@ export const MAX_MEMORIES = 24;
 /** Aired-concern keys kept per person. */
 export const MAX_AIRED = 24;
 export const MAX_FACTS = 420;
+/** Sworn rivals one villager can keep up: petty quarrels stop at the first number, betrayals at the second. */
+export const MAX_RIVALS_PETTY = 2;
+export const MAX_RIVALS = 3;
 export const MAX_CHRONICLE = 6000;
 export const BELIEF_THRESHOLD = 50;

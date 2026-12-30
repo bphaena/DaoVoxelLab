@@ -7,6 +7,7 @@
  * whoever is speaking.
  */
 
+import { isCrime } from './crime';
 import { div } from './rng';
 import { countMemories, hasKin, nameIn, nameOf, peekTie, person, placeOf } from './ties';
 import {
@@ -52,8 +53,6 @@ export const VERBS: Record<FactVerb, VerbInfo> = {
   lied_to: { kind: 'memory', tpl: '{S} [lied to] {O}', valence: -35, weight: 40 },
   needs_repair: { kind: 'need', tpl: '{P} [lay in ruins], waiting on a repair', valence: 0, weight: 20 },
 };
-
-const CRIME_VERBS: readonly FactVerb[] = ['blew_up', 'damaged', 'assaulted', 'stole_from', 'skims'];
 
 export interface FactSpec {
   verb: FactVerb;
@@ -169,9 +168,7 @@ export function livingKnowers(state: SocialState, f: Fact): PersonId[] {
   return out;
 }
 
-export function isCrime(f: Fact): boolean {
-  return f.valence <= -40 && CRIME_VERBS.indexOf(f.verb) >= 0;
-}
+export { isCrime } from './crime';
 
 /** The person a claim is really about (the ghost, the accused, ...). */
 export function focusOf(f: Fact): PersonId {
@@ -242,6 +239,16 @@ export function describeFact(state: SocialState, f: Fact, pov: Pov = {}): Part[]
     }
   }
   flush();
+  // "me's wages" is nobody's grammar.
+  for (let k = 0; k + 1 < parts.length; k++) {
+    const p = parts[k];
+    const next = parts[k + 1];
+    if (p.t !== 'person' || next.t !== 'text' || next.text.indexOf("'s") !== 0) continue;
+    const own = p.text === 'me' || p.text === 'I' ? 'my' : p.text === 'you' ? 'your' : p.text === 'You' ? 'Your' : null;
+    if (own === null) continue;
+    parts[k] = { ...p, text: own };
+    parts[k + 1] = { ...next, text: next.text.slice(2) };
+  }
   return parts;
 }
 
@@ -427,6 +434,8 @@ export function pruneFacts(state: SocialState): number {
     if (state.day - f.day < 12 || referenced.has(f.id)) continue;
     if (f.secret && f.truth) continue;
     if (f.kind === 'need' && !f.resolved) continue;
+    // A real crime that was never made good is not forgotten.
+    if (f.truth && !f.resolved && isCrime(f)) continue;
     candidates.push(f);
   }
   candidates.sort((a, b) => (a.weight - (state.day - a.day)) - (b.weight - (state.day - b.day)) || a.id - b.id);

@@ -9,6 +9,7 @@
  */
 
 import { addFact } from './facts';
+import { settleTrust } from './react';
 import { rngInt, rngPick, rngRange, rngShuffle } from './rng';
 import { addKin, adjustTie, remember } from './ties';
 import {
@@ -303,6 +304,7 @@ export function createVillage(seed = 1): SocialState {
     knowers: [id('Lin Fu'), id('Shi Tou'), id('Kuang Liang')],
   });
   state.day = 1;
+  settleTrust(state);
   return state;
 }
 

@@ -238,6 +238,15 @@ export const LINES = {
     'I gave my word. Ask again when I know your heart.',
     "I... I shouldn't say. Sorry.",
   ),
+  mend_it: L(
+    "Mend it and I'll owe you.",
+    'Restore it, and you may count me among your debtors.',
+    "Fix it and I'll carry you round the square on my back!",
+    "Mend it, and I'll remember it at a very good rate.",
+    'Mend it, and your name goes into my prayers.',
+    "If you could mend it, I'd… I'd bake you something. I'd do anything.",
+  ),
+  proof: L("Here's how I know:", 'I have it on the strongest ground, for', "And I can prove it, because", 'The clincher, if you want it, is that', 'I believe it because', "I'm sure of it, because"),
   dontKnow: L('No idea.', 'There, I fear, I cannot enlighten you.', 'How should I know?', "For once, I've heard nothing.", 'That is hidden from me.', "I don't know. Sorry."),
   welcome: L(
     "Don't mention it.",

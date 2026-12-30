@@ -9,8 +9,8 @@
  */
 
 import { addFact, believes, factText, focusOf, involves, isCrime, knownFactsOf, pruneFacts } from './facts';
-import { speak } from './legoTalk';
-import { actOnCrime, makeFriends, makePeace, makeRivals } from './react';
+import { duelReady, speak } from './legoTalk';
+import { actOnCrime, canReopen, makeFriends, makePeace, makeRivals, onLearn, roomForRival, settleTrust } from './react';
 import { clamp, div, hash32, rngInt, rngShuffle } from './rng';
 import {
   attractionOk, chemistry, committedElsewhere, countMemories, emit, hasKin, isBloodKin, kinKinds, kinSince, log, nameOf,
@@ -45,8 +45,8 @@ const MIN_SCORE = 16;
 
 /** Days before the same card feels fresh again (toward the same person; half that toward anyone). */
 const COOLDOWN: Partial<Record<CardId, number>> = {
-  Chat: 1, AskNews: 2, Flirt: 2, Kiss: 2, Court: 4, InsultRival: 5, CallInDebt: 6, MakeAmends: 6, GiftFriend: 8,
-  Challenge: 8, AskFavor: 8, SpreadSlander: 8, Confess: 8, StartFeud: 10, Propose: 10,
+  Chat: 1, AskNews: 2, Flirt: 2, Kiss: 2, Court: 4, InsultRival: 9, CallInDebt: 6, MakeAmends: 6, GiftFriend: 8,
+  Challenge: 30, AskFavor: 8, SpreadSlander: 8, Confess: 8, StartFeud: 30, Propose: 10,
 };
 
 function has(p: Person, t: string): boolean {
@@ -118,7 +118,7 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
   const settled = (otherId: PersonId): boolean => {
     for (let i = known.length - 1; i >= 0; i--) {
       const f = known[i];
-      if (state.day - f.day > 10) break;
+      if (state.day - f.day > 25) break;
       if (f.verb === 'bested' && ((f.subject === pid && f.object === otherId) || (f.subject === otherId && f.object === pid))) return true;
     }
     return false;
@@ -192,11 +192,11 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
         .add('The duel settled it for now', settled(T.id) ? -40 : 0),
       { verb: 'mock', target, publicly }, `Mock ${T.name}'s ${target}${publicly ? ' in public' : ''}`);
     }
-    if (!rival && t.affection <= -45 && t.trust <= -25) {
+    if (!rival && t.affection <= -45 && t.trust <= -25 && roomForRival(state, pid, T.id)) {
       offer('StartFeud', T.id, new Scorer().add('Hatred has boiled over', 28).add('Boldness', div(s.boldness, 4)).add('Warmth holds them back', -div(s.warmth, 4)),
         { verb: 'mock', target: 'lineage', publicly: true }, `Swear a feud against ${T.name}`);
     }
-    if (rival && s.boldness >= 15 && (recalls(state, pid, T.id, 'mocked', 6) || recalls(state, pid, T.id, 'wronged', 6))) {
+    if (rival && s.boldness >= 15 && duelReady(state, pid, T.id) && (recalls(state, pid, T.id, 'mocked', 6) || recalls(state, pid, T.id, 'wronged', 6))) {
       offer('Challenge', T.id, new Scorer().add('Insult must be answered', 18).add('Boldness', div(s.boldness, 4))
         .add('Hot temper', has(me, 'hot_tempered') ? 15 : 0).add('Fears them', -div(t.fear, 2)).add('The duel settled it for now', settled(T.id) ? -40 : 0),
       { verb: 'request', what: 'duel' }, `Challenge ${T.name} to a duel`);
@@ -260,16 +260,17 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
       }
     }
 
-    if (!done && isCrime(f) && culprit !== pid) {
+    const reopen = !me.isGuard && s.honor >= 0 && guard !== null && guard.handled.indexOf(f.id) >= 0 && believes(state, guard.id, f.id) && canReopen(state, f);
+    if ((!done || reopen) && isCrime(f) && !f.resolved && culprit !== pid && person(state, culprit).alive) {
       const tc = peekTie(state, pid, culprit);
       const personal = f.object === pid || (f.place !== null && (me.work === f.place || me.home === f.place));
       const sc = new Scorer().add('A crime should be answered', 30).add('Honor', div(s.honor, 2)).add('Severity', div(-f.valence, 4))
         .add('It hit home', personal ? 15 : 0).add('Fond of the culprit', -div(Math.max(0, tc.affection), 2))
         .add('Afraid of the culprit', -div(tc.fear, 2)).add('The culprit is kin', kinKinds(state, pid, culprit).some((k) => k !== 'rival') ? -40 : 0)
-        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0);
+        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0).add('Fined, and never made it good', reopen ? 12 : 0);
       if (me.isGuard) {
         offer('Arrest', culprit, sc.add('It is my duty', 30), null, `Act on the crime: ${factText(state, f)}`, {}, f.id);
-      } else if (guard && guard.id !== culprit && guard.handled.indexOf(f.id) < 0) {
+      } else if (guard && guard.id !== culprit && (reopen || guard.handled.indexOf(f.id) < 0)) {
         offer('ReportCrime', guard.id, sc, { verb: 'report', factId: f.id }, `Report to ${guard.name}: ${factText(state, f)}`, { private: true }, f.id);
       }
     }
@@ -524,7 +525,7 @@ function endOfDay(state: SocialState): void {
       const rival = hasKin(state, a, b, 'rival');
       const closer = isBloodKin(state, a, b) || hasKin(state, a, b, 'spouse') || hasKin(state, a, b, 'lover');
       if (!friend && !rival && !closer && ab.affection >= 45 && ba.affection >= 45 && ab.trust >= 30 && ba.trust >= 30) makeFriends(state, a, b);
-      else if (friend && (ab.affection < 15 || ba.affection < 15)) removeKin(state, a, b, 'friend');
+      else if (friend && (ab.affection < 15 || ba.affection < 15 || ab.trust <= -15 || ba.trust <= -15)) removeKin(state, a, b, 'friend');
       if (rival && ab.affection > -10 && ba.affection > -10) makePeace(state, a, b);
       if (!rival && ab.affection <= -60 && ba.affection <= -60) makeRivals(state, a, b, 'they cannot stand each other');
       if (hasKin(state, a, b, 'lover') && (ab.romance < 20 || ba.romance < 20)) {
@@ -540,7 +541,41 @@ function endOfDay(state: SocialState): void {
     if (next <= 0) delete state.heat[id];
     else state.heat[id] = next;
   }
+  relapse(state);
+  settleTrust(state);
   pruneFacts(state);
+}
+
+/** Days a thief lies low before the chest calls again. */
+const LIE_LOW_DAYS = 40;
+
+/**
+ * Greed does not retire. A villager who has already skimmed the treasury, and has the appetite
+ * and the conscience for it, will sooner or later do it again; somebody always notices. This is
+ * what keeps the watch in work: each new theft has to be noticed, passed on and reported.
+ */
+function relapse(state: SocialState): void {
+  for (let i = 0; i < state.people.length; i++) {
+    const p = state.people[i];
+    if (!p.alive || p.isPlayer || p.sliders.greed < 30 || p.sliders.honor >= 0) continue;
+    let last = -1;
+    for (let k = 0; k < state.facts.length; k++) {
+      const f = state.facts[k];
+      if (f.verb === 'skims' && f.truth && f.subject === i) last = Math.max(last, f.day);
+      if (f.verb === 'punished' && f.object === i && last >= 0) last = Math.max(last, f.day);
+    }
+    if (last < 0 || state.day - last < LIE_LOW_DAYS || rngInt(state, 12) !== 0) continue;
+    const eyes: PersonId[] = [];
+    for (let k = 0; k < state.people.length; k++) {
+      const w = state.people[k];
+      if (w.alive && !w.isPlayer && !w.isGuard && k !== i && kinKinds(state, k, i).every((x) => x === 'rival')) eyes.push(k);
+    }
+    if (eyes.length === 0) continue;
+    const w = eyes[rngInt(state, eyes.length)];
+    const f = addFact(state, { verb: 'skims', subject: i, tpl: '{S} [went back to skimming] the village treasury', knowers: [i, w] });
+    log(state, i, null, 'Crime', `${factText(state, f)}. ${person(state, w).name} noticed.`, [], ['crime']);
+    onLearn(state, w, f, -1);
+  }
 }
 
 /** Run the NPCs for the current phase, then move the clock to the next one. */

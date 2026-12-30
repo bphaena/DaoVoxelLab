@@ -10,9 +10,9 @@
 
 import {
   addFact, believes, describeFact, factOf, factText, findFact, focusOf, involves, isCrime, knownFactsOf, knows,
-  livingKnowers, materializeClaim, partsText,
+  learnFact, livingKnowers, materializeClaim, partsText,
 } from './facts';
-import { actOnCrime, debunk, makeLovers, makePeace, makeRivals, onLearn, tellFact, wed } from './react';
+import { actOnCrime, canReopen, debunk, makeLovers, makePeace, makeRivals, onLearn, tellFact, wed } from './react';
 import { clamp, div, hash32, rngInt } from './rng';
 import {
   adjustTie, attractionOk, badgeOf, badgeText, committedElsewhere, emit, hasKin, isBloodKin, kinKinds, log, moveCoins,
@@ -24,6 +24,7 @@ import type {
   RelevantOption, SpeakCtx, Suggestion, Suggestions, TieDelta, Topic, VoiceId,
 } from './types';
 import { DAY_LINES, FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, roleClassOf, say, wantLine, type LineKey } from './voices';
+import { blockerOf, stanceOf, storyFit, storyScore, voiceMore, voiceSource, voiceStance, voiceWhere, voiceYou } from './stance';
 import { concernKey, concernsOf, hasAired, markAired, waryOf, type Concern } from './context';
 
 // ---------------------------------------------------------------- small helpers
@@ -41,26 +42,11 @@ interface Turn {
   r: Reply;
 }
 
-const VOICE_PREFIX: Record<VoiceId, string> = { blunt: '', courtly: 'Ah. ', hothead: 'Hah! ', sly: 'Mm. ', pious: '', shy: 'Um... ' };
-
 /** What this person is after, worded from where they stand (the Chief never envies "the Elder"). */
 function wantOf(p: Person, salt: number): string {
   if (p.wants.length === 0) return 'Nothing I lack.';
   return wantLine(roleClassOf(p.role, p.isGuard), p.wants[salt % p.wants.length]);
 }
-
-const KIN_WORD: Record<KinKind, string> = {
-  spouse: 'My spouse', sibling: 'My own blood: we shared a cradle', parent: 'My parent', child: 'My child',
-  rival: 'My rival', friend: 'A true friend', lover: 'My sweetheart',
-};
-
-const TRAIT_WORDS: Record<SliderId, [string, string]> = {
-  greed: ['tight-fisted', 'open-handed'],
-  honor: ['straight as a plumb line', 'crooked as a river'],
-  boldness: ['afraid of nothing', 'jumps at shadows'],
-  warmth: ['soft-hearted', 'cold as well-water'],
-  cunning: ['sharp, maybe too sharp', 'simple, bless them'],
-};
 
 function pLink(T: Turn, id: PersonId, first = false): Part {
   const p = person(T.state, id);
@@ -121,7 +107,8 @@ export interface ShareGate {
 export function shareGate(state: SocialState, ownerId: PersonId, askerId: PersonId, f: Fact): ShareGate {
   const owner = person(state, ownerId);
   const has = peekTie(state, ownerId, askerId).trust;
-  let need = -30;
+  // Ordinary news is withheld from someone they are angry with; the hole in their own roof is not.
+  let need = f.kind === 'need' ? -60 : -30;
   const ownLie = !f.truth && f.sourceId === ownerId;
   if (f.secret && !ownLie) {
     need = 30 - div(owner.sliders.warmth, 10) - (hasTrait(owner, 'gossip') ? 15 : 0) + (owner.sliders.honor > 50 ? 10 : 0);
@@ -166,111 +153,118 @@ function shareInto(T: Turn, f: Fact, lead: string): void {
   const { state, toId, fromId } = T;
   tellFact(state, toId, fromId, f, null, T.witnesses);
   T.r.parts.push(tx(lead));
-  const parts = describeFact(state, f, { speakerId: toId, listenerId: fromId });
+  // "Listen: the wanderer ...", but "You won't believe this! The wanderer ..."
+  const parts = factParts(T, f, !/[.!?]\s*$/.test(lead));
   for (let i = 0; i < parts.length; i++) T.r.parts.push(parts[i]);
   T.r.parts.push(tx('.'));
   T.r.badges.push({ label: f.secret ? 'Secret Learned' : 'Learned', deltas: [], tone: 'good' });
   T.r.newFactIds.push(f.id);
 }
 
-function guardedNote(T: Turn, g: NonNullable<SharePick['guarded']>): void {
-  T.r.parts.push(tx(' ' + say(T.to.voice, 'guarded', T.salt)));
-  T.r.badges.push({ label: `Guarded (needs Trust ${g.gate.need}, has ${g.gate.has})`, deltas: [], tone: 'neutral' });
-}
-
 // ---------------------------------------------------------------- ask_about
 
-function opinion(T: Turn, aboutId: PersonId): string {
-  const t = peekTie(T.state, T.toId, aboutId);
-  const bits: string[] = [];
-  if (t.affection >= 60) bits.push('dear to me');
-  else if (t.affection >= 25) bits.push('good company');
-  else if (t.affection <= -60) bits.push('a curse on two legs');
-  else if (t.affection <= -25) bits.push('no friend of mine');
-  if (t.trust >= 40) bits.push("I'd trust them with my purse");
-  else if (t.trust <= -40) bits.push("I wouldn't trust them to hold a door");
-  if (t.respect >= 50) bits.push('none better at what they do');
-  else if (t.respect <= -40) bits.push('a joke');
-  if (t.awkwardness >= 40) bits.push("I can't look them in the eye");
-  if (bits.length === 0) {
-    if (t.lastDay < 0) bits.push('by reputation only');
-    else if (t.affection <= -10 || t.trust <= -15) bits.push('we do not see eye to eye');
-    else if (t.affection >= 10) bits.push('decent enough');
-    else bits.push('well enough, I suppose');
+/** Badge for "I would say more, but not to you". */
+function guardBadge(T: Turn, gate: { need: number; has: number }): void {
+  T.r.badges.push({ label: `Guarded (needs Trust ${gate.need}, has ${gate.has})`, deltas: [], tone: 'neutral' });
+}
+
+/** The salt behind "which way do they put it": five villagers asked on one day never share a line. */
+function takeSalt(T: Turn, id: PersonId): number {
+  const { state, toId, fromId, to } = T;
+  let rank = 0;
+  for (let i = 0; i < toId; i++) if (!state.people[i].isPlayer && state.people[i].voice === to.voice) rank++;
+  const key = concernKey('about', fromId, id);
+  const again = hasAired(state, toId, key, 0);
+  markAired(state, toId, key);
+  return hash32(state.seed, id, state.day, 41) % 1000 + rank + (again ? 1 + (T.salt % 7) : 0);
+}
+
+/** "What do you make of me?" */
+function askAboutMe(T: Turn): void {
+  const { state, toId, fromId, r } = T;
+  const s = stanceOf(state, toId, fromId, T.witnesses);
+  if (s.crime) {
+    // Not an accusation to make in company, nor one to hand to someone who does not know it is being said.
+    const heard = T.from.knownFacts.has(s.crime.id);
+    if (s.delivery !== 'open' || (!heard && !airFact(T, s.crime))) { s.crime = null; s.tone = 'wary'; }
   }
-  let s = bits.join('; ');
-  s = s[0].toUpperCase() + s.slice(1) + '.';
-  if (t.fear >= 40) s += ' Keep your voice down when you say that name.';
-  return s;
-}
-
-function traitHint(state: SocialState, aboutId: PersonId): string {
-  const s = person(state, aboutId).sliders;
-  let best: SliderId | null = null;
-  let mag = 39;
-  const ids: SliderId[] = ['greed', 'honor', 'boldness', 'warmth', 'cunning'];
-  for (let i = 0; i < ids.length; i++) {
-    if (Math.abs(s[ids[i]]) > mag) { mag = Math.abs(s[ids[i]]); best = ids[i]; }
+  let story: Part[] | null = null;
+  let good = false;
+  const mem = T.to.memories;
+  for (let i = mem.length - 1; i >= 0 && !story; i--) {
+    if (mem[i].aboutId !== fromId || mem[i].feeling === 0) continue;
+    const f = mem[i].factId !== null ? findFact(state, mem[i].factId as FactId) : null;
+    if (f && ((f.secret && T.witnesses.length > 0) || !believes(state, toId, f.id))) continue;
+    good = mem[i].feeling > 0;
+    if (f) story = factParts(T, f, true);
+    else if (mem[i].text.indexOf(T.from.name) === 0) story = [tx('you' + mem[i].text.slice(T.from.name.length))];
   }
-  if (!best) return 'A steady sort.';
-  const w = TRAIT_WORDS[best][s[best] > 0 ? 0 : 1];
-  return w[0].toUpperCase() + w.slice(1) + '.';
+  const v = voiceYou(state, s, { salt: takeSalt(T, fromId), story, storyGood: good });
+  for (const p of v.parts) r.parts.push(p);
+  r.stance = { kind: s.kind, tone: v.tone, delivery: s.delivery };
+  r.outcome = 'answered';
 }
 
-function relationSentence(T: Turn, aboutId: PersonId): string {
-  const kinds = kinKinds(T.state, T.toId, aboutId);
-  if (kinds.length > 0) return kinds.map((k) => KIN_WORD[k]).join(', and ') + '.';
-  const t = peekTie(T.state, T.toId, aboutId);
-  if (t.lastDay < 0) return 'A stranger to me.';
-  if (t.romance >= 40) return peekTie(T.state, T.toId, T.fromId).trust >= 30 ? 'Someone I think of more than I should.' : 'A neighbor. ...Just a neighbor.';
-  return 'A neighbor, no more.';
-}
-
+/**
+ * "Tell me about X." One stance is worked out first (stance.ts); everything said, and everything
+ * held back, follows from it.
+ */
 function askPerson(T: Turn, id: PersonId, aspect: string): void {
   const { state, toId, fromId, r } = T;
-  const X = person(state, id);
-  r.parts.push(tx(VOICE_PREFIX[T.to.voice]));
-  if (id === fromId) {
-    // "What do you make of me?"
-    r.parts.push(tx(`You? ${opinion(T, fromId)}`));
-    const mem = T.to.memories;
-    for (let i = mem.length - 1; i >= 0; i--) {
-      if (mem[i].aboutId === fromId) {
-        const f = mem[i].factId !== null ? findFact(state, mem[i].factId as FactId) : null;
-        r.parts.push(tx(' I have not forgotten that '));
-        if (f) {
-          const told = describeFact(state, f, { speakerId: toId, listenerId: fromId });
-          // Mid-sentence now: "that you blew up the bakery", not "that You ...".
-          if (told.length > 0 && (told[0].text === 'You' || told[0].text.indexOf('The ') === 0)) {
-            told[0] = { ...told[0], text: told[0].text.charAt(0).toLowerCase() + told[0].text.slice(1) };
-          }
-          for (const p of told) r.parts.push(p);
-        } else r.parts.push(tx(mem[i].text));
-        r.parts.push(tx('.'));
-        break;
+  if (id === fromId) { askAboutMe(T); return; }
+  if (aspect === 'where') {
+    for (const p of voiceWhere(state, toId, id, T.salt)) r.parts.push(p);
+    r.outcome = 'answered';
+    return;
+  }
+  const s = stanceOf(state, toId, id, T.witnesses);
+  const love = s.kind === 'secret_lover' || s.kind === 'hidden_crush';
+  let story: Fact | null = null;
+  let holding = false;
+  r.outcome = 'answered';
+
+  if (s.delivery === 'open' && (s.crime || love)) {
+    // The heart of the matter is a fact: will they tell THIS person?
+    const f = s.crime ?? s.bond;
+    const betrays = love && (hasKin(state, fromId, toId, 'spouse') || hasKin(state, fromId, id, 'spouse'));
+    const gate: ShareGate = f
+      ? shareGate(state, toId, fromId, f)
+      : { ok: peekTie(state, toId, fromId).trust >= 35, need: 35, has: peekTie(state, toId, fromId).trust };
+    const inOnIt = f !== null && T.from.knownFacts.has(f.id);
+    if (betrays || !(gate.ok || (inOnIt && !love))) {
+      s.delivery = love ? 'denied' : 'veiled';
+      if (!gate.ok) guardBadge(T, gate);
+    } else if (f && !inOnIt) airFact(T, f);
+  }
+  if ((s.delivery === 'hushed' || s.delivery === 'veiled') && s.becauseOf !== null) {
+    r.badges.push({ label: `Guarded: ${nameOf(state, s.becauseOf)} is within earshot`, deltas: [], tone: 'neutral' });
+  }
+  if (s.delivery !== 'open') {
+    if (s.delivery !== 'teasing' && s.delivery !== 'defiant') r.outcome = 'guarded';
+  } else if (!love && aspect !== 'to_you' && r.newFactIds.length === 0) {
+    const fits = (f: Fact): boolean => involves(f, id) && f.id !== s.crime?.id && storyFit(state, s, f) !== null && blockerOf(state, f, T.witnesses, true) < 0;
+    const pick = pickShare(T, fits);
+    if (pick.fact) {
+      story = pick.fact;
+      airFact(T, story);
+    } else {
+      if (pick.guarded) { holding = true; guardBadge(T, pick.guarded.gate); }
+      else if (aspect === 'general' && hash32(T.salt, 7) % 2 === 0) {
+        // Nothing new to tell, but a story they both know may still make the point.
+        let best = 0;
+        const known = knownFactsOf(state, toId);
+        for (let i = 0; i < known.length; i++) {
+          const f = known[i];
+          if (!fits(f) || !believes(state, toId, f.id) || !T.from.knownFacts.has(f.id)) continue;
+          const sc = storyScore(state, f, toId, fromId);
+          if (sc > best) { best = sc; story = f; }
+        }
       }
     }
-    r.outcome = 'answered';
-    return;
   }
-  r.parts.push(pLink(T, id), tx('? '));
-  if (aspect === 'where') {
-    if (!X.alive) r.parts.push(tx('In the ground, and missed.'));
-    else if (X.at === T.to.at) r.parts.push(tx('Right here. Use your eyes.'));
-    else if (X.work === X.home) r.parts.push(tx('Lives and works at '), placeLink(T, X.work), tx('.'));
-    else r.parts.push(tx('By day at '), placeLink(T, X.work), tx('; nights at '), placeLink(T, X.home), tx('.'));
-    r.outcome = 'answered';
-    return;
-  }
-  if (!X.alive) r.parts.push(tx('Dead and buried. '));
-  if (aspect === 'to_you' || aspect === 'general') r.parts.push(tx(relationSentence(T, id) + ' '));
-  if (aspect === 'like' || aspect === 'general') {
-    r.parts.push(tx(opinion(T, id) + ' ' + traitHint(state, id)));
-    const pick = pickShare(T, (f) => involves(f, id) && f.kind !== 'need');
-    if (pick.fact) shareInto(T, pick.fact, ' And this: ');
-    else if (pick.guarded) guardedNote(T, pick.guarded);
-  }
-  r.outcome = 'answered';
+  const v = voiceStance(state, s, fromId, { aspect, salt: takeSalt(T, id), story, holding });
+  for (const p of v.parts) r.parts.push(p);
+  r.stance = { kind: s.kind, tone: v.tone, delivery: s.delivery };
 }
 
 // ---------------------------------------------------------------- small talk: what matters now
@@ -487,7 +481,7 @@ function doAsk(T: Turn, topic: Topic): void {
       break;
     case 'place': {
       const pl = placeOf(state, topic.id);
-      r.parts.push(tx(VOICE_PREFIX[to.voice]), placeLink(T, pl.id), tx(`? ${pl.blurb}`));
+      r.parts.push({ ...placeLink(T, pl.id), text: `The ${pl.name}` }, tx(`? ${pl.blurb}`));
       const workers: PersonId[] = [];
       for (let i = 0; i < state.people.length; i++) {
         const p = state.people[i];
@@ -501,14 +495,15 @@ function doAsk(T: Turn, topic: Topic): void {
         }
         r.parts.push(tx(' there.'));
       }
-      const pick = pickShare(T, (f) => f.place === pl.id);
-      if (pick.fact) shareInto(T, pick.fact, ' And this: ');
+      const pick = pickShare(T, (f) => f.place === pl.id && blockerOf(state, f, T.witnesses, true) < 0);
+      if (pick.fact && airFact(T, pick.fact)) {
+        for (const p of voiceMore(state, toId, factParts(T, pick.fact, true), T.salt)) r.parts.push(p);
+      }
       r.outcome = 'answered';
       break;
     }
     case 'need': {
       const pick = pickShare(T, (f) => f.kind === 'need' && !f.resolved && f.subject === toId);
-      r.parts.push(tx(VOICE_PREFIX[to.voice]));
       let own: Fact | null = pick.fact;
       if (!own) {
         const known = knownFactsOf(state, toId);
@@ -516,7 +511,7 @@ function doAsk(T: Turn, topic: Topic): void {
       }
       if (own) {
         for (const p of describeFact(state, own, { speakerId: toId, listenerId: fromId })) r.parts.push(p);
-        r.parts.push(tx('. Mend it and I am in your debt.'));
+        r.parts.push(tx('. ' + say(to.voice, 'mend_it', T.salt)));
         tellFact(state, toId, fromId, own, null, []);
       } else {
         r.parts.push(tx(`What do I need? ${wantOf(to, 0)}`));
@@ -534,21 +529,23 @@ function doAsk(T: Turn, topic: Topic): void {
         r.outcome = 'nothing';
         break;
       }
-      r.parts.push(tx(VOICE_PREFIX[to.voice]));
       const src = to.heardFrom[f.id];
-      if (to.disbelieved.has(f.id)) r.parts.push(tx('A lie, start to finish. '));
-      if (!f.truth && f.sourceId === toId) r.parts.push(tx(`Saw it myself, day ${f.day}.`));
-      else if (src === -1 || src === undefined) r.parts.push(tx(`I was there, day ${f.day}.`));
-      else r.parts.push(tx('Had it from '), pLink(T, src), tx(`, day ${f.day}.`));
-      if (f.supportId !== null && believes(state, toId, f.supportId)) {
-        r.parts.push(tx(' The proof: '));
-        for (const p of describeFact(state, factOf(state, f.supportId), { speakerId: toId, listenerId: fromId })) r.parts.push(p);
+      const how = to.disbelieved.has(f.id) ? 'lie' : (!f.truth && f.sourceId === toId) || src === -1 || src === undefined ? 'saw' : 'heard';
+      for (const p of voiceSource(state, toId, f, how, how === 'heard' ? pLink(T, src) : null, T.salt)) r.parts.push(p);
+      if (f.supportId !== null && how !== 'lie' && believes(state, toId, f.supportId) && (T.from.knownFacts.has(f.supportId) || shareGate(state, toId, fromId, factOf(state, f.supportId)).ok)) {
+        r.parts.push(tx(' ' + say(to.voice, 'proof', T.salt) + ' '));
+        for (const p of factParts(T, factOf(state, f.supportId), true)) r.parts.push(p);
         r.parts.push(tx('.'));
+      } else {
+        const focus = focusOf(f);
+        const pick = pickShare(T, (k) => k.id !== f.id && involves(k, focus) && k.kind !== 'need' && blockerOf(state, k, T.witnesses, true) < 0);
+        if (pick.fact && airFact(T, pick.fact)) {
+          for (const p of voiceMore(state, toId, factParts(T, pick.fact, true), T.salt)) r.parts.push(p);
+        } else if (pick.guarded) {
+          r.parts.push(tx(' ' + say(to.voice, 'guarded', T.salt)));
+          guardBadge(T, pick.guarded.gate);
+        }
       }
-      const focus = focusOf(f);
-      const pick = pickShare(T, (k) => k.id !== f.id && involves(k, focus) && k.kind !== 'need');
-      if (pick.fact) shareInto(T, pick.fact, ' There is more: ');
-      else if (pick.guarded) guardedNote(T, pick.guarded);
       r.outcome = 'answered';
       break;
     }
@@ -687,7 +684,7 @@ function doReport(T: Turn, factId: FactId): void {
     r.summary = `${from.name} told ${to.name} of a crime ("${what}"), but ${to.name} is no guard.`;
     return;
   }
-  if (to.handled.indexOf(f.id) >= 0) {
+  if (to.handled.indexOf(f.id) >= 0 && !(believes(state, toId, f.id) && canReopen(state, f))) {
     r.parts = [voiced(T, 'alreadyKnow')];
     r.badges.push({ label: 'Already Reported', deltas: [], tone: 'neutral' });
     r.outcome = 'known';
@@ -941,6 +938,25 @@ function duelStrength(state: SocialState, p: Person): number {
   return div(p.sliders.boldness, 2) + (p.isGuard ? 30 : 0) + (brawny ? 12 : 0) + rngInt(state, 41);
 }
 
+/** Days before the same two fight again, and before either of them fights anyone. */
+const REMATCH_DAYS = 45;
+const BRUISE_DAYS = 14;
+
+/** Are these two fit for a duel? Villagers nurse their bruises; the player may always be called out. */
+export function duelReady(state: SocialState, a: PersonId, b: PersonId): boolean {
+  if (person(state, a).isPlayer || person(state, b).isPlayer) return true;
+  for (let i = state.facts.length - 1; i >= 0; i--) {
+    const f = state.facts[i];
+    const age = state.day - f.day;
+    if (age > REMATCH_DAYS) break;
+    if (f.verb !== 'bested') continue;
+    const ia = involves(f, a);
+    const ib = involves(f, b);
+    if ((ia && ib) || ((ia || ib) && age <= BRUISE_DAYS)) return false;
+  }
+  return true;
+}
+
 /** `challenger` and `target` fight. With the player involved the game decides; otherwise roll it. */
 function startDuel(T: Turn, challengerId: PersonId, targetId: PersonId): void {
   const { state } = T;
@@ -997,7 +1013,7 @@ function doMock(T: Turn, target: MockTarget, publicly: boolean): void {
     badge(T, 'Shrugged Off', apply(T, { respect: -2 }), 'neutral');
     for (let i = 0; i < T.witnesses.length; i++) adjustTie(state, T.witnesses[i], fromId, { respect: -3 });
     r.outcome = 'shrugged';
-  } else if (rage >= 30 && (to.voice === 'hothead' || s.boldness >= 30)) {
+  } else if (rage >= 30 && (to.voice === 'hothead' || s.boldness >= 30) && duelReady(state, toId, fromId)) {
     r.parts = [voiced(T, 'mockRage')];
     const applied = apply(T, { ...hurt, respect: -5 });
     rival = makeRivals(state, toId, fromId, `${from.name} mocked ${to.name}'s ${MOCK_NOUN[target]}`);
@@ -1035,7 +1051,15 @@ function doMock(T: Turn, target: MockTarget, publicly: boolean): void {
     }
     if (standing !== 0) r.badges.push({ label: `Standing: ${standing} Respect across ${T.witnesses.length} onlookers`, deltas: [], tone: 'bad' });
     if (sting >= 15 && r.outcome === 'humiliated') {
-      const f = addFact(state, { verb: 'humiliated', subject: fromId, object: toId, knowers: [fromId, toId, ...T.witnesses] });
+      // The same two at it again within the season is the same story with a bigger audience.
+      let f: Fact | null = null;
+      for (let i = state.facts.length - 1; i >= 0 && !f; i--) {
+        const k = state.facts[i];
+        if (state.day - k.day > 60) break;
+        if (k.verb === 'humiliated' && k.subject === fromId && k.object === toId) f = k;
+      }
+      if (f) for (let i = 0; i < T.witnesses.length; i++) learnFact(state, T.witnesses[i], f.id, -1);
+      else f = addFact(state, { verb: 'humiliated', subject: fromId, object: toId, knowers: [fromId, toId, ...T.witnesses] });
       r.newFactIds.push(f.id);
     }
   }
@@ -1142,7 +1166,7 @@ function doRequest(T: Turn, what: RequestWhat, leverageId: FactId | null): void 
       const rival = makeRivals(state, toId, fromId, `${from.name} tried to blackmail ${to.name}`);
       badge(T, `Defied You${rival ? ' Rival!' : ''}`, applied, 'bad');
       r.outcome = 'defied';
-      if (to.voice === 'hothead') startDuel(T, toId, fromId);
+      if (to.voice === 'hothead' && duelReady(state, toId, fromId)) startDuel(T, toId, fromId);
     }
     r.summary += ` ${r.badges.map(badgeText).join(' ')}`;
     return;

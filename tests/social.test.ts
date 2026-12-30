@@ -1067,3 +1067,321 @@ describe('social: curated "Ask about" chips', () => {
     expect(lover()).toBe('their lover');
   });
 });
+
+// ------------------------------------------------------------------ one stance, one thought
+
+describe('social: prose coherence fuzz (300 days)', () => {
+  type Ctx = { name: string; opts: S.SpeakCtx };
+  const CRIMES = ['blew_up', 'damaged', 'assaulted', 'stole_from', 'skims'];
+  /** Read straight off the raw state: these oracles share no code with the stance evaluator. */
+  const crimesHeld = (st: S.SocialState, a: number, b: number): S.Fact[] =>
+    st.facts.filter((f) => f.subject === b && CRIMES.includes(f.verb) && !f.resolved && st.people[a].knownFacts.has(f.id) && !st.people[a].disbelieved.has(f.id));
+  const kin = (st: S.SocialState, a: number, b: number): string[] => st.people[a].kin.filter((k) => k.to === b).map((k) => k.kind);
+  const close = (st: S.SocialState, w: number, b: number): boolean => kin(st, w, b).some((k) => k !== 'rival');
+
+  const DISTANT = /a neighbor|stranger to me|never said two words|don't really know|only by reputation|no goods on|blank page|unopened letter|introduced|by not testing it|progressed beyond a bow|never spoken to|just a neighbor|no quarrel with/i;
+  const TRUSTING = /trust (them|him|her) with|with (my|your) purse|honest|good soul|good heart|good company|excellent company|good sort|one of the good ones|word holds|true friend|best friend|'s sound|the real thing|decent|alone with your dinner|a friend\b|soft spot|fond of|good value/i;
+  const CONTEMPT = /can't stand|snake|rotten|improves enormously with distance|no use for|up my nose|dirt|worse than a bow|clean: /i;
+  const AMOROUS = /\blove\b|lovers|sweetheart|my heart belongs|we're together|in secret|I go to /i;
+
+  function lint(text: string, where: string): void {
+    expect(text.trim().length, where).toBeGreaterThan(8);
+    expect(text, where).not.toMatch(/[{}[\]]|undefined|null|NaN/);
+    expect(text, where).not.toMatch(/(^|[^.])\.\.([^.]|$)|\?\.|!\.|!!|\?\?|,,|;;|,\.|\.,| [.,!?;:]| {2}/);
+    expect(text, where).toMatch(/^["“]?[A-Z]/);
+    expect(text, where).toMatch(/[.!?]$/);
+    // No sentence starts in lower case, and pronouns agree with their verbs.
+    expect(text, where).not.toMatch(/[.!?] [a-z]/);
+    expect(text, where).not.toMatch(/\b(he|she) (have|are|were|do)\b|\bthey (has|is|was|does)\b|\bme's\b|\bI's\b|\byou's\b|\b(I|people|they) heard I\b/i);
+    expect(text, where).not.toMatch(/And this:|There is more:|Sharp, maybe too sharp|A neighbor, no more/);
+  }
+
+  /** Ask `a` about `b` and hold the answer against what `a` really feels and knows. */
+  function check(st: S.SocialState, seed: number, a: number, b: number, ctx: Ctx, aspect?: 'like' | 'to_you'): string {
+    const me = st.playerId;
+    const crimes = crimesHeld(st, a, b);
+    const bonds = kin(st, a, b);
+    const tie = S.peekTie(st, a, me);
+    const refuses = tie.affection <= -50 || tie.trust <= -60;
+    const knewBefore = new Map(st.facts.map((f) => [f.id, new Set(f.knowerIds)]));
+    const r = S.speak(st, me, a, { verb: 'ask_about', topic: { t: 'person', id: b, ...(aspect ? { aspect } : {}) } }, ctx.opts);
+    const text = S.partsText(r.parts);
+    const where = `seed ${seed} day ${st.day} ${ctx.name}${aspect ? '/' + aspect : ''}: ${st.people[a].name} on ${st.people[b].name} [${bonds}] <${r.stance?.kind}/${r.stance?.delivery}>: ${text}`;
+    lint(text, where);
+    if (refuses) { expect(r.outcome, where).toBe('hostile'); return ''; }
+    expect(r.stance, where).toBeDefined();
+    const stance = r.stance!;
+    if (b !== me) expect(r.parts.some((p) => p.t === 'person' && p.id === b), where).toBe(true);
+
+    // 1. Nobody close, and no enemy, is ever "a neighbor".
+    if (b !== me && bonds.length > 0) {
+      expect(text, where).not.toMatch(DISTANT);
+      expect(['stranger', 'acquaintance', 'warm_acquaintance', 'wary_acquaintance', 'late_neighbor'], where).not.toContain(stance.kind);
+    }
+    // 2. No kind word about the honesty of someone they believe to be a crook.
+    if (crimes.length > 0) {
+      expect(S.peekTie(st, a, b).trust, where).toBeLessThan(0);
+      expect(text, where).not.toMatch(TRUSTING);
+      if (st.people[b].alive && !AMOROUS.test(text) && stance.kind !== 'secret_lover') expect(['cold', 'mixed', 'wary'], where).toContain(stance.tone);
+      if (st.people[b].alive && r.outcome !== 'guarded' && stance.kind !== 'secret_lover' && b !== me) {
+        // Said openly, the crime itself is a link in the sentence.
+        expect(r.parts.some((p) => p.t === 'fact' && crimes.some((f) => f.id === p.id)), where).toBe(true);
+      }
+    }
+    // 3. Nothing secret or damaging in front of the wrong ears.
+    const near = r.witnesses;
+    const aired = [...r.parts.flatMap((p) => (p.t === 'fact' ? [p.id] : [])), ...r.newFactIds].map((fid) => S.factOf(st, fid));
+    for (const f of aired) {
+      expect(st.people[a].knownFacts.has(f.id), where).toBe(true);
+      for (const w of near) {
+        const touches = f.subject === w || f.object === w;
+        if (f.secret) {
+          expect(touches, `${where} | leaked to ${st.people[w].name}`).toBe(false);
+          expect(knewBefore.get(f.id)!.has(w), `${where} | ${st.people[w].name} learned a secret`).toBe(true);
+        }
+        if (f.valence < 0) expect(touches || close(st, w, f.subject), `${where} | said in front of ${st.people[w].name}`).toBe(false);
+      }
+    }
+    const hidden = bonds.includes('lover') && st.facts.some((f) => f.verb === 'affair_with' && [f.subject, f.object].includes(a) && [f.subject, f.object].includes(b));
+    if (hidden && near.length > 0) {
+      expect(text, where).not.toMatch(AMOROUS);
+      expect(stance.delivery, where).toBe('hushed');
+    }
+    if (crimes.length > 0 && near.includes(b)) expect(stance.delivery, where).toBe('hushed');
+    // 4. One mood per reply.
+    expect(TRUSTING.test(text) && CONTEMPT.test(text), where).toBe(false);
+    if (stance.tone === 'cold') expect(text, where).not.toMatch(TRUSTING);
+    if (stance.tone === 'warm' && b !== me) expect(text, where).not.toMatch(CONTEMPT);
+    return text;
+  }
+
+  /** Stir the pot: everything the owner's playtest had, all at once. */
+  function trouble(st: S.SocialState, seed: number): void {
+    const v = (k: number): number => 1 + ((k + seed) % (st.people.length - 1));
+    const living = st.people.filter((p) => p.alive && !p.isPlayer).map((p) => p.id);
+    S.applyWorldEvent(st, { type: 'place_damaged', actorId: seed % 2 === 0 ? st.playerId : v(9), place: 'bakery', witnesses: [v(2), v(5), v(11)] });
+    const theft = S.addFact(st, { verb: 'skims', subject: v(3), knowers: [v(3), v(7), v(8)] });
+    for (const w of [v(7), v(8)]) S.onLearn(st, w, theft, -1);
+    S.applyWorldEvent(st, { type: 'theft', actorId: v(6), victimId: v(12), witnesses: [v(12), v(1)] });
+    S.applyWorldEvent(st, { type: 'assault', actorId: v(4), victimId: v(10), witnesses: [v(0)] });
+    S.applyWorldEvent(st, { type: 'monster_slain', actorId: v(13), what: 'the Cave Ogre', witnesses: living });
+    S.makeRivals(st, v(3), v(7), 'an old score', true);
+    S.makeRivals(st, v(2), v(14), 'a fence', true);
+    // A secret affair, with a wronged spouse to hide it from.
+    for (const a of living) {
+      const sp = S.spouseOf(st, a);
+      const c = living.find((x) => x !== a && x !== sp && kin(st, a, x).length === 0);
+      if (sp === null || c === undefined || st.people[a].kin.some((k) => k.kind === 'lover')) continue;
+      S.makeLovers(st, a, c, []);
+      break;
+    }
+  }
+
+  function interrogate(st: S.SocialState, seed: number, trust: number): number {
+    const me = st.playerId;
+    const all = st.people.filter((p) => !p.isPlayer).map((p) => p.id);
+    let asked = 0;
+    const contexts = (a: number, b: number): Ctx[] => {
+      const others = all.filter((x) => x !== a && x !== b && st.people[x].alive);
+      const out: Ctx[] = [{ name: 'private', opts: { private: true } }];
+      if (st.people[b].alive) out.push({ name: 'target listening', opts: { witnesses: [b] } });
+      const touchy = others.find((w) => close(st, w, b)) ?? others[0];
+      out.push({ name: `${st.people[touchy].name} listening`, opts: { witnesses: [touchy] } });
+      const wronged = others.find((w) => kin(st, w, a).includes('spouse')) ?? others[(a + b) % others.length];
+      out.push({ name: `${st.people[wronged].name} listening`, opts: { witnesses: [wronged] } });
+      out.push({ name: 'a full table', opts: { witnesses: others.slice((a * 3) % 9, ((a * 3) % 9) + 3).concat(st.people[b].alive ? [b] : []) } });
+      return out;
+    };
+    const modes = contexts(all[0], all[1]).length;
+    for (let m = 0; m < modes; m++) {
+      // A fresh copy per context, so what the player learned in one does not blunt the next.
+      const copy = S.deserialize(S.serialize(st));
+      for (const p of copy.people) for (const t of p.ties) if (t.to === me && t.trust > -60 && t.trust < trust) t.trust = crimesHeld(copy, p.id, me).length > 0 ? t.trust : trust;
+      for (const a of all) {
+        if (!copy.people[a].alive) continue;
+        for (const b of all) {
+          if (a === b) continue;
+          const ctx = contexts(a, b)[m];
+          if (!ctx) continue;
+          check(copy, seed, a, b, ctx, [undefined, undefined, 'like', 'to_you'][(a + b + m) % 4] as 'like' | 'to_you' | undefined);
+          asked++;
+        }
+        check(copy, seed, a, me, contexts(a, all.find((x) => x !== a)!)[m]);
+        asked++;
+      }
+    }
+    return asked;
+  }
+
+  for (const seed of [1, 2, 3, 5, 8]) {
+    it(`every villager on every other villager stays coherent (seed ${seed})`, { timeout: 120_000 }, () => {
+      const st = village(seed);
+      S.positionPeople(st);
+      for (const p of st.people) if (!p.isPlayer) S.tieOf(st, p.id, st.playerId);
+      let asked = interrogate(st, seed, 0);
+      trouble(st, seed);
+      asked += interrogate(st, seed, 60);
+      for (const day of [100, 200, 300]) {
+        while (st.day < day) { S.advanceDay(st); S.drainEffects(st); }
+        asked += interrogate(st, seed, 0);
+        if (day === 200) S.applyWorldEvent(st, { type: 'death', personId: 1 + (seed % 16) });
+        trouble(st, seed + day);
+        asked += interrogate(st, seed, 60);
+      }
+      expect(asked).toBeGreaterThan(8000);
+    });
+  }
+
+  it("answers the Day 311 case: Elder Bai on the rival who skimmed the treasury", () => {
+    const st = village();
+    const bai = id(st, 'Elder Bai Songhe');
+    const wen = id(st, 'Steward Wen Zhu');
+    const skims = st.facts.find((f) => f.verb === 'skims')!;
+    expect(S.peekTie(st, bai, wen).trust).toBeGreaterThanOrEqual(40);
+    S.learnFact(st, bai, skims.id, -1);
+    S.onLearn(st, bai, skims, -1);
+    S.makeRivals(st, bai, wen, 'the ledgers');
+    expect(S.personStanceOf(st, bai, wen).kind).toBe('crook_rival');
+    skims.secret = false;
+    const r = S.speak(st, st.playerId, bai, { verb: 'ask_about', topic: { t: 'person', id: wen } }, { private: true });
+    expect(r.stance).toEqual({ kind: 'crook_rival', tone: 'cold', delivery: 'open' });
+    expect(r.parts.some((p) => p.t === 'person' && p.id === wen)).toBe(true);
+    expect(r.parts.some((p) => p.t === 'fact' && p.id === skims.id)).toBe(true);
+    expect(S.knows(st, st.playerId, skims.id)).toBe(true);
+    expect(words(r)).not.toMatch(TRUSTING);
+    // With Wen Zhu at the table he holds his tongue, and names the reason.
+    const near = S.speak(st, st.playerId, bai, { verb: 'ask_about', topic: { t: 'person', id: wen } }, { witnesses: [wen] });
+    expect(near.stance!.delivery).toBe('hushed');
+    expect(near.parts.some((p) => p.t === 'fact')).toBe(false);
+    expect(badges(near)).toContain('Steward Wen Zhu is within earshot');
+  });
+
+  it('keeps a secret lover secret until you are alone and trusted', () => {
+    const st = village();
+    const me = st.playerId;
+    const dachui = id(st, 'Tie Dachui');
+    const hu = id(st, 'Madam Hu');
+    S.addKin(st, dachui, id(st, 'Auntie Mai Xiang'), 'spouse');
+    const affair = S.makeLovers(st, dachui, hu, [])!;
+    const ask: Block = { verb: 'ask_about', topic: { t: 'person', id: hu } };
+    const public_ = S.speak(st, me, dachui, ask, { witnesses: [id(st, 'Tian Da')] });
+    expect(public_.stance).toMatchObject({ kind: 'secret_lover', delivery: 'hushed' });
+    const alone = S.speak(st, me, dachui, ask, { private: true });
+    expect(alone.stance!.delivery).toBe('denied');
+    expect(badges(alone)).toMatch(/Guarded \(needs Trust \d+, has \d+\)/);
+    expect(S.knows(st, me, affair.id)).toBe(false);
+    S.tieOf(st, dachui, me).trust = 95;
+    const trusted = S.speak(st, me, dachui, ask, { private: true });
+    expect(trusted.stance!.delivery).toBe('open');
+    expect(trusted.newFactIds).toContain(affair.id);
+    expect(badges(trusted)).toContain('Secret Learned');
+  });
+
+  it('five villagers give five different takes on the same person', () => {
+    for (const day of [0, 60]) {
+      const st = village(4);
+      S.advanceDays(st, day);
+      for (const target of ['Steward Wen Zhu', 'Lin Fu', 'Captain Yue Feng', 'Madam Hu']) {
+        const t = id(st, target);
+        const said = st.people.filter((p) => !p.isPlayer && p.id !== t)
+          .map((p) => words(S.speak(st, st.playerId, p.id, { verb: 'ask_about', topic: { t: 'person', id: t } }, { private: true })));
+        expect(new Set(said).size / said.length, `day ${day} on ${target}:\n${said.join('\n')}`).toBeGreaterThanOrEqual(0.9);
+      }
+    }
+  });
+
+  it('every written line fills its slots, in every voice', () => {
+    const tables: [string, Record<string, readonly string[]>][] = [];
+    const add = (name: string, t: object): void => { for (const [k, v] of Object.entries(t)) tables.push([`${name}.${k}`, v as Record<string, readonly string[]>]); };
+    add('stance', S.STANCE_LINES);
+    add('story', S.STORY_LINES);
+    add('you', S.YOU_LINES);
+    for (const [name, t] of tables) {
+      const seen = new Set<string>();
+      for (const v of ['blunt', 'courtly', 'hothead', 'sly', 'pious', 'shy']) {
+        expect(t[v]?.length, `${name}.${v}`).toBeGreaterThanOrEqual(1);
+        for (const line of t[v]) {
+          expect(seen.has(line), `${name}.${v} repeats: ${line}`).toBe(false);
+          seen.add(line);
+          expect(line, `${name}.${v}`).toMatch(/[.!?]$/);
+          expect((line.match(/[[{]/g) ?? []).length, line).toBe((line.match(/[\]}]/g) ?? []).length);
+          if (name.startsWith('stance.')) expect(line, `${name}.${v}`).toMatch(/\{n\}/);
+        }
+      }
+    }
+  });
+});
+
+describe('social: crime, trust and duels over 300 days', () => {
+  it('news of the skimming craters trust, hardest for the Chief', () => {
+    const st = village();
+    const wen = id(st, 'Steward Wen Zhu');
+    const skims = st.facts.find((f) => f.verb === 'skims')!;
+    for (const who of ['Elder Bai Songhe', 'Luo Gang', 'Lin Song']) {
+      const p = id(st, who);
+      const before = S.peekTie(st, p, wen).trust;
+      S.learnFact(st, p, skims.id, -1);
+      S.onLearn(st, p, skims, -1);
+      expect(before - S.peekTie(st, p, wen).trust, who).toBeGreaterThanOrEqual(30);
+      expect(S.peekTie(st, p, wen).trust, who).toBeLessThanOrEqual(-15);
+    }
+    // No flattery or gift lifts it back above the line while the crime stands.
+    const bai = id(st, 'Elder Bai Songhe');
+    for (let i = 0; i < 40; i++) S.adjustTie(st, bai, wen, { trust: 20 });
+    expect(S.peekTie(st, bai, wen).trust).toBeLessThanOrEqual(-25);
+    // Made good, it can heal.
+    skims.resolved = true;
+    S.adjustTie(st, bai, wen, { trust: 40 });
+    expect(S.peekTie(st, bai, wen).trust).toBeGreaterThan(0);
+  });
+
+  it('clears the name of someone who was slandered', () => {
+    const st = village();
+    const bai = id(st, 'Elder Bai Songhe');
+    const shi = id(st, 'Shi Tou');
+    const before = S.peekTie(st, bai, shi).trust;
+    const lie = S.addFact(st, { verb: 'skims', subject: shi, truth: false, kind: 'rumor', sourceId: id(st, 'Lin Fu'), knowers: [id(st, 'Lin Fu')] });
+    S.learnFact(st, bai, lie.id, id(st, 'Lin Fu'));
+    S.onLearn(st, bai, lie, id(st, 'Lin Fu'));
+    expect(S.peekTie(st, bai, shi).trust).toBeLessThan(-20);
+    S.debunk(st, bai, lie);
+    expect(S.peekTie(st, bai, shi).trust).toBeGreaterThanOrEqual(before - 5);
+  });
+
+  it('repairing what you blew up makes the crime good', () => {
+    const st = village();
+    const mai = id(st, 'Auntie Mai Xiang');
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: st.playerId, place: 'bakery', witnesses: [mai] })!;
+    expect(S.trustCap(st, mai, st.playerId)).toBeLessThan(0);
+    S.applyWorldEvent(st, { type: 'place_repaired', actorId: st.playerId, place: 'bakery', witnesses: [mai] });
+    expect(crime.resolved).toBe(true);
+    expect(S.trustCap(st, mai, st.playerId)).toBeNull();
+  });
+
+  for (const seed of [1, 2, 3, 5, 7]) {
+    it(`reports crimes, spares the woodcutter and never trusts the embezzler (seed ${seed})`, { timeout: 60_000 }, () => {
+      const st = village(seed);
+      const wen = id(st, 'Steward Wen Zhu');
+      const bai = id(st, 'Elder Bai Songhe');
+      let mostRivals = 0;
+      for (let d = 0; d < 300; d++) {
+        S.advanceDay(st);
+        S.drainEffects(st);
+        for (const p of st.people) mostRivals = Math.max(mostRivals, p.kin.filter((k) => k.kind === 'rival').length);
+        expect(S.peekTie(st, bai, wen).trust, `day ${st.day}`).toBeLessThan(0);
+      }
+      expect(st.stats.reports).toBeGreaterThanOrEqual(4);
+      expect(st.stats.reports).toBeLessThanOrEqual(30);
+      expect(st.stats.duels).toBeGreaterThanOrEqual(5);
+      expect(st.stats.duels).toBeLessThanOrEqual(35);
+      expect(mostRivals).toBeLessThanOrEqual(3);
+      for (const p of st.people) {
+        if (p.isPlayer || !p.alive) continue;
+        for (const f of st.facts) {
+          if (f.subject === p.id || !S.isCrime(f) || f.resolved || !S.believes(st, p.id, f.id)) continue;
+          expect(S.peekTie(st, p.id, f.subject).trust, `${p.name} on ${st.people[f.subject].name}`).toBeLessThan(0);
+        }
+      }
+    });
+  }
+});

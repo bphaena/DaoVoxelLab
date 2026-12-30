@@ -30,16 +30,25 @@ export {
   learnFact, livingKnowers, materializeClaim, partsText, pruneFacts, verifyClaim,
 } from './facts';
 export type { FactSpec, Pov } from './facts';
-export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, tellFact, wed } from './react';
+export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, roomForRival, tellFact, wed } from './react';
 export type { TellResult } from './react';
 export {
   DAY_LINES, FLATTER_FRAGMENT, LINES, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, ROLE_CLASSES, ROLE_FORBIDDEN, VOICE_BLURB, WANT_LINES, roleClassOf,
   roleLineIssues, say, wantLine,
 } from './voices';
 export type { LineKey, RoleClass } from './voices';
+// Two different questions: `stanceOf(state, a, b)` (ties.ts) is the one-word attitude the 3D world reacts to;
+// `personStanceOf(state, speaker, target, witnesses)` (stance.ts) is the full opinion a reply is voiced from.
+export { blockerOf, isAllyOf, secretBondOf, stanceOf as personStanceOf, voiceStance } from './stance';
+export type { PersonStance } from './stance';
+export {
+  CROOK_VEILED, DEFIANT, GRIEF_HELD, HUSH_ALLY, HUSH_CROOK, HUSH_LOVER, HUSH_RIVAL, LOVER_DENIED, PRAISE_NEARBY, SECRET_HELD,
+  STANCE_LINES, STORY_LINES, YOU_LINES, YOU_STORY,
+} from './stanceLines';
+export { openCrimeOf, trustCap } from './crime';
 export { concernKey, concernsOf, hasAired, markAired, waryOf } from './context';
 export type { Concern, ConcernKind } from './context';
-export { explain, finishDuel, followUps, relevantAskTopics, shareGate, speak, suggestBlocks } from './legoTalk';
+export { duelReady, explain, finishDuel, followUps, relevantAskTopics, shareGate, speak, suggestBlocks } from './legoTalk';
 export type { RelevantTopics, ShareGate } from './legoTalk';
 export {
   EXCLUSIVE, TRAIT_RULES, VILLAGE_CAST, VOICE_RULES, WANT_RULES, addPerson, createGhostScenario, createRandomVillage,
