@@ -1,0 +1,74 @@
+{
+  "note": "stepMs* = full game step on the CPU (player + combat + village sim + social engine + bridge + pathfinding + 17 bodies/avatars + props + voxel upkeep), measured headless over 900 steps. GPU frame time is not measured here (the probe runs on a software renderer); drawCalls/triangles are the portable scene-weight numbers.",
+  "villagers": 17,
+  "props": 53,
+  "world": [
+    256,
+    64,
+    256
+  ],
+  "runs": [
+    {
+      "label": "plaza, ground level, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.141,
+      "stepMsP95": 0.3,
+      "stepMsMax": 6.5,
+      "simMsAvg": 0.014,
+      "npcMsAvg": 0.017,
+      "socialTurns": 3,
+      "bubbles": 1,
+      "drawCalls": 582,
+      "triangles": 295500
+    },
+    {
+      "label": "inside the furnished Jade Cloud Pavilion, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.099,
+      "stepMsP95": 0.2,
+      "stepMsMax": 1.4,
+      "simMsAvg": 0.01,
+      "npcMsAvg": 0.011,
+      "socialTurns": 0,
+      "bubbles": 1,
+      "drawCalls": 392,
+      "triangles": 239772
+    },
+    {
+      "label": "village overview, x1",
+      "simSpeed": 1,
+      "stepMsAvg": 0.099,
+      "stepMsP95": 0.3,
+      "stepMsMax": 1.8,
+      "simMsAvg": 0.008,
+      "npcMsAvg": 0.011,
+      "socialTurns": 1,
+      "bubbles": 2,
+      "drawCalls": 705,
+      "triangles": 305194
+    },
+    {
+      "label": "whole region, x8 fast-forward",
+      "simSpeed": 8,
+      "stepMsAvg": 0.141,
+      "stepMsP95": 0.5,
+      "stepMsMax": 1.9,
+      "simMsAvg": 0.012,
+      "npcMsAvg": 0.055,
+      "socialTurns": 5,
+      "bubbles": 0,
+      "drawCalls": 631,
+      "triangles": 238876
+    }
+  ],
+  "coin": "436/436",
+  "stats": {
+    "arrivals": 69,
+    "forcedArrivals": 0,
+    "blockedReports": 0,
+    "voxelsPlaced": 0,
+    "forcedRepairs": 0,
+    "damageReports": 0,
+    "propsRestored": 0
+  }
+}

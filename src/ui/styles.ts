@@ -154,7 +154,7 @@ const CSS = /* css */ `
 .dv-root.is-tuner .dv-speed{transform:translate(calc(-${TUNER_WIDTH}px / var(--dv-k)),-96px)}
 
 /* ------------------------------------------------------------------ repair plate + toasts (top centre) */
-.dv-top{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
+.dv-top{position:absolute;left:50%;top:66px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
 .dv-repair{min-width:236px;padding:7px 12px 8px;opacity:0;transform:translateY(-8px);transition:opacity .25s,transform .25s}
 .dv-repair.is-on{opacity:1;transform:none}
 .dv-repair-head{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;white-space:nowrap}
@@ -468,6 +468,7 @@ const CSS = /* css */ `
 .dv-chron-card{width:74px;flex:none;font-size:9px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);padding-top:1px}
 .dv-chron-line.is-bad .dv-chron-card{color:#ff8a73}.dv-chron-line.is-good .dv-chron-card{color:#9be7a8}
 .dv-chron-text{flex:1;min-width:0}
+.dv-chron-text .dv-badge{white-space:normal;margin:2px 5px 0 0}
 .dv-chron-list>div{padding:2px 4px;font-size:11.5px;line-height:1.35;border-top:1px solid rgba(255,255,255,.07)}
 .dv-chron-list>.is-bad{color:#ffb4a3}.dv-chron-list>.is-good{color:#a9efb6}.dv-chron-list>.is-doubted{color:var(--dim);font-style:italic}
 .dv-chron-reg{display:flex;align-items:center;gap:6px;padding:1.5px 4px;font-size:11px;border-top:1px solid rgba(255,255,255,.07);white-space:nowrap}

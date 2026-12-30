@@ -25,9 +25,23 @@ Detailed engineering for Phase 1 Steps 1–2 lives in [`MILESTONE1_PLAN.md`](./M
 - Guardian's Hall at twice the floor with a 13-voxel vault; bigger grotto, camp and tunnels; four flat meadows.
 - The three prefab packs merged into one 40-building catalog.
 
-### Step 3 — `WORDS TO ME`
+### Step 3 — `WORDS TO ME` (→ **Playtest Stop #3**)
 - **3A**: Fact-Graph, Personalities and Lego Building-Block Dialogue.
 - **3B**: Autonomous NPC Brains, Romance, Rivalries, Schemes and Local Succession.
+- **Built as one vertical slice** (plan: [`STEP3_PLAN.md`](./STEP3_PLAN.md)):
+  - `src/social/` and the micro-props merged; 53 shatterable props furnish the existing buildings (rocket and
+    Guardian slam shatter them; builders and the Repair Hammer restore them).
+  - `src/bridge/SocialBridge.ts` (pure) joins the 17 villagers of `src/sim/` and `src/social/`: one cast, one clock,
+    one set of wallets. World → social by real witnesses (sightline / same room / proximity); social → world as
+    speech bubbles, duels, crime reports, heat and exact coin transfers.
+  - `E` on any villager opens the Lego conversation panel (earshot, pull aside, quick replies, composer, follow-ups,
+    village business buttons); the Ledger gains **Chronicle & Web**.
+  - Courts and jail in `src/sim/justice.ts`: reported crime → hearing at the Jade Cloud Pavilion → fine to the
+    treasury and/or the cell; the player pays, surrenders, waits, bribes or blasts the Iron Cell Bars.
+  - The seat in `src/sim/chief.ts`: step-down by trust, succession vote by Standing, emergency vote by scandal;
+    Chief powers (head tax 0–5, wants and bounties, pardon / sentence, **commission a building** from the 40-prefab
+    catalog onto a meadow plot, raised by the builders through the `construct` job).
+  - Dojo training masters no longer attack first.
 
 ## Phase 2 — A Whole New World
 
@@ -57,7 +71,7 @@ Detailed engineering for Phase 1 Steps 1–2 lives in [`MILESTONE1_PLAN.md`](./M
 
 ## Standing rules (carry into every step)
 
-1. `src/sim/` stays pure and headless: no Three.js, no DOM, seeded RNG only, Vitest soak tests. Embodiment (`src/npc`, `src/voxel`, `src/ui`) hydrates from it and can be dehydrated at any time.
+1. `src/sim/`, `src/social/` and `src/bridge/` stay pure and headless: no Three.js, no DOM, seeded RNG only, Vitest soak tests. Embodiment (`src/npc`, `src/voxel`, `src/ui`) hydrates from it and can be dehydrated at any time.
 2. No fake money, no fake goods: coin is a closed loop (`treasury + villager wallets + player coin` is constant); every good is produced by a recipe that consumed its inputs.
 3. No villager may ever halt the economy: travel deadlines, the 6-second unstuck watchdog and role fallbacks stay in force.
 4. Everything built is destructible and hammer-repairable through `PrefabRegistry`.

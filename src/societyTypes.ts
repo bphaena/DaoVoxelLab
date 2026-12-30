@@ -58,6 +58,8 @@ export interface Bubble {
   /** Seconds of life left, and total (for the fade). */
   left: number;
   life: number;
+  /** Too far behind a wall to be heard from where the player stands: kept, not drawn. */
+  hidden: boolean;
 }
 
 export type ChronicleFilter = 'drama' | 'you' | 'all';

@@ -20,12 +20,16 @@ interface BubbleNode {
   text: HTMLElement;
   id: number;
   shown: boolean;
+  /** Laid-out size of the text as last set (before the distance scale). */
+  w: number;
+  h: number;
 }
 
 export class Bubbles {
   private readonly root: HTMLElement;
   private readonly pool: BubbleNode[] = [];
   private readonly v: Vector3 = new THREE.Vector3();
+  private readonly placed: { x: number; y: number; w: number; h: number }[] = [];
   private width = 1280;
   private height = 720;
   private k = 1;
@@ -36,7 +40,7 @@ export class Bubbles {
       const node = el('div', 'dv-bubble', this.root);
       const name = el('b', '', node);
       const text = el('span', '', node);
-      this.pool.push({ node, name, text, id: -1, shown: false });
+      this.pool.push({ node, name, text, id: -1, shown: false, w: 0, h: 0 });
     }
   }
 
@@ -47,12 +51,16 @@ export class Bubbles {
   }
 
   update(bubbles: Bubble[]): void {
-    const camera = this.ctx.camera, v = this.v;
-    if (bubbles.length > 0) camera.updateMatrixWorld();
+    const camera = this.ctx.camera, v = this.v, placed = this.placed;
+    if (bubbles.length > 0) {
+      this.ctx.voxel.aimView();
+      camera.updateMatrixWorld();
+    }
+    placed.length = 0;
     for (let i = 0; i < this.pool.length; i++) {
       const slot = this.pool[i], b = bubbles[i];
       let show = false;
-      if (b) {
+      if (b && !b.hidden) {
         v.set(b.x, b.y, b.z).applyMatrix4(camera.matrixWorldInverse);
         const depth = -v.z;
         if (depth > 0.3) {
@@ -64,9 +72,19 @@ export class Bubbles {
               slot.name.textContent = b.name;
               slot.text.textContent = b.text;
               slot.node.className = `dv-bubble is-${b.tone}`;
+              slot.w = slot.node.offsetWidth;
+              slot.h = slot.node.offsetHeight;
             }
-            const x = this.width * 0.5 * (1 + v.x), y = this.height * 0.5 * (1 - v.y);
             const s = Math.max(0.62, Math.min(1.05, 11 / (depth + 5) + 0.42)) * this.k;
+            const x = this.width * 0.5 * (1 + v.x), w = slot.w * s, h = slot.h * s + 8;
+            let y = this.height * 0.5 * (1 - v.y);
+            // Two heads close together on screen: the later line rides above the earlier one.
+            for (let pass = 0; pass < placed.length; pass++) {
+              for (const r of placed) {
+                if (Math.abs(r.x - x) < (r.w + w) / 2 + 4 && y > r.y - r.h && y - h < r.y) y = r.y - r.h;
+              }
+            }
+            placed.push({ x, y, w, h });
             const fade = Math.min(1, b.left / 0.4, (b.life - b.left) / 0.18);
             slot.node.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-100%) scale(${s.toFixed(3)})`;
             slot.node.style.opacity = Math.max(0, fade).toFixed(2);

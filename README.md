@@ -12,6 +12,11 @@ chop, mine, bake, smith, haul, eat, sleep, patrol and hammer your rocket craters
 can take any of their jobs for real coin. See [`docs/ROADMAP.md`](docs/ROADMAP.md) and
 [`docs/MILESTONE1_PLAN.md`](docs/MILESTONE1_PLAN.md).
 
+**Phase 1 · Step 3 — "Words to me"** makes the village a society and closes the loop: walk up to any of the 17
+villagers and talk in building blocks, be seen (or not) doing what you do, get reported, tried by the Magistrate,
+jailed behind bars you can blast, and — by trust, by a vote or by scandal — take the Chief's seat and commission
+new buildings the builders raise block by block. See [Words to me](#words-to-me-phase-1--step-3).
+
 Runs in any desktop browser with WebGL2. No engine install.
 
 ## Screenshots
@@ -40,6 +45,16 @@ Runs in any desktop browser with WebGL2. No engine install.
 | ![Ledge slingers in the raider camp](docs/screenshots/combat/c13-ledge-slingers-lob-stones.jpg) | ![Stone Guardian slam telegraph](docs/screenshots/combat/c14-stone-guardian-slam-telegraph.jpg) |
 | ![Sparring with Master Shen](docs/screenshots/combat/c22-dojo-master-sparring.jpg) | ![Thunder Palm](docs/screenshots/combat/c25-skill-thunder-palm.jpg) |
 
+### Words to me: talk, the law, the seat
+
+| | |
+| --- | --- |
+| ![The Lego conversation panel](docs/screenshots/society/s11-lego-conversation-quick-replies.jpg) | ![Villagers talking among themselves](docs/screenshots/society/s17-villagers-talk-among-themselves.jpg) |
+| ![The Magistrate's court, furnished](docs/screenshots/society/s01-jade-cloud-pavilion-court.jpg) | ![A rocket shatters the Magistrate's desk](docs/screenshots/society/s20-rocket-shatters-the-magistrates-desk.jpg) |
+| ![A hearing at the Jade Cloud Pavilion](docs/screenshots/society/s31-magistrate-court-hearing.jpg) | ![Behind the Iron Cell Bars](docs/screenshots/society/s24b-surrendered-in-the-cell.jpg) |
+| ![Chronicle & Web](docs/screenshots/society/s19-ledger-chronicle-and-web.jpg) | ![The Chief's Desk](docs/screenshots/society/s43-chiefs-desk.jpg) |
+| ![Builders raise a commissioned building](docs/screenshots/society/s45-builders-raise-the-staked-lot.jpg) | ![The commission stands](docs/screenshots/society/s46-the-commission-stands.jpg) |
+
 ## Quick start
 
 ```bash
@@ -52,7 +67,7 @@ Then open the URL Vite prints (default **http://localhost:5173**) and click the 
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Start the Vite dev server with hot reload |
-| `npm test` | Run the Vitest suites (voxel engine, world generation, headless village sim + 100-day soaks with raids and alarms, cave + monster brains, pathfinder + rocket fuzz, embodied village, movement, combat + parry gate + guard brain) |
+| `npm test` | Run the Vitest suites (voxel engine, world generation, headless village sim + 100-day soaks with raids and alarms, cave + monster brains, pathfinder + rocket fuzz, embodied village, movement, combat + parry gate + guard brain, the social engine, micro-props + shatter/repair, courts + jail + succession, the social-world bridge with its 100-day society + economy soak, witnesses + the Chief's building order) |
 | `npm run build` | Type-check (`tsc --noEmit`) and build a production bundle into `dist/` |
 | `npm run preview` | Serve the production build locally |
 
@@ -65,7 +80,9 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (Chief, Needs Board, **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any of the 17 villagers, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours) — otherwise **Qi grappling hook** (quick-cast) |
+| `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
+| `P` / `K` | While WANTED, beside a guard or inside the Jade Cloud Pavilion: **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
 | `1`–`5` / scroll | Hotbar |
 | `LMB` | Use the active slot |
@@ -75,7 +92,7 @@ Requires Node 20+.
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
 | `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
-| `L` | **Village Ledger** — stock, coin, wants, repair jobs, and what every villager is doing |
+| `L` | **Village Ledger** — stock, coin, wants, repair jobs, and what every villager is doing. `←` / `→` switch to **Chronicle & Web** (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
 | `N` | Skip to dusk / dawn (the village clock runs day and night by itself) |
 | `G` | Reset the whole town's voxels (the economy keeps running) · `Shift+G` starts a brand-new village |
@@ -91,12 +108,65 @@ Requires Node 20+.
 
 ### Training masters (in the Dojo courtyard)
 
-They only fight you **inside the dojo ring** (the courtyard, its walls and the air above it). Walk past in the street
-and they hold their fire; hit one from outside and that master answers back for a few seconds.
+They are sparring partners, not sentries: **they never attack first**, so you can walk into the Dojo and talk to
+Master Shen in peace. Strike one and the bout is on with that master for as long as you stay in the dojo ring (the
+courtyard, its walls and the air above it); hit one from outside and it answers back for a few seconds.
 
 - **Orb Target** — passive, bobs and orbits; shows floating damage numbers.
 - **T-Posing Fire Master** — telegraphs, then slings fireballs *at* you. Practise the gold parry and dashing around cover.
 - **T-Posing Sky Master** — lobs high-arc orb barrages *near / above* you. Practise flying, grappling and air dodges.
+
+## Words to me (Phase 1 · Step 3)
+
+One loop, closed end to end: **act → be seen → be talked about → court → cell → the seat → build.**
+
+- **Talk to anyone.** Walk up to any villager and press `E`. The clock pauses, they turn to you, and the panel shows
+  who is **within earshot** (with a **Pull aside (private)** toggle), three or four contextual **quick replies**
+  (`1`–`4`), the full sentence builder — **Ask about / Tell about / Flatter / Escalate / Mock / Request / Offer /
+  Report** — and clickable **follow-ups** on every name, place and fact they mention. What you say is heard by whoever
+  is standing there, remembered, believed or doubted, and repeated. Lies can be caught. Village business lives in the
+  same panel: the Elder's **Village jobs** board, the blacksmith's **Temper sword** / **Donate your pouch** (the `T` /
+  `Y` quick keys still work), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /
+  **Press a succession vote**.
+- **The village talks without you.** All 17 villagers live in both the economy and the social engine (same names,
+  roles, places, wallets, day phases). They chat, gossip, flatter, borrow, court and feud on their own; near enough to
+  hear, you see it as **speech bubbles** over their heads, and a rivalry that boils over becomes a **duel in the
+  street**. Challenge someone yourself with *Request → a duel*.
+- **Witnesses are real.** What the village knows about you comes from who could actually see it: line of sight,
+  the same room, or close by — never the sleeping. Blow up a building, shatter the Magistrate's desk, mend a wall,
+  finish a job, fight off a raid, kill the Stone Guardian, hit a neighbour, break out of jail: each becomes a fact in
+  the heads of the people who saw it (they say so on the spot), and spreads from there. Unseen, it stays unknown.
+- **A furnished, shatterable village.** 53 micro-voxel props stand in the existing buildings: the Magistrate's desk
+  and the Elder's dragon seat, the inn's tables, wine rack and lanterns, the bakery's bread rack and hearth, the anvil
+  and weapon rack, the Dojo's wooden dummies and scroll shelf, beds, screens and tea tables in the cottages, the
+  Village Notice Board, the Spirit Crystal in the cave. **Qi Rockets and the Stone Guardian's slam** shatter them into
+  debris; the sword combo and starter Qi skills do not. Builders restore them as part of a repair job, and so does
+  your Repair Hammer.
+- **The law.** A crime reported with evidence or witnesses opens a case. The accused is summoned to a **hearing at
+  the Jade Cloud Pavilion** — Magistrate at the bench, accused in the dock, a guard as bailiff — and a guilty verdict
+  means a **fine paid into the village treasury** and/or a march to the **cell under the Crane Watchtower**. For you:
+  WANTED can be settled by **paying the fine** or **surrendering** to a guard or at the Pavilion (some guards take a
+  **bribe**; the Captain does not). Beaten down while WANTED, you wake in the cell. Inside, you can **wait out the
+  sentence**, **pay**, or **blast the Iron Cell Bars** and walk out — a guard who sees it means fresh WANTED heat.
+- **Becoming Village Chief.** Three ways to the seat: earn enough trust and respect that Elder Bai **steps down**
+  when asked; earn Standing and **press a succession vote** (every villager votes by what they think of you; Steward
+  Wen Zhu may stand too); or **expose a scandal** that forces an emergency vote. Once Chief, press `E` at the bench
+  in the Jade Cloud Pavilion (or `O` from the Ledger) for the **Chief's Desk**: set the daily **head tax (0–5
+  coin)**, post **wants and bounties**, **pardon or sentence** whoever is in the cell or before the court, and
+  **commission a building** — pick one of the catalog's prefabs, and it is staked out on an open meadow plot as an
+  empty lot that the builders haul materials to and raise block by block through the same job pipeline as repairs.
+- **Chronicle & Web.** The Ledger's second tab is the village's memory: the drama chronicle (filter: Drama /
+  Involving You / Everything), the bonds and feuds worth knowing, the rumors you have heard, where the seat and the
+  court stand, and how each of the 17 regards you.
+- **The books still balance.** Fines, bribes, gifts, taxes and commissions are all transfers between real wallets
+  and the treasury. `treasury + wallets + your purse` is asserted constant after every step of a 100-day soak with
+  the society and the economy running together.
+
+Under the hood: `src/social/` (facts, ties, Lego dialogue, NPC brains) and `src/sim/` (economy, crime, courts, jail,
+the Chief's office) are both pure and headless; `src/bridge/SocialBridge.ts` joins them — also pure — and
+`src/npc/society/` gives it eyes, voices and bodies in 3D.
+
+Scenes and the perf probe are regenerated by `scripts/society-shots.cjs` (`docs/screenshots/society/`). Latest probe (`docs/screenshots/society/perf.json`, headless software renderer, so CPU step time only): the full game step with all 17 villagers, the social engine, the bridge and 53 props costs **0.10–0.14 ms on average** (p95 0.2–0.5 ms, worst single step 6.5 ms) at x1 in the plaza, inside the furnished Pavilion, over the village, and at x8 fast-forward; the scene draws 392–705 calls / 239k–305k triangles; the books read 436/436 and the watchdogs logged 0 forced arrivals.
 
 ## Put 'em up (Milestone 1 · Step 2)
 
@@ -209,20 +279,29 @@ src/
   tuning.ts          live-tunable numbers + slider metadata
   core/              Input (keyboard / mouse / pointer lock), procedural WebAudio SFX, event bus
   sim/               the village economy: pure, headless, deterministic (clock, goods, coin, planner,
-                     wants, repair jobs, player jobs, crime heat, cave census + raids, XP + tempering,
-                     layout) — no Three.js or DOM imports
+                     wants, repair jobs, player jobs, crime heat, courts + jail, the Chief's office +
+                     succession + commissions, cave census + raids, XP + tempering, layout)
+                     — no Three.js or DOM imports
+  social/            the social engine: pure, headless, deterministic (fact graph, personalities,
+                     ties, Lego dialogue blocks, autonomous NPC turns, romance, rivalries, schemes)
+  bridge/            SocialBridge: pure glue between sim and social (one cast, one clock, one set of
+                     wallets; world events in, effects out; closed-loop coin)
   npc/               embodiment: 3D pathfinder, walking bodies, hinged voxel villager avatars,
                      VillageRuntime (sim <-> world), player step-in jobs, guards (GuardBrain),
-                     the Dojo Master, loot pickups, and monsters/ (pure brains, views, Monsters)
+                     the Dojo Master, loot pickups, monsters/ (pure brains, views, Monsters), and
+                     society/ (witnesses, conversations, speech bubbles, duels, the law, the Chief's
+                     Desk, meadow plots for commissions)
   voxel/             VoxelWorld data store, greedy mesher with ambient occlusion, region generator
                      (terrain, town, farms, woods, quarry, cave), resource nodes, prefab blueprints +
-                     hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles
+                     hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles,
+                     props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore)
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
                      collision with step-up, third-person camera, avatar
   combat/            hotbar, slash, Qi shield + parry gate, rocket, hammer, projectiles, Qi skills,
                      the CombatTarget registry, training masters
   ui/                HUD (crosshair, stamina pips, HP / Qi, hotbar, damage numbers), village plate,
-                     job board, Village Ledger, and the Feel Tuner
+                     job board, Village Ledger (+ Chronicle & Web), the conversation panel, speech
+                     bubbles, the law plate, the Chief's Desk, and the Feel Tuner
 tests/               Vitest suites
 ```
 
@@ -233,7 +312,8 @@ which is what makes ghost-voxel repair and one-key town reset possible.
 ### Debug handle
 
 `window.__dao` exposes `{ ctx, THREE, paused, advance(seconds), step(dt), render() }` in the browser console;
-`ctx.village.debug` holds the village runtime (`sim`, `skipTo(minuteOfDay)`, `setSpeed(i)`, …).
+`ctx.village.debug` holds the village runtime (`sim`, `skipTo(minuteOfDay)`, `setSpeed(i)`, …) and
+`ctx.village.debug.society` the society layer (`debug.bridge()`, `duels`, `talk`, `desk`).
 Append `?shot=1` to the URL to hide the click-to-play overlay (used for automated screenshots),
 `?perf=1` for a small frame / sim / pathfinding cost plate, `?seed=7` for a different village.
 
@@ -244,4 +324,5 @@ npm run dev                    # in one terminal
 node scripts/screenshots.cjs   # in another; writes docs/screenshots/*.jpg
 node scripts/village-shots.cjs # the village scenes + perf probe -> docs/screenshots/village/
 node scripts/combat-shots.cjs  # guards, raids, cave, boss, dojo, skills + perf -> docs/screenshots/combat/
+node scripts/society-shots.cjs # furnished rooms, talk, court, jail, the Chief + perf -> docs/screenshots/society/
 ```

@@ -10,7 +10,7 @@ const MOVES: [string, string][] = [
   ['Mouse', 'Look'],
   ['Space', 'Jump · double jump · wall-run & wall-kick'],
   ['Shift', 'Dash <em>(1 pip · jump out to dash-jump)</em>'],
-  ['E', 'Talk / work when prompted · else Qi grapple <em>(Space to cancel-leap)</em>'],
+  ['E', 'Talk to anyone / work when prompted · else Qi grapple <em>(Space to cancel-leap)</em>'],
   ['F', 'Flying sword <em>(Shift to Qi-boost)</em>'],
   ['RMB', 'Qi shield <em>(raise it late for a GOLD parry)</em>'],
 ];
@@ -18,7 +18,9 @@ const MOVES: [string, string][] = [
 const SYSTEM: [string, string][] = [
   ['R', 'Quick hammer repair'],
   ['Tab', 'Live Feel Tuner'],
-  ['L', 'Village Ledger <em>(who is doing what, stock, coin)</em>'],
+  ['L', 'Village Ledger <em>(the books · ←/→ Chronicle &amp; Web: drama, bonds, rumors, the seat)</em>'],
+  ['1-4', 'Quick replies while talking <em>(or click to build a sentence)</em>'],
+  ['P / K', 'When WANTED: pay the fine / surrender <em>(or blast the cell bars)</em>'],
   ['[ ]', 'Village time slower / faster'],
   ['N', 'Skip to dusk / dawn'],
   ['G', 'Reset Town <em>(Shift+G: a new village)</em>'],

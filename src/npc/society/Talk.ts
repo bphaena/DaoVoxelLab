@@ -29,6 +29,8 @@ export class Talk {
   private vid = -1;
   private actor: Actor | null = null;
   private savedSpeed = 1;
+  /** The villager was already taken over (a guard on the player's heels): hand them back as found. */
+  private borrowed = false;
   private openedAt = 0;
   private frames = 0;
 
@@ -64,9 +66,15 @@ export class Talk {
     if (v.action === 'sleep') return `${v.name} is asleep`;
     if (v.action === 'court') return `${v.name} is before the court`;
     if (duels.busy(vid)) return `${v.name} has a duel to finish`;
-    if (a.override) return `${v.name} has no time for words`;
+    if (a.override && !this.parley(vid)) return `${v.name} has no time for words`;
     if (S.cave.raid && S.cave.raid.live && (v.planKind === 'defend' || v.planKind === 'shelter')) return `${v.name}: "Not now - the raid!"`;
     return '';
+  }
+
+  /** A guard who is after the player (not a raider) will stop to hear an offer: fine, surrender, or a coin. */
+  private parley(vid: number): boolean {
+    const S = this.soc.runtime.sim.state;
+    return S.villagers[vid].role === 'guard' && S.crime.level !== 'calm' && !(S.cave.raid && S.cave.raid.live);
   }
 
   // ------------------------------------------------------------------ open / close
@@ -79,6 +87,8 @@ export class Talk {
     this.actor = a;
     this.savedSpeed = runtime.speedIndex;
     runtime.speedIndex = 0; // the village holds its breath while you talk
+    this.borrowed = a.override;
+    this.soc.deps.guards.parley = true;
     runtime.setOverride(a, true);
     a.body.setGoal(null);
     const p = ctx.player.state.position, b = a.body.position;
@@ -103,7 +113,8 @@ export class Talk {
     const { runtime, ctx } = this.soc;
     this.view.open = false;
     this.view.serial++;
-    if (this.actor && !this.soc.duels.busy(this.vid)) runtime.setOverride(this.actor, false);
+    if (this.actor && !this.borrowed && !this.soc.duels.busy(this.vid)) runtime.setOverride(this.actor, false);
+    this.soc.deps.guards.parley = false;
     runtime.speedIndex = this.savedSpeed;
     this.actor = null;
     this.vid = -1;

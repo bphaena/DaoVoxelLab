@@ -13,6 +13,7 @@ import type { Society } from './Society';
 
 const FIGHT_SECONDS = 5.5;
 const APPROACH_SECONDS = 9;
+const TAUNTS = ['Take it back!', 'You always were slow.', 'Is that all?', 'Say it again - I dare you.', 'Yield, and we are done.'];
 const BOUT_HP = 70;
 const BOUT_SECONDS = 75;
 const RING = 28;
@@ -136,6 +137,7 @@ export class Duels {
         s.next = 0.7;
         s.turn++;
         avatars[striker.vid]?.strike();
+        if (s.turn === 2 || s.turn === 5) soc.say(striker.vid, TAUNTS[(striker.vid + s.turn) % TAUNTS.length], 'bad', 0, 2.6);
         const mid = this.v1.set((pa.x + pb.x) / 2, pa.y + 1.2, (pa.z + pb.z) / 2);
         if (soc.distTo(striker.vid) < 50) {
           soc.ctx.audio.play('slash', 0.35, 0.9 + Math.random() * 0.3);

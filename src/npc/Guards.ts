@@ -58,6 +58,11 @@ export class Guards {
   private readonly comrades: { x: number; y: number; z: number }[] = [];
   /** A blow the player lands may belong to a duel: true = handled, not an assault. */
   intercept: ((vid: number, amount: number) => boolean) | null = null;
+  /**
+   * The player has asked the watch for words (fine, surrender, a coin in the sleeve): guards after
+   * the player keep their spears up and hold their ground until it is said. Raiders are still fought.
+   */
+  parley = false;
   private holdTimer = 0;
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: false, airborne: false, onGround: true };
   private readonly v1 = new THREE.Vector3();
@@ -175,6 +180,14 @@ export class Guards {
       if (!rig.fighting) {
         rig.fighting = true;
         runtime.setOverride(a, true);
+      }
+      if (this.parley && !mob) {
+        rig.brain.reset();
+        body.setGoal(null);
+        rig.wasTelegraph = false;
+        rig.glow.visible = false;
+        avatar?.setCombat('ready');
+        continue;
       }
       // ---- sense, decide, chase (steering, blitz and the qinggong leap: see guardPursuit.ts)
       const t = mob ? mob.body.position : state.position;

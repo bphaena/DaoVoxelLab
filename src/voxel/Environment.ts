@@ -762,13 +762,18 @@ export class Environment {
     this.debugCam = pos && target ? { pos: pos.clone(), target: target.clone() } : null;
   }
 
+  /** Point the game camera where the frame is drawn from (a no-op unless a debug camera is set). */
+  aimView(): void {
+    if (!this.debugCam) return;
+    const camera = this.ctx.camera;
+    camera.position.copy(this.debugCam.pos);
+    camera.lookAt(this.debugCam.target);
+    camera.updateMatrixWorld();
+  }
+
   render(): void {
     const { renderer, scene, camera } = this.ctx;
-    if (this.debugCam) {
-      camera.position.copy(this.debugCam.pos);
-      camera.lookAt(this.debugCam.target);
-      camera.updateMatrixWorld();
-    }
+    this.aimView();
     this.sky.position.copy(camera.position);
     this.updateShadowFrustum();
     renderer.info.reset();

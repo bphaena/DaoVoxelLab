@@ -237,6 +237,8 @@ export interface IVoxelSystem {
   readonly props: PropField;
   /** Where the frame is drawn from (the camera; a debug camera in screenshots). */
   readonly viewPosition: Vector3;
+  /** Pose the camera as the frame will be drawn, for screen-space UI that projects before the render. */
+  aimView(): void;
   /** Remesh dirty chunks (budgeted), tick fx / lanterns / water / ghost voxels / day-night. */
   update(dt: number): void;
   /** Render the frame (owns tone mapping + any post-processing such as bloom). */

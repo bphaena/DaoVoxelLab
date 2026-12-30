@@ -182,6 +182,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     get viewPosition(): THREE.Vector3 {
       return env.viewPosition;
     },
+    aimView(): void {
+      env.aimView();
+    },
 
     resetTown,
     onReset(fn: () => void): void {

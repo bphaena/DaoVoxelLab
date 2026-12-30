@@ -75,7 +75,7 @@ export function buildChronicle(bridge: SocialBridge, filter: ChronicleFilter, ma
     const e = soc.chronicle[i];
     if (!chronicleMatches(e, filter, soc.playerId)) continue;
     total++;
-    if (lines.length < maxLines) lines.push({ when: dayPhase(e), card: e.card.replace(/_/g, ' '), text: e.text, badges: e.badges.slice(0, 3), tone: toneOf(e) });
+    if (lines.length < maxLines) lines.push({ when: dayPhase(e), card: e.card.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'), text: e.text, badges: e.badges.slice(0, 3), tone: toneOf(e) });
   }
 
   const me = soc.people[soc.playerId];

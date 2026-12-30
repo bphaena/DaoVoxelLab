@@ -38,6 +38,8 @@ export interface SocietyDeps {
 
 const TONE_COLOR: Record<Tone, string> = { good: '#9be7a8', bad: '#ff9d88', neutral: '#ffd36b' };
 const BUBBLE_RANGE = 46;
+/** Inside this, a speech bubble shows even through a wall. */
+const BUBBLE_NEAR = 14;
 const MAX_BUBBLES = 5;
 /** A guard this close (or the pavilion's roof overhead) will take a surrender or a fine. */
 const GUARD_REACH = 12;
@@ -62,6 +64,7 @@ export class Society {
   private bubbleOf = new Map<number, number>();
   /** Seconds in which fresh breakage is the player's doing. */
   private blame = 0;
+  private reactCooldown = 0;
   private smashed: { tag: string; place: string | null; kind: string; x: number; y: number; z: number }[] = [];
   private repaired = 0;
   private earned = 0;
@@ -203,6 +206,21 @@ export class Society {
     return this.watching(EARSHOT, skip);
   }
 
+  /** Further than a room away from the eye, with solid voxels in between. */
+  private muffled(x: number, y: number, z: number): boolean {
+    const e = this.ctx.voxel.viewPosition;
+    const dx = x - e.x, dy = y - e.y, dz = z - e.z, d = Math.hypot(dx, dy, dz);
+    if (d < BUBBLE_NEAR) return false;
+    return !!this.ctx.world.raycast(e.x, e.y, e.z, dx / d, dy / d, dz / d, d - 0.8);
+  }
+
+  /** How far a villager is from the eye the frame is drawn from (the player's, outside screenshots). */
+  private viewDist(vid: number): number {
+    const a = this.runtime.actors[vid], p = this.ctx.voxel.viewPosition;
+    if (!a) return Infinity;
+    return Math.hypot(a.body.position.x - p.x, a.body.position.y - p.y, a.body.position.z - p.z);
+  }
+
   distTo(vid: number): number {
     const a = this.runtime.actors[vid], p = this.ctx.player.state.position;
     if (!a) return Infinity;
@@ -221,7 +239,7 @@ export class Society {
 
   /** Float a line over a villager's head (only if the player is near enough to hear it). */
   say(vid: number, text: string, tone: Tone = 'neutral', delay = 0, seconds = 0): void {
-    if (!text || this.distTo(vid) > BUBBLE_RANGE) return;
+    if (!text || this.viewDist(vid) > BUBBLE_RANGE) return;
     const life = seconds || Math.max(3.2, Math.min(7, 1.6 + text.length * 0.055));
     this.queue.push({ vid, text: text.length > 150 ? `${text.slice(0, 147)}...` : text, tone, delay, seconds: life });
   }
@@ -241,7 +259,7 @@ export class Society {
       }
       while (B.length >= MAX_BUBBLES) this.bubbleOf.delete(this.vidOfBubble(B.shift()!.id));
       const id = this.bubbleId++;
-      B.push({ id, x: 0, y: 0, z: 0, name: this.nameOf(q.vid), text: q.text, tone: q.tone, left: q.seconds, life: q.seconds });
+      B.push({ id, x: 0, y: 0, z: 0, name: this.nameOf(q.vid), text: q.text, tone: q.tone, left: q.seconds, life: q.seconds, hidden: false });
       this.bubbleOf.set(q.vid, id);
       this.stats.bubbles++;
     }
@@ -257,6 +275,8 @@ export class Society {
       b.x = p.x;
       b.y = p.y + 2.75;
       b.z = p.z;
+      // Close by, talk carries through a wall; further off you only catch what you can see.
+      if ((this.frame + i) % 8 === 0) b.hidden = this.muffled(p.x, p.y + 1.6, p.z);
     }
   }
 
@@ -272,14 +292,29 @@ export class Society {
     // A few bricks is vandalism; a wall gone is blowing the place up.
     const severity = Math.max(15, Math.min(95, 15 + Math.round(lost / 3)));
     const w = this.witnesses(x, y, z);
-    if (this.bridge.placeDamaged(place, severity, w)) this.stats.witnessed += w.length;
+    if (this.bridge.placeDamaged(place, severity, w)) {
+      this.stats.witnessed += w.length;
+      this.react(w, severity >= 60 ? GASPS_GRAVE : GASPS, 'bad');
+    }
+  }
+
+  /** The nearest witness says what everyone who saw it is thinking (at most one outburst every few seconds). */
+  private react(witnesses: number[], lines: readonly string[], tone: Tone): void {
+    if (witnesses.length === 0 || this.reactCooldown > 0) return;
+    this.reactCooldown = 4;
+    const vid = witnesses[0];
+    this.say(vid, lines[(this.frame + vid) % lines.length], tone);
+    this.deps.avatars()[vid]?.emote(tone === 'good' ? 'happy' : 'alert', 3);
+    if (tone === 'bad') this.toast(`SEEN · ${this.nameOf(vid)}${witnesses.length > 1 ? ` and ${witnesses.length - 1} more` : ''} saw that`, 'bad');
   }
 
   private onAssault(vid: number): void {
     const a = this.runtime.actors[vid];
     if (!a) return;
     const b = a.body.position;
-    this.bridge.assault(vid, this.witnesses(b.x, b.y, b.z, WITNESS, [vid]));
+    const w = this.witnesses(b.x, b.y, b.z, WITNESS, [vid]);
+    this.bridge.assault(vid, w);
+    this.react(w, GASPS_ASSAULT, 'bad');
   }
 
   private worldDeeds(dt: number): void {
@@ -287,22 +322,33 @@ export class Society {
     // Furniture the player's blast sent flying.
     if (this.smashed.length > 0) {
       if (this.blame > 0) {
+        // One blast, one outrage: the piece with a name of its own (the Magistrate's desk) speaks for the rest.
+        this.smashed.sort((a, b) => (PROP_NAMES[b.tag] ? 1 : 0) - (PROP_NAMES[a.tag] ? 1 : 0));
         for (const s of this.smashed) {
           const what = PROP_NAMES[s.tag] ?? PROP_NAMES[s.kind];
           if (!what) continue; // a stool is a stool
           const w = this.witnesses(s.x, s.y, s.z);
-          if (bridge.propSmashed(s.place ?? this.placeAt(s.x, s.y, s.z) ?? 'road', what, w)) this.stats.propsSmashed++;
+          if (bridge.propSmashed(s.place ?? this.placeAt(s.x, s.y, s.z) ?? 'road', what, w)) {
+            this.stats.propsSmashed++;
+            this.react(w, [`Not ${what}!`, `${what[0].toUpperCase()}${what.slice(1)} - in splinters!`], 'bad');
+          }
+          break;
         }
       }
       this.smashed.length = 0;
     }
     if (this.blame > 0) this.blame -= dt;
+    if (this.reactCooldown > 0) this.reactCooldown -= dt;
 
     // The Repair Hammer, seen at work.
     if (this.repaired >= 30) {
       this.repaired = 0;
       const place = this.playerPlace();
-      if (place) bridge.placeRepaired(place, this.watching());
+      if (place) {
+        const w = this.watching();
+        bridge.placeRepaired(place, w);
+        this.react(w, THANKS, 'good');
+      }
     }
 
     // Pay collected = a job done where people could see it.
@@ -696,6 +742,11 @@ export class Society {
     };
   }
 }
+
+const GASPS = ['Hey! Stop that!', 'What are you doing?!', 'That is not yours to break!', 'Guards! Vandal!'];
+const GASPS_GRAVE = ['Heavens - the whole wall!', 'You will bring the roof down on us!', 'Guards! GUARDS!', 'Monster! That was our home!'];
+const GASPS_ASSAULT = ['Leave them be!', 'Guards! A beating, here!', 'Have you lost your mind?!'];
+const THANKS = ['Good as new. Thank you.', 'Now that is a neighbour.', 'You mend as well as you fight.'];
 
 /** Furniture worth gossiping about, by tag or by prop kind. */
 const PROP_NAMES: Record<string, string> = {
