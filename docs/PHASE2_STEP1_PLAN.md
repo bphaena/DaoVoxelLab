@@ -728,6 +728,34 @@ Emerald Hollow gains one building: a `stable_cart_shed` caravan yard beside the 
 Each prefab is registered by a name that is unique in the world (today some lookups take the
 first match by name), and `jail_bars` and similar prop-tag queries become per settlement.
 
+### As built (commits 5 and 10)
+
+- `generateWorld(world, prefabs, spec, hooks?, camps?)` returns `WorldManifest { settlements,
+  road, wilds, props, home }`. `voxel.manifest` is `realm.home` (Emerald Hollow's manifest with
+  its cave and the prop field, exactly what today's village code reads) and `voxel.realm` is
+  the whole thing; Redstone Gorge is `realm.settlements[1]` with `cave: null`.
+  `generateRegion` remains the standalone 256² Emerald generator, byte-identical, sharing the
+  same site stages; the existing suites keep running on it.
+- A third new block, `RedSand` (43), floors the gorge. Catalog buildings are repainted as they
+  are stamped in Redstone Gorge (thatch → slate, gold trim → iron, grass → red sand), and a
+  grey ironstone seam marks the foot of the ore face, because rust-coloured ore was invisible
+  on red rock.
+- Redstone's tagged props carry `@redstone` tags (`notice_board@redstone`, …) so Emerald's
+  tag lookups still find exactly one prop.
+- The Serpent Bridge is a covered bridge over an 11-wide river. The road is not paved inside
+  the West Gatehouse; its centre line runs through the passage.
+- Camps use the sim's kinds (`bandits`, `cultists`, `wolves`, `boar`). Broken Axle Camp is the
+  catalog watchtower and loot warehouse inside a palisade; Hollow Moon Shrine is the ritual
+  temple with most of its glow replaced to stay in budget. Each site exports `stand` cells, a
+  `stash` chest (a `treasury_chest` prop tagged `stash@<name>`), an `approach` point and a
+  trail to the road.
+- Glow test bounds: under 1,024 per settlement, under 64 outside towns. Measured 326 in
+  Emerald Hollow, 350 in Redstone Gorge, 44 on the road and camps.
+- Measured: generation about 1.0 s; 4,608 chunks of which 2,446 uniform; 8.9 MB of voxels and
+  0.9 MB pristine; 475 prefabs and 125 props.
+- "Hollow Quarry" changed the hashed society state, so `tests/socialGolden.test.ts` was
+  re-recorded once; the chronicle, counts and sim hashes did not move.
+
 ---
 
 ## 9. Embodiment: hydrate and dehydrate

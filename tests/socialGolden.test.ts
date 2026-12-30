@@ -4,6 +4,11 @@
  * These numbers were recorded from the engine as it stood before a society became a spec
  * (`createSociety`) and before a second town existed. Emerald Hollow, left alone, must never
  * notice either: same cast, same ties, same hundred days, same thirty days under the bridge.
+ *
+ * Re-recorded once since, for one deliberate change: the mine's display name went from
+ * "Redstone Quarry" to "Hollow Quarry" when Redstone Gorge was founded. Only the state hashes
+ * and the serialised length (two characters shorter) moved; the chronicle, the fact and
+ * chronicle counts and the sim hashes stayed exactly as first recorded.
  */
 import { describe, expect, it } from 'vitest';
 import { SocialBridge } from '../src/bridge';
@@ -18,18 +23,18 @@ const h = (s: string): number => {
 };
 
 const FRESH: Record<number, [number, number, number]> = {
-  1: [681530419, 2200917431, 18971],
-  2: [504578001, 2508730372, 18971],
-  3: [3534409472, 1859591982, 18971],
-  42: [283048736, 3014212914, 18972],
+  1: [4275896024, 1375623930, 18969],
+  2: [1586816543, 2148218221, 18969],
+  3: [57353675, 4095948707, 18969],
+  42: [4188388704, 1475703567, 18970],
 };
 const SOAK: Record<number, [number, number, number, number]> = {
-  1: [840052049, 3875696848, 57, 2810],
-  7: [2076692292, 3469341237, 67, 2821],
+  1: [2090426699, 3875696848, 57, 2810],
+  7: [3244806474, 3469341237, 67, 2821],
 };
 const BRIDGE: Record<number, [string, number, string]> = {
-  1: ['38584678ae6fd1d9:2c585a9:157', 1060203575, '38584678ae6fd1d9'],
-  5: ['158d0a661924f626:d3568cdd:157', 1742633181, '158d0a661924f626'],
+  1: ['38584678ae6fd1d9:cabb10aa:157', 549151658, '38584678ae6fd1d9'],
+  5: ['158d0a661924f626:5fe34f6c:157', 1790714148, '158d0a661924f626'],
 };
 
 describe('Emerald Hollow golden', () => {
@@ -66,7 +71,7 @@ describe('Emerald Hollow golden', () => {
   });
 
   it('the other builders still make what they made', () => {
-    expect(S.stateHash(S.createRandomVillage(9, 14))).toBe(4203171243);
-    expect(S.stateHash(S.createGhostScenario(4).state)).toBe(3059580258);
+    expect(S.stateHash(S.createRandomVillage(9, 14))).toBe(4022008698);
+    expect(S.stateHash(S.createGhostScenario(4).state)).toBe(838497351);
   });
 });
