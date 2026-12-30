@@ -53,6 +53,8 @@ export class Talk {
       if (Math.abs(b.y - p.y) > 2.5) continue;
       const d = Math.hypot(b.x - p.x, b.z - p.z);
       if (d >= bestD) continue;
+      // No talking through a wall: there has to be open air between the two heads.
+      if (d > 1.2 && ctx.world.raycast(p.x, p.y + 1.5, p.z, (b.x - p.x) / d, 0, (b.z - p.z) / d, d - 0.5)) continue;
       const v = S.villagers[a.vid];
       if (v.koMinutes > 0 || v.action === 'ko') continue;
       bestD = d;
@@ -64,7 +66,7 @@ export class Talk {
   private canTalk(vid: number): string {
     const { runtime, duels } = this.soc, S = runtime.sim.state, v = S.villagers[vid], a = runtime.actors[vid];
     if (v.action === 'sleep') return `${v.name} is asleep`;
-    if (v.action === 'court') return `${v.name} is before the court`;
+    if (v.action === 'court') return `${v.name} is in court - wait for the verdict`;
     if (duels.busy(vid)) return `${v.name} has a duel to finish`;
     if (a.override && !this.parley(vid)) return `${v.name} has no time for words`;
     if (S.cave.raid && S.cave.raid.live && (v.planKind === 'defend' || v.planKind === 'shelter')) return `${v.name}: "Not now - the raid!"`;
@@ -330,7 +332,7 @@ export class Talk {
     }
     const role = this.soc.bridge.social.people[vid + 1].role;
     if (vhud.prompt) vhud.prompt = { ...vhud.prompt, detail: `${vhud.prompt.detail ?? ''} · [E] Talk to ${v.name}` };
-    else vhud.prompt = { key: 'E', text: `Talk to ${v.name}`, detail: `${role} · ${this.soc.bridge.stance(vid)} toward you${vid === 0 ? ' · village jobs' : ''}` };
+    else vhud.prompt = { key: 'E', text: `Talk to ${v.name}`, detail: `${role} · ${this.parley(vid) ? (S.crime.level === 'hostile' ? 'after you: pay, surrender or bribe' : 'watching you: settle the fine') : `${this.soc.bridge.stance(vid)} toward you`}${vid === 0 ? ' · village jobs' : ''}` };
     if (input.pressed('KeyE')) this.openWith(vid);
   }
 }

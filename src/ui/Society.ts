@@ -65,7 +65,7 @@ export class Bubbles {
         const depth = -v.z;
         if (depth > 0.3) {
           v.applyMatrix4(camera.projectionMatrix);
-          if (Number.isFinite(v.x + v.y) && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15) {
+          if (Number.isFinite(v.x + v.y) && Math.abs(v.x) < 1 && Math.abs(v.y) < 1) {
             show = true;
             if (slot.id !== b.id) {
               slot.id = b.id;
@@ -76,8 +76,9 @@ export class Bubbles {
               slot.h = slot.node.offsetHeight;
             }
             const s = Math.max(0.62, Math.min(1.05, 11 / (depth + 5) + 0.42)) * this.k;
-            const x = this.width * 0.5 * (1 + v.x), w = slot.w * s, h = slot.h * s + 8;
-            let y = this.height * 0.5 * (1 - v.y);
+            const w = slot.w * s, h = slot.h * s + 8;
+            const x = Math.max(w / 2 + 6, Math.min(this.width - w / 2 - 6, this.width * 0.5 * (1 + v.x)));
+            let y = Math.max(h + 4, this.height * 0.5 * (1 - v.y));
             // Two heads close together on screen: the later line rides above the earlier one.
             for (let pass = 0; pass < placed.length; pass++) {
               for (const r of placed) {
@@ -499,7 +500,7 @@ export class ChroniclePane {
       el('span', 'is-name', row, r.name);
       el('span', `dv-talk-stance is-${STANCE_TONE[r.stance] ?? 'neutral'}`, row, r.stance);
       el('span', 'is-num', row, `trust ${r.trust} · respect ${r.respect}`);
-      el('span', `is-vote${r.backsYou ? ' is-yes' : ''}`, row, r.backsYou ? 'backs you' : '·');
+      el('span', `is-vote${r.backsYou ? ' is-yes' : ''}`, row, r.backsYou ? 'backs you' : '');
     }
   }
 }

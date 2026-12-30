@@ -313,7 +313,7 @@ const CSS = /* css */ `
 /* ------------------------------------------------------------------ village: job board */
 .dv-board{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(6,8,12,.34),rgba(6,8,12,.62))}
 .dv-board.is-on{display:flex}
-.dv-board-panel{width:520px;padding:16px 18px 13px;background:rgba(12,14,20,.9);border-top:2px solid var(--gold)}
+.dv-board-panel{width:520px;padding:16px 18px 13px;background:rgba(12,14,20,.985);border-top:2px solid var(--gold)}
 .dv-board-title{font-size:18px;font-weight:800;letter-spacing:.02em}
 .dv-board-sub{margin-top:3px;font-size:12px;color:var(--dim);line-height:1.4}
 .dv-board-list{margin-top:11px;display:flex;flex-direction:column;gap:5px}
@@ -371,7 +371,7 @@ const CSS = /* css */ `
 .dv-ledger-wants>.s3{color:#ffb4a3}.dv-ledger-wants>.s2{color:#ffe2a0}
 .dv-ledger .is-none{color:var(--dim)}
 .dv-root.is-ledger .dv-vil,.dv-root.is-ledger .dv-job,.dv-root.is-ledger .dv-hint,.dv-root.is-ledger .dv-perf,.dv-root.is-ledger .dv-xh,.dv-root.is-ledger .dv-pips{opacity:0}
-.dv-ledger-panel{background:rgba(10,12,18,.94)}
+.dv-ledger-panel{background:rgba(10,12,18,.985)}
 
 /* ------------------------------------------------------------------ society: bubbles, law, talk, chronicle, desk */
 .dv-bubbles{position:absolute;inset:0;pointer-events:none}
@@ -407,7 +407,7 @@ const CSS = /* css */ `
 
 .dv-talk{position:absolute;left:0;right:0;bottom:12px;display:none;justify-content:center;pointer-events:auto}
 .dv-talk.is-on{display:flex}
-.dv-talk-panel{width:1010px;max-width:calc(100% - 24px);padding:10px 14px 12px;background:rgba(10,12,18,.95);border-top:2px solid var(--gold);text-shadow:none}
+.dv-talk-panel{width:1010px;max-width:calc(100% - 24px);padding:10px 14px 12px;background:rgba(10,12,18,.985);border-top:2px solid var(--gold);text-shadow:none}
 .dv-talk-head{display:flex;align-items:baseline;gap:10px}
 .dv-talk-name{font-size:18px;font-weight:800}
 .dv-talk-role{font-size:12px;color:var(--gold);font-weight:700}
@@ -479,7 +479,7 @@ const CSS = /* css */ `
 
 .dv-desk{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(6,8,12,.3),rgba(6,8,12,.6));pointer-events:auto}
 .dv-desk.is-on{display:flex}
-.dv-desk-panel{width:760px;max-height:calc(100% - 30px);display:flex;flex-direction:column;padding:14px 18px 12px;background:rgba(12,14,20,.95);border-top:2px solid var(--gold);text-shadow:none}
+.dv-desk-panel{width:760px;max-height:calc(100% - 30px);display:flex;flex-direction:column;padding:14px 18px 12px;background:rgba(12,14,20,.985);border-top:2px solid var(--gold);text-shadow:none}
 .dv-desk-body{margin-top:6px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
 .dv-desk-note{margin-bottom:4px;font-size:11px;color:var(--dim)}
 .dv-desk-rows{display:flex;flex-direction:column;gap:3px}

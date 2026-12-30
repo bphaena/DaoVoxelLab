@@ -54,7 +54,49 @@ const HELPERS = () => {
       ctx.voxel.debugCamera(V(...eye), V(...target));
       ctx.voxel.finishDayNightTransition();
       __dao.advance(0.05);
-      __dao.advance(0.05);
+      __dao.advance(0.3);
+    },
+    /** A free eye that sees every target with open air in between, as far back as the room allows. */
+    frame(targets, lo = 3.5, hi = 8, look = null, from = null) {
+      const pts = targets.map((t) => V(...t));
+      const c = pts.reduce((a, q) => a.add(q), V(0, 0, 0)).multiplyScalar(1 / pts.length);
+      const solid = (x, y, z) => ctx.world.isSolid(Math.floor(x), Math.floor(y), Math.floor(z));
+      let best = null;
+      for (let dx = -hi; dx <= hi; dx += 0.5) for (let dz = -hi; dz <= hi; dz += 0.5) for (const dy of [1.2, 1.7, 2.2]) {
+        const r = Math.hypot(dx, dz);
+        if (r < lo || r > hi) continue;
+        const x = c.x + dx, y = c.y + dy, z = c.z + dz;
+        if (solid(x, y, z) || solid(x + 0.7, y, z) || solid(x - 0.7, y, z) || solid(x, y, z + 0.7) || solid(x, y, z - 0.7) || solid(x, y + 0.6, z)) continue;
+        let ok = true, spread = 0;
+        for (const q of pts) {
+          const d = Math.hypot(q.x - x, q.y - y, q.z - z);
+          if (ctx.world.raycast(x, y, z, (q.x - x) / d, (q.y - y) / d, (q.z - z) / d, d - 1.3)) { ok = false; break; }
+          const toC = Math.atan2(c.x - x, c.z - z), toQ = Math.atan2(q.x - x, q.z - z);
+          spread = Math.max(spread, Math.abs(Math.atan2(Math.sin(toQ - toC), Math.cos(toQ - toC))));
+        }
+        if (!ok || spread > 0.6) continue;
+        const score = (from ? -Math.hypot(x - from[0], z - from[1]) : r) - spread * 6 - Math.abs(dy - 1.7);
+        if (!best || score > best.score) best = { x, y, z, score };
+      }
+      if (!best) return false;
+      const at = look ? V(...look) : c;
+      H.cam([best.x, best.y, best.z], [at.x, at.y + 0.3, at.z]);
+      return [best.x, best.y, best.z];
+    },
+    /** A free eye square-on to two people, on whichever side has open air. */
+    side(pa, pb, dist = 4.4, up = 1.7) {
+      const m = pa.clone().add(pb).multiplyScalar(0.5);
+      const n = V(-(pb.z - pa.z), 0, pb.x - pa.x).normalize();
+      let pick = null;
+      for (const sgn of [1, -1]) for (const d of [dist, dist * 0.75, dist * 0.55]) {
+        const x = m.x + n.x * d * sgn, y = m.y + up, z = m.z + n.z * d * sgn;
+        if (ctx.world.isSolid(Math.floor(x), Math.floor(y), Math.floor(z))) continue;
+        if (ctx.world.raycast(x, y, z, -n.x * sgn, 0, -n.z * sgn, d - 0.6)) continue;
+        if (!pick || d > pick.d) pick = { x, y, z, d };
+      }
+      if (!pick) return false;
+      H.cam([pick.x, pick.y, pick.z], [m.x, m.y + 1.25, m.z]);
+      return true;
     },
     /** Back to the player's own eyes. */
     eyes() { document.body.classList.remove('freecam'); ctx.voxel.debugCamera(null); },
@@ -120,6 +162,7 @@ const HELPERS = () => {
   });
 };
 
+const FRAMED = (targets, lo, hi, look = null, from = null, mod = 12 * 60) => `() => { H.time(${mod}); const eye = H.frame(${JSON.stringify(targets)}, ${lo}, ${hi}, ${JSON.stringify(look)}, ${JSON.stringify(from)}); return { eye, props: __dao.ctx.voxel.props.props.length }; }`;
 const ROOM = (eye, target, mod = 12 * 60) => `() => { H.time(${mod}); H.cam(${JSON.stringify(eye)}, ${JSON.stringify(target)}); return { props: __dao.ctx.voxel.props.props.length }; }`;
 
 const GROUPS = [
@@ -127,12 +170,12 @@ const GROUPS = [
   {
     name: 'rooms',
     scenes: {
-      's01-jade-cloud-pavilion-court': ROOM([128.5, 12.6, 101.5], [128.5, 11, 91]),
+      's01-jade-cloud-pavilion-court': ROOM([128.5, 11.5, 100.5], [128.5, 11.3, 91]),
       's02-drunken-crane-inn': ROOM([94.5, 12.8, 113.5], [84, 10.6, 104], 19 * 60),
       's03-golden-wheat-bakery': ROOM([146.5, 12.4, 173.5], [142.5, 10.8, 168.5]),
       's04-iron-crane-forge': ROOM([168.0, 12.4, 174.0], [164, 10.8, 169]),
-      's05-dojo-wooden-dummies': ROOM([162.6, 11.6, 114.5], [162.6, 10.2, 109]),
-      's06-cottage-bed-and-tea-table': ROOM([117.5, 12.4, 220.5], [112.5, 10.6, 215]),
+      's05-dojo-wooden-dummies': FRAMED([[161, 10.9, 110], [165, 10.9, 110], [173.4, 10.9, 108.4]], 5, 11, [166, 10.4, 109.5], [156.5, 112.5]),
+      's06-cottage-bed-and-tea-table': FRAMED([[113.0, 10.6, 214.6], [114.1, 11.5, 219.4]], 2, 4.4),
       's07-village-notice-board': ROOM([139.5, 11.5, 112], [139.5, 10.5, 107]),
       's08-watchtower-jail-cell-bars': ROOM([104.5, 12.0, 84.5], [104.5, 11.2, 78]),
       's09-cave-spirit-crystal': ROOM([224, 28, 26], [230, 26, 20]),
@@ -144,9 +187,13 @@ const GROUPS = [
     scenes: {
       's10-walk-up-press-e': () => {
         H.time(10 * 60);
-        return { prompt: H.face(2) };
+        const prompt = H.face(2);
+        const p = __dao.ctx.player.state.position;
+        const side = H.side(H.pos(2), H.V(p.x, p.y, p.z), 4.2, 1.6);
+        return { prompt, side };
       },
       's11-lego-conversation-quick-replies': () => {
+        H.eyes();
         H.key('KeyE');
         H.key('Digit1');
         H.key('Digit2');
@@ -214,11 +261,10 @@ const GROUPS = [
         H.soc.duels.stage(a, b, a);
         const staged = () => H.soc.duels.staged[0];
         const t = H.until(() => !staged() || staged().phase === 'fight', 60, 1);
-        __dao.advance(1.9);
-        const m = H.pos(a).add(H.pos(b)).multiplyScalar(0.5);
-        const side = H.V(-(H.pos(b).z - H.pos(a).z), 0, H.pos(b).x - H.pos(a).x).normalize();
-        H.cam([m.x + side.x * 5.4, m.y + 1.8, m.z + side.z * 5.4], [m.x, m.y + 1.3, m.z]);
-        return { t, apart: +pair.d.toFixed(1), a: H.name(a), b: H.name(b), phase: staged() && staged().phase, bubbles: H.hud.bubbles.map((q) => `${q.name}: ${q.text}`) };
+        const side = H.side(H.pos(a), H.pos(b), 5, 1.7);
+        for (let i = 0; i < 400 && staged() && staged().turn < 2; i++) __dao.step(1 / 60);
+        for (let i = 0; i < 30; i++) __dao.step(1 / 60);
+        return { t, side, turn: staged() && staged().turn, apart: +pair.d.toFixed(1), a: H.name(a), b: H.name(b), phase: staged() && staged().phase, bubbles: H.hud.bubbles.map((q) => `${q.name}: ${q.text}`) };
       },
       's19-ledger-chronicle-and-web': () => {
         H.eyes();
@@ -305,14 +351,16 @@ const GROUPS = [
         const jail = ctx.voxel.manifest.jail;
         const bars = jail.barIds.map((id) => ctx.voxel.props.centerOf(id));
         const mid = bars.reduce((a, b) => a.add(H.V(b.x, b.y, b.z)), H.V(0, 0, 0)).multiplyScalar(1 / bars.length);
+        H.cam([jail.front.x + 0.5, jail.front.y + 2, jail.front.z + 5.5], [jail.cell.x + 0.5, jail.cell.y + 1.2, jail.cell.z + 0.5]);
         const removed = H.blast(mid, 2.4);
-        __dao.advance(0.3);
+        __dao.advance(0.45);
         return { removed, barsBroken: H.S.justice.barsBroken, law: H.hud.law };
       },
       's26-broke-out-fresh-heat': () => {
         const { ctx } = __dao;
         const jail = ctx.voxel.manifest.jail;
         const heat0 = H.S.crime.heat;
+        H.eyes();
         ctx.player.teleport(H.V(jail.front.x + 0.5, jail.front.y, jail.front.z + 2.5), 0, 0.05);
         __dao.advance(0.8);
         return { status: H.S.justice.player.status, escapes: H.S.justice.player.escapes, heat: [heat0, H.S.crime.heat], law: H.hud.law, chronicle: H.chronicle(2), coin: H.coin() };
@@ -336,7 +384,7 @@ const GROUPS = [
         const t = H.until(() => H.S.justice.cases[0].state === 'summoned', 300, 2);
         for (let i = 0; i < 60 * 5; i++) __dao.step(1 / 60);
         const b = court.bench, d = court.dock;
-        H.cam([d.x + 6.5, d.y + 4, d.z + 6.5], [b.x + 0.5, b.y + 1, b.z + 1.5]);
+        H.cam([d.x + 5.5, d.y + 3.2, d.z + 5], [b.x + 0.5, b.y + 1.2, b.z + 1]);
         return { id, t, state: H.S.justice.cases[0].state, law: H.hud.law, bailiff: H.name(H.S.justice.cases[0].bailiff) };
       },
       's31-magistrate-court-hearing': () => {
@@ -353,7 +401,7 @@ const GROUPS = [
         const c = () => H.S.justice.cases.find((q) => q.id === window.__case);
         const t = H.until(() => c().state === 'closed' && (H.S.justice.inmates.length === 0 || (H.S.villagers[1].action === 'jailed' && H.rt.actors[1].body.state === 'idle')), 600, 2);
         const j = ctx.voxel.manifest.jail;
-        H.cam([j.front.x + 2.6, j.front.y + 2.3, j.front.z + 4.2], [j.cell.x + 0.5, j.cell.y + 1.2, j.cell.z + 0.5]);
+        H.cam([j.front.x + 1.4, j.front.y + 1.9, j.front.z + 4.6], [j.cell.x + 0.5, j.cell.y + 1.1, j.cell.z + 0.5]);
         return { t, verdict: c().verdict, fine: c().fine, inmates: H.S.justice.inmates, coin: H.coin(), chronicle: H.chronicle(3) };
       },
       's33-chronicle-records-the-trial': () => {
@@ -377,6 +425,9 @@ const GROUPS = [
         H.talk(3);
         const gave = H.click('.dv-talk', 'Donate');
         H.key('Escape');
+        // Staging: weeks of good deeds (raids fought off, repairs, gifts) compressed into a standing the village respects.
+        const br = H.soc.debug.bridge();
+        while (br.support().backers < 11 && H.S.player.standing < 90) H.S.player.standing += 2;
         const t = H.talk(0);
         return { ...t, gave, standing: H.S.player.standing, check: H.sim.petitionCheck(), actions: H.hud.talk.actions.map((a) => `${a.label}${a.enabled ? '' : ' (off)'} - ${a.detail}`) };
       },
@@ -399,7 +450,8 @@ const GROUPS = [
         const { ctx } = __dao;
         H.key('KeyL');
         // Staging: the seat changes hands the way it does when the Elder agrees to step down.
-        if (H.S.office.holder !== -1) { H.sim.abdicate(-1, 'stepdown'); H.rt.pump(); }
+        const won = H.S.office.holder === -1;
+        if (!won) { H.sim.abdicate(-1, 'stepdown'); H.rt.pump(); }
         H.time(9 * 60);
         const bench = ctx.voxel.manifest.court.bench;
         ctx.player.teleport(H.V(bench.x + 0.5, bench.y, bench.z + 2.5), 0, 0);
@@ -409,7 +461,7 @@ const GROUPS = [
         H.hud.dispatch({ type: 'desk', cmd: 'tax:3' });
         H.hud.dispatch({ type: 'desk', cmd: 'bounty:wood' });
         __dao.advance(0.2);
-        return { prompt, open: H.hud.desk.open, holder: H.S.office.holder, tax: H.S.office.taxOverride, bounties: H.S.office.bounties, sections: H.hud.desk.sections.map((s) => `${s.cap}: ${s.rows.length}`) };
+        return { prompt, open: H.hud.desk.open, wonTheVote: won, holder: H.S.office.holder, tax: H.S.office.taxOverride, bounties: H.S.office.bounties, sections: H.hud.desk.sections.map((s) => `${s.cap}: ${s.rows.length}`) };
       },
       's44-commission-a-building': () => {
         const rows = H.hud.desk.sections[3].rows.filter((r) => r.buttons[0] && /^build:/.test(r.buttons[0].cmd) && r.buttons[0].enabled);
@@ -438,7 +490,16 @@ const GROUPS = [
         const c = H.S.office.commissions[0];
         const t = H.until(() => c.state === 'done', 2400, 4);
         H.time(16 * 60);
-        H.cam([c.x - 12, ctx.world.surfaceY(c.x, c.z) + 9, c.z + 15], [c.x, ctx.world.surfaceY(c.x, c.z) + 3, c.z]);
+        // Walk-up height, from whichever side stands lowest (the open meadow rather than the hill).
+        const base = ctx.world.surfaceY(c.x + 9, c.z);
+        let eye = null;
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2, x = c.x + Math.sin(a) * 11, z = c.z + Math.cos(a) * 11, g = ctx.world.surfaceY(x, z);
+          if (!eye || g < eye.g) eye = { x, z, g };
+        }
+        ctx.player.teleport(H.V(c.x + (eye.x - c.x) * 0.55, ctx.world.surfaceY(c.x + (eye.x - c.x) * 0.55, c.z + (eye.z - c.z) * 0.55), c.z + (eye.z - c.z) * 0.55), Math.atan2(eye.x - c.x, eye.z - c.z), 0);
+        __dao.advance(0.4);
+        H.cam([eye.x, eye.g + 2.6, eye.z], [c.x, Math.max(base, eye.g) + 2.4, c.z]);
         return { t, name: window.__pick, state: c.state, coin: H.coin(), chronicle: H.chronicle(2) };
       },
     },

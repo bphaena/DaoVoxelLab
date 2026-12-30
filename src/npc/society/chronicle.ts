@@ -67,6 +67,12 @@ function dayPhase(e: ChronicleEntry): string {
   return `D${e.day} ${e.phase === 'day' ? 'day' : 'eve'}`;
 }
 
+/** A badge the sentence already spells out says nothing new: keep only the ones that add something. */
+function freshBadges(text: string, badges: readonly string[]): string[] {
+  const low = text.toLowerCase();
+  return badges.filter((b) => !low.includes(b.toLowerCase())).slice(0, 3);
+}
+
 export function buildChronicle(bridge: SocialBridge, filter: ChronicleFilter, maxLines = 40): ChronicleView {
   const soc = bridge.social, sim: VillageSim = bridge.sim, S = sim.state;
   const lines: ChronicleView['lines'] = [];
@@ -75,7 +81,7 @@ export function buildChronicle(bridge: SocialBridge, filter: ChronicleFilter, ma
     const e = soc.chronicle[i];
     if (!chronicleMatches(e, filter, soc.playerId)) continue;
     total++;
-    if (lines.length < maxLines) lines.push({ when: dayPhase(e), card: e.card.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'), text: e.text, badges: e.badges.slice(0, 3), tone: toneOf(e) });
+    if (lines.length < maxLines) lines.push({ when: dayPhase(e), card: e.card.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'), text: e.text, badges: freshBadges(e.text, e.badges), tone: toneOf(e) });
   }
 
   const me = soc.people[soc.playerId];

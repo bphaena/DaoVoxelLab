@@ -212,7 +212,7 @@ export class ChiefDesk {
     sections.push({
       cap: 'COMMISSION A BUILDING',
       note: active
-        ? `Being raised: ${active.name}${job ? ` · ${Math.max(0, Math.round(100 - (100 * job.missing) / Math.max(1, active.voxels)))}% · ${job.builders.length} builder(s) on it` : ''}`
+        ? `Being raised: ${active.name}${job ? ` · ${Math.max(0, Math.round(100 - (100 * job.missing) / Math.max(1, active.voxels)))}% · ${job.builders.length === 1 ? '1 builder' : `${job.builders.length} builders`} on it` : ''}`
         : `${this.entries().length} plans in the catalog · the builders haul timber and raise it block by block`,
       rows, scroll: true,
     });

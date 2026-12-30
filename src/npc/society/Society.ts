@@ -39,7 +39,7 @@ export interface SocietyDeps {
 const TONE_COLOR: Record<Tone, string> = { good: '#9be7a8', bad: '#ff9d88', neutral: '#ffd36b' };
 const BUBBLE_RANGE = 46;
 /** Inside this, a speech bubble shows even through a wall. */
-const BUBBLE_NEAR = 14;
+const BUBBLE_NEAR = 7;
 const MAX_BUBBLES = 5;
 /** A guard this close (or the pavilion's roof overhead) will take a surrender or a fine. */
 const GUARD_REACH = 12;

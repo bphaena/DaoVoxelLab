@@ -179,7 +179,8 @@ export function petitionCheck(sim: SimCore): { ok: boolean; reason: string } {
   if (S.crime.heat >= cfg.crimeWarned) return { ok: false, reason: 'The guards are looking for you' };
   const day = dayOf(S.minute);
   if (O.petitionDay > 0 && day - O.petitionDay < cfg.petitionCooldownDays) {
-    return { ok: false, reason: `The village just voted - ask again in ${cfg.petitionCooldownDays - (day - O.petitionDay)} day(s)` };
+    const wait = cfg.petitionCooldownDays - (day - O.petitionDay);
+    return { ok: false, reason: `The village just voted - ask again in ${wait} ${wait === 1 ? 'day' : 'days'}` };
   }
   if (!O.scandal && S.player.standing < cfg.petitionStanding) {
     return { ok: false, reason: `Too little standing (${S.player.standing}/${cfg.petitionStanding}) - defend, donate, be seen doing good` };
