@@ -1,7 +1,8 @@
 # Phase 2, Step 1 — "A Tale of Two Cities": plan
 
-Status: **plan only. No `src/` file has been changed.** Implementation starts after the owner
-reviews this document.
+Status: **approved; in implementation.** The owner confirmed all open decisions, with one
+override (a single push to `main` after Gate C) and three adjustments, all folded in below.
+This document is kept current as details shift during the build.
 
 Surveyed before writing: `origin/main` f840373, `origin/entity-pack` 0acb155 (merge-base
 62f21e3), all of `src/voxel/`, `src/sim/`, `src/social/`, `src/bridge/`, `src/npc/`, the UI,
@@ -40,12 +41,11 @@ Contents
 | Player | One purse that travels with the player (coin, loot, XP, skills, sword tier). Job, Standing, heat and jail status are per town. |
 | Caravan crews | Not sim villagers in Step 1 (like Master Shen today). Emerald Hollow's cast stays at 17; the standalone village soak is untouched. |
 | Rumors | Carried as plain `NewsItem` data by caravans, the peddler and couriers; re-minted as local `Fact`s in the destination town's social state. |
-| Delivery | Three green, playable gates (A: tech skeleton, B: headless realm, C: alive), each pushed to `main` for a playtest. |
+| Delivery | Three verified gates (A: tech skeleton, B: headless realm, C: alive) on the feature branch; **one** merge and push to `main` when Gate C is green and visually audited. |
 
-### Open decisions for the owner
+### Decisions confirmed by the owner
 
-These are the choices I would like confirmed or overruled before coding. Each has a default,
-so a plain "go" accepts all of them.
+All seven are settled: 1–5 and 7 as proposed, 6 overridden (see below).
 
 1. **World depth 384 instead of 256.** 256 makes the valley a corridor with the road 18 voxels
    from the south edge. 384 gives wilderness on both flanks for camps and ambushes. Cost: 1.5×
@@ -59,8 +59,9 @@ so a plain "go" accepts all of them.
 4. **`G` resets only the settlement the player is standing in**; Shift+G still rerolls the
    whole realm.
 5. **`src/types.ts` is marked LOCKED.** §11 lists the exact additions that need sign-off.
-6. **Three pushes to `main`** (gates A, B, C) rather than one at the end. Every push to `main`
-   redeploys Pages, so each gate must be playable.
+6. **One push to `main`** (owner's override). Gates A, B and C run in order on the feature
+   branch with full verification at each; `main` is merged and pushed once, after Gate C, so
+   Pages never deploys a half-built Gate B town.
 7. **New keys:** `B` toggles building labels. Contracts live on the existing `E` board.
 
 ---
@@ -758,9 +759,11 @@ Tabs, cycled with ← →: **Emerald Hollow · Redstone Gorge · Caravans & Regi
 
 **(a) Building labels.** `src/ui/BuildingLabels.ts`: a pool of 16 canvas-text sprites in the
 style of the existing name plates, anchored 2.5 voxels above each major building's bounds in
-both towns (plus the caravan yards, the Dojo and the cave mouth). They fade in from 24 to 36
-voxels so they are not in the player's face, fade out from 110 to 140 so they are gone before
-the fog curtain, and show the eight nearest. `B` toggles them.
+both towns (plus the caravan yards, the Dojo and the cave mouth), 2.5–3 voxels above the
+roofline. They stay readable right down to **6 voxels**, so a player standing in the street
+outside a shop can see which building it is; a label hides only when the player is closer than
+6 voxels or indoors (inside the building's footprint). At range they fade out from 110 to 140
+voxels, before the fog curtain. The eight nearest show. `B` toggles them.
 
 **(b) Notice Board contracts.** `E` on either town's board opens the existing board panel with
 two pages: **Needs** (today's five jobs, unchanged) and **Contracts** (§6.11). Each contract
@@ -815,8 +818,14 @@ it can fire, and it aims at its own pit-level `y`.
 
 ## 12. Commit sequence
 
-Every commit leaves `npm test` and `npm run build` green. Work happens on a feature branch;
-`main` is pushed only at the three gates.
+Every commit leaves `npm test` and `npm run build` green. Work happens on the feature branch
+(`claude/peaceful-einstein-g9al5k`). Each gate ends with the full verification pass; `main` is
+merged and pushed once, after Gate C. `origin/mahjong-inn` and `origin/wilderness-setpieces`
+are not merged in this step.
+
+**Commit 0 — housekeeping:** a lean root `CLAUDE.md`, three nested ones (`src/sim`,
+`src/social`, `src/voxel`) and `.github/workflows/ci.yml` (`npm ci`, `npm test`,
+`npm run build` on push and pull request).
 
 **Gate A — the skeleton (the game still plays as one village, in a bigger world)**
 
