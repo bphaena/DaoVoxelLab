@@ -197,6 +197,26 @@ export function inRing(point: Vector3, center: Vector3, halfX: number, halfZ: nu
   return Math.abs(point.x - center.x) <= halfX && Math.abs(point.z - center.z) <= halfZ && dy >= -4 && dy <= ceiling;
 }
 
+/**
+ * Do the dojo's training masters fight the player right now? Sparring is by consent: a master
+ * only answers a player who has STRUCK it. Once struck it keeps the bout going for as long as the
+ * player stays in the dojo ring (and for `provoked` seconds wherever they are nearby). Walking
+ * into the Dojo to speak with Master Shen never starts a fight.
+ */
+export function sparEngagement(
+  playerAlive: boolean,
+  passive: boolean,
+  insideRing: boolean,
+  nearDojo: boolean,
+  provoked: number,
+  sparring: boolean,
+): { engaged: boolean; sparring: boolean } {
+  if (!playerAlive || passive) return { engaged: false, sparring: false };
+  if (provoked > 0 && (insideRing || nearDojo)) return { engaged: true, sparring: true };
+  if (sparring && insideRing) return { engaged: true, sparring: true };
+  return { engaged: false, sparring: false };
+}
+
 export function damp(k: number, dt: number): number {
   return 1 - Math.exp(-Math.max(0, k) * Math.max(0, dt));
 }

@@ -2,6 +2,9 @@
  * Golden Rule #1: the village sim is a pure, headless module. This test reads every file under
  * src/sim and fails if any of them reaches for three.js, the DOM, the wall clock, an unseeded
  * random source, or a module outside src/sim.
+ *
+ * The same scan covers the social engine (src/social, self-contained) and the bridge between
+ * the two (src/bridge, which may import src/sim and src/social and nothing else).
  */
 import { describe, expect, it } from 'vitest';
 
@@ -81,3 +84,45 @@ describe('src/sim purity', () => {
     expect((resolveSpec('../src/sim/index.ts', '..') + '/').startsWith(SIM_PREFIX)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------- social engine + bridge
+
+const LAYERS: { name: string; prefix: string; raw: Record<string, string>; allowed: string[]; min: number }[] = [
+  {
+    name: 'src/social',
+    prefix: '../src/social/',
+    raw: import.meta.glob('../src/social/**/*.{ts,tsx,js,mjs}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
+    allowed: ['../src/social/'],
+    min: 10,
+  },
+  {
+    name: 'src/bridge',
+    prefix: '../src/bridge/',
+    raw: import.meta.glob('../src/bridge/**/*.{ts,tsx,js,mjs}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
+    allowed: ['../src/bridge/', '../src/sim/', '../src/social/'],
+    min: 0,
+  },
+];
+
+for (const layer of LAYERS) {
+  describe(`${layer.name} purity`, () => {
+    const names = Object.keys(layer.raw).sort();
+    it('has files to scan', () => {
+      expect(names.length).toBeGreaterThanOrEqual(layer.min);
+    });
+    for (const file of names) {
+      const rel = file.slice(layer.prefix.length);
+      it(`${rel} is pure`, () => {
+        const code = stripComments(layer.raw[file]);
+        for (const [re, what] of FORBIDDEN) expect(re.test(code), `${rel} ${what}`).toBe(false);
+        const specs = [...code.matchAll(/\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+        specs.push(...[...code.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
+        for (const spec of specs) {
+          expect(spec.startsWith('.'), `${rel} imports bare module '${spec}'`).toBe(true);
+          const target = resolveSpec(file, spec) + '/';
+          expect(layer.allowed.some((a) => target.startsWith(a)), `${rel} imports '${spec}', which leaves the pure layers`).toBe(true);
+        }
+      });
+    }
+  });
+}

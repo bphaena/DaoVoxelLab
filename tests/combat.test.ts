@@ -7,6 +7,7 @@ import {
   distanceToBodyAxis,
   inCone,
   inRing,
+  sparEngagement,
   isGoldParry,
   isParry,
   leadTarget,
@@ -682,5 +683,35 @@ describe('dojo ring (where the masters will fight)', () => {
     expect(inRing(new Vector3(centre.x, 9, centre.z + 15), centre, hx, hz)).toBe(false);
     expect(inRing(new Vector3(centre.x - 16, 12, centre.z - 14), centre, hx, hz)).toBe(false);
     expect(inRing(new Vector3(centre.x, 9 - 10, centre.z), centre, hx, hz)).toBe(false);
+  });
+});
+
+describe('dojo masters spar only by consent', () => {
+  it('walking into the dojo never starts a fight', () => {
+    expect(sparEngagement(true, false, true, true, 0, false)).toEqual({ engaged: false, sparring: false });
+    expect(sparEngagement(true, false, false, true, 0, false).engaged).toBe(false);
+  });
+
+  it('striking a master starts the bout, which lasts while the player stays in the ring', () => {
+    const struck = sparEngagement(true, false, true, true, 8, false);
+    expect(struck).toEqual({ engaged: true, sparring: true });
+    // The provocation timer ran out, but the player is still in the courtyard.
+    expect(sparEngagement(true, false, true, true, 0, struck.sparring).engaged).toBe(true);
+  });
+
+  it('leaving the ring ends it; coming back does not restart it', () => {
+    const left = sparEngagement(true, false, false, true, 0, true);
+    expect(left).toEqual({ engaged: false, sparring: false });
+    expect(sparEngagement(true, false, true, true, 0, left.sparring).engaged).toBe(false);
+  });
+
+  it('a master struck from outside answers only while provoked and nearby', () => {
+    expect(sparEngagement(true, false, false, true, 3, true).engaged).toBe(true);
+    expect(sparEngagement(true, false, false, false, 3, true).engaged).toBe(false);
+  });
+
+  it('a master stood down by Master Shen, or facing a fallen player, does nothing', () => {
+    expect(sparEngagement(true, true, true, true, 8, true)).toEqual({ engaged: false, sparring: false });
+    expect(sparEngagement(false, false, true, true, 8, true)).toEqual({ engaged: false, sparring: false });
   });
 });

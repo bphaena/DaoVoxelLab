@@ -8,14 +8,14 @@ import * as THREE from 'three';
 import type { DamageInfo, GameContext, IMaster, MasterKind } from '../types';
 import type { CombatTarget, ProjectileSystem } from './Projectiles';
 import { NamePlate, WHITE_HOT, makeGlowSprite } from './gfx';
-import { inRing } from './combatMath';
+import { inRing, sparEngagement } from './combatMath';
 
 const DORMANT_TIME = 3;
 /**
- * The masters are sparring partners, not sentries: they attack only while the player is inside
- * the dojo ring (the courtyard, its walls, the air above it), so walking the streets beside the
- * dojo never draws fire onto the village. Hitting a master from outside provokes that master
- * for PROVOKED_SECONDS, as long as the player stays within ENGAGE_RANGE of the dojo centre.
+ * The masters are sparring partners, not sentries: they never attack first. Striking a master
+ * starts a bout with THAT master, which lasts while the player stays inside the dojo ring (the
+ * courtyard, its walls, the air above it), or for PROVOKED_SECONDS after the last blow when the
+ * player is outside it but within ENGAGE_RANGE of the dojo centre.
  */
 export const ENGAGE_RANGE = 28;
 export const PROVOKED_SECONDS = 8;
@@ -70,6 +70,8 @@ export abstract class MasterBase implements IMaster, CombatTarget {
 
   /** Seconds this master stays willing to fight a player who is outside the ring (set by taking a hit). */
   protected provoked = 0;
+  /** The player struck this master and has not left the ring since: the bout is on. */
+  protected sparring = false;
 
   get alive(): boolean {
     return this.dormant <= 0;
@@ -87,6 +89,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
   takeDamage(amount: number, opts?: DamageInfo): void {
     if (!this.alive || !(amount > 0) || this.passive) return;
     this.provoked = PROVOKED_SECONDS;
+    this.sparring = true;
     const dealt = Math.round(amount);
     this.hp = Math.max(0, this.hp - dealt);
     this.hitFlash = 0.16;
@@ -134,6 +137,7 @@ export abstract class MasterBase implements IMaster, CombatTarget {
   reset(): void {
     this.dormant = 0;
     this.provoked = 0;
+    this.sparring = false;
     this.hp = this.maxHp;
     this.hitFlash = 0;
     this.wobble = 0;
@@ -178,13 +182,23 @@ export abstract class MasterBase implements IMaster, CombatTarget {
     );
   }
 
-  /** Player alive and either in the dojo ring, or close by having just hit this master. */
+  /**
+   * Is this master fighting the player? Only once the player has struck it: see `sparEngagement`.
+   * Entering the dojo ring alone never draws fire.
+   */
   protected playerEngaged(): boolean {
     const s = this.ctx.player.state;
-    if (s.hp <= 0 || this.passive) return false;
     const lm = this.ctx.voxel.landmarks;
-    if (inRing(s.position, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z)) return true;
-    return this.provoked > 0 && s.position.distanceTo(lm.dojoCenter) < ENGAGE_RANGE;
+    const r = sparEngagement(
+      s.hp > 0,
+      this.passive,
+      inRing(s.position, lm.dojoCenter, lm.dojoHalf.x, lm.dojoHalf.z),
+      s.position.distanceTo(lm.dojoCenter) < ENGAGE_RANGE,
+      this.provoked,
+      this.sparring,
+    );
+    this.sparring = r.sparring;
+    return r.engaged;
   }
 
   /** Distance-attenuated volume for a master's sounds. */
