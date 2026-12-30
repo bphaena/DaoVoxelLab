@@ -25,6 +25,7 @@ export const BRASS = 0xc98f34;
 export const BRONZE = 0x9a6a36;
 export const BRONZE_LIGHT = 0xc08a48;
 export const BRONZE_DARK = 0x6a4526;
+export const VERDIGRIS = 0x4fa08c;
 export const IRON = 0x4c505a;
 export const IRON_DARK = 0x31343c;
 export const IRON_LIGHT = 0x757b88;
@@ -33,8 +34,8 @@ export const STEEL = 0xcfd8e2;
 // Cloth, paper, porcelain
 export const SILK_RED = 0xd0332a;
 export const SILK_DEEP = 0x9c1f22;
-export const INDIGO = 0x34508e;
 export const LINEN = 0xf4ead2;
+export const BURLAP = 0x9c875c;
 export const PARCHMENT = 0xf0dcae;
 export const PARCHMENT_SHADE = 0xd9bd86;
 export const INK = 0x2a2428;

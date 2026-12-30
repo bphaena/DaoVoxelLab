@@ -1,28 +1,26 @@
 /** Craft, martial and magic: anvil, weapons, pill furnace, scrolls, wooden dummy, crystals. */
-import { defineProp, mix, type MicroGrid, type Tone } from '../schema';
+import { defineProp, type Tone } from '../schema';
 import * as C from '../palette';
 
 export const blacksmithAnvil = defineProp({
   id: 'blacksmith_anvil',
   name: 'Anvil on Stump',
   category: 'craft',
-  dims: { x: 10, y: 6, z: 9 },
+  dims: { x: 10, y: 6, z: 7 },
   emissive: true,
   build(g) {
     // Tree stump: striped bark, growth rings on the cut.
-    g.disc(1, 0, 0, 1, 6, (x, _y, z) => ((x + z) % 2 ? C.BARK : 0x7d553c));
-    for (let x = 1; x <= 6; x++) for (let z = 0; z <= 5; z++) if (g.has(x, 1, z)) g.face(x, 1, z, '+y', x === 1 || x === 6 || z === 0 || z === 5 ? C.PALE_WOOD : C.END_GRAIN);
-    // Anvil: broad foot, narrow waist, long square-heeled face, horn tapering to the right.
-    g.box(2, 2, 1, 5, 2, 4, C.IRON);
-    g.box(3, 3, 2, 4, 3, 3, C.IRON_DARK);
-    g.box(1, 4, 1, 6, 4, 4, C.IRON);
-    for (let x = 1; x <= 6; x++) for (const z of [1, 4]) g.face(x, 4, z, '+y', C.IRON_LIGHT);
-    g.box(7, 4, 2, 7, 4, 3, C.IRON).box(8, 4, 2, 9, 4, 2, C.IRON);
-    for (const x of [8, 9]) g.face(x, 4, 2, '+y', C.IRON_LIGHT);
-    // Short hot ingot mid-face.
-    g.set(4, 5, 2, C.HOT_METAL).set(5, 5, 2, C.HOT_METAL);
-    // Small tongs lying in front of the stump: long handles, a pivot, short open jaws.
-    g.plan(0, 0, 6, ['tt...t', '..ttt.', 'tt...t'], { t: C.IRON_LIGHT });
+    g.disc(1, 0, 0, 1, 7, (x, _y, z) => ((x + z) % 2 ? C.BARK : 0x7d553c));
+    for (let x = 1; x <= 7; x++) for (let z = 0; z <= 6; z++) if (g.has(x, 1, z)) g.face(x, 1, z, '+y', x === 1 || x === 7 || z === 0 || z === 6 ? C.PALE_WOOD : C.END_GRAIN);
+    // Anvil: foot let into the stump, narrow waist, thick face block, horn tapering to the right.
+    for (let x = 2; x <= 6; x++) for (let z = 2; z <= 4; z++) g.face(x, 1, z, '+y', C.IRON);
+    g.box(3, 2, 3, 5, 2, 3, C.IRON_DARK).box(2, 3, 2, 6, 4, 4, C.IRON_DARK);
+    g.set(7, 3, 3, C.IRON_DARK).box(7, 4, 2, 7, 4, 4, C.IRON_DARK).box(8, 4, 3, 9, 4, 3, C.IRON_DARK);
+    for (let x = 2; x <= 9; x++) for (let z = 2; z <= 4; z++) if (g.has(x, 4, z)) g.face(x, 4, z, '+y', C.IRON_LIGHT);
+    // Hot ingot on the face.
+    g.box(3, 5, 3, 4, 5, 3, C.HOT_METAL);
+    // Tongs propped at the stump's front corner: two handles, a pivot, short jaws.
+    g.front(5, 0, 0, ['t.t', 't.t', '.t.', 't.t'], { t: C.IRON });
   },
 });
 
@@ -30,10 +28,10 @@ export const weaponRack = defineProp({
   id: 'weapon_rack',
   name: 'Weapon Rack',
   category: 'craft',
-  dims: { x: 13, y: 12, z: 3 },
+  dims: { x: 14, y: 13, z: 3 },
   build(g) {
-    for (const x of [0, 12]) g.box(x, 0, 0, x, 0, 2, C.TIMBER).box(x, 1, 1, x, 5, 1, C.TIMBER).set(x, 6, 1, C.GOLD);
-    g.box(1, 4, 1, 11, 4, 1, C.WALNUT).box(1, 0, 1, 11, 0, 2, C.WALNUT);
+    for (const x of [0, 13]) g.box(x, 0, 0, x, 0, 2, C.TIMBER).box(x, 1, 1, x, 5, 1, C.TIMBER).set(x, 6, 1, C.GOLD);
+    g.box(1, 4, 1, 12, 4, 1, C.WALNUT).box(1, 0, 1, 12, 0, 2, C.WALNUT);
     /** A weapon standing in the rack, listed from the ground up. */
     const stand = (x: number, tones: readonly Tone[]): void => tones.forEach((t, i) => g.set(x, 1 + i, 2, t));
     // Two jian: long straight steel, winged guard, short grip, pommel.
@@ -43,9 +41,9 @@ export const weaponRack = defineProp({
     g.set(7, 6, 2, C.JADE).set(9, 6, 2, C.JADE);
     // Katana: straight black scabbard, small gold guard, pale grip.
     stand(5, [C.INK, C.INK, C.INK, C.INK, C.INK, C.GOLD, C.LINEN, C.LINEN]);
-    // Spear: half as long again, steel point, horsehair tassel drooping around the shaft.
-    stand(11, [C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.SILK_RED, C.SILK_RED, C.STEEL, C.STEEL]);
-    for (const x of [10, 12]) g.set(x, 8, 2, C.SILK_RED).set(x, 7, 2, C.SILK_DEEP);
+    // Spear: long plain shaft, steel point, red tassel hanging down one side below it.
+    stand(11, [C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.SILK_RED, C.SILK_RED, C.STEEL, C.STEEL]);
+    g.box(11, 8, 1, 11, 10, 1, C.SILK_RED);
   },
 });
 
@@ -53,20 +51,23 @@ export const alchemyCauldron = defineProp({
   id: 'alchemy_cauldron',
   name: 'Pill Furnace',
   category: 'craft',
-  dims: { x: 7, y: 10, z: 7 },
+  dims: { x: 9, y: 11, z: 7 },
   emissive: true,
   build(g) {
-    // Three stubby dark-bronze legs, one in front and two behind.
-    for (const [x, z] of [[1, 1], [5, 1], [3, 6]]) g.box(x, 0, z, x, 2, z, C.BRONZE_DARK);
-    // Fat bronze belly with rounded corners.
-    g.disc(1, 1, 2, 2, 5, C.BRONZE_DARK);
-    for (let y = 3; y <= 5; y++) g.plan(y, 0, 0, ['.bbbbb.', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', 'bbbbbbb', '.bbbbb.'], { b: C.BRONZE });
-    // Dark arched mouth holding one flame: gold core, cyan tip and edges.
-    g.front(6, 1, 3, ['.kck.', 'kkggk', 'kgggk'], { k: C.INK, c: C.QI_CYAN, g: C.QI_GOLD });
-    // Stepped lid with a gold finial.
-    g.disc(1, 1, 6, 6, 5, C.GOLD).box(2, 7, 2, 4, 7, 4, C.BRONZE).set(3, 8, 3, C.BRONZE_LIGHT).set(3, 9, 3, C.GOLD_LIGHT);
-    // Loop handles standing up from the shoulders, open beside the lid.
-    for (const [x, y] of [[0, 6], [0, 7], [0, 8], [1, 8]]) g.pair(x, y, 3, C.BRONZE_LIGHT);
+    // Three tall splayed legs, one in front and two behind, with gold feet.
+    for (const [x, z] of [[1, 1], [7, 1], [4, 6]]) g.box(x, 0, z, x, 3, z, C.BRONZE_DARK).set(x, 0, z, C.GOLD);
+    // Round bronze belly with a verdigris band and a gold rim.
+    g.disc(2, 1, 2, 2, 5, C.BRONZE_DARK);
+    g.disc(1, 0, 3, 5, 7, C.BRONZE);
+    g.disc(1, 0, 4, 4, 7, C.VERDIGRIS);
+    g.disc(1, 0, 6, 6, 7, C.GOLD);
+    // Molten Qi filling the open mouth.
+    g.disc(2, 1, 6, 6, 5, C.QI_GOLD);
+    // Upright loop handles outside the rim.
+    for (const [x, y] of [[0, 6], [0, 7], [0, 8]]) g.pair(x, y, 2, C.BRONZE_LIGHT).pair(x, y, 4, C.BRONZE_LIGHT);
+    g.pair(0, 8, 3, C.BRONZE_LIGHT);
+    // Flame: gold heart, cyan tongues of uneven height.
+    g.box(3, 7, 2, 5, 7, 4, C.QI_CYAN).set(4, 7, 4, C.QI_GOLD).box(4, 8, 3, 4, 10, 3, C.QI_CYAN).set(3, 8, 3, C.QI_CYAN).set(5, 8, 2, C.QI_CYAN).set(4, 8, 4, C.QI_GOLD);
   },
 });
 

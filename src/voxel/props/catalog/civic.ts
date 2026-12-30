@@ -6,7 +6,7 @@ export const magistrateDesk = defineProp({
   id: 'magistrate_desk',
   name: "Magistrate's Desk",
   category: 'civic',
-  dims: { x: 15, y: 7, z: 6 },
+  dims: { x: 15, y: 8, z: 6 },
   build(g) {
     // Panelled pedestals under a long bare-wood top with gold corners.
     g.box(1, 0, 1, 3, 1, 4, C.WALNUT).box(11, 0, 1, 13, 1, 4, C.WALNUT);
@@ -27,10 +27,9 @@ export const magistrateDesk = defineProp({
     g.box(9, 3, 3, 10, 3, 3, C.STONE_DARK).face(9, 3, 3, '+y', C.INK);
     // Gavel block near the judge's hand.
     g.box(4, 3, 4, 5, 3, 4, C.EBONY).face(4, 3, 4, '+y', C.GOLD);
-    // Brush rack: three brushes hanging tip down from a bar, daylight between them.
-    for (const x of [8, 14]) g.box(x, 3, 1, x, 6, 1, C.TIMBER);
-    g.box(9, 6, 1, 13, 6, 1, C.TIMBER);
-    for (const x of [9, 11, 13]) g.set(x, 5, 1, C.END_GRAIN).set(x, 4, 1, C.INK);
+    // Celadon brush stand: two brushes upright, bristles up, one taller than the other.
+    g.box(11, 3, 1, 13, 3, 2, C.CELADON);
+    for (const [x, z, top] of [[11, 1, 6], [13, 1, 7]]) g.box(x, 4, z, x, top, z, C.OAK).set(x, top, z, C.INK);
   },
 });
 

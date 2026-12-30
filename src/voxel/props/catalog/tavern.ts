@@ -6,17 +6,18 @@ export const teaTableSet = defineProp({
   id: 'tea_table_set',
   name: 'Tea Table',
   category: 'tavern',
-  dims: { x: 9, y: 6, z: 7 },
+  dims: { x: 12, y: 6, z: 8 },
   build(g) {
-    for (const x of [0, 8]) for (const z of [0, 6]) g.set(x, 0, z, C.EBONY);
-    g.box(0, 1, 0, 8, 1, 6, C.TIMBER).box(1, 1, 1, 7, 1, 5, C.WALNUT);
-    // Porcelain teapot: tall belly with a cut-cornered lid, blue knob, spout rising right, open loop handle left.
-    g.box(3, 2, 1, 5, 3, 3, C.PORCELAIN).plan(4, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.PORCELAIN }).set(4, 5, 2, C.COBALT);
-    g.set(6, 3, 2, C.PORCELAIN).box(7, 3, 2, 7, 4, 2, C.PORCELAIN);
-    g.box(1, 2, 2, 1, 4, 2, C.PORCELAIN).set(2, 4, 2, C.PORCELAIN).set(2, 2, 2, C.PORCELAIN);
-    for (const x of [3, 4, 5]) g.face(x, 2, 3, '+z', C.COBALT).face(x, 2, 1, '-z', C.COBALT);
-    // Two cups of tea.
-    for (const x of [2, 6]) g.set(x, 2, 5, C.PORCELAIN).face(x, 2, 5, '+y', C.TEA);
+    for (const x of [0, 11]) for (const z of [0, 7]) g.set(x, 0, z, C.EBONY);
+    g.box(0, 1, 0, 11, 1, 7, C.TIMBER).box(1, 1, 1, 10, 1, 6, C.PLANK);
+    // Squat cobalt porcelain teapot: white lid, stubby spout to the right, brass bail arching over it.
+    for (const y of [2, 3]) g.plan(y, 3, 2, ['.bb.', 'bbbb', '.bb.'], { b: C.COBALT });
+    for (const x of [4, 5]) for (const z of [2, 3, 4]) g.face(x, 3, z, '+y', C.PORCELAIN);
+    g.set(7, 3, 3, C.COBALT).set(8, 4, 3, C.COBALT);
+    for (const x of [3, 6]) g.set(x, 4, 3, C.GOLD);
+    g.box(3, 5, 3, 6, 5, 3, C.GOLD);
+    // Two white cups of tea.
+    for (const x of [3, 8]) g.set(x, 2, 6, C.PORCELAIN).face(x, 2, 6, '+y', C.TEA);
   },
 });
 
@@ -120,7 +121,7 @@ export const steamingHearthPot = defineProp({
   id: 'steaming_hearth_pot',
   name: 'Hearth Cauldron',
   category: 'tavern',
-  dims: { x: 9, y: 8, z: 7 },
+  dims: { x: 9, y: 10, z: 7 },
   emissive: true,
   build(g) {
     // Ring of hearth stones around a bed of embers and two charred logs.
@@ -129,16 +130,15 @@ export const steamingHearthPot = defineProp({
     g.box(3, 0, 4, 5, 0, 4, C.EBONY);
     g.set(3, 1, 4, C.FLAME).set(5, 1, 4, C.EMBER).set(5, 1, 2, C.FLAME);
     // Timber gantry.
-    for (const x of [0, 8]) g.box(x, 0, 3, x, 7, 3, C.WALNUT).set(x, 0, 2, C.WALNUT).set(x, 0, 4, C.WALNUT);
-    g.box(0, 7, 3, 8, 7, 3, C.OAK);
-    // Iron pot with a pale rim, hung from the beam by one simple bail, brim-full of broth.
+    for (const x of [0, 8]) g.box(x, 0, 3, x, 9, 3, C.WALNUT).set(x, 0, 2, C.WALNUT).set(x, 0, 4, C.WALNUT);
+    g.box(0, 9, 3, 8, 9, 3, C.OAK);
+    // Iron pot with a pale rim, brim-full of broth, hung from the beam on two chains.
     g.box(3, 2, 2, 5, 2, 4, C.IRON_DARK).disc(2, 1, 3, 3, 5, C.IRON).disc(2, 1, 4, 4, 5, C.IRON_LIGHT);
     for (let x = 3; x <= 5; x++) for (let z = 2; z <= 4; z++) g.face(x, 4, z, '+y', C.BROTH);
     g.face(3, 4, 4, '+y', C.CRUST_LIGHT).face(5, 4, 3, '+y', C.JADE);
-    for (const x of [2, 6]) g.set(x, 5, 3, C.IRON);
-    g.box(2, 6, 3, 6, 6, 3, C.IRON);
-    // Three puffs of steam zigzagging up from the broth, in front of the beam.
-    g.set(4, 5, 4, C.STEAM).set(5, 6, 4, C.STEAM).set(4, 7, 4, C.STEAM_THIN);
+    for (const x of [2, 6]) g.box(x, 5, 3, x, 8, 3, (_x, y) => (y % 2 ? C.IRON_DARK : C.IRON_LIGHT));
+    // Steam curling up between the chains, stopping short of the beam.
+    g.set(4, 5, 3, C.STEAM).set(3, 6, 3, C.STEAM).set(4, 7, 3, C.STEAM);
   },
 });
 
