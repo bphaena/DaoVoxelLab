@@ -37,6 +37,35 @@ function vnoise(x: number, z: number, seed: number): number {
   return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
 }
 
+/**
+ * Open battleground meadows outside the village: dead flat at GROUND_Y, kept free of trees,
+ * boulders and bamboo (RegionGenerator), and — unlike the other flat rectangles — the hills
+ * give way to them too, so the ridge foot bends around the East Meadow instead of cutting it.
+ */
+export const MEADOWS: (RectXZ & { name: string })[] = [
+  { name: 'North Meadow', x0: 70, z0: 24, x1: 170, z1: 60 }, // beyond the north edge of town
+  { name: "Pilgrim's Green", x0: 172, z0: 70, x1: 190, z1: 100 }, // foot of the path to the cave
+  { name: 'East Meadow', x0: 186, z0: 100, x1: 208, z1: 144 }, // between the Dojo wall and the ridge
+  { name: 'South Meadow', x0: 88, z0: 224, x1: 192, z1: 246 }, // past the fields, end of the South Road
+];
+/** How far (blocks) the hills take to rise back to full height outside a meadow. */
+const MEADOW_FALLOFF = 12;
+
+/** 1 inside a meadow, easing to 0 `MEADOW_FALLOFF` blocks outside it. */
+function meadowMask(x: number, z: number): number {
+  let best = 0;
+  for (let i = 0; i < MEADOWS.length; i++) {
+    const r = MEADOWS[i];
+    const dx = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0;
+    const dz = z < r.z0 ? r.z0 - z : z > r.z1 ? z - r.z1 : 0;
+    if (dx >= MEADOW_FALLOFF || dz >= MEADOW_FALLOFF) continue;
+    const d = Math.hypot(dx, dz);
+    const f = d <= 0 ? 1 : 1 - smooth(d / MEADOW_FALLOFF);
+    if (f > best) best = f;
+  }
+  return best;
+}
+
 /** Rectangles that must be perfectly flat at GROUND_Y. */
 const FLAT: RectXZ[] = [
   { x0: TOWN_OX - 2, z0: TOWN_OZ - 2, x1: TOWN_OX + 129, z1: TOWN_OZ + 129 }, // legacy town
@@ -46,6 +75,7 @@ const FLAT: RectXZ[] = [
   { x0: 38, z0: 102, x1: 62, z1: 126 }, // lodge yard
   { x0: 0, z0: 152, x1: TOWN_OX, z1: 172 }, // the stream's run through the woods
   { x0: 170, z0: 70, x1: 212, z1: 100 }, // Pilgrim's Path to the cave mouth
+  ...MEADOWS,
 ];
 const FALLOFF = 12;
 
@@ -90,6 +120,8 @@ function polylineDistance(pts: [number, number][], x: number, z: number): number
 /** Height the mountains add on top of the basin, in blocks (0 on the plain). */
 export function mountainHeight(x: number, z: number): number {
   if (x >= QUARRY.x0 && x <= QUARRY.x1 && z >= QUARRY.z0 && z <= QUARRY.z1) return 0;
+  const open = 1 - meadowMask(x, z);
+  if (open <= 0) return 0;
   // The valley the Pilgrim's Path climbs: flat floor, steep sides, a cliff at its head.
   const valley = x > 160 && z > 56 && z < 112 ? smooth((polylineDistance(PILGRIM, x, z) - 3) / 6) : 1;
   if (valley <= 0) return 0;
@@ -104,7 +136,7 @@ export function mountainHeight(x: number, z: number): number {
   const north = z < 30 && x < 196 ? 9 * smooth((30 - z) / 30) * vnoise(x / 26, z / 26, 73) : 0;
   // Taper to the plain at the map border so no mountain is sliced by the edge of the world.
   const edge = smooth(Math.min(x, z, 255 - x, 255 - z) / 14);
-  return (Math.max(massif, ridge) + north) * valley * edge;
+  return (Math.max(massif, ridge) + north) * valley * edge * open;
 }
 
 /** y of the top solid block of the natural ground at a column. */
@@ -113,7 +145,7 @@ export function terrainHeight(x: number, z: number): number {
   const border = smooth(Math.min(x, z, 255 - x, 255 - z) / 10);
   const meadow = ((vnoise(x / 38, z / 38, 61) - 0.5) * 4.6 + (vnoise(x / 15, z / 15, 62) - 0.5) * 1.4) * (1 - f) * border;
   // Mountains ignore the flat mask (they only ever touch empty corners of it) except on
-  // the paths that must stay walkable.
+  // the paths that must stay walkable and in the open meadows.
   const h = Math.round(GROUND_Y + meadow + mountainHeight(x, z));
   return h < 5 ? 5 : h > 59 ? 59 : h;
 }

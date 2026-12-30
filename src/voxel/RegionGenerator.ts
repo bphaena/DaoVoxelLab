@@ -33,7 +33,7 @@ import type { IPrefabRegistry, PrefabKind, TownLandmarks, Vec3i } from '../types
 import { BlockId as B, SOLID } from './blocks';
 import { generateCave, type CaveManifest } from './CaveGenerator';
 import { ResourceNodes } from './ResourceNodes';
-import { generateTerrain } from './Terrain';
+import { MEADOWS, generateTerrain } from './Terrain';
 import { Builder, FEET, GROUND_Y, buildTown, grow, hash, inRect, lanternPost, paifang, roofTier, type Rect, type Side } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
 
@@ -434,6 +434,8 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
     grow(FORGE_RECT, 3),
     grow(GUARDPOST_RECT, 3),
     { x0: 130, z0: 104, x1: 138, z1: 108 },
+    // Open battleground meadows: no pines, bamboo or boulders (with a margin for the crowns).
+    ...MEADOWS.map((m) => grow(m, 2)),
   ];
   const landmarks = buildTown(tb, {
     streamFromX: 1 - TOWN_OX,

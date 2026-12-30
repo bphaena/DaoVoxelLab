@@ -711,6 +711,47 @@ describe('cave geometry for the monsters', () => {
     }
   });
 
+  it('the hall is a boss arena: a 4-voxel body fits across the whole fighting floor', () => {
+    const a = m.cave.arena, hall = m.cave.chambers[2], boss = hall.spawns[0];
+    // Twice the old 17 x 14 floor.
+    expect(hall.rx * hall.rz).toBeGreaterThanOrEqual(1.9 * 17 * 14);
+    for (let dz = -a.radius + 1; dz <= a.radius - 1; dz++)
+      for (let dx = -a.radius + 1; dx <= a.radius - 1; dx++) {
+        if (Math.hypot(dx, dz) > a.radius - 1) continue;
+        for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+          const x = a.x + dx + ox, z = a.z + dz + oz;
+          expect(SOLID[world.getBlock(x, a.y - 1, z)], `floor ${x},${z}`).toBe(1);
+          for (let dy = 0; dy < 5; dy++) expect(SOLID[world.getBlock(x, a.y + dy, z)], `room ${x},${a.y + dy},${z}`).toBe(0);
+        }
+      }
+    // Room for its moves: a charge runway across the ring, and slams that do not fill the floor.
+    expect(a.radius * 2).toBeGreaterThanOrEqual(GUARDIAN.chargeFrom + GUARDIAN.slamRadius);
+    expect(a.radius).toBeGreaterThanOrEqual(GUARDIAN.slamRadius * 2);
+    // It sleeps on the dais, and stepping off the stairs does not wake it: you walk in first.
+    const top = m.cave.hallEntry;
+    expect(Math.hypot(top.x - boss.x, top.z - boss.z)).toBeGreaterThan(GUARDIAN.wakeRange);
+    expect(Math.hypot(a.x - boss.x, a.z - boss.z)).toBeLessThan(GUARDIAN.wakeRange);
+    expect(findPath(world, top, boss, { maxExpansions: 60000 }).reachable).toBe(true);
+    // Pillars for cover and grappling stand clear of the ring.
+    expect(m.cave.pillars.length).toBeGreaterThanOrEqual(6);
+    for (const p of m.cave.pillars) expect(Math.hypot(p.x + 1 - a.x, p.z + 1 - a.z)).toBeGreaterThan(a.radius + 2);
+  });
+
+  it('the camp keeps a raised ledge with two perches for the slingers', () => {
+    const camp = m.cave.chambers[1], c = camp.center;
+    const perches: { x: number; z: number }[] = [];
+    for (let dz = -camp.rz; dz <= 0; dz++)
+      for (let dx = -camp.rx; dx <= camp.rx; dx++) {
+        const x = c.x + dx, z = c.z + dz;
+        if (isStandable(world, x, c.y + 3, z) && !perches.some((p) => Math.abs(p.x - x) < 4)) perches.push({ x, z });
+      }
+    expect(perches.length).toBeGreaterThanOrEqual(2);
+    // And the floor below it is still the bigger part of the chamber.
+    let floor = 0;
+    for (let dz = -camp.rz; dz <= camp.rz; dz++) for (let dx = -camp.rx; dx <= camp.rx; dx++) if (isStandable(world, c.x + dx, c.y, c.z + dz)) floor++;
+    expect(floor).toBeGreaterThan(240);
+  });
+
   it('a raid pack can walk from the cave mouth to both food stores', () => {
     const layout = createVillageSim({ seed: 1 }).layout;
     for (const id of ['barn', 'bakery'] as const) {

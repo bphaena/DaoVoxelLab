@@ -8,6 +8,7 @@ import { defaultLayout } from '../src/sim/layout';
 import { BlockId, SOLID } from '../src/voxel/blocks';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { generateRegion, type RegionManifest } from '../src/voxel/RegionGenerator';
+import { MEADOWS, terrainHeight } from '../src/voxel/Terrain';
 import { FEET, GROUND_Y } from '../src/voxel/TownGenerator';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
 
@@ -254,6 +255,127 @@ describe('the Hollow of the Stone Guardian', () => {
     }
   });
 
+  // ---- Step 2.5: the roomier cave (hall 24 x 20 where it was 17 x 14, one storey up).
+  /** Air cells from a feet cell up to the first solid block (99 = open to the sky). */
+  const clearAbove = (x: number, y: number, z: number): number => {
+    let n = 0;
+    while (y + n < world.sizeY && SOLID[world.getBlock(x, y + n, z)] !== 1) n++;
+    return y + n >= world.sizeY ? 99 : n;
+  };
+
+  it("gives the Guardian's Hall about twice the old floor", () => {
+    const OLD_FLOOR = Math.PI * 17 * 14; // the 17 x 14 ellipse it used to be
+    const hall = m.cave.chambers[2];
+    expect(hall.rx * hall.rz).toBeGreaterThanOrEqual(1.9 * 17 * 14);
+    let footprint = 0, walkable = 0;
+    for (let dz = -hall.rz - 2; dz <= hall.rz + 2; dz++)
+      for (let dx = -hall.rx - 2; dx <= hall.rx + 2; dx++) {
+        const x = hall.center.x + dx, z = hall.center.z + dz;
+        if (world.getBlock(x, hall.center.y + 3, z) === BlockId.Air) footprint++;
+        // The floor proper or the one-step dais.
+        if (isStandable(world, x, hall.center.y, z) || isStandable(world, x, hall.center.y + 1, z)) walkable++;
+      }
+    expect(footprint, 'open footprint').toBeGreaterThanOrEqual(1.9 * OLD_FLOOR);
+    expect(walkable, 'floor you can stand on').toBeGreaterThanOrEqual(1.7 * OLD_FLOOR);
+    // The lower chambers grew too (old: grotto 10 x 8, camp 12 x 9).
+    expect(m.cave.chambers[0].rx * m.cave.chambers[0].rz).toBeGreaterThanOrEqual(1.4 * 10 * 8);
+    expect(m.cave.chambers[1].rx * m.cave.chambers[1].rz).toBeGreaterThanOrEqual(1.4 * 12 * 9);
+  });
+
+  it('vaults the hall 12-16 clear over a wide, flat, empty fighting floor', () => {
+    const a = m.cave.arena, hall = m.cave.chambers[2];
+    expect({ x: a.x, y: a.y, z: a.z }).toEqual(hall.center);
+    expect(a.radius).toBeGreaterThanOrEqual(10);
+    let roofed = 0;
+    for (let dz = -a.radius; dz <= a.radius; dz++)
+      for (let dx = -a.radius; dx <= a.radius; dx++) {
+        const r = Math.hypot(dx, dz);
+        if (r > a.radius) continue;
+        const x = a.x + dx, z = a.z + dz, at = `${x},${z}`;
+        // Dead level: standable at the hall's floor, on solid ground.
+        expect(isStandable(world, x, a.y, z), `arena floor ${at}`).toBe(true);
+        const clear = clearAbove(x, a.y, z);
+        if (clear === 99 || Math.hypot(x - m.cave.skylight.x, z - m.cave.skylight.z) < 5) continue; // under the skylight shaft
+        roofed++;
+        if (r <= 10) expect(clear, `clear above ${at}`).toBeGreaterThanOrEqual(10);
+        if (r <= 6) {
+          // Height of the rock vault itself (a crystal stalactite may hang a block or two below it).
+          let vault = clear;
+          while (world.getBlock(x, a.y + vault, z) === BlockId.SpiritCrystal) vault++;
+          expect(vault, `vault over the centre ${at}`).toBeGreaterThanOrEqual(12);
+          expect(vault, `vault over the centre ${at}`).toBeLessThanOrEqual(16);
+          expect(clear, `clear over the centre ${at}`).toBeGreaterThanOrEqual(11);
+        }
+      }
+    expect(roofed).toBeGreaterThan(340);
+    expect(hall.height).toBeGreaterThanOrEqual(12);
+    expect(hall.height).toBeLessThanOrEqual(16);
+  });
+
+  it('spaces the crystal pillars out toward the rim', () => {
+    const a = m.cave.arena, P = m.cave.pillars;
+    expect(P.length).toBeGreaterThanOrEqual(6);
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i];
+      // A 2 x 2 column from the floor well up toward the vault, with crystal to grapple and hide behind.
+      let crystal = 0;
+      for (let y = a.y; y < a.y + 6; y++) {
+        expect(SOLID[world.getBlock(p.x, y, p.z)], `pillar ${i} y${y}`).toBe(1);
+        expect(SOLID[world.getBlock(p.x + 1, y, p.z + 1)], `pillar ${i} y${y}`).toBe(1);
+      }
+      for (let y = a.y; y < a.y + 14; y++) for (let d = 0; d < 4; d++) if (world.getBlock(p.x + (d & 1), y, p.z + (d >> 1)) === BlockId.SpiritCrystal) crystal++;
+      expect(crystal, `pillar ${i} crystal`).toBeGreaterThan(0);
+      expect(Math.hypot(p.x + 1 - a.x, p.z + 1 - a.z), `pillar ${i} is outside the arena`).toBeGreaterThan(a.radius + 2);
+      for (let j = 0; j < i; j++) expect(Math.hypot(p.x - P[j].x, p.z - P[j].z), `pillars ${j}/${i} apart`).toBeGreaterThanOrEqual(8);
+    }
+  });
+
+  it('has corridors at least 6 wide and 6 high', () => {
+    expect(m.cave.corridors.map((c) => c.id)).toEqual(['entry', 'link', 'ascent']);
+    for (const c of m.cave.corridors) {
+      expect(c.width, c.id).toBeGreaterThanOrEqual(6);
+      const alongX = Math.abs(c.to.x - c.from.x) >= Math.abs(c.to.z - c.from.z);
+      for (const t of [0.35, 0.5, 0.65]) {
+        const x = Math.round(c.from.x + (c.to.x - c.from.x) * t), z = Math.round(c.from.z + (c.to.z - c.from.z) * t);
+        const want = c.from.y + (c.to.y - c.from.y) * t;
+        let y = -1;
+        for (let d = 0; d <= 3 && y < 0; d++) for (const cy of [Math.round(want) + d, Math.round(want) - d]) if (y < 0 && isStandable(world, x, cy, z)) y = cy;
+        expect(y, `${c.id} floor at t=${t}`).toBeGreaterThan(0);
+        expect(clearAbove(x, y, z), `${c.id} headroom at t=${t}`).toBeGreaterThanOrEqual(6);
+        // Walk out sideways both ways over floor that steps by at most one.
+        let width = 1;
+        for (const dir of [-1, 1]) {
+          let cy = y;
+          for (let k = 1; k < 20; k++) {
+            const px = alongX ? x : x + dir * k, pz = alongX ? z + dir * k : z;
+            const ny = [cy, cy + 1, cy - 1].find((q) => isStandable(world, px, q, pz));
+            if (ny === undefined) break;
+            cy = ny;
+            width++;
+          }
+        }
+        expect(width, `${c.id} width at t=${t}`).toBeGreaterThanOrEqual(6);
+      }
+    }
+  });
+
+  it('climbs the Ascent from the camp into the hall without choking the way in', () => {
+    const [, camp, hall] = m.cave.chambers;
+    const top = m.cave.hallEntry;
+    expect(top.y).toBe(hall.center.y);
+    expect(isStandable(world, top.x, top.y, top.z)).toBe(true);
+    // It surfaces outside the arena, so nothing but floor lies between the stairhead and the boss.
+    expect(Math.hypot(top.x - m.cave.arena.x, top.z - m.cave.arena.z)).toBeGreaterThan(m.cave.arena.radius);
+    const campFloor = nearestStandable(world, camp.center.x, camp.center.y, camp.center.z, 4)!;
+    const up = reach(campFloor, top);
+    expect(up.reachable, `camp -> stairhead (${up.expansions})`).toBe(true);
+    expect(reach(top, hall.center).reachable).toBe(true);
+    expect(reach(hall.center, hall.spawns[0]).reachable).toBe(true);
+    expect(reach(m.cave.mouth, hall.spawns[0]).reachable).toBe(true);
+    // The mouth is where the sim's raids expect it.
+    expect(m.cave.mouth).toEqual({ x: 206, y: FEET, z: 70 });
+  });
+
   it('is destructible terrain owned by wild prefabs', () => {
     const c = m.cave.chambers[0].center;
     const before = prefabs.prefabs.reduce((n, p) => n + p.missingVoxels, 0);
@@ -264,6 +386,66 @@ describe('the Hollow of the Stone Guardian', () => {
     expect(damaged.every((p) => p.kind === 'wild')).toBe(true);
     prefabs.repairAll();
     expect(prefabs.prefabs.reduce((n, p) => n + p.missingVoxels, 0)).toBe(before);
+  });
+});
+
+describe('open battleground meadows', () => {
+  it('are dead flat, grassy and free of obstacles', () => {
+    expect(MEADOWS.map((r) => r.name)).toEqual(['North Meadow', "Pilgrim's Green", 'East Meadow', 'South Meadow']);
+    for (const r of MEADOWS) {
+      let lo = 99, hi = 0, bare = 0;
+      for (let z = r.z0; z <= r.z1; z++)
+        for (let x = r.x0; x <= r.x1; x++) {
+          let top = world.sizeY - 1;
+          while (top > 0 && world.getBlock(x, top, z) === BlockId.Air) top--;
+          lo = Math.min(lo, top);
+          hi = Math.max(hi, top);
+          // Nothing stands on it: no tree, boulder, bamboo, post or wall.
+          for (let y = FEET; y < FEET + 16; y++) if (world.getBlock(x, y, z) !== BlockId.Air) bare++;
+          expect(SOLID[world.getBlock(x, GROUND_Y, z)], `${r.name} ground ${x},${z}`).toBe(1);
+        }
+      expect(hi - lo, `${r.name} height range`).toBeLessThanOrEqual(1);
+      expect(lo, r.name).toBe(GROUND_Y);
+      expect(hi, r.name).toBe(GROUND_Y);
+      expect(bare, `${r.name} obstacles`).toBe(0);
+    }
+  });
+
+  it('are big enough to fight on, and the land eases into them', () => {
+    const size = (name: string) => {
+      const r = MEADOWS.find((q) => q.name === name)!;
+      return [r.x1 - r.x0 + 1, r.z1 - r.z0 + 1];
+    };
+    expect(Math.min(...size('North Meadow'))).toBeGreaterThanOrEqual(30);
+    expect(Math.min(...size('South Meadow'))).toBeGreaterThanOrEqual(20);
+    expect(Math.max(...size('South Meadow'))).toBeGreaterThanOrEqual(40);
+    expect(Math.min(...size('East Meadow'))).toBeGreaterThanOrEqual(20);
+    expect(Math.max(...size('East Meadow'))).toBeGreaterThanOrEqual(40);
+    // The hills ease in: three blocks outside a meadow the natural ground is at most two up.
+    for (const r of MEADOWS) {
+      for (let x = r.x0; x <= r.x1; x += 3) for (const z of [r.z0 - 3, r.z1 + 3]) expect(terrainHeight(x, z), `${r.name} edge ${x},${z}`).toBeLessThanOrEqual(GROUND_Y + 2);
+      for (let z = r.z0; z <= r.z1; z += 3) for (const x of [r.x0 - 3, r.x1 + 3]) expect(terrainHeight(x, z), `${r.name} edge ${x},${z}`).toBeLessThanOrEqual(GROUND_Y + 2);
+    }
+  });
+
+  it('opens the strip between the Dojo wall and the east ridge into a real field', () => {
+    // It used to be ~14 wide before the ridge foot; now a 22-wide walk east from the wall is level.
+    for (const z of [104, 116, 128, 140]) {
+      for (let x = 186; x <= 208; x++) expect(isStandable(world, x, FEET, z), `east meadow ${x},${z}`).toBe(true);
+    }
+    // The ridge still stands behind it, and the quarry's back wall is untouched.
+    let ridge = 0;
+    for (let y = world.sizeY - 1; y > 0 && world.getBlock(224, y, 122) === BlockId.Air; y--) ridge = y;
+    expect(ridge).toBeGreaterThan(GROUND_Y + 14);
+    for (const v of m.layout.veins) expect(SOLID[world.getBlock(v.faceX, FEET + 1, v.faceZ)], `vein face ${v.faceZ}`).toBe(1);
+  });
+
+  it('can be walked to from the plaza', () => {
+    for (const r of MEADOWS) {
+      const mid = { x: (r.x0 + r.x1) >> 1, y: FEET, z: (r.z0 + r.z1) >> 1 };
+      const res = reach(m.places.plaza.arrive, mid);
+      expect(res.reachable, `${r.name} (${res.expansions})`).toBe(true);
+    }
   });
 });
 
