@@ -1,0 +1,276 @@
+/**
+ * Renders the prefab catalog with the game's own mesher, materials and lighting.
+ *
+ *   node scripts/prefab-gallery.mjs                    # everything
+ *   node scripts/prefab-gallery.mjs cutaways jail_barracks   # only these sheets (sheet names or prefab ids)
+ *
+ * Writes into tmp/ (needs Playwright + Chromium):
+ *   prefab-gallery-golden-hour.png    all 12 at golden hour (the underground three cut open)
+ *   prefab-gallery-night-lantern.png  the same views by lantern light
+ *   prefab-gallery-cutaways.png       every interior: roofs lifted off or walls sliced away
+ *   prefab-gallery-detail-<id>.png    one building from the front, the back, cut open, inside and at night
+ *
+ * No dev server needed: it starts its own Vite in middleware mode and serves one virtual page.
+ */
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = path.join(ROOT, 'tmp');
+const ONLY = process.argv.slice(2);
+
+// ============================================================================ the page
+
+const PAGE = '<!doctype html><html><body style="margin:0"><script type="module" src="/@id/virtual:prefab-gallery"></script></body></html>';
+
+const PAGE_SCRIPT = /* js */ `
+import * as THREE from 'three';
+import { VoxelWorld } from '/src/voxel/VoxelWorld.ts';
+import { createChunkMaterials } from '/src/voxel/ChunkMaterial.ts';
+import { ChunkRenderer } from '/src/voxel/ChunkRenderer.ts';
+import { Environment } from '/src/voxel/Environment.ts';
+import { PREFAB_LIST, getPrefab, stampBlueprint, localToWorld } from '/src/voxel/prefabs/index.ts';
+
+const SIZE = 128, GROUND = 8, TILE_W = 1280, TILE_H = 960;
+const GRASS = 2, DIRT = 3, STONE = 4, CAVE = 33;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(TILE_W, TILE_H);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, TILE_W / TILE_H, 0.1, 900);
+const world = new VoxelWorld(SIZE, 64, SIZE);
+const materials = createChunkMaterials();
+const chunks = new ChunkRenderer(world, materials);
+scene.add(chunks.group);
+const env = new Environment({ scene, camera, renderer, world, game: { time: 12 } }, materials);
+env.resize(TILE_W, TILE_H);
+
+world.fill(0, 1, 0, SIZE - 1, GROUND - 1, SIZE - 1, DIRT);
+world.fill(0, GROUND, 0, SIZE - 1, GROUND, SIZE - 1, GRASS);
+const meadow = world.snapshot();
+
+/**
+ * Where each building is opened up. 'lift' removes everything from that local y up;
+ * 'slice' removes everything in front of that local z.
+ */
+const CUTS = {
+  woodland_cabin: [{ lift: 5 }],
+  market_stall_row: [{ lift: 4 }],
+  bandit_watchtower: [{ slice: 5 }, { lift: 16 }],
+  underground_crossroads: [{ lift: 5 }, { slice: 4 }],
+  jail_barracks: [{ lift: 5 }],
+  smithy_workshop: [{ lift: 5 }],
+  courtyard_teahouse: [{ lift: 5 }, { slice: 7 }],
+  ascetic_mountain_cave: [{ lift: 5 }, { slice: 4 }],
+  underground_cultivation_vault: [{ lift: 7 }, { slice: 7 }],
+  sect_mountain_gate: [{ lift: 7 }],
+  palace_hall_wing: [{ lift: 5 }, { slice: 11 }],
+  noble_riverside_manor: [{ lift: 5 }, { lift: 11 }],
+};
+/** Eye-level interior views: [from x, y, z, to x, y, z] in local blueprint coordinates. */
+const INSIDE = {
+  woodland_cabin: [[6.4, 2.6, 5.6, 2, 2, 2.5]],
+  market_stall_row: [[5.5, 2.6, 9, 5.5, 3.2, 0]],
+  bandit_watchtower: [[1.5, 16.6, 6.6, 6, 13.4, 3], [4.5, 2.7, 6.8, 3, 5, 2]],
+  underground_crossroads: [[4.5, 2.7, 7.9, 4.5, 3.4, 0], [1.6, 3.4, 5.6, 7, 3, 1.5]],
+  jail_barracks: [[5.5, 3.4, 8.6, 13, 2.4, 4.5], [15.5, 2.6, 6.5, 10.5, 2.6, 5.5]],
+  smithy_workshop: [[9.5, 2.8, 9.8, 3, 2.4, 3]],
+  courtyard_teahouse: [[7.5, 2.7, 10.8, 7.2, 3.6, 3], [2.5, 2.7, 12.4, 2.5, 2.6, 2]],
+  ascetic_mountain_cave: [[10.5, 2.7, 9.5, 8.5, 3, 1], [8.5, 2.7, 6.5, 16.5, 1.8, 4]],
+  underground_cultivation_vault: [[7.5, 3, 13.6, 7.5, 3.8, 5], [12.6, 3, 8.6, 3, 4, 3]],
+  sect_mountain_gate: [[13.5, 4.7, 20, 13.5, 8, 6], [7.6, 4.7, 8.5, 1, 4, 8.5]],
+  palace_hall_wing: [[11.5, 2.7, 18, 11.5, 5, 4], [4.6, 2.7, 16, 4.8, 2.7, 5]],
+  noble_riverside_manor: [[13.5, 2.7, 9.6, 13.5, 2.2, 2], [16.4, 8.7, 8.8, 9.5, 8, 4], [7.4, 8.7, 8.9, 4, 7.5, 3.5]],
+};
+
+let stamp = null;
+
+/** Fresh meadow (or a rock outcrop for the underground three) with the prefab in the middle. */
+function build(id, cut) {
+  const bp = getPrefab(id), dug = bp.placement === 'underground';
+  world.restore(meadow);
+  const ox = Math.floor((SIZE - bp.dims.x) / 2), oz = Math.floor((SIZE - bp.dims.z) / 2), oy = GROUND + 1;
+  if (dug) {
+    // A rounded hill of rock over the prefab, cut off to a cliff where the cave's mouth opens.
+    const cliff = bp.id === 'ascetic_mountain_cave' ? oz + bp.dims.z - 1 : SIZE;
+    for (let z = oz - 13; z <= Math.min(cliff, oz + bp.dims.z + 12); z++)
+      for (let x = ox - 13; x <= ox + bp.dims.x + 12; x++) {
+        const out = Math.hypot(Math.max(ox - 2 - x, 0, x - ox - bp.dims.x - 1), Math.max(oz - 2 - z, 0, z - oz - bp.dims.z - 1));
+        const h = Math.round(bp.dims.y + 3 + Math.sin(x * 0.42) + Math.cos(z * 0.37 + x * 0.15) - out * 1.35);
+        for (let y = 0; y < h; y++) world.setBlock(x, oy + y, z, Math.sin(x * 0.9 + y * 1.7) + Math.cos(z * 1.1 - y) > 0.9 ? CAVE : STONE);
+        if (h > 0) world.setBlock(x, oy + h, z, GRASS);
+      }
+  }
+  stamp = stampBlueprint(world, bp, { x: ox, y: oy, z: oz }, 0);
+  if (cut) {
+    const y0 = cut.lift !== undefined ? oy + cut.lift : oy + 1;
+    const z0 = cut.slice !== undefined ? oz + cut.slice : 0;
+    for (let y = y0; y < 64; y++) for (let z = z0; z < SIZE; z++) for (let x = ox - 14; x < ox + bp.dims.x + 14; x++) world.setBlock(x, y, z, 0);
+  }
+  env.lanterns.rescan();
+  chunks.flush();
+}
+
+function shoot(eye, target, night, cave, fov) {
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  env.setNight(night, true);
+  env.setCave(cave);
+  env.setDebugCamera(eye, target);
+  env.finishTransition();
+  for (let i = 0; i < 30; i++) env.update(0.05);
+  chunks.flush();
+  env.render();
+  return renderer.domElement;
+}
+
+/** Three-quarter view framing the whole building. azimuth 0 = from the south, positive = from the east. */
+function orbit(azimuth, elevation, night, cut) {
+  const { dims } = stamp.blueprint, o = stamp.origin;
+  const top = cut && cut.lift !== undefined ? cut.lift : dims.y;
+  const target = new THREE.Vector3(o.x + dims.x / 2, o.y + top * 0.44, o.z + dims.z / 2);
+  const dir = new THREE.Vector3(Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.cos(azimuth) * Math.cos(elevation));
+  // Closest distance at which all eight corners stay inside the frame.
+  const right = new THREE.Vector3(Math.cos(azimuth), 0, -Math.sin(azimuth)), up = new THREE.Vector3().crossVectors(dir, right);
+  const tv = Math.tan((36 / 2) * Math.PI / 180), th = tv * (TILE_W / TILE_H);
+  let dist = 0;
+  for (const cx of [0, dims.x]) for (const cy of [0, top]) for (const cz of [0, dims.z]) {
+    const v = new THREE.Vector3(o.x + cx, o.y + cy, o.z + cz).sub(target);
+    dist = Math.max(dist, v.dot(dir) + Math.abs(v.dot(right)) / th, v.dot(dir) + Math.abs(v.dot(up)) / tv);
+  }
+  return shoot(target.clone().addScaledVector(dir, dist * (stamp.blueprint.id === 'ascetic_mountain_cave' && !cut ? 1.6 : 1.08)), target, night, 0, 36);
+}
+
+function inside(view, night) {
+  const o = stamp.origin, dug = stamp.blueprint.placement === 'underground';
+  const p = (i) => new THREE.Vector3(o.x + view[i], o.y + view[i + 1], o.z + view[i + 2]);
+  return shoot(p(0), p(3), night, dug ? 1 : 0, 72);
+}
+
+/** Lay out captioned tiles; each tile draws itself when its turn comes. */
+function sheet(columns, tileW, tiles) {
+  const tileH = Math.round(tileW * TILE_H / TILE_W), cap = Math.round(tileW * 0.05), rows = Math.ceil(tiles.length / columns);
+  const c = document.createElement('canvas');
+  c.width = columns * tileW;
+  c.height = rows * (tileH + cap);
+  const g = c.getContext('2d');
+  g.fillStyle = '#17130f';
+  g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high';
+  tiles.forEach((t, i) => {
+    const x = (i % columns) * tileW, y = Math.floor(i / columns) * (tileH + cap);
+    g.drawImage(t.draw(), x, y, tileW, tileH);
+    g.fillStyle = '#ecd9ab';
+    g.font = Math.round(cap * 0.56) + 'px Georgia, serif';
+    g.textBaseline = 'middle';
+    g.fillText(t.caption, x + cap * 0.5, y + tileH + cap * 0.5);
+  });
+  return c.toDataURL('image/png');
+}
+
+const AZ = 0.62, EL = 0.36;
+const cutName = (c) => (c.lift !== undefined ? 'lifted at y=' + c.lift : 'sliced at z=' + c.slice);
+const label = (p) => p.name + '  ·  ' + p.id + '  ·  ' + p.footprint + ' ' + p.dims.x + 'x' + p.dims.z;
+const cutTile = (p, cut, night) => ({
+  caption: label(p) + '  ·  ' + cutName(cut),
+  draw: () => { build(p.id, cut); return orbit(cut.slice !== undefined ? 0.35 : AZ, cut.slice !== undefined ? 0.3 : 0.85, night, cut); },
+});
+
+window.__gallery = {
+  ids: PREFAB_LIST.map((p) => p.id),
+  /** One tile per prefab; the vault and crossroads have no outside, so they are shown opened. */
+  overview: (night) => sheet(4, 960, PREFAB_LIST.map((p) => {
+    const buried = p.placement === 'underground' && p.id !== 'ascetic_mountain_cave';
+    if (buried) return cutTile(p, CUTS[p.id][0], night);
+    return { caption: label(p), draw: () => { build(p.id); return orbit(AZ, EL, night); } };
+  })),
+  cutaways: () => sheet(4, 960, PREFAB_LIST.flatMap((p) => CUTS[p.id].map((c) => cutTile(p, c, false)))),
+  detail(id) {
+    const p = getPrefab(id), tiles = [];
+    const outside = p.placement !== 'underground' || id === 'ascetic_mountain_cave';
+    if (outside) {
+      tiles.push({ caption: 'front, golden hour', draw: () => { build(id); return orbit(AZ, 0.3, false); } });
+      tiles.push({ caption: 'back, golden hour', draw: () => orbit(AZ + Math.PI, 0.4, false) });
+      tiles.push({ caption: 'front, night', draw: () => orbit(-0.45, 0.24, true) });
+    }
+    for (const c of CUTS[id]) for (const night of outside ? [false] : [false, true]) tiles.push({ ...cutTile(p, c, night), caption: cutName(c) + (night ? ', night' : ', golden hour') });
+    INSIDE[id].forEach((v, i) => tiles.push({ caption: 'inside ' + (i + 1) + (outside ? ', night' : ''), draw: () => { build(id); return inside(v, true); } }));
+    return sheet(tiles.length > 4 ? 3 : 2, 1000, tiles);
+  },
+};
+`;
+
+// ============================================================================ driver
+
+const VIRTUAL = 'virtual:prefab-gallery';
+const vite = await createServer({
+  root: ROOT,
+  configFile: false,
+  appType: 'custom',
+  logLevel: 'warn',
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  optimizeDeps: {
+    entries: [],
+    include: ['three', 'EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass'].map((n) => (n === 'three' ? n : `three/examples/jsm/postprocessing/${n}.js`)),
+  },
+  plugins: [{
+    name: 'prefab-gallery',
+    resolveId: (id) => (id === VIRTUAL ? `\0${VIRTUAL}` : null),
+    load: (id) => (id === `\0${VIRTUAL}` ? PAGE_SCRIPT : null),
+  }],
+});
+const http = createHttpServer((req, res) => {
+  if (req.url === '/') {
+    res.setHeader('content-type', 'text/html');
+    res.end(PAGE);
+  } else vite.middlewares(req, res, () => { res.statusCode = 404; res.end(); });
+});
+await new Promise((ok) => http.listen(0, '127.0.0.1', ok));
+
+const browser = await chromium.launch({
+  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'],
+});
+let failed = false;
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+  page.setDefaultTimeout(600000);
+  page.on('console', (m) => { if (m.type() === 'error') console.log('[page]', m.text()); });
+  page.on('pageerror', (e) => { failed = true; console.log('[page error]', e.message); });
+  await page.goto(`http://127.0.0.1:${http.address().port}/`);
+  await page.waitForFunction(() => !!window.__gallery, null, { timeout: 120000 });
+  await mkdir(OUT, { recursive: true });
+  const save = async (name, call) => {
+    const t0 = Date.now();
+    const url = await page.evaluate(call);
+    const file = path.join(OUT, `prefab-gallery-${name}.png`);
+    await writeFile(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+    console.log(`saved ${path.relative(ROOT, file)} (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  };
+  const ids = await page.evaluate(() => window.__gallery.ids);
+  const sheets = {
+    'golden-hour': '__gallery.overview(false)',
+    'night-lantern': '__gallery.overview(true)',
+    cutaways: '__gallery.cutaways()',
+  };
+  const known = [...Object.keys(sheets), ...ids];
+  for (const name of ONLY) if (!known.includes(name)) throw new Error(`unknown sheet '${name}'. Known: ${known.join(', ')}`);
+  for (const name of ONLY.length ? ONLY : known) {
+    if (sheets[name]) await save(name, sheets[name]);
+    else await save(`detail-${name}`, `__gallery.detail('${name}')`);
+  }
+} catch (err) {
+  failed = true;
+  console.error(err);
+} finally {
+  await browser.close();
+  http.close();
+  await vite.close();
+}
+process.exit(failed ? 1 : 0);
