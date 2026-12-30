@@ -43,6 +43,7 @@ function boot(): void {
     fps: 60,
     frameMs: 0,
     modal: false,
+    mousePanel: false,
     interactPrompt: false,
     perfMode: params.has('perf'),
     skills: { unlocked: [false, false, false], cooldown: [0, 0, 0] },
@@ -51,7 +52,7 @@ function boot(): void {
 
   const input = new Input();
   input.attach(renderer.domElement);
-  input.canLock = () => !game.tunerOpen;
+  input.canLock = () => !game.tunerOpen && !game.mousePanel;
 
   const audio = new AudioSystem();
   const unlockAudio = () => audio.unlock();

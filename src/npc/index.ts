@@ -17,6 +17,7 @@ import type { GameContext, IVillageSystem, VillageHudState } from '../types';
 import { DAY, clockString, dayOf, martialLevel, minuteOfDay, phaseOf, swordMult, xpForNext, type Action, type Good, type SimEvent, type Villager } from '../sim';
 import { VillageRuntime, SPEEDS, type Actor } from './VillageRuntime';
 import { VillagerAvatar, type AvatarPose, type EmoteKind } from './VillagerAvatar';
+import { Society } from './society/Society';
 import { PlayerJobs } from './PlayerJobs';
 import { Monsters } from './monsters/Monsters';
 import { Pickups } from './Pickups';
@@ -252,6 +253,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     guards.rebuild();
     pickups.clear();
     dojo.reset();
+    society.rebuild();
     applyClock();
     ctx.hud?.toast('A NEW VILLAGE', '#6ff2e0');
   }
@@ -277,9 +279,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   ctx.events.on('explosion', (e) => {
     if (e.source !== 'enemy' && e.removed > 0) runtime.blame();
   });
+  const society = new Society({ ctx, runtime, vhud: hud, avatars: () => avatars, jobs, guards, forge: { temperLabel, temper: doTemper, donate: doDonate } });
+  // Beaten down while WANTED = dragged to the cell; otherwise the slate is wiped as before.
   ctx.events.on('playerRespawn', () => {
-    runtime.sim.report({ type: 'playerDown' });
-    runtime.pump();
+    society.playerDown();
     monsters.playerDown();
   });
   function summonRaid(): boolean {
@@ -313,25 +316,43 @@ export function createVillage(ctx: GameContext): IVillageSystem {
         detail: `${q.ok ? `Costs ${cost}` : `Costs ${cost} — ${q.reason}`} · ${pouch}`,
       };
     }
-    if (input.pressed('KeyT') && q.tier > 0) {
-      const r = sim.playerTemper();
-      runtime.pump();
-      if (r.ok) {
-        ctx.hud?.toast(`SWORD TEMPERED · TIER ${r.tier} · ×${r.mult} DAMAGE`, '#ffd36b');
-        ctx.audio.play('repairComplete', 0.9, 0.9);
-        ctx.audio.play('hit', 0.7, 1.6);
-        voxel.fx.flash(v3.set(p.x, p.y + 1.2, p.z), 0xffa24a, 3, 0.4);
-        voxel.fx.burst({ position: v3, color: 0xffa24a, count: 24, speed: 5, life: 0.6, size: 0.1, gravity: 0.6, glow: true });
-      } else ctx.hud?.toast(`CANNOT TEMPER — ${r.reason}`, '#ff9d88');
+    if (input.pressed('KeyT') && q.tier > 0) doTemper();
+    if (input.pressed('KeyY')) doDonate();
+  }
+
+  function doTemper(): string {
+    const sim = runtime.sim, p = player.state.position;
+    const r = sim.playerTemper();
+    runtime.pump();
+    if (r.ok) {
+      ctx.hud?.toast(`SWORD TEMPERED · TIER ${r.tier} · ×${r.mult} DAMAGE`, '#ffd36b');
+      ctx.audio.play('repairComplete', 0.9, 0.9);
+      ctx.audio.play('hit', 0.7, 1.6);
+      voxel.fx.flash(v3.set(p.x, p.y + 1.2, p.z), 0xffa24a, 3, 0.4);
+      voxel.fx.burst({ position: v3, color: 0xffa24a, count: 24, speed: 5, life: 0.6, size: 0.1, gravity: 0.6, glow: true });
+      return `The blade comes off the anvil: Tier ${r.tier}, ×${r.mult} damage.`;
     }
-    if (input.pressed('KeyY')) {
-      const d = sim.playerDonate();
-      runtime.pump();
-      if (d.ore + d.shards > 0) {
-        ctx.hud?.toast(`DONATED ${d.ore} ORE + ${d.shards} SHARDS · STANDING +${d.standing}`, '#9be7a8');
-        ctx.audio.play('repairPop', 0.7, 1.2);
-      } else ctx.hud?.toast('NOTHING TO DONATE', '#f5f0e4');
+    ctx.hud?.toast(`CANNOT TEMPER — ${r.reason}`, '#ff9d88');
+    return `Cannot temper: ${r.reason}.`;
+  }
+
+  function doDonate(): string {
+    const d = runtime.sim.playerDonate();
+    runtime.pump();
+    if (d.ore + d.shards > 0) {
+      ctx.hud?.toast(`DONATED ${d.ore} ORE + ${d.shards} SHARDS · STANDING +${d.standing}`, '#9be7a8');
+      ctx.audio.play('repairPop', 0.7, 1.2);
+      return `You hand over ${d.ore} ore and ${d.shards} shards. Standing +${d.standing}.`;
     }
+    ctx.hud?.toast('NOTHING TO DONATE', '#f5f0e4');
+    return 'Your pouch is empty.';
+  }
+
+  function temperLabel(): { label: string; detail: string; enabled: boolean } {
+    const q = runtime.sim.temperQuote();
+    if (q.tier === 0) return { label: 'Temper sword', detail: 'Your sword is fully tempered', enabled: false };
+    const cost = `${q.shards} shards + ${q.iron} village iron${q.cores ? ` + ${q.cores} Guardian Core` : ''}`;
+    return { label: `Temper sword → Tier ${q.tier}`, detail: q.ok ? `×${q.mult} damage · costs ${cost}` : `Costs ${cost} — ${q.reason}`, enabled: q.ok };
   }
 
   /** Dojo Master and forge prompts, when the job layer has nothing nearer. */
@@ -396,8 +417,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
 
   return {
     hud,
+    society: society.hud,
     debug: {
       runtime,
+      society,
       jobs,
       get sim() {
         return runtime.sim;
@@ -422,8 +445,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     },
 
     update(dt: number): void {
-      // --- keys (the job board is modal and reads its own)
-      if (!hud.board.open) {
+      // --- keys (the job board and the mouse panels are modal and read their own)
+      if (!hud.board.open && !society.hud.mouse) {
         if (input.pressed('KeyL')) {
           hud.ledgerOpen = !hud.ledgerOpen;
           ledgerTimer = 0;
@@ -436,6 +459,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       }
 
       runtime.update(dt);
+      society.update(dt);
       monsters.update(dt);
       guards.update(dt);
       pickups.update(dt);
@@ -445,12 +469,13 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       updateAvatars(dt);
       drainFx();
       avatarMs = performance.now() - t0;
-      jobs.external = dojo.panelOpen;
+      jobs.external = dojo.panelOpen || society.hud.mouse;
       jobs.update(dt, avatars);
       mentors();
+      society.interact(dt);
       refreshHud(dt);
-      game.modal = hud.board.open;
-      game.interactPrompt = !!hud.prompt || hud.board.open;
+      game.modal = hud.board.open || society.hud.mouse;
+      game.interactPrompt = !!hud.prompt || hud.board.open || society.hud.mouse;
     },
   };
 }

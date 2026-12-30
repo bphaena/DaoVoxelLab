@@ -69,7 +69,7 @@ export class Overlay {
 
   update(): void {
     const g = this.ctx.game;
-    const show = !this.ctx.input.pointerLocked && !g.tunerOpen && !g.screenshotMode;
+    const show = !this.ctx.input.pointerLocked && !g.tunerOpen && !g.screenshotMode && !g.mousePanel;
     if (show !== this.shown) {
       this.shown = show;
       this.root.classList.toggle('is-on', show);

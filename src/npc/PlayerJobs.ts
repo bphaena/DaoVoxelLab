@@ -211,10 +211,7 @@ export class PlayerJobs {
     if (Math.hypot(t.x + 0.5 - p.x, t.z + 0.5 - p.z) < 4.2 && Math.abs(p.y - t.y) < 4) {
       if (SELL.some((g) => P.carry[g] > 0)) return { kind: 'turnIn' };
     }
-    // 3. the Chief, then the board
-    const c = this.chiefPos();
-    const chiefAwake = S.villagers[0].action !== 'sleep' && S.villagers[0].action !== 'ko';
-    if (chiefAwake && Math.hypot(c.x - p.x, c.z - p.z) < REACH && Math.abs(c.y - p.y) < 3) return { kind: 'chief' };
+    // 3. the board (the Elder's job list is an action inside his conversation: see society/Talk.ts)
     const b = M.board.center;
     if (Math.hypot(b.x + 0.5 - p.x, b.z + 0.5 - p.z) < 4 && Math.abs(p.y - M.board.stand.y) < 3) return { kind: 'board' };
     // 4. bread at the inn
@@ -443,6 +440,11 @@ export class PlayerJobs {
   }
 
   // ------------------------------------------------------------------ debug / screenshots
+
+  /** Open the job list from a conversation (the Elder's "Village jobs"). */
+  openBoardFrom(source: 'chief' | 'board'): void {
+    this.openBoard(source);
+  }
 
   debugOpenBoard(source: 'chief' | 'board' = 'chief'): void {
     this.openBoard(source);

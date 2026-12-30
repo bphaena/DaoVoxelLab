@@ -23,6 +23,7 @@ import { DamageNumbers } from './DamageNumbers';
 import { ScreenFx } from './ScreenFx';
 import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
+import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
 import { JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 
 export class Hud implements IHud {
@@ -44,6 +45,10 @@ export class Hud implements IHud {
   private readonly vilBoard: JobBoard;
   private readonly vilLedger: Ledger;
   private readonly perf: PerfPlate;
+  private readonly bubbles: Bubbles;
+  private readonly law: LawPlateView;
+  private readonly talk: TalkPanel;
+  private readonly desk: DeskPanel;
   /** Public extra: the Feel Tuner (e.g. `ctx.hud.tuner.open`). */
   readonly tuner: Tuner;
   private errorLogged = false;
@@ -54,6 +59,7 @@ export class Hud implements IHud {
 
     this.fx = new ScreenFx(root, ctx);
     this.numbers = new DamageNumbers(root, ctx);
+    this.bubbles = new Bubbles(root, ctx);
 
     const hud = el('div', 'dv-hud', root);
     this.crosshair = new Crosshair(hud);
@@ -71,6 +77,9 @@ export class Hud implements IHud {
     this.perf = new PerfPlate(hud);
     this.vilLedger = new Ledger(hud);
     this.vilBoard = new JobBoard(hud);
+    this.law = new LawPlateView(hud);
+    this.talk = new TalkPanel(hud);
+    this.desk = new DeskPanel(hud);
 
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
@@ -92,6 +101,7 @@ export class Hud implements IHud {
     const k = Math.round(Math.max(0.8, Math.min(1.8, 1 + (raw - 1) * 0.8)) * 20) / 20;
     this.root.style.setProperty('--dv-k', String(k));
     this.numbers.setViewport(w, h, k);
+    this.bubbles.setViewport(w, h, k);
   }
 
   update(dt: number): void {
@@ -120,7 +130,15 @@ export class Hud implements IHud {
         this.vilJob.update(vil);
         this.vilPrompt.update(vil);
         this.vilBoard.update(vil);
-        this.vilLedger.update(vil);
+        const soc = ctx.village?.society ?? null;
+        this.vilLedger.update(vil, soc);
+        if (soc) {
+          this.root.classList.toggle('is-mouse', soc.mouse);
+          this.bubbles.update(game.screenshotMode && !soc.bubbles.length ? [] : soc.bubbles);
+          this.law.update(soc, vil.ledgerOpen || soc.mouse || vil.board.open);
+          this.talk.update(soc);
+          this.desk.update(soc);
+        }
         this.perf.update(step, vil.perf, game.perfMode);
       }
     } catch (err) {

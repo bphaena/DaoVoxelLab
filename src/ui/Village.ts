@@ -10,6 +10,8 @@
  */
 import type { LedgerSnapshot } from '../sim/types';
 import type { VillageHudState, VillagePerf } from '../types';
+import type { SocietyHud } from '../societyTypes';
+import { ChroniclePane } from './Society';
 import { el } from './dom';
 
 function setText(node: HTMLElement, text: string): void {
@@ -195,12 +197,16 @@ export class Ledger {
   private readonly jobs: HTMLElement;
   private readonly wants: HTMLElement;
   private last: LedgerSnapshot | null = null;
+  private readonly cols: HTMLElement;
+  private readonly chron: ChroniclePane;
 
   constructor(parent: HTMLElement) {
     const root = (this.root = el('div', 'dv-ledger', parent));
     const panel = el('div', 'dv-ledger-panel dv-plate', root);
     this.head = el('div', 'dv-ledger-head', panel);
-    const cols = el('div', 'dv-ledger-cols', panel);
+    const tabs = el('div', 'dv-ledger-tabrow', panel);
+    const cols = (this.cols = el('div', 'dv-ledger-cols', panel));
+    this.chron = new ChroniclePane(tabs, panel);
     const left = el('div', 'dv-ledger-col', cols);
     const right = el('div', 'dv-ledger-col is-wide', cols);
     el('div', 'dv-ledger-cap', left, 'STOREHOUSE');
@@ -215,8 +221,9 @@ export class Ledger {
     this.people = el('table', 'dv-ledger-table is-people', right);
   }
 
-  update(h: VillageHudState): void {
+  update(h: VillageHudState, society?: SocietyHud | null): void {
     this.root.classList.toggle('is-on', h.ledgerOpen);
+    if (society) this.chron.update(society, this.cols, h.ledgerOpen);
     if (!h.ledgerOpen || !h.ledger || h.ledger === this.last) return;
     const L = (this.last = h.ledger);
 

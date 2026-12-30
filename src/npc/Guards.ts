@@ -56,6 +56,8 @@ export class Guards {
   private rigs: GuardRig[] = [];
   /** Scratch: where the other fighting guards stand (a leap never lands on a comrade). */
   private readonly comrades: { x: number; y: number; z: number }[] = [];
+  /** A blow the player lands may belong to a duel: true = handled, not an assault. */
+  intercept: ((vid: number, amount: number) => boolean) | null = null;
   private holdTimer = 0;
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: false, airborne: false, onGround: true };
   private readonly v1 = new THREE.Vector3();
@@ -104,6 +106,7 @@ export class Guards {
     const sim = this.runtime.sim, S = sim.state, v = S.villagers[t.actor.vid];
     const byPlayer = info?.source !== 'guard' && info?.source !== 'monster' && info?.source !== 'world';
     if (!byPlayer) return; // a guard's bolt or a stray stone never hurts the neighbours
+    if (this.intercept?.(t.actor.vid, amount)) return;
     // In the middle of a raid a wild swing at a goblin is forgiven (unless the player is already wanted).
     if (S.cave.raid && S.crime.level !== 'hostile') return;
     const guard = v.role === 'guard';

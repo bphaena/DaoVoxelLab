@@ -12,6 +12,7 @@ import type { Input } from './core/Input';
 import type { AudioSystem } from './core/Audio';
 import type { EventBus } from './core/Events';
 import type { RegionManifest } from './voxel/RegionGenerator';
+import type { SocietyHud } from './societyTypes';
 import type { PropField } from './voxel/props/field';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
@@ -81,6 +82,8 @@ export interface GameState {
   frameMs: number;
   /** A village panel (job board) owns the keyboard: gameplay input is suppressed. (village) */
   modal: boolean;
+  /** A mouse-driven panel (conversation, Chief's Desk) is open: the pointer is free, the click-to-enter overlay stays away. */
+  mousePanel: boolean;
   /** An "[E] ..." interaction prompt is showing: E must not fire the grapple. (village) */
   interactPrompt: boolean;
   /** Launched with ?perf=1: show the perf readout. (main) */
@@ -467,6 +470,8 @@ export interface VillageHudState {
 export interface IVillageSystem {
   update(dt: number): void;
   readonly hud: VillageHudState;
+  /** The social layer's view models: conversation, speech bubbles, chronicle, the law, the Chief's Desk. */
+  readonly society: SocietyHud;
   /** Debug / screenshot / test handle (sim, runtime, avatars). */
   readonly debug: Record<string, unknown>;
 }
