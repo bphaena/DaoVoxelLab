@@ -32,7 +32,7 @@ import {
 import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 import { checkSave, hashState, parseSave, saveFile, serializeSim } from './serialize';
 import type { SaveFile, SaveMeta } from './serialize';
-import { coinIn, coinOut, playerEnter, playerLeave, setModifiers, tradeAvailable, tradeIn, tradeOut } from './external';
+import { coinIn, coinOut, playerEnter, playerLeave, releaseSurplus, setModifiers, tradeAvailable, tradeIn, tradeOut } from './external';
 import { makeSnapshot } from './snapshot';
 import { emptySocial } from './social';
 import type { CaseSpec, FineQuote } from './justice';
@@ -127,6 +127,8 @@ export interface VillageSim {
   /** Outside -> the barn. Returns what arrived. */
   tradeIn(good: Good, qty: number): number;
   /** The player walks out with coin, loot, XP, skills, sword tier and kills. */
+  /** Top stores that are under their reserve back up from the banked surplus. Returns units moved. */
+  releaseSurplus(): number;
   playerLeave(): Purse;
   playerEnter(purse: Purse): void;
   /** Realm pressure (Famine / Feast): scales the harvest recipe and the food reserves. */
@@ -479,6 +481,7 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     tradeAvailable: (good) => tradeAvailable(core, good),
     tradeOut: (good, qty) => tradeOut(core, good, qty),
     tradeIn: (good, qty) => tradeIn(core, good, qty),
+    releaseSurplus: () => releaseSurplus(core),
     playerLeave: () => playerLeave(core),
     playerEnter: (purse) => playerEnter(core, purse),
     setModifiers: (m) => setModifiers(core, m),

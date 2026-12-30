@@ -10,7 +10,7 @@
  *   auditGoods(state) is all zeros
  */
 import type { Good, Modifiers, Purse, SimCore } from './types';
-import { reserveOf } from './goods';
+import { GOODS, reserveOf } from './goods';
 
 function whole(n: number): number {
   return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
@@ -74,6 +74,26 @@ export function tradeIn(sim: SimCore, good: Good, qty: number): number {
   S.audit.tradeIn[good] += n;
   sim.emit({ type: 'stockChanged' });
   return n;
+}
+
+/**
+ * Un-bank: any store that has slipped under its reserve is topped up from the banked surplus.
+ * A standalone village banks for good; a town in a realm lives off what it banked before it
+ * buys from a neighbour. Goods only change shelf, so the audit is untouched. Returns units moved.
+ */
+export function releaseSurplus(sim: SimCore): number {
+  const S = sim.state, barn = S.places.barn.bin;
+  let moved = 0;
+  for (let i = 0; i < GOODS.length; i++) {
+    const g = GOODS[i];
+    const n = Math.min(Math.max(0, S.surplus[g]), Math.max(0, reserveOf(S, sim.config, g) - barn[g]));
+    if (n <= 0) continue;
+    S.surplus[g] -= n;
+    barn[g] += n;
+    moved += n;
+  }
+  if (moved > 0) sim.emit({ type: 'stockChanged' });
+  return moved;
 }
 
 export function emptyPurse(): Purse {
