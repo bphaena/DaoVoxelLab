@@ -208,7 +208,7 @@ const G_BODY = mergeParts([
   tintedBox(STONE, 2.0, 0.5, 1.2, 0, 1.4, 0), // hips
   tintedBox(STONE_LIGHT, 2.5, 1.5, 1.5, 0, 2.4, 0), // chest
   tintedBox(STONE_DARK, 1.0, 0.9, 0.2, 0, 2.4, -0.72), // core socket
-  tintedBox(STONE, 2.9, 0.5, 1.6, 0, 3.15, 0.05), // shoulders
+  tintedBox(STONE, 2.9, 0.5, 1.64, 0, 3.15, 0.03), // shoulders (front face proud of the chest: coplanar faces flickered)
   tintedBox(STONE, 0.95, 0.8, 0.95, 0, 3.75, -0.05), // head
   tintedBox(STONE_DARK, 0.99, 0.2, 0.3, 0, 3.6, -0.42), // jaw
   tintedBox(MOSS, 1.2, 0.12, 0.7, -0.7, 3.44, 0.3), // moss

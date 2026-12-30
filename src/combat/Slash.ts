@@ -2,15 +2,17 @@
  * Slot 1 — sword slash. Instant-response 3-hit combo: each click throws a glowing crescent
  * arc in the aim direction (alternating sweep, third hit bigger and near-vertical), hits
  * masters in a ~110 degree cone, cuts enemy projectiles out of the air, and gives a light
- * forward lunge. The third hit also launches a short-range qi crescent wave that chips a
- * small voxel crater where it lands.
+ * forward lunge. The third hit also launches a short-range qi crescent wave.
+ *
+ * Destruction tier 0 (see CRATER in combatMath): no hit of the combo ever removes a voxel. A
+ * blade or wave that meets stone throws sparks, dust and an impact ring, and the wall stays whole.
  */
 import * as THREE from 'three';
 import { flatForward, lookDirection } from '../types';
 import type { CombatKit } from './kit';
 import { aimQuaternion, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
-import { inCone } from './combatMath';
+import { CRATER, inCone } from './combatMath';
 import { QI_CYAN, WHITE_HOT } from './gfx';
 
 const CADENCE = 0.28;
@@ -21,7 +23,24 @@ const ARC_TIME = 0.18;
 const LUNGE = 3;
 const WAVE_SPEED = 36;
 const WAVE_LIFE = 0.42;
-const WAVE_CRATER = 1.6;
+/** How far along the stroke a wall is close enough to be struck by the blade itself. */
+const WALL_REACH = 3.6;
+/** Scars of light a blade leaves on stone (drawn on the surface, fading; the stone is untouched). */
+const SCARS = 6;
+const SCAR_LIFE = 0.6;
+/** A long thin diamond in the XY plane, 1 x 1: scaled to the length and width of the cut. */
+const SCAR_GEO = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, 0, 0, 0, -0.5, 0, 0.5, 0, 0, 0, 0.5, 0]), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+})();
+
+interface Scar {
+  core: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  life: number;
+}
 
 export class Slash {
   /** Seconds until the next slash may start. */
@@ -31,6 +50,14 @@ export class Slash {
   /** While > 0 the live arc keeps cutting projectiles that fly into it. */
   private cutTimer = 0;
   private readonly cutDir = new THREE.Vector3();
+
+  private readonly scars: Scar[] = [];
+  private scarCursor = 0;
+  private readonly scarX = new THREE.Vector3();
+  private readonly scarY = new THREE.Vector3();
+  private readonly scarBasis = new THREE.Matrix4();
+  private readonly scarAlong = new THREE.Vector3();
+  private readonly scarPos = new THREE.Vector3();
 
   private readonly dir = new THREE.Vector3();
   private readonly chest = new THREE.Vector3();
@@ -49,6 +76,42 @@ export class Slash {
     this.waveMesh.renderOrder = 7;
     this.waveMesh.material.uniforms.uProgress.value = 0.6; // whole crescent lit
     kit.ctx.scene.add(this.waveMesh);
+
+    const scarMesh = (hex: number) => {
+      const m = new THREE.Mesh(SCAR_GEO, new THREE.MeshBasicMaterial({
+        color: hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      }));
+      m.visible = false;
+      m.frustumCulled = false;
+      m.renderOrder = 7;
+      kit.ctx.scene.add(m);
+      return m;
+    };
+    for (let i = 0; i < SCARS; i++) this.scars.push({ core: scarMesh(0xffffff), glow: scarMesh(QI_CYAN), life: 0 });
+  }
+
+  /** Lay a fading line of light on the surface at `at` (normal `n`), along the stroke `along`. */
+  private scar(at: THREE.Vector3, n: THREE.Vector3, along: THREE.Vector3, length: number): void {
+    // The stroke's direction flattened onto the surface; any in-plane direction if it met it head on.
+    const x = this.scarX.copy(along).addScaledVector(n, -along.dot(n));
+    if (x.lengthSq() < 1e-4) x.set(n.y, n.z, n.x).addScaledVector(n, -(n.y * n.x + n.z * n.y + n.x * n.z));
+    if (x.lengthSq() < 1e-4) x.set(1, 0, 0);
+    x.normalize();
+    const y = this.scarY.crossVectors(n, x).normalize();
+    this.scarBasis.makeBasis(x, y, n);
+    const sc = this.scars[this.scarCursor];
+    this.scarCursor = (this.scarCursor + 1) % SCARS;
+    sc.life = SCAR_LIFE;
+    for (const m of [sc.core, sc.glow]) {
+      m.quaternion.setFromRotationMatrix(this.scarBasis);
+      m.position.copy(at).addScaledVector(n, m === sc.core ? 0.03 : 0.02);
+      m.visible = true;
+    }
+    sc.core.scale.set(length, 0.14, 1);
+    sc.glow.scale.set(length * 1.15, 0.55, 1);
+    sc.core.material.opacity = 1;
+    sc.glow.material.opacity = 0.55;
   }
 
   cooldownFraction(): number {
@@ -122,9 +185,38 @@ export class Slash {
     this.cutTimer = ARC_TIME;
     this.cutDir.copy(this.dir);
     if (hits > 0) this.onHit(finisher);
+    this.strikeWall(finisher, finisher ? Math.PI / 2 - 0.2 : side * 0.62);
 
     if (finisher) this.launchWave();
     return true;
+  }
+
+  /** The blade meets stone: sparks off the surface, a puff of dust and a ring. Nothing is carved. */
+  private strikeWall(finisher: boolean, roll: number): void {
+    const { ctx, projectiles } = this.kit;
+    const c = this.chest, d = this.dir;
+    const hit = ctx.world.raycast(c.x, c.y, c.z, d.x, d.y, d.z, WALL_REACH);
+    if (!hit) return;
+    const n = this.fwd.set(hit.nx, hit.ny, hit.nz);
+    if (n.lengthSq() < 1e-6) n.copy(d).negate();
+    const at = this.v.set(hit.px, hit.py, hit.pz).addScaledVector(n, 0.12);
+    // The cut itself: a line of light across the face of the stone, lying the way the blade swept.
+    const right = this.scarAlong.set(-d.z, 0, d.x);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize().multiplyScalar(Math.cos(roll));
+    right.y += Math.sin(roll);
+    // (`at` floats a little off the stone for the sparks; the cut sits on the face itself.)
+    this.scar(this.scarPos.set(hit.px, hit.py, hit.pz), n, right, finisher ? 2.6 : 1.9);
+    // Sparks skitter off the surface and back at the swordsman; a puff of stone dust hangs on it.
+    projectiles.emitBurst(at, WHITE_HOT, finisher ? 22 : 12, finisher ? 14 : 10, 0.34, 0.11, 0.8, n, 1.1);
+    projectiles.emitBurst(at, QI_CYAN, finisher ? 10 : 5, 7, 0.28, 0.13, 0.3, n, 0.8);
+    const fx = ctx.voxel.fx;
+    fx.burst({ position: at, color: 0xb8b0a4, count: finisher ? 9 : 5, speed: 2, life: 0.7, size: 0.45, gravity: 0.1, glow: false });
+    // (A small flash: a big one hid the wall it was meant to show being struck.)
+    fx.flash(at, WHITE_HOT, finisher ? 0.9 : 0.6, 0.08);
+    if (finisher) fx.shockwave(at, QI_CYAN, 2.2, 0.25);
+    ctx.audio.play('hit', finisher ? 0.5 : 0.35, 1.7);
+    ctx.player.addShake(finisher ? 0.12 : 0.06);
   }
 
   private onHit(big: boolean): void {
@@ -134,7 +226,7 @@ export class Slash {
     ctx.player.addShake(big ? 0.22 : 0.12);
   }
 
-  /** Third combo hit: a flying qi crescent that carves a small crater where it lands. */
+  /** Third combo hit: a flying qi crescent. It cuts foes and bursts into sparks on stone (no crater). */
   private launchWave(): void {
     const { ctx, projectiles } = this.kit;
     this.v.copy(this.chest).addScaledVector(this.dir, 1.0);
@@ -146,7 +238,8 @@ export class Slash {
       velocity: vel,
       radius: 0.5,
       damage: ctx.tuning.slashDamage * 0.5 * this.kit.swordMult,
-      craterRadius: WAVE_CRATER,
+      craterRadius: CRATER.swordWave,
+      splashRadius: 2.4,
       color: QI_CYAN,
       life: WAVE_LIFE,
     });
@@ -171,6 +264,17 @@ export class Slash {
       }
     }
 
+    for (const sc of this.scars) {
+      if (sc.life <= 0) continue;
+      sc.life -= dt;
+      if (sc.life <= 0) sc.core.visible = sc.glow.visible = false;
+      else {
+        const k = sc.life / SCAR_LIFE;
+        sc.core.material.opacity = Math.min(1, k * k * 2.5);
+        sc.glow.material.opacity = 0.55 * k;
+      }
+    }
+
     // Crescent wave mesh follows its projectile; the arc sits ahead of the core, bulging forward.
     const w = this.wave;
     if (w && w.active && w.serial === this.waveSerial) {
@@ -190,5 +294,9 @@ export class Slash {
     this.cutTimer = 0;
     this.waveMesh.visible = false;
     this.wave = null;
+    for (const sc of this.scars) {
+      sc.life = 0;
+      sc.core.visible = sc.glow.visible = false;
+    }
   }
 }

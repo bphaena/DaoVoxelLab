@@ -13,7 +13,7 @@ import { MasterBase } from './MasterBase';
 import { OrbTarget } from './OrbTarget';
 import type { ProjectileSystem } from './Projectiles';
 import { buildTPoseFigure, type TPoseFigure } from './TPoseFigure';
-import { clamp01, damp, leadTarget, solveBallisticArc } from './combatMath';
+import { CRATER, clamp01, damp, leadTarget, solveBallisticArc } from './combatMath';
 import {
   FIREBALL_COLOR,
   FIRE_HOT,
@@ -300,7 +300,7 @@ export class FireMaster extends TPoseMaster {
       velocity: vel,
       radius: 0.55,
       damage: 14,
-      craterRadius: 1.5,
+      craterRadius: CRATER.masterFireball,
       color: FIREBALL_COLOR,
       life: 5,
     });
@@ -488,7 +488,7 @@ export class SkyMaster extends TPoseMaster {
         gravity: SKY_GRAVITY,
         radius: 0.45,
         damage: 10,
-        craterRadius: 1.3,
+        craterRadius: CRATER.masterSkyOrb,
         color: SKY_ORB_COLOR,
         life: flight + 3,
         target: this.target,

@@ -207,3 +207,42 @@ export function subSteps(speed: number, dt: number, maxStep: number, maxDt: numb
   const n = Math.ceil(Math.max((Math.abs(speed) * dt) / Math.max(EPS, maxStep), dt / Math.max(EPS, maxDt)));
   return Math.max(1, Math.min(64, Number.isFinite(n) ? n : 1));
 }
+
+/**
+ * Destruction power tiers: the voxel crater radius each attack is allowed to carve.
+ *
+ *   0   basic sword combo (all three hits and the finisher's crescent), the starter Qi skills
+ *       (C Slam, V Crescent Wave, Q Thunder Palm), a guard's bolt and the dojo masters' sparring
+ *       shots. They throw sparks, dust and rings off stone; walls and floors stay whole.
+ *   >0  dedicated demolition only: the slot-4 Qi Rocket (radius from the Feel Tuner) and the
+ *       Stone Guardian's slam and charge.
+ */
+export const CRATER = {
+  swordCombo: 0,
+  swordWave: 0,
+  slam: 0,
+  crescentWave: 0,
+  thunderPalm: 0,
+  guardBolt: 0,
+  masterFireball: 0,
+  masterSkyOrb: 0,
+  guardianCharge: 2.9,
+} as const;
+
+/** Knockback of the C slam at full strength: horizontal speed (hurl) and vertical speed (pop). */
+export const SLAM_KNOCK = { out: 20, outBonus: 16, up: 7.5, upBonus: 4.5 } as const;
+
+/**
+ * The slam's knockback on a target: straight out from the impact point, with a strong upward
+ * pop. `f` is the 0..1 blast falloff (1 at the centre). A target standing on the impact point
+ * goes straight up. Never NaN.
+ */
+export function slamKnock(at: Vector3, target: Vector3, f: number, scale = 1, out = new Vector3()): Vector3 {
+  const k = clamp01(f);
+  out.set(target.x - at.x, 0, target.z - at.z);
+  const l = out.length();
+  if (l > 1e-3 && Number.isFinite(l)) out.multiplyScalar(((SLAM_KNOCK.out + SLAM_KNOCK.outBonus * k) * scale) / l);
+  else out.set(0, 0, 0);
+  out.y = (SLAM_KNOCK.up + SLAM_KNOCK.upBonus * k) * scale;
+  return out;
+}

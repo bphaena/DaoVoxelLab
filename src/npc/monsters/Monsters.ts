@@ -251,6 +251,8 @@ export class Monsters implements RaidHost {
     const speed = kind === 'goblin' ? GOBLIN.speed : kind === 'slinger' ? SLINGER.speed : kind === 'guardian' ? GUARDIAN.speed : SLIME.hopSpeed;
     const body = new NpcBody(this.ctx.world, this.runtime.paths, { speed });
     body.airSteer = kind === 'slime' || kind === 'mini';
+    // Raiders fight on torn-up ground: they hop out of craters and across gaps (NpcBody Rule C).
+    body.agile = kind === 'goblin' || kind === 'slinger';
     const m = new Mob(this.nextId++, kind, body, cell, (this.nextId * 0.37) % 1);
     m.onDamaged = this.damaged;
     this.ctx.scene.add(m.view.root);

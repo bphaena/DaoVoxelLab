@@ -6,15 +6,17 @@
  * heat). The three guards additionally get a `GuardBrain`: while the alarm is up, or a raid pack
  * is in the valley, the brain takes their body from the sim's routine and fights.
  *   spear thrust   0.45 s tell, parryable (GOLD parry staggers the guard)
- *   qinggong leap  up to the roof the culprit thinks is safe
+ *   qinggong leap  up to a roof, roof to roof and down off one: wherever his feet cannot follow
+ *   blitz          a sprint burst across open ground that ends in a thrust
  *   led Qi bolt    crater radius 0: a guard never scars the village he protects
+ * The chase itself (sensing, steering, leaping) lives in `guardPursuit.ts`, where it is unit-tested.
  */
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../types';
 import { leadTarget } from '../combat/combatMath';
 import { makeGlowSprite } from '../combat/gfx';
-import { nearestStandable } from './Pathfinder';
 import { GUARD, GuardBrain, type GuardMode, type GuardSense } from './GuardBrain';
+import { chaseStep, createPursuit, type PursuitState } from './guardPursuit';
 import type { Actor, VillageRuntime } from './VillageRuntime';
 import type { VillagerAvatar } from './VillagerAvatar';
 import type { Mob, Monsters } from './monsters/Monsters';
@@ -44,7 +46,7 @@ interface GuardRig {
   target: VillagerTarget;
   brain: GuardBrain;
   glow: THREE.Sprite;
-  repath: number;
+  pursuit: PursuitState;
   wasTelegraph: boolean;
   fighting: boolean;
 }
@@ -52,6 +54,8 @@ interface GuardRig {
 export class Guards {
   private targets: VillagerTarget[] = [];
   private rigs: GuardRig[] = [];
+  /** Scratch: where the other fighting guards stand (a leap never lands on a comrade). */
+  private readonly comrades: { x: number; y: number; z: number }[] = [];
   private holdTimer = 0;
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: false, airborne: false, onGround: true };
   private readonly v1 = new THREE.Vector3();
@@ -82,7 +86,7 @@ export class Guards {
         const glow = makeGlowSprite(BOLT_COLOR, 0.8, 0);
         glow.visible = false;
         this.ctx.scene.add(glow);
-        this.rigs.push({ actor, target: t, brain: new GuardBrain(), glow, repath: 0, wasTelegraph: false, fighting: false });
+        this.rigs.push({ actor, target: t, brain: new GuardBrain(), glow, pursuit: createPursuit(), wasTelegraph: false, fighting: false });
       }
     }
   }
@@ -133,7 +137,6 @@ export class Guards {
     for (const rig of this.rigs) {
       const a = rig.actor, v = S.villagers[a.vid], body = a.body, avatar = avatars[a.vid];
       const p = body.position;
-      rig.repath -= dt;
       const able = v.koMinutes === 0 && v.action !== 'sleep';
 
       // ---- who to fight
@@ -160,6 +163,7 @@ export class Guards {
           rig.brain.reset();
           runtime.setOverride(a, false);
           body.speedScale = 1;
+          body.agile = false;
           avatar?.setCombat('none');
           rig.glow.visible = false;
         }
@@ -169,34 +173,33 @@ export class Guards {
         rig.fighting = true;
         runtime.setOverride(a, true);
       }
-      body.speedScale = GUARD.sprint / Math.max(1, runtime.speed);
-
-      // ---- sense
+      // ---- sense, decide, chase (steering, blitz and the qinggong leap: see guardPursuit.ts)
       const t = mob ? mob.body.position : state.position;
       const s = this.sense;
-      s.dt = dt;
-      s.mode = mode;
-      s.dist = Math.hypot(t.x - p.x, t.z - p.z);
-      s.dy = t.y - p.y;
-      s.visible = ctx.world.lineOfSight(p.x, p.y + 1.5, p.z, t.x, t.y + 1, t.z);
-      s.onGround = body.onGround;
-      s.airborne = !mob && (state.flying || (!state.onGround && !ctx.world.isSolidAt(t.x, t.y - 2.5, t.z)));
+      const from = this.v2.set(p.x, p.y, p.z);
+      this.comrades.length = 0;
+      for (const o of this.rigs) if (o !== rig && o.fighting) this.comrades.push(o.actor.body.position);
+      const it = chaseStep(ctx.world, body, rig.brain, rig.pursuit, t, {
+        mode, dt, slot: a.vid, speedDiv: runtime.speed, avoid: this.comrades,
+        airborne: !mob && (state.flying || (!state.onGround && !ctx.world.isSolidAt(t.x, t.y - 2.5, t.z))),
+        ground: (x, z) => runtime.ground(x, z),
+      }, s);
       if (!mob && s.visible && s.dist < 40) seesPlayer = true;
-      const it = rig.brain.step(s);
 
-      // ---- move
-      if (it.move === 'approach') {
-        if (rig.repath <= 0) {
-          rig.repath = 0.5;
-          const ang = a.vid * 2.1;
-          const c = nearestStandable(ctx.world, Math.round(t.x + Math.cos(ang) * 1.1), Math.round(t.y), Math.round(t.z + Math.sin(ang) * 1.1), 2)
-            ?? runtime.ground(t.x, t.z);
-          body.setGoal(c, { arriveRadius: mode === 'warned' ? 3.5 : 1.3 });
-        }
-      } else {
-        if (body.goal) body.setGoal(null);
-        const dx = t.x - p.x, dz = t.z - p.z;
-        if (dx * dx + dz * dz > 1e-3) body.yaw = Math.atan2(-dx, -dz);
+      const leapt = rig.pursuit.leapTo;
+      if (leapt) {
+        ctx.voxel.fx.shockwave(this.v1.set(from.x, from.y + 0.2, from.z), BOLT_COLOR, 2.5, 0.3);
+        ctx.audio.play('doubleJump', 0.6, 0.8);
+        ctx.voxel.fx.burst({ position: this.v1.set(leapt.x + 0.5, leapt.y + 0.3, leapt.z + 0.5), color: BOLT_COLOR, count: 10, speed: 3, life: 0.4, size: 0.12, gravity: 0.2 });
+      }
+      if (it.blitz) {
+        // A puff of dust and a streak of Qi where he kicks off.
+        ctx.voxel.fx.burst({ position: this.v1.set(p.x, p.y + 0.15, p.z), color: 0xcdbf9a, count: 7, speed: 3.5, life: 0.5, size: 0.4, gravity: 0.2, glow: false });
+        ctx.voxel.fx.shockwave(this.v1.set(p.x, p.y + 0.2, p.z), BOLT_COLOR, 1.6, 0.2);
+        ctx.audio.play('dash', 0.35, 1.3);
+      }
+      if (it.sprint > 1 && body.walkSpeed > 4) {
+        ctx.voxel.fx.burst({ position: this.v1.set(p.x, p.y + 0.9, p.z), color: BOLT_COLOR, count: 1, speed: 0.6, life: 0.3, size: 0.14, gravity: 0 });
       }
 
       // ---- voice
@@ -254,18 +257,6 @@ export class Guards {
       if (body.hopping) {
         const rp = body.renderPosition;
         ctx.voxel.fx.burst({ position: this.v1.set(rp.x, rp.y + 0.9, rp.z), color: BOLT_COLOR, count: 3, speed: 1.2, life: 0.45, size: 0.16, gravity: 0 });
-      }
-
-      // ---- qinggong: up to where the target stands
-      if (it.leap) {
-        const c = nearestStandable(ctx.world, Math.round(t.x), Math.round(t.y), Math.round(t.z), 3);
-        if (c && Math.abs(c.y - t.y) < 2.5) {
-          ctx.voxel.fx.shockwave(this.v1.set(p.x, p.y + 0.2, p.z), BOLT_COLOR, 2.5, 0.3);
-          ctx.audio.play('doubleJump', 0.6, 0.8);
-          body.hopTo(c);
-          ctx.voxel.fx.burst({ position: this.v1.set(c.x + 0.5, c.y + 0.3, c.z + 0.5), color: BOLT_COLOR, count: 10, speed: 3, life: 0.4, size: 0.12, gravity: 0.2 });
-          rig.repath = 0;
-        }
       }
     }
 

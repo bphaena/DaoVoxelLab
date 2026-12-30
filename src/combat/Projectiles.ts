@@ -51,6 +51,7 @@ export class Projectile {
   radius = 0.3;
   damage = 0;
   craterRadius = 0;
+  splashRadius = 0;
   color = 0xffffff;
   life = 0;
   age = 0;
@@ -115,6 +116,7 @@ export class ProjectileSystem {
   private readonly impulse = new THREE.Vector3();
   private readonly burstPos = new THREE.Vector3();
   private readonly burstDir = new THREE.Vector3();
+  private readonly burstBack = new THREE.Vector3();
   private readonly burstOpts: BurstOptions = {
     position: this.burstPos,
     color: 0xffffff,
@@ -231,6 +233,7 @@ export class ProjectileSystem {
     p.radius = o.radius;
     p.damage = o.damage;
     p.craterRadius = o.craterRadius;
+    p.splashRadius = o.splashRadius ?? 0;
     p.color = o.color;
     p.life = o.life;
     p.age = 0;
@@ -629,15 +632,30 @@ export class ProjectileSystem {
     const damage = isRocket ? ctx.tuning.rocketDamage * this.damageMult : p.damage;
     const color = p.color;
     const reflected = p.reflected;
+    const splash = p.splashRadius;
+    const size = p.radius;
+    const back = this.burstBack.copy(p.velocity);
+    if (back.lengthSq() > 1e-8) back.normalize().negate();
+    else back.set(0, 1, 0);
     this.kill(p);
 
     let removed = 0;
     if (radius > 0 && !(midAir && !isRocket)) {
       removed = ctx.voxel.explode(pt, radius, { color, debrisForce: isRocket ? 15 : 8 }).length;
     } else {
-      // Pure air-burst: our own flash + sparks (no voxels to carve).
-      ctx.voxel.fx.flash(pt, color, Math.max(1.4, radius * 1.3), 0.22);
-      ctx.voxel.fx.shockwave(pt, color, Math.max(1.6, radius * 1.6), 0.3);
+      // No crater (an air-burst, or a shot below the demolition tier): flash, ring and sparks only.
+      ctx.voxel.fx.flash(pt, color, Math.max(1.4, radius * 1.3, size * 1.2), 0.22);
+      ctx.voxel.fx.shockwave(pt, color, Math.max(1.6, radius * 1.6, size * 1.8), 0.3);
+      if (!midAir) {
+        // It glances off stone: white-hot sparks thrown back off the surface and a puff of dust.
+        this.emitBurst(pt, WHITE_HOT, 10 + Math.round(size * 8), 12, 0.32, 0.12, 0.7, back, 0.95);
+        ctx.voxel.fx.burst({ position: pt, color: 0xb8b0a4, count: 6 + Math.round(size * 5), speed: 2.4, life: 0.75, size: 0.5, gravity: 0.1, glow: false });
+        if (team === 'player') {
+          const d = state.centerPosition(this.bodyC).distanceTo(pt);
+          ctx.audio.play('hit', 0.4 * clamp01(1.2 - d / 40), 1.6);
+          ctx.player.addShake(0.1 * clamp01(1 - d / 14));
+        }
+      }
     }
     this.emitBurst(pt, color, isRocket ? 34 : 14, isRocket ? 13 : 7, 0.6, isRocket ? 0.3 : 0.2, 0.25, null, 1);
     if (isRocket) this.emitBurst(pt, WHITE_HOT, 12, 6, 0.3, 0.22, 0, null, 1);
@@ -652,7 +670,7 @@ export class ProjectileSystem {
 
     if (team !== 'enemy') {
       // Splash on masters (rockets, wave, reflected shots that hit a wall beside the master).
-      const reach = Math.max(0.1, radius * 1.6);
+      const reach = Math.max(0.1, radius * 1.6, splash);
       for (let k = 0; k < this.targets.length; k++) {
         const m = this.targets[k];
         if (!m.alive || (team === 'ally' && m.faction !== 'monster')) continue;

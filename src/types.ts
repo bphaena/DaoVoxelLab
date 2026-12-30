@@ -352,6 +352,8 @@ export interface ProjectileSpec {
   radius: number;
   damage: number;
   craterRadius: number;
+  /** Blast reach on impact for shots that carve nothing (default: 1.6 x the crater radius). */
+  splashRadius?: number;
   color: number;
   life: number;
   explodeOnExpire?: boolean;

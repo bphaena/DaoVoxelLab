@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { NPC_HEIGHT, NPC_RADIUS, NpcBody, type BodyEvent } from '../src/npc/NpcBody';
+import { AGILE_HOP_REACH, NPC_HEIGHT, NPC_RADIUS, NpcBody, type BodyEvent } from '../src/npc/NpcBody';
+import { GUARD, GuardBrain, type GuardSense } from '../src/npc/GuardBrain';
+import { chaseStep, createPursuit } from '../src/npc/guardPursuit';
 import {
   findPath,
   isStandable,
@@ -755,5 +757,190 @@ describe('NpcBody on the town', () => {
     }
     if (BENCH) console.log(`fuzz (live, ${seeds.length} seeds) total`, JSON.stringify(total));
     expect(total.arrived).toBeGreaterThanOrEqual(seeds.length * 32 * 0.5);
+  });
+});
+
+// ---------------------------------------------------------------------------- Rule C: combat agility
+
+describe('NpcBody: combat agility on torn-up ground (Rule C)', () => {
+  const ROCKET = 4.2; // DEFAULT_TUNING.rocketBlastRadius
+
+  /** 64 x 32 x 32 arena with a flat stone floor 8 deep (feet y = 8), so craters have room to bite. */
+  function arena(): VoxelWorld {
+    const w = new VoxelWorld(64, 32, 32);
+    w.fill(0, 0, 0, 63, 7, 31, BlockId.Stone);
+    return w;
+  }
+  const G = 8;
+
+  function agileBody(world: VoxelWorld, at: Cell, agile = true): { paths: PathService; body: NpcBody } {
+    const paths = new PathService(world, { expansionsPerUpdate: 4000 });
+    const body = new NpcBody(world, paths);
+    body.agile = agile;
+    body.placeAt(at);
+    return { paths, body };
+  }
+
+  /** A rocket hit on the floor at (x, z): the crater the Qi Rocket really leaves. */
+  const rocket = (w: VoxelWorld, x: number, z: number, r = ROCKET) => w.carveSphere(x + 0.5, G - 0.08, z + 0.5, r);
+
+  /**
+   * A guard chasing a (standing) target, exactly as `Guards.ts` drives it. Returns when he was in
+   * spear reach, the longest he went without making ground, and how many hops he took.
+   */
+  function guardChase(world: VoxelWorld, paths: PathService, body: NpcBody, target: Cell, seconds: number, agile = true) {
+    const brain = new GuardBrain(), st = createPursuit();
+    const s: GuardSense = { dt: DT, mode: 'hostile', dist: 0, dy: 0, visible: true, airborne: false, onGround: true };
+    const tp = { x: target.x + 0.5, y: target.y, z: target.z + 0.5 };
+    let best = Infinity, sinceBest = 0, worstStall = 0, reached = -1;
+    for (let i = 0; i < Math.ceil(seconds / DT) && reached < 0; i++) {
+      paths.update();
+      chaseStep(world, body, brain, st, tp, { mode: 'hostile', dt: DT, airborne: false, slot: 0 }, s);
+      if (!agile) body.agile = false;
+      body.update(DT);
+      expect(bodyClear(world, body)).toBe(true);
+      const p = body.position;
+      const d = Math.hypot(p.x - tp.x, p.z - tp.z);
+      if (d < best - 0.3) {
+        best = d;
+        sinceBest = 0;
+      } else sinceBest += DT;
+      worstStall = Math.max(worstStall, sinceBest);
+      if (d <= GUARD.thrustReach + 0.5 && Math.abs(p.y - tp.y) <= 1.6) reached = (i + 1) * DT;
+    }
+    return { reached, worstStall, hops: body.stats.combatHops, leaps: st.leaps };
+  }
+
+  it('hops straight out of a 2-deep pit instead of waiting for the 6 s failsafe', () => {
+    const w = arena();
+    // A 3 x 3 pit, 2 deep: walls too high to step out of.
+    w.fill(20, G - 2, 14, 22, G - 1, 16, BlockId.Air);
+    const { paths, body } = agileBody(w, cell(21, G - 2, 15));
+    const goal = cell(40, G, 15);
+    expect(paths.solveSync(body.cell(), goal).reachable).toBe(false);
+    body.setGoal(goal);
+    const run = simulate(paths, body, 20, (ev) => hasEvent(ev, 'arrived'), () => expect(bodyClear(w, body)).toBe(true));
+    expect(run.done).toBe(true);
+    // 19 cells at 4 /s is ~5 s of walking: the pit cost him a hop, not a 6 s stall.
+    expect(run.t).toBeLessThan(7.5);
+    expect(body.stats.combatHops).toBeGreaterThanOrEqual(1);
+    expect(body.stats.teleports).toBe(0);
+
+    // A villager (not agile) in the same pit still waits for the old failsafe.
+    const slow = agileBody(w, cell(21, G - 2, 15), false);
+    slow.body.setGoal(goal);
+    const slowRun = simulate(slow.paths, slow.body, 20, (ev) => hasEvent(ev, 'arrived'));
+    expect(slow.body.stats.combatHops).toBe(0);
+    expect(slowRun.t).toBeGreaterThan(run.t + 4);
+  });
+
+  it('clears a 2-voxel gap (and a 1-voxel one) that cannot be walked around', () => {
+    for (const gap of [1, 2]) {
+      const w = arena();
+      // A trench right across the arena, wall to wall, far too deep to climb out of.
+      w.fill(30, 1, 0, 30 + gap - 1, G - 1, 31, BlockId.Air);
+      const { paths, body } = agileBody(w, cell(20, G, 15));
+      const goal = cell(42, G, 15);
+      expect(paths.solveSync(body.cell(), goal).reachable, `gap ${gap}`).toBe(false);
+      body.setGoal(goal);
+      const run = simulate(paths, body, 20, (ev) => hasEvent(ev, 'arrived'), () => {
+        expect(bodyClear(w, body)).toBe(true);
+        expect(body.position.y, `gap ${gap}: never falls in`).toBeGreaterThanOrEqual(G - 0.01);
+      });
+      expect(run.done, `gap ${gap}`).toBe(true);
+      expect(run.t, `gap ${gap}`).toBeLessThan(8);
+      expect(body.stats.combatHops, `gap ${gap}`).toBe(1);
+    }
+    expect(AGILE_HOP_REACH).toBeGreaterThanOrEqual(3.5); // a 2-voxel gap is 3 cells centre to centre
+    // Too wide (5 voxels): he does not try, and waits at the lip like anyone else.
+    const w = arena();
+    w.fill(30, 1, 0, 34, G - 1, 31, BlockId.Air);
+    const { paths, body } = agileBody(w, cell(20, G, 15));
+    body.setGoal(cell(42, G, 15));
+    // (5 s: before the 6 s anti-stuck failsafe, which is every body's last resort.)
+    const run = simulate(paths, body, 5, (ev) => hasEvent(ev, 'arrived'));
+    expect(run.done).toBe(false);
+    expect(body.stats.combatHops).toBe(0);
+    expect(body.position.x).toBeLessThan(30);
+  });
+
+  it('never hops through a wall: a blocked arc is refused', () => {
+    const w = arena();
+    w.fill(30, 1, 0, 31, G - 1, 31, BlockId.Air); // the 2-voxel trench again...
+    w.fill(32, G, 0, 32, G + 6, 31, BlockId.Stone); // ...with a wall along its far side
+    const { paths, body } = agileBody(w, cell(20, G, 15));
+    body.setGoal(cell(42, G, 15));
+    simulate(paths, body, 5, undefined, () => expect(bodyClear(w, body)).toBe(true));
+    expect(body.stats.combatHops).toBe(0);
+    expect(body.position.x).toBeLessThan(30);
+  });
+
+  it('(b) a chasing guard crosses a rocket crater without stalling', () => {
+    const w = arena();
+    // One Qi Rocket crater square on the line between guard and target.
+    expect(rocket(w, 30, 15).length).toBeGreaterThan(80);
+    const { paths, body } = agileBody(w, cell(12, G, 15));
+    const target = cell(48, G, 15);
+    const run = guardChase(w, paths, body, target, 12);
+    expect(run.reached).toBeGreaterThan(0);
+    // 36 voxels at a guard's sprint (7.6 /s) is under 5 s; the crater may cost a moment, no more.
+    expect(run.reached).toBeLessThan(7);
+    expect(run.worstStall).toBeLessThan(1.2);
+  });
+
+  it('a strip of ground torn up by rockets from wall to wall: the guard hops through, a plain walker is stuck', () => {
+    const build = () => {
+      const w = arena();
+      // Overlapping craters across the whole width, two rows deep: there is no way around.
+      for (let z = 2; z < 32; z += 5) rocket(w, 28, z);
+      for (let z = 4; z < 32; z += 5) rocket(w, 34, z);
+      return w;
+    };
+    const w = build();
+    const { paths, body } = agileBody(w, cell(10, G, 15));
+    const target = cell(52, G, 15);
+    const run = guardChase(w, paths, body, target, 15);
+    expect(run.reached).toBeGreaterThan(0);
+    expect(run.reached).toBeLessThan(10);
+    expect(run.worstStall).toBeLessThan(1.5);
+    expect(run.hops + run.leaps).toBeGreaterThanOrEqual(1);
+
+    // Control: the same chase with agility (and the leap) switched off stalls in the craters.
+    const w2 = build();
+    const plain = agileBody(w2, cell(10, G, 15), false);
+    const brain = new GuardBrain(), st = createPursuit();
+    const s: GuardSense = { dt: DT, mode: 'warned', dist: 0, dy: 0, visible: true, airborne: false, onGround: true };
+    const tp = { x: target.x + 0.5, y: target.y, z: target.z + 0.5 };
+    let reached = false;
+    for (let i = 0; i < Math.ceil(10 / DT); i++) {
+      plain.paths.update();
+      // 'warned' mode walks at the target but never leaps or strikes: pure legwork.
+      chaseStep(w2, plain.body, brain, st, tp, { mode: 'warned', dt: DT, airborne: false, slot: 0 }, s);
+      plain.body.agile = false;
+      plain.body.update(DT);
+      if (Math.hypot(plain.body.position.x - tp.x, plain.body.position.z - tp.z) < 4) reached = true;
+    }
+    expect(reached).toBe(false);
+  });
+
+  it('a goblin-style chaser knocked into a crater climbs straight back out after its target', () => {
+    const w = arena();
+    rocket(w, 30, 15);
+    // Dropped in the bottom of the crater (as a knockback would leave it).
+    const floor = nearestStandable(w, 30, G - 4, 15, 3)!;
+    expect(floor.y).toBeLessThanOrEqual(G - 2);
+    const { paths, body } = agileBody(w, floor);
+    const target = cell(44, G, 15);
+    // Re-aimed twice a second, like every chaser (this used to reset the watchdog forever).
+    let t = 0, arrived = -1;
+    for (let i = 0; i < Math.ceil(10 / DT) && arrived < 0; i++, t += DT) {
+      if (i % 15 === 0) body.setGoal(target, { arriveRadius: 1 });
+      paths.update();
+      body.update(DT);
+      expect(bodyClear(w, body)).toBe(true);
+      if (Math.hypot(body.position.x - 44.5, body.position.z - 15.5) < 1.5 && body.position.y >= G - 0.01) arrived = t;
+    }
+    expect(arrived).toBeGreaterThan(0);
+    expect(arrived).toBeLessThan(6);
   });
 });

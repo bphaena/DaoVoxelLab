@@ -16,6 +16,15 @@
  *            to the nearest standable cell that still has a path to the goal (else a fallback
  *            cell). A body trapped in a small pocket (pit, entombed doorway) counts as stuck.
  *
+ * Rule C — combat agility (`agile` bodies only: fighting guards, goblin raiders). Torn-up ground
+ *   must never stall a fight, so an agile body does not wait for the watchdog:
+ *     - its route is a long detour around a hole it could clear in one hop (a rocket crater, a
+ *       1-2 voxel gap): it hops straight across to the path cell on the far side;
+ *     - it cannot walk to its goal at all (it is in a pit with 2-high walls, or the goal is
+ *       across a trench): it walks as near as it can, then hops out / across to the best cell
+ *       within reach, preferring one that has a route to the goal.
+ *   A hop needs a clear up-over-down arc and each one must bring the body nearer its goal.
+ *
  * Bodies never collide with each other or with the player.
  */
 import type { Vector3 } from 'three';
@@ -80,6 +89,15 @@ const UNSTUCK_CANDIDATES = 5;
 const UNSTUCK_MAX_EXPANSIONS = 6000;
 const FALL_EVENT_HEIGHT = 2.5;
 const KNOCK_FRICTION = 6;
+/** Rule C: horizontal reach of a combat hop (clears a 2-3 voxel gap, diagonals included), and how far up / down. */
+export const AGILE_HOP_REACH = 4.6;
+export const AGILE_HOP_UP = 3;
+export const AGILE_HOP_DOWN = 4;
+const AGILE_HOP_COOLDOWN = 0.7;
+/** A hop across is worth it when it saves at least this many cells of walking (and at least half the way). */
+const AGILE_SHORTCUT_SAVING = 4;
+const AGILE_POCKET_CELLS = 700;
+const AGILE_MAX_EXPANSIONS = 2500;
 
 export class NpcBody {
   /** Feet centre (logical / physical position). */
@@ -94,12 +112,21 @@ export class NpcBody {
   airSteer = false;
   /** Set by the owner. When false ("off-screen") unstuck hops are instant. */
   visible = true;
+  /** Rule C: a fighter. Hops out of pits and across craters / gaps at once instead of stalling. */
+  agile = false;
+  /**
+   * Outcome of the latest route search (kept across `setGoal`, so a chaser that re-aims twice a
+   * second still knows): can the goal be walked to, and how much longer than a straight line
+   * the walk is (cells). `none` until the first answer.
+   */
+  planState: 'none' | 'reachable' | 'unreachable' = 'none';
+  planDetour = 0;
   goal: Cell | null = null;
   state: 'idle' | 'moving' | 'waiting' = 'idle';
   /** Horizontal speed actually achieved last update (drives the walk animation). */
   walkSpeed = 0;
   /** Counters for debug / tests. */
-  readonly stats = { replans: 0, sidesteps: 0, hops: 0, teleports: 0, falls: 0, blocked: 0 };
+  readonly stats = { replans: 0, sidesteps: 0, hops: 0, teleports: 0, falls: 0, blocked: 0, combatHops: 0 };
 
   private readonly pos = new Vec();
   private readonly vel = new Vec();
@@ -142,6 +169,8 @@ export class NpcBody {
   private wasOnGround = true;
   private plannedDrop = false;
   private airPlanned = false;
+
+  private agileCd = 0;
 
   // visual hop
   private hopT = 0;
@@ -237,15 +266,16 @@ export class NpcBody {
   /**
    * Qi-hop to a cell: the physical body moves there at once; `renderPosition` shows a 0.4 s
    * arc (instant when `visible` is false). Also what the owner calls on a sim `forceArrive`.
+   * `seconds` stretches the arc for a long leap.
    */
-  hopTo(cell: Cell): void {
+  hopTo(cell: Cell, seconds = HOP_SECONDS): void {
     const target = nearestStandable(this.world, cell.x, cell.y, cell.z, 3) ?? cell;
     this.hopFrom.set(this.pos.x, this.pos.y, this.pos.z);
     this.pos.set(target.x + 0.5, target.y, target.z + 0.5);
     this.vel.set(0, 0, 0);
     this.knock.set(0, 0, 0);
     depenetrate(this.world, this.pos as unknown as Vector3, NPC_RADIUS, NPC_HEIGHT);
-    this.hopDur = this.visible ? HOP_SECONDS : 0;
+    this.hopDur = this.visible ? Math.max(0.05, seconds) : 0;
     this.hopT = 0;
     this.wasOnGround = true;
     this.airborneFromY = this.pos.y;
@@ -275,6 +305,7 @@ export class NpcBody {
     if (dt > 0.1) dt = 0.1;
     const world = this.world;
 
+    if (this.agileCd > 0) this.agileCd -= dt;
     // A hop in progress: the body is parked at its destination until the arc has played.
     if (this.hopping) {
       this.hopT += dt;
@@ -478,6 +509,12 @@ export class NpcBody {
     this.pathReachable = r.reachable;
     this.pathExhausted = r.exhausted;
     this.pathIndex = 0;
+    this.planState = r.reachable ? 'reachable' : 'unreachable';
+    if (r.reachable && cells.length > 0) {
+      const a = cells[0], b = cells[cells.length - 1];
+      const dx = Math.abs(b.x - a.x), dz = Math.abs(b.z - a.z);
+      this.planDetour = Math.max(0, r.cost - (Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz)));
+    } else this.planDetour = 0;
     // Skip the first cell when we are already (nearly) on it, so a replan never backtracks.
     if (cells.length > 1) {
       const c = cells[0];
@@ -492,6 +529,7 @@ export class NpcBody {
       // The goal may have been snapped to a nearby standable cell: walk to that one.
       if (cells.length > 0) this.target = cells[cells.length - 1];
       if (this.pathIndex >= cells.length) this.pathFinished();
+      else if (this.agile && this.shortcutHop()) return;
     } else {
       // Stuck for real (Rule B) when the body is confined to a small pocket, or when it was
       // knocked off its path (fell into a pit, popped out of a solid) and cannot get back.
@@ -525,6 +563,8 @@ export class NpcBody {
         return;
       }
     }
+    // Rule C: a fighter at the end of what it can walk hops out of the pit / across the gap.
+    if (this.agile && this.state === 'moving' && this.escapeHop()) return;
     this.state = 'waiting';
     this.retryTimer = RETRY_PERIOD;
     if (!this.blockedEmitted && this.goal) {
@@ -532,6 +572,119 @@ export class NpcBody {
       this.stats.blocked++;
       this.events.push({ type: 'blocked', at: this.cell(), goal: this.goal, trapped: this.trapped });
     }
+  }
+
+  // ------------------------------------------------------------------------ Rule C: combat hops
+
+  /**
+   * Is there room to hop from the body's feet to `to`: straight up, across at the apex, and down
+   * onto the cell? (Conservative: an arc that would clip a lip or a ceiling is refused.)
+   */
+  private hopClear(to: Cell): boolean {
+    const world = this.world;
+    const x0 = this.pos.x, z0 = this.pos.z, x1 = to.x + 0.5, z1 = to.z + 0.5;
+    const apex = Math.max(this.pos.y, to.y) + 1;
+    if (!boxFree(world, x0, this.pos.y + 0.05, z0, NPC_RADIUS, apex + NPC_HEIGHT - this.pos.y - 0.05)) return false;
+    if (!boxFree(world, x1, to.y, z1, NPC_RADIUS, apex + NPC_HEIGHT - to.y)) return false;
+    const d = Math.hypot(x1 - x0, z1 - z0);
+    const n = Math.max(1, Math.ceil(d / 0.45));
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      if (!boxFree(world, x0 + (x1 - x0) * t, apex, z0 + (z1 - z0) * t, NPC_RADIUS, NPC_HEIGHT)) return false;
+    }
+    return true;
+  }
+
+  private inHopRange(c: Cell): boolean {
+    const d = Math.hypot(c.x + 0.5 - this.pos.x, c.z + 0.5 - this.pos.z);
+    const dy = c.y - this.pos.y;
+    return d <= AGILE_HOP_REACH && dy <= AGILE_HOP_UP + 0.01 && dy >= -AGILE_HOP_DOWN - 0.01;
+  }
+
+  private combatHop(to: Cell): void {
+    this.agileCd = AGILE_HOP_COOLDOWN;
+    this.stats.combatHops++;
+    this.events.push({ type: 'unstuck', kind: 'hop', to });
+    this.hopTo(to);
+  }
+
+  /**
+   * The route is fine but winds around a hole (crater, gap, pit rim) that one hop clears: jump
+   * to the path cell on the far side. Called with a fresh reachable path.
+   */
+  private shortcutHop(): boolean {
+    const path = this.path;
+    if (!path || this.agileCd > 0 || !this.onGround) return false;
+    let walked = 0, best = -1;
+    let px = this.pos.x, pz = this.pos.z;
+    for (let i = this.pathIndex; i < path.length; i++) {
+      const c = path[i];
+      walked += Math.hypot(c.x + 0.5 - px, c.z + 0.5 - pz);
+      px = c.x + 0.5;
+      pz = c.z + 0.5;
+      if (walked > AGILE_HOP_REACH * 6) break;
+      const d = Math.hypot(px - this.pos.x, pz - this.pos.z);
+      if (d < 1.9 || !this.inHopRange(c)) continue;
+      if (walked - d >= AGILE_SHORTCUT_SAVING && walked >= d * 2) best = i;
+    }
+    // Furthest worthwhile cell first; settle for a nearer one if the arc to it is blocked.
+    for (let i = best; i >= this.pathIndex && i >= 0; i--) {
+      const c = path[i];
+      const d = Math.hypot(c.x + 0.5 - this.pos.x, c.z + 0.5 - this.pos.z);
+      if (d < 1.9 || !this.inHopRange(c) || !this.hopClear(c)) continue;
+      this.combatHop(c);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The goal cannot be walked to and the body stands as near as its feet will take it: hop to
+   * the best cell in reach that it could NOT have walked to (up out of the pit, over the gap).
+   * A cell with a route to the goal wins; failing that, the one nearest the goal, as long as it
+   * is a real gain. Returns false when no hop helps (the owner / watchdog take over).
+   */
+  private escapeHop(): boolean {
+    const goal = this.target ?? this.goal;
+    if (!goal || this.agileCd > 0 || !this.onGround) return false;
+    const world = this.world;
+    const here = this.cell();
+    const sx = world.sizeX, sxz = world.sizeX * world.sizeZ;
+    const pocket = this.flood(here, AGILE_POCKET_CELLS);
+    const metric = (x: number, y: number, z: number): number => {
+      const dx = Math.abs(goal.x - x), dz = Math.abs(goal.z - z);
+      return Math.max(dx, dz) + (Math.SQRT2 - 1) * Math.min(dx, dz) + Math.abs(goal.y - y) * 0.9;
+    };
+    const now = metric(here.x, here.y, here.z);
+    const cands: { c: Cell; m: number }[] = [];
+    const R = Math.ceil(AGILE_HOP_REACH);
+    for (let dy = -AGILE_HOP_DOWN; dy <= AGILE_HOP_UP; dy++)
+      for (let dz = -R; dz <= R; dz++)
+        for (let dx = -R; dx <= R; dx++) {
+          const c = { x: here.x + dx, y: here.y + dy, z: here.z + dz };
+          if (!isStandable(world, c.x, c.y, c.z) || pocket.has(c.x + c.z * sx + c.y * sxz) || !this.inHopRange(c)) continue;
+          const m = metric(c.x, c.y, c.z);
+          // Out of a pit any way is a gain; otherwise the hop must close the distance.
+          if (m > now - 1 && !this.trapped) continue;
+          cands.push({ c, m });
+        }
+    if (cands.length === 0) return false;
+    cands.sort((a, b) => a.m - b.m || a.c.y - b.c.y || a.c.x - b.c.x || a.c.z - b.c.z);
+    let fallback: Cell | null = null;
+    let tries = 0;
+    for (let i = 0; i < cands.length && tries < 4; i++) {
+      const c = cands[i].c;
+      if (!this.hopClear(c)) continue;
+      tries++;
+      if (!fallback && cands[i].m <= now - 1) fallback = c;
+      if (this.paths.solveSync(c, goal, { maxExpansions: AGILE_MAX_EXPANSIONS, cache: false }).reachable) {
+        this.combatHop(c);
+        return true;
+      }
+    }
+    if (!fallback) return false;
+    this.combatHop(fallback);
+    return true;
   }
 
   /** Distance-to-goal measure used by the pathfinder for partial results (octile + height). */
