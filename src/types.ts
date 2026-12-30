@@ -12,6 +12,7 @@ import type { Input } from './core/Input';
 import type { AudioSystem } from './core/Audio';
 import type { EventBus } from './core/Events';
 import type { RegionManifest } from './voxel/RegionGenerator';
+import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
 import type { PropField } from './voxel/props/field';
 
@@ -228,8 +229,13 @@ export interface IVoxelSystem {
   readonly prefabs: IPrefabRegistry;
   readonly fx: IEffects;
   readonly landmarks: TownLandmarks;
-  /** Places, resource nodes, patrol route and the cave of the generated region. */
+  /**
+   * Places, resource nodes, patrol route and the cave of the settlement the game embodies
+   * (Emerald Hollow): the same object as `realm.home`.
+   */
   readonly manifest: RegionManifest;
+  /** The whole generated realm: every settlement, the Trade Road, the wilds. */
+  readonly realm: WorldManifest;
   /**
    * The micro-prop furniture (same object as `manifest.props`). Props shatter only inside
    * `explode`; the hammer and the village builders restore them; `resetTown` restores all.

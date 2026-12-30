@@ -3,14 +3,18 @@
  * Everything here runs headless: no three.js scene, no DOM.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { findPath, isStandable, nearestStandable, type Cell } from '../src/npc/Pathfinder';
+import { findPath, isStandable, moveLegal, nearestStandable, type Cell } from '../src/npc/Pathfinder';
 import { defaultLayout } from '../src/sim/layout';
 import { BlockId, SOLID } from '../src/voxel/blocks';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { generateRegion, type RegionManifest } from '../src/voxel/RegionGenerator';
 import { MEADOWS, terrainHeight } from '../src/voxel/Terrain';
 import { FEET, GROUND_Y } from '../src/voxel/TownGenerator';
+import { riverX } from '../src/voxel/RealmTerrain';
+import { MILEPOST_EVERY } from '../src/voxel/TradeRoad';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
+import { generateWorld } from '../src/voxel/WorldGenerator';
+import { buildRealm, glowVoxels, type Realm } from './helpers/realmWorld';
 
 function fnv(data: Uint8Array): number {
   let h = 0x811c9dc5;
@@ -464,3 +468,267 @@ describe('diff restore', () => {
     expect(world.restore(pristine, { diff: true })).toBe(0);
   });
 });
+
+// ============================================================================ the realm
+//
+// The one 768 x 64 x 384 world of the default WorldSpec: Emerald Hollow where it always stood,
+// the Trade Road east to the Redstone gate, the wilds between.
+
+describe('the realm', () => {
+  let r: Realm;
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+  beforeAll(() => {
+    r = buildRealm();
+  });
+
+  /** Flood of every cell a walker can get to from `from`, over the columns `allowed` admits. */
+  function flood(from: Cell[], allowed: (x: number, z: number, y: number) => boolean): Set<number> {
+    const w = r.world;
+    const seen = new Set<number>();
+    const queue: Cell[] = [];
+    for (const c of from) {
+      if (!isStandable(w, c.x, c.y, c.z) || seen.has(w.index(c.x, c.y, c.z))) continue;
+      seen.add(w.index(c.x, c.y, c.z));
+      queue.push(c);
+    }
+    for (let q = 0; q < queue.length; q++) {
+      const a = queue[q];
+      for (const [dx, dz] of DIRS)
+        for (let dy = 1; dy >= -3; dy--) {
+          const b = { x: a.x + dx, y: a.y + dy, z: a.z + dz };
+          if (!w.inBounds(b.x, b.y, b.z) || !allowed(b.x, b.z, b.y) || seen.has(w.index(b.x, b.y, b.z))) continue;
+          if (!moveLegal(w, a, b)) continue;
+          seen.add(w.index(b.x, b.y, b.z));
+          queue.push(b);
+        }
+    }
+    return seen;
+  }
+
+  it('is the size the spec names, sealed, and generated inside the load budget', () => {
+    const { world, spec, ms } = r;
+    expect([world.sizeX, world.sizeY, world.sizeZ]).toEqual([spec.size.x, spec.size.y, spec.size.z]);
+    expect(world.sealed).toBe(true);
+    expect(world.editedChunks()).toEqual([]);
+    // Budget on an idle machine: 1.5 s. The suite runs files in parallel, so allow headroom here.
+    expect(ms).toBeLessThan(6000);
+    const stats = world.stats();
+    expect(stats.residentBytes).toBeLessThan(16 * 1024 * 1024);
+    expect(stats.pristineBytes).toBeLessThan(4 * 1024 * 1024);
+  });
+
+  it('refuses a world that is not the size the spec names', () => {
+    const small = new VoxelWorld(256, 64, 256);
+    expect(() => buildRealmInto(small)).toThrow(/spec wants/);
+  });
+
+  it('gives every prefab a name of its own', () => {
+    const names = r.prefabs.prefabs.map((p) => p.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of r.m.road.prefabs) expect(r.prefabs.findByName(name), name).toBeTruthy();
+    expect(r.m.road.prefabs.filter((n) => /^Trade Road · segment \d+$/.test(n)).length).toBeGreaterThanOrEqual(18);
+    expect(r.prefabs.prefabs.every((p) => r.prefabs.integrity(p.id) === 1)).toBe(true);
+  });
+
+  it('covers the whole map with ground tiles', () => {
+    const { world, prefabs } = r;
+    for (let z = 5; z < world.sizeZ; z += 11)
+      for (let x = 5; x < world.sizeX; x += 11) {
+        // Deep rock: below any crop, tree or stream, which the node stage and the water leave unowned.
+        expect(prefabs.prefabAt(x, 2, z), `ground at ${x},${z} is owned`).toBeTruthy();
+      }
+    expect(prefabs.findByName('Jade Serpent Valley #1')!.kind).toBe('wild');
+    expect(prefabs.findByName('South Downs #1')!.kind).toBe('wild');
+  });
+
+  it('paves the Trade Road exactly along its polyline, five wide', () => {
+    const { world, m } = r;
+    const road = m.road;
+    expect(road.centre.length).toBe(Math.floor(road.road.length) + 1);
+    const first = road.road.polyline[0], last = road.road.polyline[road.road.polyline.length - 1];
+    expect(road.centre[0]).toMatchObject({ x: first.x, z: first.z });
+    expect(Math.hypot(road.centre[road.centre.length - 1].x - last.x, road.centre[road.centre.length - 1].z - last.z)).toBeLessThan(1.5);
+    const PAVING = new Set<number>([BlockId.Cobble, BlockId.CobbleMossy, BlockId.Stone, BlockId.WoodPlank, BlockId.WoodDark, BlockId.Dirt, BlockId.RedSand, BlockId.Grass]);
+    let cobble = 0;
+    for (const c of road.centre) {
+      expect(isStandable(world, c.x, c.y, c.z), `centre ${c.x},${c.y},${c.z}`).toBe(true);
+      const top = world.getBlock(c.x, c.y - 1, c.z);
+      expect(PAVING.has(top), `paving ${top} at ${c.x},${c.z}`).toBe(true);
+      if (top === BlockId.Cobble || top === BlockId.CobbleMossy || top === BlockId.Stone) cobble++;
+      expect(r.prefabs.prefabAt(c.x, c.y - 1, c.z), `road at ${c.x},${c.z} is a prefab`).toBeTruthy();
+    }
+    expect(cobble / road.centre.length).toBeGreaterThan(0.85);
+    for (const w of road.waypoints) expect(Math.hypot(w.cell.x - road.road.polyline.find((p) => p.name === w.name)!.x, w.cell.z - road.road.polyline.find((p) => p.name === w.name)!.z)).toBeLessThan(1.5);
+  });
+
+  it('never steps more than one voxel along the centre line, nor across the width a cart needs', () => {
+    const { world, m } = r;
+    const c = m.road.centre;
+    for (let i = 1; i < c.length; i++) {
+      expect(Math.abs(c[i].y - c[i - 1].y), `step at s=${i} (${c[i].x},${c[i].z})`).toBeLessThanOrEqual(1);
+      // A 2-wide cart: the cells either side of the line are road too, within a step of it.
+      const dx = c[i].x - c[i - 1].x, dz = c[i].z - c[i - 1].z;
+      if (dx === 0 && dz === 0) continue;
+      const len = Math.hypot(dx, dz);
+      for (const side of [-1, 1]) {
+        const x = c[i].x + Math.round((-dz / len) * side), z = c[i].z + Math.round((dx / len) * side);
+        const y = [c[i].y, c[i].y - 1, c[i].y + 1].find((yy) => isStandable(world, x, yy, z));
+        expect(y, `cross step at s=${i} (${x},${z})`).toBeDefined();
+      }
+    }
+    // Treads are long: the road never climbs faster than one voxel in three.
+    for (let i = 3; i < c.length; i++) expect(Math.abs(c[i].y - c[i - 3].y), `grade at s=${i}`).toBeLessThanOrEqual(1);
+  });
+
+  it('joins the two gates by a walkable route that never leaves the road', () => {
+    const { world, m } = r;
+    const sx = world.sizeX;
+    const c = m.road.centre;
+    const onRoad = flood([c[0]], (x, z) => m.road.footprint.has(x + z * sx));
+    for (const cell of c) expect(onRoad.has(world.index(cell.x, cell.y, cell.z)), `centre ${cell.x},${cell.z} reached along the road`).toBe(true);
+    // And the pathfinder finds its own way from gate to gate.
+    const path = findPath(world, c[0], c[c.length - 1], { maxExpansions: 600000 });
+    expect(path.reachable).toBe(true);
+    // From the plaza of Emerald Hollow to the far gate, too.
+    expect(findPath(world, m.home.places.plaza.arrive, c[c.length - 1], { maxExpansions: 600000 }).reachable).toBe(true);
+  });
+
+  it('crosses the Jade Serpent River only at the Serpent Bridge', () => {
+    const { world, m, prefabs } = r;
+    const bridge = m.road.bridge!;
+    expect(bridge.name).toBe('Serpent Bridge');
+    const info = prefabs.findByName(bridge.name)!;
+    expect(info.kind).toBe('structure');
+    // The deck is dry, railed and carries the centre line over the water.
+    const over = m.road.centre.filter((c) => world.getBlock(c.x, c.y - 2, c.z) === BlockId.Air || world.getBlock(c.x, c.y - 2, c.z) === BlockId.Water);
+    expect(over.length).toBeGreaterThanOrEqual(5);
+    for (const c of over) expect(prefabs.prefabAt(c.x, c.y - 1, c.z)).toBe(info);
+
+    const BAND = 30;
+    const start: Cell[] = [];
+    for (let z = 1; z < world.sizeZ - 1; z++) {
+      const x = Math.round(riverX(z)) - 12;
+      start.push({ x, y: world.surfaceY(x, z), z });
+    }
+    const inBand = (x: number, z: number) => Math.abs(x - riverX(z)) <= BAND;
+    /** How many reached cells lie on the east bank. */
+    const east = (seen: Set<number>): number => {
+      let n = 0;
+      for (const i of seen) {
+        const x = i % world.sizeX, z = Math.floor(i / world.sizeX) % world.sizeZ;
+        if (x > riverX(z) + 6) n++;
+      }
+      return n;
+    };
+    expect(world.index(5, 0, 7)).toBe(5 + 7 * world.sizeX); // the decoding above
+    // With the bridge standing the east bank is reached; with its deck out of bounds, not one cell of it.
+    expect(east(flood(start, inBand))).toBeGreaterThan(3000);
+    expect(east(flood(start, (x, z, y) => inBand(x, z) && prefabs.prefabAt(x, y - 1, z) !== info))).toBe(0);
+  });
+
+  it('marks every named waypoint and lights the road with mileposts', () => {
+    const { world, m, prefabs } = r;
+    const byName = new Map(m.road.waypoints.map((w) => [w.name, w]));
+    for (const name of ["Field's End", 'Meadow Turn', 'Ridge Foot Bend', 'Border Stone', 'Serpent Bridge', 'Milestone Wood', 'Gorge Mouth']) {
+      const w = byName.get(name)!;
+      expect(w, name).toBeTruthy();
+      expect(w.prefab, `${name} set-piece`).toBeTruthy();
+      const info = prefabs.findByName(w.prefab!)!;
+      expect(info.kind).toBe('structure');
+      expect(info.totalVoxels).toBeGreaterThan(6);
+      // Beside the road, not on it.
+      expect(Math.hypot((info.min.x + info.max.x) / 2 - w.cell.x, (info.min.z + info.max.z) / 2 - w.cell.z)).toBeLessThan(12);
+    }
+    expect(Math.abs(byName.get('Border Stone')!.s - m.road.road.borderS)).toBeLessThan(1);
+    expect(m.road.mileposts.length).toBeGreaterThanOrEqual(Math.floor(m.road.road.length / MILEPOST_EVERY) - 5);
+    for (const p of m.road.mileposts) expect(world.getBlock(p.x, p.y, p.z)).toBe(BlockId.Lantern);
+  });
+
+  it("stands Emerald Hollow's caravan yard beside the South Road", () => {
+    const { world, m, prefabs } = r;
+    const site = m.home.layout.caravanYard!;
+    const yard = m.home.caravanYard!;
+    expect(yard.name).toBe(site.name);
+    const info = prefabs.findByName(site.name)!;
+    expect(info.kind).toBe('structure');
+    expect(info.min.x).toBeGreaterThanOrEqual(site.rect.x0);
+    expect(info.max.x).toBeLessThanOrEqual(site.rect.x1);
+    expect(info.min.z).toBeGreaterThanOrEqual(site.rect.z0);
+    expect(info.max.z).toBeLessThanOrEqual(site.rect.z1);
+    // Floor flush with the street, door on the road side.
+    expect(yard.door.y).toBe(FEET);
+    expect(isStandable(world, yard.door.x, yard.door.y, yard.door.z)).toBe(true);
+    expect(yard.arrive.y).toBe(FEET);
+    for (const cell of [yard.door, yard.arrive, ...Object.values(yard.spots)]) {
+      expect(findPath(world, m.home.places.plaza.arrive, cell, { maxExpansions: 200000 }).reachable, `${cell.x},${cell.y},${cell.z}`).toBe(true);
+    }
+    // No building of the Hollow stands where the yard does.
+    for (const p of prefabs.prefabs) {
+      if (p.kind !== 'structure' || p === info || p.name.startsWith('Trade Road')) continue;
+      const apart = p.max.x < site.rect.x0 || p.min.x > site.rect.x1 || p.max.z < site.rect.z0 || p.min.z > site.rect.z1;
+      expect(apart, `${p.name} overlaps the caravan yard`).toBe(true);
+    }
+  });
+
+  it('stays inside the glow budget, town by town and on the road', () => {
+    const { m, spec } = r;
+    const glow = glowVoxels(r.world);
+    // One town's worth of halos per settlement (the standalone region's bound), and a few
+    // dozen points of light for all the road between them: a lamp every 48 voxels, the
+    // bridge posts and the waypoints.
+    const TOWN = 1024, ROAD = 64;
+    const inTown = spec.settlements.map((s) => glow.filter((g) => g.x >= s.layout.bounds.x0 && g.x <= s.layout.bounds.x1 && g.z >= s.layout.bounds.z0 && g.z <= s.layout.bounds.z1).length);
+    for (const n of inTown) expect(n).toBeLessThan(TOWN);
+    expect(inTown[0]).toBeGreaterThan(150);
+    const outside = glow.length - inTown.reduce((a, b) => a + b, 0);
+    expect(outside).toBeGreaterThanOrEqual(m.road.mileposts.length);
+    expect(outside).toBeLessThan(ROAD);
+    expect(glow.length).toBeLessThan(TOWN * spec.settlements.length);
+  });
+
+  it('builds every resource node of the home settlement', () => {
+    const { world, m } = r;
+    const home = m.home;
+    expect(m.settlements[0]).toBe(home);
+    expect(home.props).toBe(m.props);
+    expect(home.nodes.plots.length).toBe(home.layout.plots.length);
+    expect(home.nodes.plots.length).toBe(12);
+    expect(home.nodes.trees.length).toBe(home.layout.trees.length);
+    expect(home.nodes.veins.length).toBe(home.layout.veins.length);
+    for (const v of home.nodes.veins) for (const c of v.cells) expect(world.getBlock(c.x, c.y, c.z)).toBe(BlockId.IronOre);
+    expect(home.name).toBe('Emerald Hollow');
+    expect(home.places.mine.name).toBe('Hollow Quarry');
+  });
+
+  it('puts every sampled prefab back after damage', () => {
+    const { world, prefabs, m } = r;
+    const sample = prefabs.prefabs.filter((p, i) => i % 9 === 0 || m.road.prefabs.includes(p.name) || p.name === m.home.caravanYard!.name);
+    expect(sample.length).toBeGreaterThan(60);
+    for (const p of sample) {
+      // An owned voxel near the middle of the prefab.
+      let hit: Cell | null = null;
+      const cx = (p.min.x + p.max.x) >> 1, cz = (p.min.z + p.max.z) >> 1;
+      search: for (let rad = 0; rad <= 16; rad++)
+        for (let z = Math.max(p.min.z, cz - rad); z <= Math.min(p.max.z, cz + rad); z++)
+          for (let x = Math.max(p.min.x, cx - rad); x <= Math.min(p.max.x, cx + rad); x++)
+            for (let y = p.max.y; y >= p.min.y; y--)
+              if (prefabs.prefabAt(x, y, z) === p && world.getBlock(x, y, z) !== BlockId.Air) {
+                hit = { x, y, z };
+                break search;
+              }
+      expect(hit, `${p.name} owns a voxel`).toBeTruthy();
+      world.carveSphere(hit!.x, hit!.y, hit!.z, 3);
+      expect(prefabs.integrity(p.id), `${p.name} damaged`).toBeLessThan(1);
+    }
+    prefabs.repairAll();
+    for (const p of prefabs.prefabs) expect(prefabs.integrity(p.id), `${p.name} repaired`).toBe(1);
+    for (const s of m.settlements) s.nodes.reapplyAll();
+    world.restoreBox({ x: 0, y: 0, z: 0 }, { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 });
+    expect(world.editedChunks()).toEqual([]);
+  });
+});
+
+function buildRealmInto(world: VoxelWorld): void {
+  generateWorld(world, new PrefabRegistry(world));
+}

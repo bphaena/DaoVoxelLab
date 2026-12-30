@@ -203,7 +203,7 @@ nnnnnnnnnnnnnnnnnnn^^^^^^^^^^^^^     T logging woods      " wheat plots
 | `farmstead`, `lodge`, `bunkhouse` | three one-storey cottages (new) | (115,218) · (55,120) · (200,190) | homes for farmers / woodcutters / miners |
 | `farm` | 12 wheat plots, 10×6 each | x92–126 and x132–166, rows z192–197 and z201–206 | either side of the south road |
 | `woods` | Whispering Pine Wood | x6–58, z92–188 | 36 pines + 8 bamboo clumps as resource nodes |
-| `mine` | Redstone Quarry | cliff face x216–222, z150–200 | 6 veins × 16 `IronOre`, one stepped terrace |
+| `mine` | Hollow Quarry | cliff face x216–222, z150–200 | 6 veins × 16 `IronOre`, one stepped terrace |
 | `cave` | Hollow of the Stone Guardian | mouth (196,10,62), interior x198–250, z6–66 | §2.5 |
 
 New lanes: **Craft Row** (z180–182, x104–192) continuing east as **Mine Road** to x214; **Woodcutters' Lane** (z119–121) west from the west street through a new small **West Gate** paifang at (66,120); **South Road** (x125–131) from the gate to z230; **Pilgrim's Path** from the scripture-hall lane to the cave mouth.

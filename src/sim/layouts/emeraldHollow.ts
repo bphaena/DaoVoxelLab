@@ -64,7 +64,7 @@ const PLACES: PlaceLayout[] = [
   { id: 'bunkhouse', name: "Miners' Bunkhouse", x: 201, z: 184, rect: BUNKHOUSE_RECT, door: 'N' },
   { id: 'farm', name: 'Wheat Fields', x: 128, z: 199 },
   { id: 'woods', name: 'Whispering Pine Wood', x: 44, z: 120 },
-  { id: 'mine', name: 'Redstone Quarry', x: 208, z: 181 },
+  { id: 'mine', name: 'Hollow Quarry', x: 208, z: 181 },
   { id: 'plaza', name: 'Central Plaza', x: 128, z: 140 },
   { id: 'gate', name: 'South Gate', x: 128, z: 181 },
 ];

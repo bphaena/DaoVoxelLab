@@ -24,6 +24,31 @@ import type { VoxelWorld } from './VoxelWorld';
 /** What furnish reads from the manifest (the full RegionManifest fits). */
 export type FurnishInput = Pick<RegionManifest, 'places' | 'landmarks' | 'patrol' | 'cave' | 'board' | 'chiefSpot' | 'turnIn'>;
 
+/**
+ * One piece of furniture for somewhere other than Emerald Hollow's hand-dressed rooms: a prop
+ * and the places it may go, best first. Each candidate is the min corner of the prop's voxel
+ * footprint (feet y). The first one that passes the placement checks is used.
+ */
+export interface FurnishRequest {
+  prop: string;
+  at: readonly Vec3i[];
+  /** Quarter turns clockwise from above: 0 faces south, 1 west, 2 north, 3 east. */
+  rot?: PropRotation;
+  variant?: string;
+  tag?: string;
+  /** Sim PlaceId, or null. */
+  place: string | null;
+  /** Name of the prefab that owns the prop (its builders restore it), or null. */
+  prefab: string | null;
+}
+
+/** The furniture of another settlement or site, dressed after Emerald Hollow's rooms. */
+export interface FurnishExtra {
+  /** Feet cells somebody is sent to stand on there: furniture never takes one. */
+  reserved: readonly Vec3i[];
+  requests: readonly FurnishRequest[];
+}
+
 /** Feet y on a building's plank floor. */
 const IN = 10;
 /** Feet y on the street / the dojo yard. */
@@ -263,8 +288,10 @@ function reservedCells(world: VoxelWorld, m: FurnishInput): Set<number> {
   add(m.landmarks.skyMasterSpot);
   // Master Shen waits 8 west of the dojo's centre.
   add({ x: m.landmarks.dojoCenter.x - 8, y: m.landmarks.dojoCenter.y, z: m.landmarks.dojoCenter.z });
-  for (const c of m.cave.chambers) c.spawns.forEach(add);
-  add(m.cave.hallEntry);
+  if (m.cave) {
+    for (const c of m.cave.chambers) c.spawns.forEach(add);
+    add(m.cave.hallEntry);
+  }
   add(JAIL.cell);
   add(JAIL.front);
   add(COURT.bench);
@@ -317,8 +344,13 @@ export const furnishRejects = (field: PropField): readonly string[] => rejects.g
  * Place the village's furniture and return the live field (Barrier cells already laid).
  * Call after every prefab is registered: props look up the prefab that owns them by name.
  */
-export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: FurnishInput): PropField {
+export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: FurnishInput, more: readonly FurnishExtra[] = []): PropField {
   const reserved = reservedCells(world, manifest);
+  for (const extra of more)
+    for (const c of extra.reserved) {
+      reserved.add(world.index(c.x, c.y, c.z));
+      reserved.add(world.index(c.x, c.y + 1, c.z));
+    }
   const seeds: PropSeed[] = [], boxes: Bounds[] = [], skipped: string[] = [];
   for (const room of ROOMS) {
     const prefabId = room.prefab === null ? -1 : registry.prefabs.find((p) => p.name === room.prefab)?.id ?? -1;
@@ -333,14 +365,37 @@ export function furnish(world: VoxelWorld, registry: IPrefabRegistry, manifest: 
       boxes.push(propBounds(getProp(seed.propId), seed));
     }
   }
+  // Emerald Hollow's rooms come first, so its props keep their ids whatever else the world holds.
+  const prefabIds = new Map<string, number>();
+  for (const p of registry.prefabs) if (!prefabIds.has(p.name)) prefabIds.set(p.name, p.id);
+  for (const extra of more)
+    for (const req of extra.requests) {
+      const prefabId = req.prefab === null ? -1 : prefabIds.get(req.prefab) ?? -1;
+      let why = 'nowhere to put it';
+      let done = false;
+      for (const c of req.at) {
+        const seed: PropSeed = { propId: req.prop, x: c.x, y: c.y, z: c.z, rot: req.rot ?? 0, tag: req.tag ?? '', place: req.place, prefabId };
+        if (req.variant !== undefined) seed.variant = req.variant;
+        const problemHere = problem(world, seed, false, reserved, boxes);
+        if (problemHere) {
+          why = problemHere;
+          continue;
+        }
+        seeds.push(seed);
+        boxes.push(propBounds(getProp(seed.propId), seed));
+        done = true;
+        break;
+      }
+      if (!done) skipped.push(`${req.prop} @ ${req.prefab ?? req.place ?? 'the wilds'}: ${why}`);
+    }
   const field = new PropField(world, seeds);
   rejects.set(field, skipped);
   return field;
 }
 
 /** The jail as the manifest describes it: where a prisoner stands, where a visitor stands, which props are its bars. */
-export function jailSite(field: PropField): { cell: Vec3i; front: Vec3i; barIds: number[] } {
-  return { cell: { ...JAIL.cell }, front: { ...JAIL.front }, barIds: field.byTag('jail_bars').map((p) => p.id) };
+export function jailSite(field: PropField): { cell: Vec3i; front: Vec3i; barIds: number[]; barTag: string } {
+  return { cell: { ...JAIL.cell }, front: { ...JAIL.front }, barIds: field.byTag('jail_bars').map((p) => p.id), barTag: 'jail_bars' };
 }
 
 /** The court: the magistrate's cell behind the desk, the accused's cell in front of it, and the desk prop (-1 if absent). */

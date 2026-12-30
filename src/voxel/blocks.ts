@@ -49,9 +49,13 @@ export enum BlockId {
   Crate = 39,
   // ---- Step 3: invisible collision for micro-prop furniture (never meshed, never a floor)
   Barrier = 40,
+  // ---- Phase 2: the red rock country of Redstone Gorge
+  RedRock = 41,
+  RedRockDark = 42,
+  RedSand = 43,
 }
 
-export const BLOCK_COUNT = 41;
+export const BLOCK_COUNT = 44;
 
 export interface BlockDef {
   id: BlockId;
@@ -142,6 +146,10 @@ export const BLOCKS: readonly BlockDef[] = [
   // Collision only. Indestructible so blasts never turn it into rubble: the PropField that laid
   // it is the only thing that takes it away again (when its prop shatters).
   def(BlockId.Barrier, 'barrier', 0x000000, { variance: 0, indestructible: true }),
+  // Mesa sandstone, its dark iron-stained strata, and the scree and dust that lie at its foot.
+  def(BlockId.RedRock, 'red rock', 0xb4633f, { variance: 0.11 }),
+  def(BlockId.RedRockDark, 'dark red rock', 0x74382b, { variance: 0.1 }),
+  def(BlockId.RedSand, 'red scree', 0xc48a58, { topColor: 0xcd9562, variance: 0.09 }),
 ];
 
 /** Fast solid lookup table indexed by BlockId. */

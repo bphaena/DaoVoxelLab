@@ -16,7 +16,8 @@ import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
 import type { PropField } from './props/field';
 import { MicroDebrisPool, PropRenderer } from './props/renderer';
-import { generateRegion, type RegionManifest } from './RegionGenerator';
+import type { RegionManifest } from './RegionGenerator';
+import { generateWorld, type WorldManifest } from './WorldGenerator';
 
 /** Extras beyond IVoxelSystem (debug / screenshots / tests). */
 export interface VoxelSystem extends IVoxelSystem {
@@ -46,13 +47,15 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   // ---- town + blueprints
   const prefabs = new PrefabRegistry(world);
-  const manifest: RegionManifest = generateRegion(world, prefabs);
+  // The whole realm is generated; the running game embodies its home settlement (`manifest`).
+  const realm: WorldManifest = generateWorld(world, prefabs);
+  const manifest: RegionManifest = realm.home;
   const landmarks: TownLandmarks = manifest.landmarks;
-  // `generateRegion` sealed the world: that is the pristine state `resetTown` restores. Any
+  // `generateWorld` sealed the world: that is the pristine state `resetTown` restores. Any
   // prefab registered after this point was built during play (a Chief's commission).
   const generatedPrefabs = prefabs.prefabs.length;
   const wholeWorld = { min: { x: 0, y: 0, z: 0 }, max: { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 } };
-  manifest.nodes.watch();
+  for (const s of realm.settlements) s.nodes.watch();
   const resetListeners: (() => void)[] = [];
 
   // ---- rendering
@@ -150,7 +153,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     // The pristine world predates every commission, so stand those buildings back up from
     // their blueprints (the sim closes their jobs on `worldReset`, so each one is "done").
     prefabs.rebuildFrom(generatedPrefabs);
-    manifest.nodes.reapplyAll();
+    for (const s of realm.settlements) s.nodes.reapplyAll();
     env.lanterns.rescan();
     fx.clear();
     ghosts.invalidate();
@@ -174,6 +177,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     fx,
     landmarks,
     manifest,
+    realm,
     props,
 
     update(dt: number): void {

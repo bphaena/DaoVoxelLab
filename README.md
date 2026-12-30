@@ -296,7 +296,8 @@ src/
                      society/ (witnesses, conversations, speech bubbles, duels, the law, the Chief's
                      Desk, meadow plots for commissions)
   voxel/             VoxelWorld data store, greedy mesher with ambient occlusion, region generator
-                     (terrain, town, farms, woods, quarry, cave), resource nodes, prefab blueprints +
+                     (terrain, town, farms, woods, quarry, cave), world generator (realm terrain, the
+                     Trade Road, the wilds, the caravan yard), resource nodes, prefab blueprints +
                      hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles,
                      props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore)
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
@@ -309,7 +310,10 @@ src/
 tests/               Vitest suites
 ```
 
-The world is 256 × 64 × 256 voxels in 16³ chunks; one voxel is one world unit.
+The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Emerald Hollow's
+256 × 256 region stands in the west exactly as before; the cobbled Trade Road leaves its South Gate
+and runs east through Jade Serpent Valley, over the covered Serpent Bridge and past the Border Stone,
+into the red rock country.
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.
 

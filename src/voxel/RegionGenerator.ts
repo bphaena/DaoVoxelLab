@@ -1,11 +1,14 @@
 /**
- * RegionGenerator — the whole 256 x 64 x 256 play region of Milestone 1. Pure (no DOM).
+ * RegionGenerator — Emerald Hollow, and the standalone 256 x 64 x 256 region it fills. Pure (no DOM).
  *
  *   terrain -> cave -> legacy town (offset to the middle) + village buildings ->
  *   ground tiles -> resource nodes -> manifest
  *
  * Every coordinate of a place, plot, tree or vein comes from `src/sim/layout.ts`, so the
  * headless economy and the voxel world always agree on where things are.
+ *
+ * The stages are exported one by one: `generateRegion` runs them on a map of its own, and
+ * `WorldGenerator.generateWorld` runs the very same stages for Emerald Hollow inside the realm.
  */
 import { Vector3 } from 'three';
 import {
@@ -54,33 +57,85 @@ export interface RegionPlace {
   look?: Vec3i;
   /** Per-action stations (keyed by the sim action): where to stand and what to face. */
   stations?: Record<string, { stand: Vec3i; look: Vec3i }>;
+  /** Feet cell on the door's threshold (stamped buildings). */
+  door?: Vec3i;
+  /** Where to sit and where to sleep, when the building has such spots (feet cells). */
+  seats?: Vec3i[];
+  beds?: Vec3i[];
+  /** The blueprint's named spots, as world feet cells (stamped buildings). */
+  spots?: Record<string, Vec3i>;
 }
 
-export interface RegionManifest {
+/** The landmarks every settlement has (Emerald Hollow's `TownLandmarks` is a superset). */
+export type SettlementLandmarks = Pick<TownLandmarks, 'spawn' | 'spawnYaw' | 'plazaCenter' | 'overviewEye' | 'mainPavilionCenter'>;
+
+/** A stamped building that is not one of the sim's places: a caravan yard, a market, a bathhouse ... */
+export interface SettlementSite {
+  /** Display name, and the name of its prefab. */
+  name: string;
+  /** Catalog blueprint it was stamped from. */
+  blueprint: string;
+  rect: RectXZ;
+  /** Outdoor feet cell in front of the door. */
+  arrive: Vec3i;
+  /** Feet cell on the threshold. */
+  door: Vec3i;
+  /** The blueprint's named spots, as world feet cells. */
+  spots: Record<string, Vec3i>;
+  /** The sim place this building is a second house of, when it is one. */
+  place?: PlaceId;
+  /** The paved apron between its door and the lane, when it has one. */
+  forecourt?: RectXZ;
+}
+
+/**
+ * One settlement as generated: what the NPC runtime, the labels and the tests look up.
+ * Everything is in absolute world coordinates.
+ */
+export interface SettlementManifest {
+  /** `SettlementSpec.id` in the realm; 0 for the standalone region. */
+  id: number;
+  name: string;
   layout: VillageLayout;
-  landmarks: TownLandmarks;
+  landmarks: SettlementLandmarks;
   places: Record<PlaceId, RegionPlace>;
   patrol: { name: string; cell: Vec3i }[];
-  cave: CaveManifest;
+  /** Null for a settlement without a dungeon (`features.cave` false). */
+  cave: CaveManifest | null;
   nodes: ResourceNodes;
-  /** Where the player reads the Needs Board (feet cell) and the board's centre. */
+  /** Where the player reads the notice board (feet cell) and the board's centre. */
   board: { stand: Vec3i; center: Vec3i };
   /** Where the Chief holds court outside the hall. */
   chiefSpot: Vec3i;
-  /** Granary turn-in point (the Harvest Barn's door). */
+  /** Granary turn-in point (the barn's door). */
   turnIn: Vec3i;
-  /** The micro-prop furniture: what stands where, what is shattered, and its Barrier collision. */
-  props: PropField;
   /**
-   * The jail in the Crane Watchtower. Feet cells: `cell` inside, `front` just outside the bars.
-   * `barIds` are the bar props (tag 'jail_bars'): all intact = sealed, any shattered = an opening.
+   * The jail. Feet cells: `cell` inside, `front` just outside the bars. `barIds` are the bar
+   * props: all intact = sealed, any shattered = an opening. `barTag` is their PropField tag.
    */
-  jail: { cell: Vec3i; front: Vec3i; barIds: number[] };
+  jail: { cell: Vec3i; front: Vec3i; barIds: number[]; barTag: string };
   /**
-   * The court in the Jade Cloud Pavilion. Feet cells: the magistrate stands at `bench` behind the
-   * desk, the accused (and the player using the desk) at `dock` in front of it. `deskId` is the desk prop.
+   * The court. Feet cells: the magistrate stands at `bench` behind the desk, the accused (and the
+   * player using the desk) at `dock` in front of it. `deskId` is the desk prop.
    */
   court: { bench: Vec3i; dock: Vec3i; deskId: number };
+  /** Buildings beyond the sim's places (empty in the standalone region). */
+  sites: SettlementSite[];
+  /** The town's caravan yard, when it has one (it is also in `sites`). */
+  caravanYard: SettlementSite | null;
+  /** Every lantern and fire voxel inside the settlement's bounds, for light and night dressing. */
+  lanterns: Vec3i[];
+}
+
+/**
+ * Emerald Hollow as the running game reads it: its settlement manifest (always with the cave
+ * and the full landmark set) plus the world's furniture.
+ */
+export interface RegionManifest extends SettlementManifest {
+  landmarks: TownLandmarks;
+  cave: CaveManifest;
+  /** The micro-prop furniture: what stands where, what is shattered, and its Barrier collision. */
+  props: PropField;
 }
 
 // ============================================================================ helpers
@@ -377,7 +432,7 @@ function tileInfo(i: number, j: number): { name: string; kind: PrefabKind } {
   if (i >= 2 && i <= 5 && j >= 2 && j <= 5) return { name: TOWN_TILES[j - 2][i - 2], kind: 'ground' };
   if (i <= 1 && j >= 2 && j <= 5) return { name: 'Whispering Pine Wood', kind: 'ground' };
   if (i >= 2 && i <= 5 && j === 6) return { name: 'Wheat Fields', kind: 'ground' };
-  if (i === 6 && j >= 4 && j <= 6) return { name: 'Redstone Quarry', kind: 'ground' };
+  if (i === 6 && j >= 4 && j <= 6) return { name: 'Hollow Quarry', kind: 'ground' };
   if (i >= 6 && j <= 1) return { name: 'Stone Guardian Mountain', kind: 'wild' };
   if (i >= 6 && j <= 3) return { name: 'Guardian Foothills', kind: 'wild' };
   if (i === 7) return { name: 'East Ridge', kind: 'wild' };
@@ -434,14 +489,17 @@ export interface RegionHooks {
   beforeNodes?(world: VoxelWorld): void;
 }
 
-export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hooks?: RegionHooks): RegionManifest {
-  if (world.sizeX !== 256 || world.sizeZ !== 256) throw new Error('generateRegion needs a 256 x 256 world');
-  const layout = defaultLayout();
+/** Side of a ground tile, in voxels. */
+export const TILE = 32;
+/** Emerald Hollow's region is this many ground tiles square. */
+export const EMERALD_TILES = 8;
 
-  generateTerrain(world);
+/**
+ * Site stage of Emerald Hollow: the cave, the town and the village buildings, at their fixed
+ * coordinates. Needs the terrain; registers every structure it builds.
+ */
+export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): { landmarks: TownLandmarks; cave: CaveManifest } {
   const cave = generateCave(world);
-
-  // ---------------------------------------------------------------- town + village
   const vb = new Builder(world, prefabs, 0, 0);
   const tb = new Builder(world, prefabs, TOWN_OX, TOWN_OZ);
   const clearRects: RectXZ[] = [
@@ -463,27 +521,59 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hook
     watchtowerInterior: (b) => buildJailCell((x, y, z, id) => b.set(x - TOWN_OX, y, z - TOWN_OZ, id), (x, y, z) => b.get(x - TOWN_OX, y, z - TOWN_OZ)),
     keepClear: (x, z) => clearRects.some((r) => inRect(r, x + TOWN_OX, z + TOWN_OZ)),
   });
+  return { landmarks, cave };
+}
 
-  // ---------------------------------------------------------------- ground tiles (last, so they only claim what is left)
-  const counts = new Map<string, number>();
-  for (let j = 0; j < 8; j++)
-    for (let i = 0; i < 8; i++) {
+/** Names the tiles of one world: "Town Tile Ground" for a town's own, "Name #n" for the rest. */
+export class TileNamer {
+  private counts = new Map<string, number>();
+  next(name: string, plain: boolean): string {
+    if (plain) return `${name} Ground`;
+    const n = (this.counts.get(name) ?? 0) + 1;
+    this.counts.set(name, n);
+    return `${name} #${n}`;
+  }
+}
+
+/**
+ * Ground-tile stage for Emerald Hollow's 8 x 8 tiles. Run it after every structure in them is
+ * registered: a tile only claims what is left.
+ */
+export function registerEmeraldTiles(world: VoxelWorld, prefabs: IPrefabRegistry, namer: TileNamer = new TileNamer()): void {
+  for (let j = 0; j < EMERALD_TILES; j++)
+    for (let i = 0; i < EMERALD_TILES; i++) {
       const t = tileInfo(i, j);
-      let name = `${t.name} Ground`;
-      if (!(i >= 2 && i <= 5 && j >= 2 && j <= 5)) {
-        const n = (counts.get(t.name) ?? 0) + 1;
-        counts.set(t.name, n);
-        name = `${t.name} #${n}`;
-      }
-      prefabs.register(name, { x: i * 32, y: 1, z: j * 32 }, { x: i * 32 + 31, y: world.sizeY - 1, z: j * 32 + 31 }, t.kind);
+      const name = namer.next(t.name, i >= 2 && i <= 5 && j >= 2 && j <= 5);
+      prefabs.register(name, { x: i * TILE, y: 1, z: j * TILE }, { x: i * TILE + TILE - 1, y: world.sizeY - 1, z: j * TILE + TILE - 1 }, t.kind);
     }
+}
 
-  // ---------------------------------------------------------------- resource nodes (after the tiles: crops and trees stay unowned)
-  hooks?.beforeNodes?.(world);
-  const nodes = new ResourceNodes(world, layout);
-  nodes.build(prefabs);
+/** Every lantern and fire voxel in a box of columns (a settlement's bounds). */
+export function lanternsIn(world: VoxelWorld, r: RectXZ): Vec3i[] {
+  const out: Vec3i[] = [];
+  const x0 = Math.max(0, r.x0), x1 = Math.min(world.sizeX - 1, r.x1), z0 = Math.max(0, r.z0), z1 = Math.min(world.sizeZ - 1, r.z1);
+  world.forEachChunk({ min: { x: x0, y: 0, z: z0 }, max: { x: x1, y: world.sizeY - 1, z: z1 } }, (c) => {
+    if (c.uniform >= 0 && !GLOWS.has(c.uniform)) return;
+    for (let ly = 0; ly < 16; ly++)
+      for (let lz = 0; lz < 16; lz++)
+        for (let lx = 0; lx < 16; lx++) {
+          const x = c.x0 + lx, y = c.y0 + ly, z = c.z0 + lz;
+          if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+          if (GLOWS.has(world.getBlock(x, y, z))) out.push({ x, y, z });
+        }
+  });
+  out.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+  return out;
+}
+const GLOWS: ReadonlySet<number> = new Set([B.Lantern, B.SpiritLantern, B.SpiritCrystal, B.OvenGlow]);
 
-  // ---------------------------------------------------------------- manifest
+/** Everything of Emerald Hollow's manifest but the furniture-dependent parts. Run after the node stage. */
+export function emeraldManifest(
+  world: VoxelWorld,
+  layout: VillageLayout,
+  site: { landmarks: TownLandmarks; cave: CaveManifest },
+  nodes: ResourceNodes,
+): EmeraldBase {
   const places = {} as Record<PlaceId, RegionPlace>;
   for (const p of layout.places) {
     const arrive = feetNear(world, p.x, p.z);
@@ -517,22 +607,53 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hook
   places.mine.work = layout.veins.map((v) => at(v.x, v.z));
   places.board.look = { x: 134, y: FEET + 2, z: 107 };
 
-  const base = {
+  return {
+    id: 0,
+    name: 'Emerald Hollow',
     layout,
-    landmarks,
+    landmarks: site.landmarks,
     places,
     patrol: layout.patrol.map((p) => ({ name: p.name, cell: feetNear(world, p.x, p.z) })),
-    cave,
+    cave: site.cave,
     nodes,
     board: { stand: at(134, 109), center: { x: 134, y: FEET + 2, z: 107 } },
     chiefSpot: at(124, 108),
     turnIn: places.barn.arrive,
   };
+}
+
+/** Emerald Hollow's manifest before the furniture is in: what `furnish` reads. */
+export type EmeraldBase = Pick<RegionManifest, 'id' | 'name' | 'layout' | 'landmarks' | 'places' | 'patrol' | 'cave' | 'nodes' | 'board' | 'chiefSpot' | 'turnIn'>;
+
+/** Complete Emerald Hollow's manifest once the furniture is placed. */
+export function finishEmerald(world: VoxelWorld, base: EmeraldBase, props: PropField, more: Pick<SettlementManifest, 'sites' | 'caravanYard'> = { sites: [], caravanYard: null }): RegionManifest {
+  return { ...base, ...more, props, jail: jailSite(props), court: courtSite(props), lanterns: lanternsIn(world, base.layout.bounds) };
+}
+
+/**
+ * The standalone region: Emerald Hollow alone on a 256 x 256 map of its own. The realm
+ * (`generateWorld`) runs the same stages; this one stays for the suites that only need a village.
+ */
+export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hooks?: RegionHooks): RegionManifest {
+  const layout = defaultLayout();
+
+  generateTerrain(world);
+  const site = buildEmeraldSite(world, prefabs);
+
+  // ---------------------------------------------------------------- ground tiles (last, so they only claim what is left)
+  registerEmeraldTiles(world, prefabs);
+
+  // ---------------------------------------------------------------- resource nodes (after the tiles: crops and trees stay unowned)
+  hooks?.beforeNodes?.(world);
+  const nodes = new ResourceNodes(world, layout);
+  nodes.build(prefabs);
+
+  const base = emeraldManifest(world, layout, site, nodes);
   // ---------------------------------------------------------------- furniture (last: it needs every spot and prefab)
   const props = furnish(world, prefabs, base);
   // Generation is over: this is the pristine world a reset puts back.
   world.seal();
-  return { ...base, props, jail: jailSite(props), court: courtSite(props) };
+  return finishEmerald(world, base, props);
 }
 
 /** World-space centre of a feet cell. */

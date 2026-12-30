@@ -4,6 +4,7 @@
  *   voxel -> player -> combat -> village -> hud
  */
 import * as THREE from 'three';
+import { WORLD_SIZE } from './sim/world';
 import { VoxelWorld } from './voxel/VoxelWorld';
 import { createTuning } from './tuning';
 import { Input } from './core/Input';
@@ -63,7 +64,7 @@ function boot(): void {
     scene,
     camera,
     renderer,
-    world: new VoxelWorld(256, 64, 256),
+    world: new VoxelWorld(WORLD_SIZE.x, WORLD_SIZE.y, WORLD_SIZE.z),
     tuning: createTuning(),
     input,
     audio,

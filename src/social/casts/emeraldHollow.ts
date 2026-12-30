@@ -26,7 +26,7 @@ export function emeraldHollowPlaces(): Place[] {
     P('farmstead', 'Farmstead Cottage', 'home', 'Home of the farmers.'),
     P('woods', 'Whispering Pine Wood', 'work', 'Pines, bamboo and the sound of axes.'),
     P('lodge', "Woodcutters' Lodge", 'home', 'Home of the Lin brothers.'),
-    P('mine', 'Redstone Quarry', 'work', 'Six iron veins in a red cliff.'),
+    P('mine', 'Hollow Quarry', 'work', 'Six iron veins in a red cliff.'),
     P('bunkhouse', "Miners' Bunkhouse", 'home', 'Home of the miners.'),
     P('cave', 'Hollow of the Stone Guardian', 'public', 'Monsters. Nobody sensible goes in.'),
   ];
