@@ -2,8 +2,8 @@
  * Module 1 — voxel system entry point.
  *
  * Wires together: procedural town + prefab blueprints, greedy chunk meshes, the
- * day/night environment (lights, sky, fog, lanterns, bloom), pooled effects and the
- * ghost-voxel repair preview.
+ * day/night environment (lights, sky, fog, lanterns, bloom), pooled effects, the
+ * ghost-voxel repair preview and the micro-prop furniture (drawn, shattered and reset here).
  */
 import * as THREE from 'three';
 import type { GameContext, IVoxelSystem, TownLandmarks, VoxelRecord } from '../types';
@@ -14,6 +14,8 @@ import { Effects } from './Effects';
 import { Environment } from './Environment';
 import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
+import type { PropField } from './props/field';
+import { MicroDebrisPool, PropRenderer } from './props/renderer';
 import { generateRegion, type RegionManifest } from './RegionGenerator';
 
 /** Extras beyond IVoxelSystem (debug / screenshots / tests). */
@@ -27,6 +29,11 @@ export interface VoxelSystem extends IVoxelSystem {
   /** Draw calls / triangles of the last frame, chunk quad count, lanterns, ghosts. */
   debugStats(): { calls: number; triangles: number; quads: number; lanterns: number; ghosts: number; prefabs: number };
 }
+
+/** Furniture further than this from the camera is not drawn. */
+const PROP_DRAW_DISTANCE = 96;
+/** Real point lights shared by the glowing props nearest the camera. */
+const PROP_LIGHTS = 4;
 
 export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const { world, scene } = ctx;
@@ -49,6 +56,16 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const ghosts = new GhostVoxels(ctx, prefabs);
   scene.add(ghosts.mesh);
 
+  // ---- furniture: the field is the truth, the renderer follows it.
+  const props: PropField = manifest.props;
+  const propRenderer = new PropRenderer({ uniforms: materials.uniforms, maxDistance: PROP_DRAW_DISTANCE, lights: PROP_LIGHTS });
+  scene.add(propRenderer.group);
+  const propDebris = new MicroDebrisPool((x, y, z) => world.isSolidAt(x, y, z));
+  scene.add(propDebris.mesh);
+  const showProps = (): void => propRenderer.setProps(props.props.filter((p) => !p.shattered));
+  showProps();
+  props.onChange(showProps);
+
   chunks.flush();
   ctx.game.isNight = false;
 
@@ -68,6 +85,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     const removed = world.carveSphere(position.x, position.y, position.z, radius);
     const color = opts?.color ?? 0xffa24a;
     const force = opts?.debrisForce ?? 7 + radius * 2;
+    // Furniture the blast touches flies apart whole. This is the only place props shatter.
+    const broken = props.shatterInSphere(position, radius);
+    if (broken.debris.length > 0) propDebris.spawn(broken.debris);
 
     if (removed.length > 0) {
       fx.spawnDebris(removed, position, force);
@@ -110,6 +130,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   function resetTown(): void {
     world.restore(pristine, { diff: true });
+    props.reset();
     prefabs.resync();
     manifest.nodes.reapplyAll();
     env.lanterns.rescan();
@@ -135,6 +156,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     fx,
     landmarks,
     manifest,
+    props,
 
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
@@ -145,6 +167,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       fx.setDustBrightness(1 - 0.6 * env.darkness);
       fx.update(dt);
       ghosts.update(dt);
+      propRenderer.update(dt, env.viewPosition);
+      propDebris.update(dt);
     },
 
     render(): void {

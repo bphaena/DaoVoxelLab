@@ -30,8 +30,10 @@ import {
   type VillageLayout,
 } from '../sim/layout';
 import type { IPrefabRegistry, PrefabKind, TownLandmarks, Vec3i } from '../types';
-import { BlockId as B, SOLID } from './blocks';
+import { BlockId as B, SOLID, WALKABLE } from './blocks';
 import { generateCave, type CaveManifest } from './CaveGenerator';
+import { buildJailCell, courtSite, furnish, inJail, jailSite } from './Furnish';
+import type { PropField } from './props/field';
 import { ResourceNodes } from './ResourceNodes';
 import { MEADOWS, generateTerrain } from './Terrain';
 import { Builder, FEET, GROUND_Y, buildTown, grow, hash, inRect, lanternPost, paifang, roofTier, type Rect, type Side } from './TownGenerator';
@@ -67,6 +69,18 @@ export interface RegionManifest {
   chiefSpot: Vec3i;
   /** Granary turn-in point (the Harvest Barn's door). */
   turnIn: Vec3i;
+  /** The micro-prop furniture: what stands where, what is shattered, and its Barrier collision. */
+  props: PropField;
+  /**
+   * The jail in the Crane Watchtower. Feet cells: `cell` inside, `front` just outside the bars.
+   * `barIds` are the bar props (tag 'jail_bars'): all intact = sealed, any shattered = an opening.
+   */
+  jail: { cell: Vec3i; front: Vec3i; barIds: number[] };
+  /**
+   * The court in the Jade Cloud Pavilion. Feet cells: the magistrate stands at `bench` behind the
+   * desk, the accused (and the player using the desk) at `dock` in front of it. `deskId` is the desk prop.
+   */
+  court: { bench: Vec3i; dock: Vec3i; deskId: number };
 }
 
 // ============================================================================ helpers
@@ -238,8 +252,7 @@ function buildVillage(b: Builder): void {
     b.set(fx, FEET + 2, r.z0 + 2, B.OvenGlow);
     b.set(fx, FEET + 1, r.z0 + 2, B.OvenGlow);
     chimney(b, fx + 1, r.z0 + 2, FEET + 4, FEET + 12);
-    // Anvil on a stone block, quench trough, ore crates and stacked ingots.
-    b.set(r.x0 + 5, FEET + 1, r.z0 + 4, B.IronBlock);
+    // Quench trough, ore crates and stacked ingots. (The anvil is a micro-prop: see Furnish.)
     b.set(r.x0 + 2, FEET + 1, r.z0 + 1, B.Crate);
     b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
     b.set(r.x0 + 1, FEET + 2, r.z0 + 1, B.IronOre);
@@ -372,9 +385,9 @@ function tileInfo(i: number, j: number): { name: string; kind: PrefabKind } {
   return { name: 'South Meadow', kind: 'wild' };
 }
 
-/** Is a feet cell standable: solid below, two clear cells for the body. */
+/** Is a feet cell standable: real floor below (never furniture), two clear cells for the body. */
 function standable(world: VoxelWorld, x: number, y: number, z: number): boolean {
-  return SOLID[world.getBlock(x, y - 1, z)] === 1 && SOLID[world.getBlock(x, y, z)] === 0 && SOLID[world.getBlock(x, y + 1, z)] === 0 && world.getBlock(x, y, z) !== B.Water;
+  return WALKABLE[world.getBlock(x, y - 1, z)] === 1 && SOLID[world.getBlock(x, y, z)] === 0 && SOLID[world.getBlock(x, y + 1, z)] === 0 && world.getBlock(x, y, z) !== B.Water;
 }
 
 /** Standable feet cell nearest to (x, yHint, z), searching outward a few cells. */
@@ -389,11 +402,11 @@ export function feetNear(world: VoxelWorld, x: number, z: number, yHint: number 
 }
 
 /** Up to `count` standable interior cells of a building, spread out, nearest `from` first. */
-function interiorSpots(world: VoxelWorld, rect: RectXZ, from: Vec3i, count: number): Vec3i[] {
+function interiorSpots(world: VoxelWorld, rect: RectXZ, from: Vec3i, count: number, skip?: (x: number, z: number) => boolean): Vec3i[] {
   const cells: Vec3i[] = [];
   const y = FEET + 1;
   for (let z = rect.z0 + 1; z <= rect.z1 - 1; z++)
-    for (let x = rect.x0 + 1; x <= rect.x1 - 1; x++) if (standable(world, x, y, z) && SOLID[world.getBlock(x, y + 2, z)] === 0) cells.push({ x, y, z });
+    for (let x = rect.x0 + 1; x <= rect.x1 - 1; x++) if (!skip?.(x, z) && standable(world, x, y, z) && SOLID[world.getBlock(x, y + 2, z)] === 0) cells.push({ x, y, z });
   cells.sort((a, c) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(c.x - from.x, c.z - from.z) || a.x - c.x || a.z - c.z);
   const out: Vec3i[] = [];
   for (const c of cells) {
@@ -440,6 +453,8 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
   const landmarks = buildTown(tb, {
     streamFromX: 1 - TOWN_OX,
     beforeGreenery: () => buildVillage(vb),
+    // The jail cell's stone walls are part of the watchtower's blueprint.
+    watchtowerInterior: (b) => buildJailCell((x, y, z, id) => b.set(x - TOWN_OX, y, z - TOWN_OZ, id), (x, y, z) => b.get(x - TOWN_OX, y, z - TOWN_OZ)),
     keepClear: (x, z) => clearRects.some((r) => inRect(r, x + TOWN_OX, z + TOWN_OZ)),
   });
 
@@ -468,7 +483,7 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
     const place: RegionPlace = { id: p.id, name: p.name, arrive, inside: [], work: [] };
     if (p.rect) {
       place.prefab = p.name;
-      place.inside = p.id === 'guardpost' ? ringSpots(world, 118, 188, 2, 4) : interiorSpots(world, p.rect, arrive, 8);
+      place.inside = p.id === 'guardpost' ? ringSpots(world, 118, 188, 2, 4) : interiorSpots(world, p.rect, arrive, 8, p.id === 'barracks' ? inJail : undefined);
     } else {
       place.inside = ringSpots(world, p.x, p.z, p.id === 'plaza' ? 7 : 3, p.id === 'plaza' ? 10 : 6);
     }
@@ -495,7 +510,7 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
   places.mine.work = layout.veins.map((v) => at(v.x, v.z));
   places.board.look = { x: 134, y: FEET + 2, z: 107 };
 
-  return {
+  const base = {
     layout,
     landmarks,
     places,
@@ -506,6 +521,9 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry): Reg
     chiefSpot: at(124, 108),
     turnIn: places.barn.arrive,
   };
+  // ---------------------------------------------------------------- furniture (last: it needs every spot and prefab)
+  const props = furnish(world, prefabs, base);
+  return { ...base, props, jail: jailSite(props), court: courtSite(props) };
 }
 
 /** World-space centre of a feet cell. */

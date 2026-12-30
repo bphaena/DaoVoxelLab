@@ -47,9 +47,11 @@ export enum BlockId {
   IronBlock = 37,
   Thatch = 38,
   Crate = 39,
+  // ---- Step 3: invisible collision for micro-prop furniture (never meshed, never a floor)
+  Barrier = 40,
 }
 
-export const BLOCK_COUNT = 40;
+export const BLOCK_COUNT = 41;
 
 export interface BlockDef {
   id: BlockId;
@@ -137,12 +139,20 @@ export const BLOCKS: readonly BlockDef[] = [
   def(BlockId.IronBlock, 'wrought iron', 0x3f4249, { variance: 0.05 }),
   def(BlockId.Thatch, 'thatch', 0xc7a352, { variance: 0.16 }),
   def(BlockId.Crate, 'crate', 0xa8763e, { topColor: 0xb98a4c, variance: 0.1 }),
+  // Collision only. Indestructible so blasts never turn it into rubble: the PropField that laid
+  // it is the only thing that takes it away again (when its prop shatters).
+  def(BlockId.Barrier, 'barrier', 0x000000, { variance: 0, indestructible: true }),
 ];
 
 /** Fast solid lookup table indexed by BlockId. */
 export const SOLID: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid ? 1 : 0)));
 /** 1 if the block fully hides faces behind it (solid & opaque). */
-export const OPAQUE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid && !b.transparent ? 1 : 0)));
+export const OPAQUE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid && !b.transparent && b.id !== BlockId.Barrier ? 1 : 0)));
+/**
+ * 1 if a body may stand on top of the block: solid, and not the invisible Barrier that fills
+ * furniture (nobody walks across tables). Use it wherever code looks for "the ground".
+ */
+export const WALKABLE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.solid && b.id !== BlockId.Barrier ? 1 : 0)));
 export const INDESTRUCTIBLE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.indestructible ? 1 : 0)));
 /** 1 for non-solid rendered blocks (wheat, saplings). */
 export const FOLIAGE: Uint8Array = Uint8Array.from(BLOCKS.map((b) => (b.foliage ? 1 : 0)));

@@ -12,6 +12,7 @@ import type { Input } from './core/Input';
 import type { AudioSystem } from './core/Audio';
 import type { EventBus } from './core/Events';
 import type { RegionManifest } from './voxel/RegionGenerator';
+import type { PropField } from './voxel/props/field';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -226,6 +227,11 @@ export interface IVoxelSystem {
   readonly landmarks: TownLandmarks;
   /** Places, resource nodes, patrol route and the cave of the generated region. */
   readonly manifest: RegionManifest;
+  /**
+   * The micro-prop furniture (same object as `manifest.props`). Props shatter only inside
+   * `explode`; the hammer and the village builders restore them; `resetTown` restores all.
+   */
+  readonly props: PropField;
   /** Where the frame is drawn from (the camera; a debug camera in screenshots). */
   readonly viewPosition: Vector3;
   /** Remesh dirty chunks (budgeted), tick fx / lanterns / water / ghost voxels / day-night. */

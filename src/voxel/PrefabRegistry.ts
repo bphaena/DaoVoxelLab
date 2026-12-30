@@ -65,8 +65,9 @@ export class PrefabRegistry implements IPrefabRegistry {
         let i = x0 + z * this.sx + y * this.sxz;
         for (let x = x0; x <= x1; x++, i++) {
           const block = w.data[i];
-          // Bedrock can never be removed, so it is not worth tracking.
-          if (block === BlockId.Air || block === BlockId.Bedrock || this.owner[i] !== 0) continue;
+          // Bedrock can never be removed, so it is not worth tracking. Barrier belongs to the
+          // PropField (furniture collision) and is never part of a building's blueprint.
+          if (block === BlockId.Air || block === BlockId.Bedrock || block === BlockId.Barrier || this.owner[i] !== 0) continue;
           this.owner[i] = id + 1;
           this.blueprint[i] = block;
           total++;

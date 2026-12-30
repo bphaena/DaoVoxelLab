@@ -3,8 +3,12 @@
  * aim point back into place (the voxel module's prefab registry does the bookkeeping),
  * with a gold swoosh, pops of gold / cyan sparks at the restored voxels and a toast when
  * a building reaches 100 % again. Hold LMB / R to keep swinging.
+ *
+ * The same swing puts shattered furniture (micro-props) back together: each prop within the
+ * hammer's radius pops back whole and counts as `field.repairCost` voxels of repair work.
  */
 import * as THREE from 'three';
+import type { VoxelRecord } from '../types';
 import type { CombatKit } from './kit';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
 
@@ -13,6 +17,8 @@ const CADENCE = 0.32;
 const REACH = 12;
 const MAX_BURSTS = 18;
 const RANGE_CHECK_INTERVAL = 0.1;
+/** Shattered props one swing can put back. */
+const PROPS_PER_SWING = 3;
 
 export class Hammer {
   cooldown = 0;
@@ -62,7 +68,7 @@ export class Hammer {
     const wasDamaged = this.wasDamaged;
     wasDamaged.length = list.length;
     for (let i = 0; i < list.length; i++) wasDamaged[i] = prefabs.integrity(list[i].id) < 1 - 1e-9;
-    const restored = prefabs.repairNear(
+    const placed = prefabs.repairNear(
       this.aim.x,
       this.aim.y,
       this.aim.z,
@@ -70,6 +76,21 @@ export class Hammer {
       Math.max(1, Math.round(tuning.hammerVoxelsPerSwing)),
       a,
     );
+    // Furniture in reach comes back too. Each prop joins the swing's tally as a handful of voxel
+    // records at the prop itself, so the sparks and the repair credit treat it like placed blocks.
+    const field = ctx.voxel.props;
+    const mended = field.restoreNear(this.aim.x, this.aim.y, this.aim.z, tuning.hammerRadius, PROPS_PER_SWING, a);
+    let restored: VoxelRecord[] = placed;
+    if (mended.length > 0) {
+      restored = placed.slice();
+      for (const prop of mended) {
+        const c = field.centerOf(prop.id);
+        for (let k = 0; k < field.repairCost; k++) {
+          const cell = prop.cells.length > 0 ? prop.cells[k % prop.cells.length] : { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z) };
+          restored.push({ x: cell.x, y: cell.y, z: cell.z, id: ctx.world.getBlock(cell.x, cell.y, cell.z) });
+        }
+      }
+    }
     if (restored.length === 0) {
       // Whiff: a small puff where the hammer lands so the swing still has weight.
       projectiles.emitBurst(this.aim, WHITE_HOT, 4, 2.5, 0.25, 0.1, 0.4, null, 1);
@@ -129,7 +150,7 @@ export class Hammer {
    * camera) with the most missing blueprint voxels within the hammer radius. A crater is a
    * hole, so the plain aim point would sail through it into the building; walking the ray
    * finds the damage the crosshair is actually passing over. Falls back to the aim point.
-   * Returns true if damage is in reach.
+   * Shattered furniture counts as damage too. Returns true if damage is in reach.
    */
   private findRepairPoint(): boolean {
     const ctx = this.kit.ctx;
@@ -144,10 +165,13 @@ export class Hammer {
     // Pick the sample along the ray that covers the most damage (not merely the first one that
     // grazes a crater's rim), so each swing fills a satisfying chunk.
     const SAMPLE_CAP = 48;
-    let best = prefabs.missingNear(this.aim.x, this.aim.y, this.aim.z, radius, SAMPLE_CAP).length;
+    const field = ctx.voxel.props;
+    const damageAt = (x: number, y: number, z: number): number =>
+      Math.min(SAMPLE_CAP, prefabs.missingNear(x, y, z, radius, SAMPLE_CAP).length + field.shatteredNear(x, y, z, radius).length * field.repairCost);
+    let best = damageAt(this.aim.x, this.aim.y, this.aim.z);
     for (let t = Math.min(2, maxT); t <= maxT + 1e-3 && best < SAMPLE_CAP; t += 1) {
       const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
-      const n = prefabs.missingNear(x, y, z, radius, SAMPLE_CAP).length;
+      const n = damageAt(x, y, z);
       if (n > best) {
         best = n;
         this.aim.set(x, y, z);

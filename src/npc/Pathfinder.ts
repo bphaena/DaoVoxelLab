@@ -14,7 +14,7 @@
  * world-sized arrays). It is capped (`maxExpansions`) and can be time-sliced; when the goal
  * cannot be reached it returns the PARTIAL path to the explored cell nearest the goal.
  */
-import { BlockId, SOLID } from '../voxel/blocks';
+import { BlockId, SOLID, WALKABLE } from '../voxel/blocks';
 import { CHUNK_SIZE, type VoxelWorld } from '../voxel/VoxelWorld';
 
 export interface Cell {
@@ -63,13 +63,16 @@ const HEURISTIC_WEIGHT = 1.2;
 
 // ---------------------------------------------------------------------------- cell queries
 
-/** Solid below, feet + head cells non-solid (water counts as non-solid), inside the map. */
+/**
+ * Walkable floor below (solid, and not the invisible Barrier inside furniture), feet + head cells
+ * non-solid (water counts as non-solid), inside the map.
+ */
 export function isStandable(world: VoxelWorld, x: number, y: number, z: number): boolean {
   if (x < 0 || z < 0 || x >= world.sizeX || z >= world.sizeZ || y < 1 || y >= world.sizeY) return false;
   const sx = world.sizeX, sxz = sx * world.sizeZ;
   const i = x + z * sx + y * sxz;
   const d = world.data;
-  if (SOLID[d[i - sxz]] !== 1 || SOLID[d[i]] === 1) return false;
+  if (WALKABLE[d[i - sxz]] !== 1 || SOLID[d[i]] === 1) return false;
   return y + 1 >= world.sizeY || SOLID[d[i + sxz]] !== 1;
 }
 

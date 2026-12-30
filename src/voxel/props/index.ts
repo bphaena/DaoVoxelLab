@@ -3,5 +3,6 @@ export * from './schema';
 export * from './mesher';
 export * from './placement';
 export * from './shatter';
+export * from './field';
 export { PROPS, getProp } from './catalog';
 export { MicroDebrisPool, PropRenderer, propGeometry, type PropRendererOptions, type PropUniforms } from './renderer';

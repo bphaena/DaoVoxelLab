@@ -214,7 +214,9 @@ function loadPadded(world: VoxelWorld, ox: number, oy: number, oz: number): numb
       let p = (z + 1) * PAD + (y + 1) * PAD2;
       const inner = y >= 0 && y < CS && z >= 0 && z < CS;
       for (let x = -1; x <= CS; x++, p++) {
-        const id = world.getBlock(ox + x, oy + y, oz + z);
+        let id = world.getBlock(ox + x, oy + y, oz + z);
+        // Invisible collision: meshed as air, so it draws nothing, hides nothing and casts no AO.
+        if (id === BlockId.Barrier) id = 0;
         padded[p] = id;
         if (id !== 0 && inner && x >= 0 && x < CS) {
           filled++;
