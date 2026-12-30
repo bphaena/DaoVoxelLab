@@ -272,7 +272,7 @@ const HELPERS = () => {
     },
     hud() {
       const h = ctx.village.hud;
-      return { clock: h.clock, alarm: H.S.crime.level, raid: h.raid, gear: h.gear, prompt: h.prompt, hp: Math.round(ctx.player.state.hp) };
+      return { clock: h.clock, alarm: H.S.crime.level, raid: h.alert ? h.alert.label : null, gear: h.gear, prompt: h.prompt, hp: Math.round(ctx.player.state.hp) };
     },
     /** Stand at the mouth-side edge of a chamber, looking in. */
     enter(id, inset = 0.6) {

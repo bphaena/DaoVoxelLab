@@ -1,0 +1,128 @@
+/**
+ * Compass and edge-arrow maths. Pure (no three.js, no DOM) so it is unit-tested headless.
+ *
+ * World convention: +X is east, +Z is south, so north is -Z. A heading or bearing is an angle in
+ * radians, clockwise from north when seen from above: 0 = north, +PI/2 = east, PI = south,
+ * -PI/2 = west. (The player's yaw turns the other way: yaw 0 looks north, positive yaw turns
+ * left, so heading = -yaw; `headingOf` works from the view direction and needs no such care.)
+ */
+
+const TAU = Math.PI * 2;
+
+/** Wrap an angle to (-PI, PI]. */
+export function wrapAngle(a: number): number {
+  a = ((a % TAU) + TAU) % TAU;
+  return a > Math.PI ? a - TAU : a;
+}
+
+/** Heading of a horizontal direction (dx east, dz south). */
+export function headingOf(dx: number, dz: number): number {
+  return Math.atan2(dx, -dz);
+}
+
+/** Bearing from one ground point to another. */
+export function bearingTo(fromX: number, fromZ: number, toX: number, toZ: number): number {
+  return headingOf(toX - fromX, toZ - fromZ);
+}
+
+/** Half of the arc the strip shows: a marker this far off the nose sits on the strip's end. */
+export const STRIP_HALF_ARC = Math.PI / 2;
+
+export interface StripSpot {
+  /** Offset from the strip's centre, in the same unit as `halfWidth` (right is positive). */
+  x: number;
+  /** -1 / +1 when the marker is beyond the strip's left / right end (pinned there), else 0. */
+  pinned: -1 | 0 | 1;
+}
+
+/**
+ * Where a marker at `bearing` sits on a strip centred on `heading`. A marker outside the arc is
+ * pinned to the end on the side that is the shorter turn; dead astern counts as a right turn.
+ */
+export function stripSpot(bearing: number, heading: number, halfWidth: number, out: StripSpot, halfArc = STRIP_HALF_ARC): StripSpot {
+  const rel = wrapAngle(bearing - heading);
+  if (rel > halfArc) {
+    out.x = halfWidth;
+    out.pinned = 1;
+  } else if (rel < -halfArc) {
+    out.x = -halfWidth;
+    out.pinned = -1;
+  } else {
+    out.x = (rel / halfArc) * halfWidth;
+    out.pinned = 0;
+  }
+  return out;
+}
+
+/** 8-point name of a heading ("N", "NE", ...). */
+export function compassPoint(heading: number): string {
+  const i = Math.round((wrapAngle(heading) + TAU) / (Math.PI / 4)) % 8;
+  return POINTS[i];
+}
+const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+export interface EdgeSpot {
+  /** True when the target is in view: (x, y) is then where it is on screen. */
+  onScreen: boolean;
+  /** Screen position in pixels (origin top-left, y down). */
+  x: number;
+  y: number;
+  /** Screen direction of the arrow in radians (0 = pointing right, PI/2 = pointing down). */
+  angle: number;
+}
+
+/** Safe area the arrow lives in: pixels kept clear at each screen edge. */
+export interface EdgeInsets {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Place an "it is over there" pointer for a target given in CAMERA space (x right, y up, the lens
+ * looks down -z, so `-cz` is the depth in front of it).
+ *
+ *  - In front and inside the safe area: on-screen, at its projected position.
+ *  - In front but off to a side, above or below: on the safe area's edge, along the line from
+ *    the screen centre to where it would be.
+ *  - Behind: on the edge at the side to turn towards, sinking to the bottom edge the more
+ *    squarely it is behind (dead astern = bottom centre, pointing down).
+ */
+export function edgeSpot(
+  cx: number, cy: number, cz: number,
+  tanHalfFov: number, aspect: number,
+  width: number, height: number, insets: EdgeInsets,
+  out: EdgeSpot,
+): EdgeSpot {
+  const depth = -cz;
+  const midX = width / 2, midY = height / 2;
+  let dx: number, dy: number; // screen-space direction from the centre, pixels, y down
+  if (depth > 0.3) {
+    dx = (cx / (depth * tanHalfFov * aspect)) * midX;
+    dy = (-cy / (depth * tanHalfFov)) * midY;
+    const px = midX + dx, py = midY + dy;
+    if (px >= insets.left && px <= width - insets.right && py >= insets.top && py <= height - insets.bottom) {
+      out.onScreen = true;
+      out.x = px;
+      out.y = py;
+      out.angle = Math.PI / 2;
+      return out;
+    }
+  } else {
+    // Behind the lens the projection flips, so steer by the camera-space offset itself.
+    const side = Math.abs(cx) > 1e-6 ? cx : 0;
+    dx = side;
+    dy = Math.max(0.05, -depth) * 0.6 + Math.abs(side) * 0.02;
+  }
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) dy = 1;
+  // Scale the direction until it touches the safe rectangle.
+  const roomX = dx > 0 ? width - insets.right - midX : midX - insets.left;
+  const roomY = dy > 0 ? height - insets.bottom - midY : midY - insets.top;
+  const t = Math.min(Math.abs(dx) > 1e-6 ? roomX / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? roomY / Math.abs(dy) : Infinity);
+  out.onScreen = false;
+  out.x = midX + dx * t;
+  out.y = midY + dy * t;
+  out.angle = Math.atan2(dy, dx);
+  return out;
+}

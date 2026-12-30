@@ -8,8 +8,8 @@ import { PLAYER, clockString, type VillageSim } from '../../sim';
 import { factText, knownFactsOf, peekTie, relationshipWeb, stanceOf, type ChronicleEntry, type SocialState } from '../../social';
 import type { ChronicleFilter, ChronicleView, Tone } from '../../societyTypes';
 
-const DRAMA_TAGS = ['crime', 'justice', 'romance', 'wedding', 'rivalry', 'duel', 'betrayal', 'death', 'lie', 'friendship', 'peace', 'jail', 'election', 'scandal'];
-const BAD_TAGS = ['crime', 'rivalry', 'betrayal', 'death', 'lie', 'jail', 'scandal'];
+const DRAMA_TAGS = ['crime', 'justice', 'romance', 'wedding', 'rivalry', 'duel', 'betrayal', 'death', 'lie', 'friendship', 'peace', 'jail', 'election', 'scandal', 'raid'];
+const BAD_TAGS = ['crime', 'rivalry', 'betrayal', 'death', 'lie', 'jail', 'scandal', 'loss'];
 const GOOD_TAGS = ['romance', 'wedding', 'friendship', 'peace', 'deed'];
 
 export const FILTERS: ChronicleFilter[] = ['drama', 'you', 'all'];

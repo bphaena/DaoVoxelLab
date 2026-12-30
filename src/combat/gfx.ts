@@ -185,6 +185,27 @@ export function vertexGlowMaterial(): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
 }
 
+/**
+ * The lettering every floating label shares (name plates over heads, building labels over
+ * roofs): bold cream text with an ink outline so it reads against sky and walls alike, centred
+ * on a canvas `width` wide at height `cy`. Long names shrink to fit instead of being cut off.
+ */
+export function drawPlateName(g: CanvasRenderingContext2D, label: string, width: number, cy: number, px = 26): void {
+  const face = '"Segoe UI", system-ui, sans-serif';
+  const pad = Math.round(px * 0.27) * 2;
+  g.font = `700 ${px}px ${face}`;
+  const wide = g.measureText(label).width;
+  if (wide > width - pad) g.font = `700 ${Math.max(Math.round(px * 0.54), Math.floor((px * (width - pad)) / wide))}px ${face}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineWidth = (px * 5) / 26;
+  g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(12,8,6,0.92)';
+  g.strokeText(label, width / 2, cy);
+  g.fillStyle = '#fff3d6';
+  g.fillText(label, width / 2, cy);
+}
+
 /** World size of a name plate at the reference camera distance. */
 const PLATE_W = 2.2;
 const PLATE_CANVAS_W = 200;
@@ -248,19 +269,7 @@ export class NamePlate {
     if (!g) return;
     const W = PLATE_CANVAS_W;
     g.clearRect(0, 0, W, PLATE_CANVAS_H);
-    // Name with an ink outline so it reads against sky and walls alike.
-    g.font = '700 26px "Segoe UI", system-ui, sans-serif';
-    // Long names shrink to fit instead of being cut off at the canvas edge.
-    const wide = g.measureText(this.label).width;
-    if (wide > W - 14) g.font = `700 ${Math.max(14, Math.floor((26 * (W - 14)) / wide))}px "Segoe UI", system-ui, sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.lineWidth = 5;
-    g.lineJoin = 'round';
-    g.strokeStyle = 'rgba(12,8,6,0.92)';
-    g.strokeText(this.label, W / 2, 18);
-    g.fillStyle = '#fff3d6';
-    g.fillText(this.label, W / 2, 18);
+    drawPlateName(g, this.label, W, 18);
     // HP bar: ink frame, dark trough, coloured fill, gold end caps.
     const x0 = 14, bw = W - 28;
     g.fillStyle = 'rgba(12,8,6,0.88)';

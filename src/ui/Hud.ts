@@ -25,6 +25,9 @@ import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
 import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
 import { JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
+import { BuildingLabels } from './BuildingLabels';
+import { AlarmPointer, Compass } from './Compass';
+import { regionLabels } from './labelSources';
 
 export class Hud implements IHud {
   private readonly root: HTMLElement;
@@ -49,6 +52,13 @@ export class Hud implements IHud {
   private readonly law: LawPlateView;
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
+  private readonly compass: Compass;
+  private readonly pointer: AlarmPointer;
+  /** Public extra: the floating building names (B toggles them; `setLabels` takes any list). */
+  readonly labels: BuildingLabels;
+  /** The two top plates the labels keep clear of, and the countdown to the next look at where they are. */
+  private readonly plates: HTMLElement[] = [];
+  private platesIn = 0;
   /** Public extra: the Feel Tuner (e.g. `ctx.hud.tuner.open`). */
   readonly tuner: Tuner;
   private errorLogged = false;
@@ -60,6 +70,10 @@ export class Hud implements IHud {
     this.fx = new ScreenFx(root, ctx);
     this.numbers = new DamageNumbers(root, ctx);
     this.bubbles = new Bubbles(root, ctx);
+    this.pointer = new AlarmPointer(root, ctx);
+    // Names over the buildings, from the region's own data (a second town is more list entries).
+    this.labels = new BuildingLabels(ctx);
+    this.labels.setLabels(regionLabels(ctx.voxel.manifest, ctx.voxel.prefabs.prefabs));
 
     const hud = el('div', 'dv-hud', root);
     this.crosshair = new Crosshair(hud);
@@ -71,6 +85,7 @@ export class Hud implements IHud {
     this.repair = new RepairPlate(top);
     this.toasts = new Toasts(top);
     this.hint = new ControlsHint(hud);
+    this.compass = new Compass(hud, ctx);
     this.vilPlate = new VillagePlate(hud);
     this.vilJob = new JobTracker(hud);
     this.vilPrompt = new PromptPlate(hud);
@@ -83,6 +98,11 @@ export class Hud implements IHud {
 
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
+
+    for (const sel of ['.dv-vil', '.dv-hint']) {
+      const plate = hud.querySelector<HTMLElement>(sel);
+      if (plate) this.plates.push(plate);
+    }
 
     this.onResize = this.onResize.bind(this);
     window.addEventListener('resize', this.onResize);
@@ -102,6 +122,7 @@ export class Hud implements IHud {
     this.root.style.setProperty('--dv-k', String(k));
     this.numbers.setViewport(w, h, k);
     this.bubbles.setViewport(w, h, k);
+    this.pointer.setViewport(w, h, k);
   }
 
   update(dt: number): void {
@@ -140,7 +161,22 @@ export class Hud implements IHud {
           this.desk.update(soc);
         }
         this.perf.update(step, vil.perf, game.perfMode);
+        const modal = vil.board.open || !!soc?.mouse;
+        // B: building labels on / off (not while a panel has the keys).
+        if (!modal && ctx.input.pressed('KeyB')) {
+          const on = this.labels.toggle();
+          this.toasts.show(on ? 'BUILDING LABELS ON' : 'BUILDING LABELS OFF', on ? '#ffd36b' : '#f5f0e4');
+          ctx.audio.play('ui', 0.6, on ? 1.2 : 0.9);
+        }
+        this.compass.update(vil.compass);
+        this.pointer.update(vil.alert, modal || vil.ledgerOpen || game.tunerOpen);
       }
+      // Twice a second (the plate grows with the Chief's wants): where the top plates are, so no name slides under them.
+      if ((this.platesIn -= step) <= 0) {
+        this.platesIn = 0.5;
+        this.labels.setKeepOut(this.plates.map((p) => p.getBoundingClientRect()), window.innerWidth || 1280, window.innerHeight || 720);
+      }
+      this.labels.update(step);
     } catch (err) {
       if (!this.errorLogged) {
         this.errorLogged = true;

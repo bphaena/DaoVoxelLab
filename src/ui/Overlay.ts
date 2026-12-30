@@ -22,7 +22,8 @@ const SYSTEM: [string, string][] = [
   ['1-4', 'Quick replies while talking <em>(or click to build a sentence)</em>'],
   ['P / K', 'When WANTED: pay the fine / surrender <em>(or blast the cell bars)</em>'],
   ['[ ]', 'Village time slower / faster'],
-  ['N', 'Skip to dusk / dawn'],
+  ['B', 'Building labels on / off'],
+  ['N', 'Skip to dusk / dawn <em>(during a raid: settles it without you)</em>'],
   ['G', 'Reset Town <em>(Shift+G: a new village)</em>'],
 ];
 

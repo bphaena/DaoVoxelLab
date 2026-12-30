@@ -11,6 +11,7 @@ import type { Block, Composer, EscalateMove, FlatterTarget, FlatterTone, MockTar
 import type { Bubble, ChronicleFilter, SocietyHud, TalkLine } from '../societyTypes';
 import type { GameContext } from '../types';
 import { el } from './dom';
+import { NEAR_DEPTH, projectPoint } from './project';
 
 // ============================================================================ speech bubbles
 
@@ -61,10 +62,8 @@ export class Bubbles {
       const slot = this.pool[i], b = bubbles[i];
       let show = false;
       if (b && !b.hidden) {
-        v.set(b.x, b.y, b.z).applyMatrix4(camera.matrixWorldInverse);
-        const depth = -v.z;
-        if (depth > 0.3) {
-          v.applyMatrix4(camera.projectionMatrix);
+        const depth = projectPoint(camera, b.x, b.y, b.z, v);
+        if (depth > NEAR_DEPTH) {
           if (Number.isFinite(v.x + v.y) && Math.abs(v.x) < 1 && Math.abs(v.y) < 1) {
             show = true;
             if (slot.id !== b.id) {

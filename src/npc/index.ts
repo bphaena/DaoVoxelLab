@@ -23,6 +23,8 @@ import { Monsters } from './monsters/Monsters';
 import { Pickups } from './Pickups';
 import { Guards } from './Guards';
 import { DojoMaster } from './DojoMaster';
+import { RaidAlerts } from './RaidAlerts';
+import { log } from '../social';
 
 const DAWN = 5 * 60 + 30;
 const DUSK = 19 * 60 + 15;
@@ -74,7 +76,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   });
 
   const hud: VillageHudState = {
-    day: 1, clock: '05:30', speed: 1, coin: 0, owed: 0, alarm: 'calm', raid: null,
+    day: 1, clock: '05:30', speed: 1, coin: 0, owed: 0, alarm: 'calm', alert: null, compass: [],
     gear: { ore: 0, shards: 0, cores: 0, swordTier: 0, standing: 0, level: 1, xp: 0, xpNext: 0 },
     wants: [], prompt: null,
     board: { open: false, title: '', subtitle: '', options: [], footer: '' },
@@ -191,10 +193,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     switch (e.type) {
       case 'raidStarted':
         if (headless) break;
-        toast(`RAID!  ${e.goblins + e.slimes} monsters are making for the ${placeLabel(e.target)}`, '#ff7a5a');
-        ctx.audio.play('telegraph', 0.9, 0.6);
+        toast(`RAID!  ${e.goblins + e.slimes} monsters are making for the ${placeLabel(e.target)}`, '#ff7a5a'); // the alarm bell: RaidAlerts
         break;
       case 'raidEnded':
+        if (headless && alerts.settled(e)) break; // N skipped past a raid in progress: its own banner + Chronicle line
         if (e.repelled) toast(`RAID REPELLED · ${e.slain} of ${e.size} raiders cut down, the ${placeLabel(e.target)} is safe`, '#9be7a8');
         else toast(`RAID OVER · ${e.stolen} food carried off from the ${placeLabel(e.target)}`, '#ff9d88');
         break;
@@ -280,6 +282,11 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     if (e.source !== 'enemy' && e.removed > 0) runtime.blame();
   });
   const society = new Society({ ctx, runtime, vhud: hud, avatars: () => avatars, jobs, guards, forge: { temperLabel, temper: doTemper, donate: doDonate } });
+  // The alarm: structured alert + compass markers for the HUD, the bell, and the note a time skip leaves.
+  const alerts = new RaidAlerts(ctx, runtime, hud, (text, lost) => {
+    const soc = society.bridge.social;
+    log(soc, soc.playerId, null, 'Raid', text, [], lost ? ['raid', 'loss'] : ['raid']);
+  });
   // Beaten down while WANTED = dragged to the cell; otherwise the slate is wiped as before.
   ctx.events.on('playerRespawn', () => {
     society.playerDown();
@@ -379,7 +386,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     hud.coin = S.player.coin;
     hud.owed = S.player.owedToPlayer;
     hud.alarm = S.crime.level;
-    hud.raid = S.cave.raid ? placeLabel(S.cave.raid.target) : null;
+    alerts.update(dt);
     const P = S.player, cfg = runtime.sim.config, g = hud.gear;
     g.ore = P.loot.ore;
     g.shards = P.loot.shards;

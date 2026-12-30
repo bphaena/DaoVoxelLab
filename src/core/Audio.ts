@@ -31,7 +31,8 @@ export type SfxName =
   | 'hurt'
   | 'slot'
   | 'ui'
-  | 'reset';
+  | 'reset'
+  | 'alarmBell';
 
 interface ToneSpec {
   type: OscillatorType | 'noise';
@@ -40,6 +41,26 @@ interface ToneSpec {
   dur: number; // seconds
   gain: number;
   delay?: number;
+}
+
+/**
+ * One strike of a bronze alarm bell: the inharmonic partials of a struck bell (hum, prime, minor
+ * tierce, quint, nominal and two clangy upper ones) as steady sines. The shared envelope does the
+ * rest: an 8 ms attack, then each partial rings down over its own `dur`, the low ones longest.
+ * A short noise tick is the clapper landing.
+ */
+function bellStrike(prime: number, delay: number): ToneSpec[] {
+  const partial = (ratio: number, dur: number, gain: number): ToneSpec => ({ type: 'sine', f0: prime * ratio, f1: prime * ratio * 0.997, dur, gain, delay });
+  return [
+    partial(0.5, 2.6, 0.085),
+    partial(1, 2.2, 0.15),
+    partial(1.2, 1.7, 0.075),
+    partial(1.5, 1.3, 0.045),
+    partial(2, 1.1, 0.07),
+    partial(2.76, 0.6, 0.032),
+    partial(5.4, 0.28, 0.014),
+    { type: 'noise', f0: 3200, f1: 900, dur: 0.045, gain: 0.06, delay },
+  ];
 }
 
 const SFX: Record<SfxName, ToneSpec[]> = {
@@ -116,6 +137,8 @@ const SFX: Record<SfxName, ToneSpec[]> = {
     { type: 'sine', f0: 200, f1: 1200, dur: 0.5, gain: 0.16 },
     { type: 'noise', f0: 400, f1: 6000, dur: 0.5, gain: 0.1 },
   ],
+  // The town's alarm: three strikes of the watch bell (a raid is on its way).
+  alarmBell: [...bellStrike(466, 0), ...bellStrike(466, 0.85), ...bellStrike(466, 1.7)],
 };
 
 export class AudioSystem {

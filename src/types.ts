@@ -442,6 +442,35 @@ export interface VillagePerf {
   pathQueue: number;
 }
 
+/** An alarm the player can answer: a raid on a building today, a road ambush later. */
+export interface VillageAlert {
+  kind: 'raid' | 'ambush';
+  /** Display name of the target ("Harvest Barn"). */
+  label: string;
+  /** World position of the target: footprint centre, at its roofline. */
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** One marker on the HUD compass strip. `id` is stable for as long as the marker lives. */
+export interface CompassMarker {
+  id: string;
+  kind: 'town' | 'alarm' | 'contract' | 'escort';
+  label: string;
+  x: number;
+  z: number;
+}
+
+/** A floating name over a building: its display name and inclusive voxel bounds (roof included). */
+export interface BuildingLabel {
+  name: string;
+  min: { x: number; y: number; z: number };
+  max: { x: number; y: number; z: number };
+  /** An open-air compound or a frame (a walled yard, a cave mouth): only its outer walls hide what is behind them. */
+  open?: boolean;
+}
+
 /** Everything the HUD needs from the village, rebuilt by the village module (the HUD only reads). */
 export interface VillageHudState {
   day: number;
@@ -452,8 +481,10 @@ export interface VillageHudState {
   /** Coins the treasury still owes the player. */
   owed: number;
   alarm: 'calm' | 'warned' | 'hostile';
-  /** A monster raid is under way: where it is headed, else null. */
-  raid: string | null;
+  /** A raid (or, later, a road ambush) is under way: what it is, where it is headed and how far; else null. */
+  alert: VillageAlert | null;
+  /** Compass markers (towns, the active alarm, accepted contracts, escorted carts). The HUD only reads. */
+  compass: CompassMarker[];
   /** Monster loot, sword tier, standing and martial level (plan §4.3). */
   gear: { ore: number; shards: number; cores: number; swordTier: number; standing: number; level: number; xp: number; xpNext: number };
   /** Chief's wants, most urgent first. */

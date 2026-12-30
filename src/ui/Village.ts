@@ -13,6 +13,7 @@ import type { VillageHudState, VillagePerf } from '../types';
 import type { SocietyHud } from '../societyTypes';
 import { ChroniclePane } from './Society';
 import { el } from './dom';
+import { alarmWord, skipHint } from './alarmText';
 
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
@@ -32,6 +33,10 @@ export class VillagePlate {
   private readonly gear: HTMLElement;
   private readonly xp: HTMLElement;
   private readonly xpBar: HTMLElement;
+  private readonly keys: HTMLElement;
+  private readonly keysIdle: HTMLElement;
+  private readonly keysAlert: HTMLElement;
+  private readonly skipNote: HTMLElement;
   private wantsKey = '\u0000';
 
   constructor(parent: HTMLElement) {
@@ -52,8 +57,13 @@ export class VillagePlate {
     this.gear = el('div', 'dv-vil-gear', root);
     el('div', 'dv-vil-title', root, "CHIEF'S WANTS");
     this.wants = el('div', 'dv-vil-wants', root);
-    el('div', 'dv-vil-keys', root).innerHTML =
-      '<span class="dv-key">L</span> Ledger &nbsp;<span class="dv-key">[ ]</span> Speed &nbsp;<span class="dv-key">N</span> Skip';
+    // One line of keys; while an alarm is on it gives way to what N would do about it.
+    const keys = (this.keys = el('div', 'dv-vil-keys', root));
+    this.keysIdle = el('span', '', keys);
+    this.keysIdle.innerHTML = '<span class="dv-key">L</span> Ledger &nbsp;<span class="dv-key">[ ]</span> Speed &nbsp;<span class="dv-key">N</span> Skip';
+    const warn = (this.keysAlert = el('span', 'dv-vil-skipnote', keys));
+    el('span', 'dv-key', warn, 'N');
+    this.skipNote = el('span', '', warn);
   }
 
   update(h: VillageHudState): void {
@@ -62,8 +72,11 @@ export class VillagePlate {
     setText(this.speed, SPEED_LABEL(h.speed));
     setText(this.coin, String(h.coin));
     setText(this.owed, h.owed > 0 ? `+${h.owed} owed` : '');
-    setText(this.alarm, h.raid ? 'RAID!' : h.alarm === 'calm' ? '' : h.alarm === 'warned' ? 'GUARDS WARY' : 'WANTED');
-    this.alarm.classList.toggle('is-hostile', h.alarm === 'hostile' || !!h.raid);
+    const alert = h.alert;
+    setText(this.alarm, alert ? `${alarmWord(alert.kind)}!` : h.alarm === 'calm' ? '' : h.alarm === 'warned' ? 'GUARDS WARY' : 'WANTED');
+    this.alarm.classList.toggle('is-hostile', h.alarm === 'hostile' || !!alert);
+    this.keys.classList.toggle('is-alert', !!alert);
+    if (alert) setText(this.skipNote, `: ${skipHint(alert.kind)}`);
     const g = h.gear;
     setText(this.xp, g.xpNext > 0 ? `COMBAT LV ${g.level} · ${g.xp} / ${g.xpNext} XP` : `COMBAT LV ${g.level} · MASTER`);
     const frac = g.xpNext > 0 ? Math.min(1, g.xp / g.xpNext) : 1;

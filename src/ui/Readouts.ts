@@ -104,6 +104,7 @@ export class ControlsHint {
     const keys: [string, string][] = [
       ['[Tab]', 'Feel Tuner'],
       ['[L]', 'Ledger'],
+      ['[B]', 'Labels'],
       ['[N]', 'Skip to Dusk/Dawn'],
       ['[G]', 'Reset Town'],
     ];
