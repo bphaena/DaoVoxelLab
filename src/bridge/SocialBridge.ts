@@ -88,6 +88,8 @@ interface BridgeState {
   coinDiscarded: number;
   /** Story key -> the local fact word from the road was minted as (absent until the first news arrives). */
   heard?: Record<string, number>;
+  /** Facts whose heat the realm has already put on the player here: the watch reports them and adds none. */
+  paid?: number[];
 }
 
 /** What a saved bridge is restored from (`SocialBridge.serialize()`). */
@@ -112,6 +114,18 @@ export interface Tidings {
   weight?: number;
   /** Who brought it, as the chronicle should name them ("The Green Banner caravan"). */
   carrier: string;
+  /**
+   * It happened in this town, or to it (its own famine, a gift to its own treasury): it is the
+   * town's own knowledge, not word a carrier brought in. Default: carried (`Fact.afar`).
+   */
+  local?: boolean;
+  /** Write no chronicle line: the caller writes its own. */
+  silent?: boolean;
+  /**
+   * The realm has already raised the player's heat in this town for this story (the hue and cry
+   * after a robbery). The watch still hears of it and reports it, but adds no heat of its own.
+   */
+  heatPaid?: boolean;
 }
 
 export interface TidingsResult {
@@ -172,6 +186,8 @@ export class SocialBridge {
   directHeat = true;
   private mute = false;
   private depth = 0;
+  /** The fact of the last `crime_reported` effect: the `heat` effect that follows it is for that fact. */
+  private reported = -1;
 
   /**
    * One bridge per settlement: the settlement's sim, and its society.
@@ -416,6 +432,9 @@ export class SocialBridge {
 
   private effect(e: SocialEffect): void {
     const soc = this.social;
+    // Only the effect right after a report is that report's heat.
+    const reported = this.reported;
+    this.reported = -1;
     switch (e.type) {
       case 'crime_reported': {
         const f = this.fact(e.factId);
@@ -431,16 +450,20 @@ export class SocialBridge {
           if (caseId >= 0 && f) this.st.caseFact[caseId] = f.id;
         }
         this.out.push({ type: 'crimeReport', suspect: partyOf(e.suspectId), reporter: partyOf(e.reporterId), guard: partyOf(e.guardId), severity: e.severity, text, caseId });
+        this.reported = e.factId;
         break;
       }
-      case 'heat':
-        if (this.mute) break;
+      case 'heat': {
+        // A guard's report is followed at once by its heat: the realm may have counted this one already.
+        const paid = reported >= 0 && this.st.paid !== undefined && this.st.paid.indexOf(reported) >= 0;
+        if (this.mute || paid) break;
         if (e.suspectId === soc.playerId && e.amount > 0) {
           const amount = Math.min(60, e.amount);
           this.sim.addHeat(amount);
           this.out.push({ type: 'heat', amount, text: 'The watch has heard what you did.' });
         }
         break;
+      }
       case 'duel_challenge': {
         const a = e.challengerId, b = e.targetId;
         if (a === soc.playerId || b === soc.playerId) {
@@ -883,8 +906,11 @@ export class SocialBridge {
    * each listener judges it, and a guard who believes word of a crime acts on it. From there it
    * is ordinary gossip. The same story from a second carrier mints nothing: someone who was not
    * yet sure hears it first-hand and tells it again, so the doubters have now heard it twice.
+   *
+   * `again`: the carrier is known to be repeating a story this town was already told. It can only
+   * strengthen the fact the town has; a town that has forgotten the story is not told it afresh.
    */
-  hearTidings(t: Tidings): TidingsResult {
+  hearTidings(t: Tidings, again = false): TidingsResult {
     return this.run(() => {
       const soc = this.social, me = soc.playerId;
       const heard = this.st.heard ?? (this.st.heard = {});
@@ -893,6 +919,7 @@ export class SocialBridge {
       const crowd = this.newsCrowd();
       let f = heard[t.key] !== undefined ? this.fact(heard[t.key]) : null;
       if (f && soc.day - f.day > STORY_DAYS) f = null;
+      if (f === null && again) return { factId: -1, fresh: false, told: 0 };
       const fresh = f === null;
       let teller = -1;
       if (f === null) {
@@ -900,13 +927,18 @@ export class SocialBridge {
         if (teller < 0) return { factId: -1, fresh: false, told: 0 };
         f = addFact(soc, {
           verb: t.verb, subject: t.aboutPlayer ? me : teller, detail: t.detail, tpl: t.tpl, valence: t.valence, weight: t.weight,
-          communal: t.aboutPlayer ? false : undefined, afar: true, knowers: t.aboutPlayer ? [teller, me] : [teller],
+          communal: t.aboutPlayer ? false : undefined, afar: !t.local, knowers: t.aboutPlayer ? [teller, me] : [teller],
         });
         heard[t.key] = f.id;
+        if (t.heatPaid) {
+          const paid = this.st.paid ?? (this.st.paid = []);
+          for (let i = paid.length - 1; i >= 0; i--) if (!this.fact(paid[i])) paid.splice(i, 1);
+          paid.push(f.id);
+        }
         // Whoever holds a seat elsewhere is somebody here too.
         if (t.aboutPlayer && t.verb === 'rose_to_chief') soc.people[me].status = Math.max(soc.people[me].status, 75);
         onLearn(soc, teller, f, -1);
-        log(soc, teller, null, 'News', `${t.carrier} brought word to ${soc.people[teller].name}: ${factText(soc, f)}.`, [], ['news', 'road']);
+        if (!t.silent) log(soc, teller, null, 'News', `${t.carrier} brought word to ${soc.people[teller].name}: ${factText(soc, f)}.`, [], ['news', 'road']);
       } else {
         for (let i = 0; i < crowd.length && teller < 0; i++) if (crowd[i] !== me && !soc.people[crowd[i]].knownFacts.has(f.id)) teller = crowd[i];
         if (teller >= 0) {
@@ -916,7 +948,7 @@ export class SocialBridge {
           if (teller < 0) teller = this.newsKeeper(crowd);
           if (teller < 0 || !believes(soc, teller, f.id)) return { factId: f.id, fresh: false, told: 0 };
         }
-        log(soc, teller, null, 'News', `${t.carrier} brought the same word again: ${factText(soc, f)}.`, [], ['news', 'road']);
+        if (!t.silent) log(soc, teller, null, 'News', `${t.carrier} brought the same word again: ${factText(soc, f)}.`, [], ['news', 'road']);
       }
       let told = 0;
       const act = (guard: PersonId, reporter: PersonId): void => {

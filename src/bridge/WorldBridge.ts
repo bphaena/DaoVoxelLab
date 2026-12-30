@@ -20,15 +20,21 @@
  * stranger in a town until their deeds, or word of them, arrive. They stand in one town at a
  * time (the realm's `playerJurisdiction` says which) and are out of sight in the others.
  *
- * Realm events (a caravan leaving, an ambush, a famine, a change of tariff) are written into
- * every town's chronicle, each in that town's own words.
+ * Realm events reach a town's chronicle the way they would reach its people. What happens in a
+ * town, at its gate or on its stretch of road is written there at once (a cart leaving, its own
+ * famine given out at the hall, the wardens riding out). What happens elsewhere is written when a
+ * carrier brings word of it, and not before. `feed()` is the realm's own log, which waits for nobody.
+ *
+ * Heat and regard belong to the sims. Where the realm has already raised the player's heat for a
+ * theft it tells of, the town's watch reports it and adds none. What a town comes to think of a
+ * neighbour whose Chief is the player goes to `world.adjustRegard` at `sync`, once.
  *
  * Pure: imports only src/sim, src/social and src/bridge. No coin moves here: the bridges mirror
  * the sims' wallets, and the world ledger is never touched.
  */
 import { PLAYER } from '../sim';
 import type { SimEvent } from '../sim';
-import type { Caravan, NewsItem, SettlementId, WorldEvent, WorldSim } from '../sim/world';
+import type { Camp, Caravan, NewsItem, SettlementId, WorldEvent, WorldSim } from '../sim/world';
 import type { ChronicleEntry, Fact, FactVerb, SocialState, SocietySpec } from '../social';
 import { VERBS, chronicleLine, describeFact, div, hash32, partsText, societyOf } from '../social';
 import { SocialBridge, type SavedBridge, type Tidings, type TidingsResult } from './SocialBridge';
@@ -48,25 +54,63 @@ const REGARD_CAP = 32;
 
 // ------------------------------------------------------------------ the news table (plan §7)
 
-/** What the player did elsewhere, as a fact about this town's own player. `{D}` is the foreign part. */
-const PLAYER_DEEDS: Record<string, { verb: FactVerb; tpl: string }> = {
-  slew: { verb: 'slew', tpl: '{S} [slew] {D}' },
-  defended: { verb: 'defended', tpl: '{S} [fought off] {D}' },
-  repaired: { verb: 'repaired', tpl: '{S} [repaired] {D}' },
-  exposed: { verb: 'exposed', tpl: '{S} [exposed] {D}' },
-  rose_to_chief: { verb: 'rose_to_chief', tpl: '{S} [rose to Chief] of {D}' },
-  stole_from: { verb: 'stole_from', tpl: '{S} [stole from] {D}' },
-  blew_up: { verb: 'blew_up', tpl: '{S} [blew up] {D}' },
-  damaged: { verb: 'damaged', tpl: '{S} [smashed up] {D}' },
-  assaulted: { verb: 'assaulted', tpl: '{S} [attacked] {D}' },
-  // What the realm calls a cart robbed on the road.
-  robbery: { verb: 'stole_from', tpl: '{S} [robbed] {D}' },
-  robbed: { verb: 'stole_from', tpl: '{S} [robbed] {D}' },
-  theft: { verb: 'stole_from', tpl: '{S} [robbed] {D}' },
+/**
+ * What the player did, as a fact about this town's own player. `{D}` is the item's `detail`
+ * (the object of the verb); `else` stands in when an item came with none.
+ */
+const PLAYER_DEEDS: Record<string, { verb: FactVerb; tpl: string; else: (origin: string) => string }> = {
+  slew: { verb: 'slew', tpl: '{S} [slew] {D}', else: (o) => `a terror of the roads near ${o}` },
+  defended: { verb: 'defended', tpl: '{S} [fought off] {D}', else: (o) => `those who came against ${o}` },
+  repaired: { verb: 'repaired', tpl: '{S} [repaired] {D}', else: (o) => `what lay broken in ${o}` },
+  exposed: { verb: 'exposed', tpl: '{S} [exposed] {D}', else: (o) => `a thief before the court of ${o}` },
+  rose_to_chief: { verb: 'rose_to_chief', tpl: '{S} [rose to Chief] of {D}', else: (o) => o },
+  stole_from: { verb: 'stole_from', tpl: '{S} [stole from] {D}', else: (o) => o },
+  blew_up: { verb: 'blew_up', tpl: '{S} [blew up] {D}', else: (o) => `a building in ${o}` },
+  damaged: { verb: 'damaged', tpl: '{S} [smashed up] {D}', else: (o) => `a building in ${o}` },
+  assaulted: { verb: 'assaulted', tpl: '{S} [attacked] {D}', else: (o) => `one of the people of ${o}` },
+  // Older names for a cart robbed on the road (the realm itself says `stole_from`).
+  robbery: { verb: 'stole_from', tpl: '{S} [robbed] {D}', else: (o) => `a caravan on the road from ${o}` },
+  robbed: { verb: 'stole_from', tpl: '{S} [robbed] {D}', else: (o) => `a caravan on the road from ${o}` },
+  theft: { verb: 'stole_from', tpl: '{S} [robbed] {D}', else: (o) => `a caravan on the road from ${o}` },
 };
 
-/** Word of the wider world: how good or bad it is to hear. Anything else is told as it came, and stirs nobody. */
-const WORLD_NEWS: Record<string, number> = { famine: -40, feast: 40, ambush: -35, robbery: -35, robbed: -35, tariff: -15, embargo: -30 };
+/**
+ * The realm's own kinds (the contract on `NewsItem`): how good or bad each is to hear, and where
+ * its own town first has it. `hall`: given out at the town hall. `gate`: posted at the gate.
+ * `road`: it happened out on the town's stretch of road, and a runner brings it in from the gate.
+ * A kind that is not here (and is not a deed of the player's) is told as it came, and stirs nobody.
+ */
+const WORLD_NEWS: Record<string, { valence: number; at: 'hall' | 'gate' | 'road'; tags: string[] }> = {
+  famine: { valence: -40, at: 'hall', tags: ['realm', 'famine', 'loss'] },
+  famine_over: { valence: 25, at: 'hall', tags: ['realm', 'famine'] },
+  feast: { valence: 40, at: 'hall', tags: ['realm', 'feast'] },
+  feast_over: { valence: 0, at: 'hall', tags: ['realm', 'feast'] },
+  gift: { valence: 25, at: 'hall', tags: ['realm', 'gift'] },
+  tariff: { valence: -15, at: 'gate', tags: ['realm', 'tariff'] },
+  embargo: { valence: -30, at: 'gate', tags: ['realm', 'tariff', 'loss'] },
+  embargo_lifted: { valence: 25, at: 'gate', tags: ['realm', 'tariff'] },
+  // A cart robbed is weight 4 and bad news; one that was only harried, or fought its way clear, is idle word.
+  ambush: { valence: -35, at: 'road', tags: ['realm', 'road'] },
+  robbery: { valence: -35, at: 'road', tags: ['realm', 'road'] },
+  robbed: { valence: -35, at: 'road', tags: ['realm', 'road'] },
+  sweep: { valence: 30, at: 'road', tags: ['realm', 'road', 'deed'] },
+  contract: { valence: 20, at: 'hall', tags: ['realm', 'contract', 'deed'] },
+};
+/** The realm ranks a robbed cart at this weight or more (`threats.ts`); below it nothing was lost. */
+const AMBUSH_LOSS_WEIGHT = 4;
+
+/**
+ * A town's own news is not word from the road: it is the word in the town itself. (It opens with
+ * "The", as the road's does: the talk engine lowers that when the line lands mid-sentence.)
+ */
+const LOCAL_TPL = 'The word in town [is] that {D}';
+
+/**
+ * Regard the realm itself moves when word of the player reaches a town whose neighbour they rule
+ * (`diplomacyOnEvent`, on `newsArrived`). For these kinds the bridge adds nothing on arrival, and
+ * uses the realm's own figure where the realm has no event to act on (the town the news began in).
+ */
+const REALM_WEIGHS: Record<string, number> = { stole_from: -5, slew: 3 };
 
 /** A line of the realm's own log: what happened on the roads and between the towns. */
 export interface RealmLine {
@@ -78,7 +122,8 @@ export interface RealmLine {
 
 /**
  * A town thinks better or worse of another because of what it has heard of that town's Chief
- * (the player). The realm's diplomacy owns regard; this is the bridge's advice to it.
+ * (the player). The realm's diplomacy owns regard: the bridge hands each nudge to
+ * `world.adjustRegard` at its next `sync`.
  */
 export interface RegardNudge {
   /** The town whose regard moves, and the town it is about (where the player holds the seat). */
@@ -88,11 +133,40 @@ export interface RegardNudge {
   reason: string;
 }
 
+/** A nudge the realm has been given: when, and where the regard stood afterwards (null: no road joins the two). */
+export interface AppliedRegard extends RegardNudge {
+  minute: number;
+  regard: number | null;
+}
+
+/** How a news item came to be told in a town (see `WorldBridge.deliver`). */
+export interface Delivery {
+  /** A second carrier with a story the town was already told (`newsRepeated`): it can only strengthen it. */
+  again?: boolean;
+  /** The realm has already raised the player's heat in that town for this item (`newsArrived.heat`). */
+  heatPaid?: boolean;
+  /** It came as the realm's own `newsArrived`, so the realm has already weighed what it says of a Chief. */
+  realmWeighed?: boolean;
+}
+
 /** One entry of the combined chronicle: which town's chronicle it stands in, and the entry. */
 export interface TownChronicleEntry {
   settlement: SettlementId;
   town: string;
   entry: ChronicleEntry;
+}
+
+export interface WorldBridgeStats {
+  /** Stories of a town's own that the bridge sent down the road. */
+  posted: number;
+  /** News items a carrier brought into a town (`newsArrived`): each is `minted` or `supported`, or found nobody to tell. */
+  delivered: number;
+  minted: number;
+  supported: number;
+  /** News items told in the town they began in (its own famine, a cart robbed on its road). */
+  told: number;
+  /** Stories a later carrier only repeated (`newsRepeated`). */
+  repeated: number;
 }
 
 interface WorldBridgeState {
@@ -102,13 +176,21 @@ interface WorldBridgeState {
   stops: Record<number, number>;
   /** Where the player is. */
   playerAt: SettlementId;
-  /** "a:b" -> what the two towns last stood at (so only a real change is chronicled). */
+  /** "a:b" -> what the two towns last stood at (so only a real change is noted). */
   relations: Record<string, string>;
   feed: RealmLine[];
   feedCount: number;
-  /** Advice for the realm's diplomacy, until someone drains it. */
+  /** Nudges not yet handed to the realm (they go at the next `sync`). */
   regard: RegardNudge[];
-  stats: { posted: number; delivered: number; minted: number; supported: number };
+  /** The last nudges the realm was given. */
+  applied: AppliedRegard[];
+  /** The newest realm news item already told in its own town. */
+  newsSeen: number;
+  /** Ids of the items the bridge posted itself (a town's own facts: that town needs no telling). */
+  mine: number[];
+  /** "creditor:debtor" -> coin of food left on credit that the creditor's cart has not yet come home to tell of. */
+  credit: Record<string, number>;
+  stats: WorldBridgeStats;
 }
 
 export interface SavedWorldBridge {
@@ -134,25 +216,54 @@ function lowerFirst(s: string): string {
   return s.indexOf('The ') === 0 ? 't' + s.slice(1) : s;
 }
 
+function upperFirst(s: string): string {
+  return s === '' ? s : s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A news item's `detail` as it is spoken: no stray space, no closing full stop. */
+function spoken(detail: string): string {
+  let t = detail.trim();
+  while (t.length > 0 && t.charAt(t.length - 1) === '.') t = t.slice(0, -1).trim();
+  return t;
+}
+
+const FOES: Record<Camp['kind'], string> = { bandits: 'bandits', cultists: 'cultists', wolves: 'wolves', boar: 'the spirit boar' };
+
+/** Why an accepted notice came to nothing, as the realm gives it, in a sentence. */
+function failure(reason: string): string {
+  return reason === 'expired' ? 'its time ran out' : reason === '' ? 'it could not be done' : reason;
+}
+
 export class WorldBridge {
   readonly world: WorldSim;
   private readonly towns: (SocialBridge | null)[] = [];
   private readonly pick: (town: string, id: SettlementId) => SocietySpec | SocialState | null;
   private st: WorldBridgeState;
+  /** Within one `ingestWorld`: a notice was paid out (the pay line says so; the town's own word of it needs no second line). */
+  private paidOut = false;
 
   constructor(world: WorldSim, opts: WorldBridgeOptions = {}) {
     this.world = world;
     this.pick = opts.society ?? ((town) => societyOf(town));
     if (opts.saved) {
-      this.st = JSON.parse(opts.saved.state) as WorldBridgeState;
+      const st = JSON.parse(opts.saved.state) as WorldBridgeState;
+      // A save from before the realm's own producers: everything the realm remembers is old news.
+      if (st.applied === undefined) st.applied = [];
+      if (st.mine === undefined) st.mine = [];
+      if (st.credit === undefined) st.credit = {};
+      if (st.newsSeen === undefined) st.newsSeen = world.state.nextNewsId - 1;
+      if (st.stats.told === undefined) st.stats.told = 0;
+      if (st.stats.repeated === undefined) st.stats.repeated = 0;
+      this.st = st;
       for (let i = 0; i < world.settlements.length; i++) {
         const saved = opts.saved.towns[i];
         this.towns.push(saved ? new SocialBridge(world.settlements[i].sim, saved) : null);
       }
     } else {
       this.st = {
-        posted: [], stops: {}, playerAt: world.state.player.settlement, relations: {}, feed: [], feedCount: 0, regard: [],
-        stats: { posted: 0, delivered: 0, minted: 0, supported: 0 },
+        posted: [], stops: {}, playerAt: world.state.player.settlement, relations: {}, feed: [], feedCount: 0, regard: [], applied: [],
+        newsSeen: world.state.nextNewsId - 1, mine: [], credit: {},
+        stats: { posted: 0, delivered: 0, minted: 0, supported: 0, told: 0, repeated: 0 },
       };
       const R = world.state.relations;
       for (let i = 0; i < R.length; i++) this.st.relations[`${R[i].a}:${R[i].b}`] = standing(R[i].stance, R[i].tariff, R[i].embargoUntil > world.state.minute);
@@ -211,7 +322,7 @@ export class WorldBridge {
     return s ? s.sim.name : 'another town';
   }
 
-  get stats(): { posted: number; delivered: number; minted: number; supported: number } {
+  get stats(): WorldBridgeStats {
     return { ...this.st.stats };
   }
 
@@ -240,6 +351,9 @@ export class WorldBridge {
    * `embodied` names the towns whose own event queue someone else drains (the 3D runtime of the
    * town the player is in): that caller hands the events over with `ingestTown`. Every other
    * town's queue is drained here.
+   *
+   * This is also where the realm is told what the towns have come to think of each other's Chief
+   * (`world.adjustRegard`): the `relationChanged` it answers with is in the next `drainEvents()`.
    */
   sync(embodied: readonly SettlementId[] = []): void {
     this.adopt();
@@ -249,6 +363,7 @@ export class WorldBridge {
       if (embodied.indexOf(i) < 0) b.ingest(b.sim.drainEvents());
       b.sync();
     }
+    this.applyRegard();
     this.gatherForCarriers();
   }
 
@@ -260,9 +375,10 @@ export class WorldBridge {
 
   // ---------------------------------------------------------------- pick up
 
-  private caravanLabel(c: { kind: string; name: string; home?: SettlementId }): string {
+  /** A carrier as a line names it; `at`: the town the line is written in (its own rider is not "from" it). */
+  private caravanLabel(c: { kind: string; name: string; home?: SettlementId }, at: SettlementId = -1): string {
     if (c.kind === 'cart') return `The ${c.name} caravan`;
-    if (c.kind === 'courier') return c.home !== undefined ? `A courier from ${this.townName(c.home)}` : 'A courier';
+    if (c.kind === 'courier') return c.home === undefined ? 'A courier' : c.home === at ? 'A courier riding home' : `A courier from ${this.townName(c.home)}`;
     return c.name;
   }
 
@@ -304,7 +420,8 @@ export class WorldBridge {
     const pool: Fact[] = [];
     for (let i = 0; i < soc.facts.length; i++) {
       const f = soc.facts[i];
-      if (!f.truth || f.secret || f.afar || f.resolved || f.kind === 'need' || f.kind === 'rumor' || f.kind === 'memory') continue;
+      // Word of the realm (`tidings`, carried in or the town's own) is the realm's to carry: it already is a news item.
+      if (!f.truth || f.secret || f.afar || f.resolved || f.verb === 'tidings' || f.kind === 'need' || f.kind === 'rumor' || f.kind === 'memory') continue;
       if (f.weight < PICKUP_WEIGHT || soc.day - f.day > PICKUP_DAYS || sent.indexOf(f.id) >= 0) continue;
       let knowers = 0;
       f.knowerIds.forEach((pid) => { if (soc.people[pid] && soc.people[pid].alive && !soc.people[pid].isPlayer) knowers++; });
@@ -318,7 +435,9 @@ export class WorldBridge {
       sent.push(f.id);
       const news = this.newsOf(b, f);
       if (!news) continue;
-      this.world.postNews(id, { kind: news.kind, about: news.about, weight: Math.max(1, Math.min(5, div(f.weight + 10, 20))), detail: news.detail });
+      const item = this.world.postNews(id, { kind: news.kind, about: news.about, weight: Math.max(1, Math.min(5, div(f.weight + 10, 20))), detail: news.detail });
+      // The town it came from knows it already: it is not told there as word of the realm.
+      this.st.mine.push(item.id);
       this.st.stats.posted++;
       n++;
     }
@@ -350,36 +469,69 @@ export class WorldBridge {
 
   // ---------------------------------------------------------------- deliver
 
-  /** A news item as a fact of the town it has reached. */
-  private tidingsOf(item: NewsItem, at: SettlementId, carrier: string): Tidings {
+  /**
+   * The story key of an item: the same in every town, whoever brings it and however often. The
+   * day is not part of it: wolves that harry the same cart again within the week are the same
+   * talk of the town, heard again (`SocialBridge.hearTidings` forgets a story after eight days).
+   */
+  private keyOf(item: NewsItem): string {
+    return `${item.origin}:${item.kind.toLowerCase()}:${item.about}:${item.detail}`;
+  }
+
+  /**
+   * A news item as a fact of the town it is told in. The realm's `detail` is spoken as it came
+   * (the contract on `NewsItem`); an item that came with none gets a plain sentence for its kind.
+   */
+  private tidingsOf(item: NewsItem, carrier: string): Tidings {
     const origin = this.townName(item.origin);
     const kind = item.kind.toLowerCase();
-    const key = `${item.origin}:${kind}:${item.about}:${item.detail}`;
+    const key = this.keyOf(item);
     const weight = Math.max(30, Math.min(90, item.weight * 20));
+    const said = spoken(item.detail);
     const deed = PLAYER_DEEDS[kind];
     if (item.about === 'player' && deed) {
-      const detail = item.detail !== '' ? item.detail : deed.verb === 'stole_from' ? `a caravan on the road from ${origin}` : origin;
-      return { key, verb: deed.verb, aboutPlayer: true, detail, tpl: deed.tpl, valence: VERBS[deed.verb].valence, weight, carrier };
+      return { key, verb: deed.verb, aboutPlayer: true, detail: said !== '' ? said : deed.else(origin), tpl: deed.tpl, valence: VERBS[deed.verb].valence, weight, carrier };
     }
-    let detail = item.detail;
+    const named = item.about !== '' && item.about !== 'player';
+    // The town the item is about, when it names one; else the town it came from.
+    const town = named && this.isTown(item.about) ? item.about : origin;
+    const other = town !== origin;
+    let detail = said;
     let valence = 0;
-    const about = item.about === '' || item.about === 'player' ? origin : item.about;
-    if (WORLD_NEWS[kind] !== undefined) {
-      valence = WORLD_NEWS[kind];
-      const here = about === this.townName(at);
+    const meta = WORLD_NEWS[kind];
+    if (meta !== undefined) {
+      valence = meta.valence;
       switch (kind) {
-        case 'famine': detail = `famine has struck ${about}`; break;
-        case 'feast': detail = `there is a feast at ${about}, and food to spare`; break;
-        case 'ambush': case 'robbery': case 'robbed': {
-          const done = kind === 'ambush' ? 'ambushed' : 'robbed';
-          detail = this.isTown(about) ? `a caravan out of ${about} was ${done} on the road` : this.isCaravan(about) ? `the ${about} caravan was ${done} on the road` : `a caravan was ${done} on the road near ${origin}`;
+        case 'famine': if (detail === '') detail = `famine has struck ${town}`; break;
+        case 'famine_over': if (detail === '') detail = `the Famine in ${town} is over`; break;
+        case 'feast': if (detail === '') detail = `${town} is keeping a Feast, with bread to spare`; break;
+        case 'feast_over': if (detail === '') detail = `the Feast in ${town} is over`; break;
+        case 'gift': if (detail === '') detail = other ? `${town} sent ${origin} a gift of coin` : `a gift of coin came to ${origin}`; break;
+        case 'tariff': if (detail === '') detail = other ? `${origin} has changed what its gate takes from ${town}'s carts` : `${origin} has changed what its gate takes from a cart's sales`; break;
+        case 'embargo': if (detail === '') detail = other ? `${origin} has closed its gate to ${town}'s carts` : `${origin} has closed its gate to a neighbour's carts`; break;
+        case 'embargo_lifted': if (detail === '') detail = other ? `${origin} has opened its gate to ${town}'s carts again` : `${origin} has opened its gate again`; break;
+        case 'sweep': if (detail === '') detail = `${town}'s wardens cleared a camp off the road`; break;
+        case 'contract': if (detail === '') detail = `a cultivator answered a notice ${town} had posted`; break;
+        default: {
+          // A cart on the road. Only a robbed one (the realm's weight 4) is bad news; one that got through is idle word.
+          const lost = kind !== 'ambush' || item.weight >= AMBUSH_LOSS_WEIGHT;
+          if (!lost) valence = item.weight === AMBUSH_LOSS_WEIGHT - 1 ? 15 : -10;
+          if (detail === '') {
+            const done = kind === 'ambush' ? 'ambushed' : 'robbed';
+            const c = named ? this.carrierNamed(item.about) : null;
+            detail = c ? `${lowerFirst(this.caravanLabel(c))} was ${done} on the road`
+              : named && this.isTown(item.about) ? `a caravan out of ${item.about} was ${done} on the road`
+              : `a caravan was ${done} on the road near ${origin}`;
+          }
           break;
         }
-        case 'tariff': detail = here ? `${origin} has changed what its gate takes from our caravans` : `the gate toll at ${about} has changed`; break;
-        default: detail = here ? `${origin} has shut its gate to our caravans` : `${about} has shut its gate to caravans`; break;
       }
     } else {
-      if (detail === '') detail = `there is news of ${about} out of ${origin}`;
+      // A kind this listener has no word for: it is told as it came.
+      if (detail === '') {
+        detail = item.about === 'player' ? `there is talk of a wandering cultivator out of ${origin}`
+          : named && item.about !== origin ? `there is news of ${item.about} out of ${origin}` : `there is news out of ${origin}`;
+      }
       const stock = (VERBS as Record<string, { valence: number } | undefined>)[kind];
       if (stock) valence = div(stock.valence, 3);
     }
@@ -391,44 +543,146 @@ export class WorldBridge {
     return false;
   }
 
-  private isCaravan(name: string): boolean {
-    const C = this.world.state.caravans;
-    for (let i = 0; i < C.length; i++) if (C[i].name === name && C[i].kind === 'cart') return true;
-    return false;
+  private townNamed(name: string): SettlementId {
+    for (let i = 0; i < this.world.settlements.length; i++) if (this.world.settlements[i].sim.name === name) return i;
+    return -1;
   }
 
-  /** News has reached a town: re-mint it there. Returns null when that town has no society. */
-  deliver(item: NewsItem, at: SettlementId, carrier: string): TidingsResult | null {
+  /** The cart or the peddler of that name (a courier has no name worth telling). */
+  private carrierNamed(name: string): Caravan | null {
+    const C = this.world.state.caravans;
+    for (let i = 0; i < C.length; i++) if (C[i].name === name && C[i].kind !== 'courier') return C[i];
+    return null;
+  }
+
+  /**
+   * News has reached a town: re-mint it there. Returns null when that town has no society.
+   * `how.again`: a later carrier is only repeating it (`newsRepeated`): the story is strengthened
+   * where the town still has it, and is never minted a second time.
+   */
+  deliver(item: NewsItem, at: SettlementId, carrier: string, how: Delivery = {}): TidingsResult | null {
     const b = this.towns[at];
     if (!b) return null;
-    const t = this.tidingsOf(item, at, carrier);
+    const t = this.tidingsOf(item, carrier);
+    if (how.heatPaid) t.heatPaid = true;
+    if (how.again) {
+      this.st.stats.repeated++;
+      return b.hearTidings(t, true);
+    }
     const r = b.hearTidings(t);
     this.st.stats.delivered++;
-    if (r.fresh && t.aboutPlayer) this.weighChief(at, t);
     if (r.fresh) this.st.stats.minted++;
     else if (r.factId >= 0) this.st.stats.supported++;
+    if (r.fresh && t.aboutPlayer) this.weighChief(at, item, t, how.realmWeighed === true);
     return r;
   }
 
-  /** Word of the player has reached `at`: if they are another town's Chief, it colours how `at` sees that town. */
-  private weighChief(at: SettlementId, t: Tidings): void {
-    const delta = Math.max(-10, Math.min(10, div((t.valence ?? 0) * (t.weight ?? 40), 400)));
+  /**
+   * Word of the player has reached `at`: if they are another town's Chief, it colours how `at`
+   * sees that town. The realm does this itself for a cart robbed and a camp cleared when the word
+   * arrives by carrier (`realmWeighed`); in the town where it happened, and for every other deed,
+   * the nudge is the bridge's, and goes to the realm at the next `sync`.
+   */
+  private weighChief(at: SettlementId, item: NewsItem, t: Tidings, realmWeighed: boolean): void {
+    // Taking a seat is not something a neighbour holds for or against the town.
+    if (t.verb === 'rose_to_chief') return;
+    const fixed = REALM_WEIGHS[item.kind];
+    if (fixed !== undefined && realmWeighed) return;
+    const delta = fixed !== undefined ? fixed : Math.max(-10, Math.min(10, div((t.valence ?? 0) * (t.weight ?? 40), 400)));
     if (delta === 0) return;
+    const did = (t.tpl ?? '').replace('{S} ', '').replace('[', '').replace(']', '').replace('{D}', t.detail);
     for (let i = 0; i < this.world.settlements.length; i++) {
       if (i === at || this.world.settlements[i].sim.state.office.holder !== PLAYER) continue;
-      this.st.regard.push({ of: at, toward: i, delta, reason: `word of the Chief of ${this.townName(i)}` });
+      this.st.regard.push({ of: at, toward: i, delta, reason: `${this.townName(at)} heard that ${this.townName(i)}'s Chief ${did}` });
     }
     if (this.st.regard.length > REGARD_CAP) this.st.regard.splice(0, this.st.regard.length - REGARD_CAP);
   }
 
-  /**
-   * What the towns have come to think of each other because of rumors about the player as a
-   * Chief (plan §6.9), since the last call. The caller applies it to the realm's relations.
-   */
-  drainRegard(): RegardNudge[] {
-    const out = this.st.regard;
+  /** Hand the realm every nudge that is waiting (once each: the list is emptied first). */
+  private applyRegard(): void {
+    const waiting = this.st.regard;
+    if (waiting.length === 0) return;
     this.st.regard = [];
-    return out;
+    for (let i = 0; i < waiting.length; i++) {
+      const n = waiting[i];
+      const regard = this.world.adjustRegard(n.of, n.toward, n.delta, n.reason);
+      this.st.applied.push({ ...n, minute: this.world.state.minute, regard });
+    }
+    if (this.st.applied.length > REGARD_CAP) this.st.applied.splice(0, this.st.applied.length - REGARD_CAP);
+  }
+
+  /**
+   * What the towns have come to think of each other because of word about the player as a Chief
+   * (plan §6.9): the last nudges the realm was given (`world.adjustRegard`, at `sync`), oldest
+   * first. A record only: there is nothing for a caller to apply.
+   */
+  regardApplied(): readonly AppliedRegard[] {
+    return this.st.applied;
+  }
+
+  /** Nudges minted since the last `sync` (they go to the realm at the next one). */
+  regardWaiting(): readonly RegardNudge[] {
+    return this.st.regard;
+  }
+
+  // ---------------------------------------------------------------- the town a story began in
+
+  /**
+   * Every news item the realm has posted since the last look is told in the town it began in:
+   * that town does not wait for a carrier to learn of its own famine. Everywhere else the same
+   * item is told when a cart, the peddler or a courier brings it (`newsArrived`).
+   */
+  private tellAtHome(): void {
+    const N = this.world.state.news;
+    let seen = this.st.newsSeen;
+    for (let i = 0; i < N.length; i++) {
+      const item = N[i];
+      if (item.id <= this.st.newsSeen) continue;
+      if (item.id > seen) seen = item.id;
+      if (this.st.mine.indexOf(item.id) >= 0) continue;
+      this.tellOrigin(item);
+    }
+    this.st.newsSeen = seen;
+    if (this.st.mine.length > 0) this.st.mine = this.st.mine.filter((id) => id > seen);
+  }
+
+  private tellOrigin(item: NewsItem): void {
+    const at = item.origin;
+    const b = this.towns[at];
+    if (!b) return;
+    const kind = item.kind.toLowerCase();
+    const meta = WORLD_NEWS[kind];
+    const deed = item.about === 'player' && PLAYER_DEEDS[kind] !== undefined;
+    const t = this.tidingsOf(item, `A runner from the ${b.placeName('gate')}`);
+    if (deed || meta === undefined || meta.at === 'road') {
+      // It happened out on this town's stretch of road: word comes in by the gate, as a carrier's would.
+      // A theft the realm posts, it has raised the hue and cry for already (a cart robbed; a delivery kept).
+      if (deed && item.kind === 'stole_from') t.heatPaid = true;
+      const r = b.hearTidings(t);
+      if (r.factId >= 0) this.st.stats.told++;
+      if (r.fresh && t.aboutPlayer) this.weighChief(at, item, t, false);
+      return;
+    }
+    // The town's own business: the hall gives it out, or it is posted at the gate. Nobody carried it in.
+    t.local = true;
+    t.tpl = LOCAL_TPL;
+    t.silent = true;
+    this.tellTown(b, t, meta, kind);
+    // A change of standing is the same at both gates: the other town has it posted too.
+    if (kind === 'tariff') {
+      const other = this.townNamed(item.about);
+      const ob = other >= 0 && other !== at ? this.towns[other] : null;
+      if (ob && item.detail.indexOf(`${this.townName(at)} and ${item.about} are `) === 0) this.tellTown(ob, { ...t }, meta, kind);
+    }
+  }
+
+  private tellTown(b: SocialBridge, t: Tidings, meta: { at: string; tags: string[] }, kind: string): void {
+    // The talk of the town (a second famine ending within the week is the same talk) ...
+    if (b.hearTidings(t).factId >= 0) this.st.stats.told++;
+    // ... and its line in the chronicle. A notice the player has just been paid for has that line already.
+    if (kind === 'contract' && this.paidOut) return;
+    const where = meta.at === 'gate' ? `It was posted at the ${b.placeName('gate')}` : `It was given out at the ${b.placeName('hall')}`;
+    b.noteRealm(`${where} that ${t.detail}.`, meta.tags);
   }
 
   // ---------------------------------------------------------------- realm events
@@ -439,15 +693,10 @@ export class WorldBridge {
     if (this.st.feed.length > FEED_CAP) this.st.feed.splice(0, this.st.feed.length - FEED_CAP);
   }
 
-  /** Write one realm event into every town's chronicle, each in its own words (null = that town does not log it). */
-  private chronicle(tags: string[], wording: (b: SocialBridge, id: SettlementId) => string | null, feed: string): void {
-    this.note(feed, tags);
-    for (let i = 0; i < this.towns.length; i++) {
-      const b = this.towns[i];
-      if (!b) continue;
-      const text = wording(b, i);
-      if (text !== null) b.noteRealm(text, tags);
-    }
+  /** One line in one town's chronicle. */
+  private line(town: SettlementId, text: string, tags: string[]): void {
+    const b = this.towns[town];
+    if (b) b.noteRealm(text, tags);
   }
 
   private caravanOf(id: number): Caravan | null {
@@ -456,107 +705,222 @@ export class WorldBridge {
     return null;
   }
 
-  /** "the Trade Road" between two towns ("the road" when none joins them). */
-  private roadName(a: SettlementId, b: SettlementId): string {
-    const R = this.world.state.roads;
-    for (let i = 0; i < R.length; i++) if ((R[i].a === a && R[i].b === b) || (R[i].a === b && R[i].b === a)) return `the ${R[i].name}`;
-    return 'the road';
+  private campOf(id: number): Camp | null {
+    const K = this.world.state.camps;
+    for (let i = 0; i < K.length; i++) if (K[i].id === id) return K[i];
+    return null;
   }
 
-  /** Feed the realm's events in (the caller drained them with `world.drainEvents()`). */
+  /**
+   * Feed the realm's events in (the caller drained them with `world.drainEvents()`), then tell
+   * each town the news the realm has posted about it since the last call.
+   */
   ingestWorld(events: WorldEvent[]): void {
     this.adopt();
+    this.paidOut = false;
     for (let i = 0; i < events.length; i++) this.worldEvent(events[i]);
+    this.tellAtHome();
   }
 
   private worldEvent(e: WorldEvent): void {
     const W = this.world.state;
     switch (e.type) {
+      // ---- news
       case 'newsArrived': {
         const c = this.caravanOf(e.carrier);
-        this.deliver(e.item, e.at, c ? this.caravanLabel(c) : e.carrierKind === 'courier' ? 'A courier' : 'A traveller off the road');
+        const who = c ? this.caravanLabel(c, e.at) : e.carrierKind === 'courier' ? 'A courier' : 'A traveller off the road';
+        this.deliver(e.item, e.at, who, { heatPaid: (e.heat ?? 0) > 0, realmWeighed: true });
         break;
       }
+      case 'newsRepeated': {
+        const c = this.caravanOf(e.carrier);
+        const who = c ? this.caravanLabel(c, e.at) : e.carrierKind === 'courier' ? 'A courier' : 'A traveller off the road';
+        this.deliver(e.item, e.at, who, { again: true });
+        break;
+      }
+      // ---- the player
       case 'playerJurisdiction': {
         this.st.playerAt = e.to;
         if (this.towns[e.from]) this.bridge(e.from).setPlayerAway();
         if (this.towns[e.to]) this.bridge(e.to).setPlayerPlace(null);
         const from = this.townName(e.from), to = this.townName(e.to);
-        this.chronicle(['realm', 'road'], (_b, id) => (id === e.to ? `You crossed into the jurisdiction of ${to}.` : id === e.from ? `You left ${from} for ${to}.` : null), `The player crossed from ${from} into ${to}.`);
+        this.note(`The player crossed from ${from} into ${to}.`, ['realm', 'road']);
+        this.line(e.from, `You left ${from} for ${to}.`, ['realm', 'road']);
+        this.line(e.to, `You crossed into the jurisdiction of ${to}.`, ['realm', 'road']);
         break;
       }
+      // ---- carts, the peddler, couriers
       case 'caravanDeparted': {
-        // Each trip is one line in each town: the leaving where it left, the coming in where it came in.
         const who = this.caravanLabel({ kind: e.kind, name: e.name, home: e.from });
         const from = this.townName(e.from), to = this.townName(e.to);
-        this.chronicle(['realm', 'caravan'], (b, id) => (id === e.from ? `${who} left by the ${b.placeName('gate')} for ${to}.` : null), `${who} left ${from} for ${to}.`);
+        const b = this.towns[e.from];
+        if (e.kind === 'courier') {
+          // A rider with word is heard of where the word lands. One with a Chief's gift is seen off.
+          const c = this.caravanOf(e.id);
+          if (!c || c.gift <= 0) break;
+          this.note(`A courier left ${from} with a gift of ${c.gift} coin for ${to}.`, ['realm', 'gift']);
+          if (b) b.noteRealm(`A courier left by the ${b.placeName('gate')} with a gift of ${c.gift} coin for ${to}.`, ['realm', 'gift']);
+          break;
+        }
+        // Each trip is one line in each town: the leaving where it left, the coming in where it came in.
+        this.note(`${who} left ${from} for ${to}.`, ['realm', 'caravan']);
+        if (b) b.noteRealm(`${who} left by the ${b.placeName('gate')} for ${to}.`, ['realm', 'caravan']);
         break;
       }
       case 'caravanArrived': {
         const c = this.caravanOf(e.id);
-        // A cart or rider back at its own gate is its own town's business; the peddler's home is wherever he is.
-        if (!c || (c.kind !== 'peddler' && e.at === c.home)) break;
-        const who = this.caravanLabel(c), at = this.townName(e.at);
-        const from = c.kind === 'peddler' ? '' : ` from ${this.townName(c.home)}`;
-        const tail = e.turnedBack ? ' and was turned back' : '';
-        this.chronicle(['realm', 'caravan'], (b, id) => (id === e.at ? `${who} came in by the ${b.placeName('gate')}${from}${tail}.` : null), `${who} reached ${at}${tail}.`);
+        // A cart back at its own gate is its own town's business; a rider is heard of by the word he brings.
+        if (!c || c.kind === 'courier' || (c.kind !== 'peddler' && e.at === c.home)) break;
+        const who = this.caravanLabel(c), at = this.townName(e.at), home = this.townName(c.home);
+        const b = this.towns[e.at];
+        if (e.turnedBack) {
+          this.note(`${who} was turned back at ${at}.`, ['realm', 'caravan', 'tariff']);
+          if (b) b.noteRealm(`${who} was turned back at the ${b.placeName('gate')}: the gate is closed to ${home}'s carts.`, ['realm', 'caravan', 'tariff']);
+          break;
+        }
+        this.note(`${who} reached ${at}.`, ['realm', 'caravan']);
+        if (b) b.noteRealm(`${who} came in by the ${b.placeName('gate')}${c.kind === 'peddler' ? '' : ` from ${home}`}.`, ['realm', 'caravan']);
         break;
       }
-      case 'ambushEnded': {
-        const c = this.caravanOf(e.caravan);
-        let camp = 'raiders', campRoad = -1;
-        for (let i = 0; i < W.camps.length; i++) {
-          const k = W.camps[i];
-          if (k.id !== e.camp) continue;
-          camp = k.kind === 'bandits' ? `the bandits of ${k.name}` : k.kind === 'cultists' ? `the cultists of ${k.name}` : k.kind === 'wolves' ? 'wolves' : 'a boar';
-          campRoad = k.road;
+      case 'caravanReturned': {
+        // The cart is the first to tell its own town what it left on credit.
+        const c = this.caravanOf(e.id);
+        for (const key of Object.keys(this.st.credit)) {
+          const cut = key.indexOf(':');
+          const creditor = Number(key.slice(0, cut)), debtor = Number(key.slice(cut + 1));
+          if (creditor !== e.home) continue;
+          const coin = this.st.credit[key];
+          delete this.st.credit[key];
+          const b = this.towns[creditor];
+          if (b && coin > 0) b.noteRealm(`${c ? this.caravanLabel(c) : 'The caravan'} came home by the ${b.placeName('gate')} having left ${coin} coin of food in ${this.townName(debtor)} on credit.`, ['realm', 'famine', 'caravan']);
         }
+        break;
+      }
+      case 'caravanRobbed': {
+        // The realm raises the hue and cry where it happened, and posts the news that town is told (`tellAtHome`).
+        const c = this.caravanOf(e.id);
+        this.note(`The player robbed ${c ? lowerFirst(this.caravanLabel(c)) : 'a caravan'} near ${this.townName(e.at)}.`, ['realm', 'road', 'crime']);
+        break;
+      }
+      // ---- the roads
+      case 'ambushEnded': {
+        // Robbed, harried or fought clear: the realm posts it as news in the town whose stretch of road it was.
+        const c = this.caravanOf(e.caravan), k = this.campOf(e.camp);
         const who = c ? this.caravanLabel(c) : 'A caravan';
-        // The cart's road while it is out; the road its attackers prey on once it is back in a yard.
-        const on = c && W.roads[c.road] ? W.roads[c.road] : W.roads[campRoad];
-        const road = on ? `the ${on.name}` : 'the road';
-        const how = e.robbed ? `and robbed${e.coin > 0 ? ` of ${e.coin} coin` : ''}` : 'and drove the attack off';
-        const text = `${who} was ambushed on ${road} by ${camp} ${how}.`;
-        this.chronicle(e.robbed ? ['realm', 'road', 'loss'] : ['realm', 'road'], () => text, text);
+        const by = k ? `${FOES[k.kind]} of ${k.name}` : 'raiders';
+        const text = e.robbed ? `${who} was robbed${e.coin > 0 ? ` of ${e.coin} coin` : ''} by ${by}.` : e.repelled ? `${who} drove off ${by}.` : `${who} was harried by ${by}.`;
+        this.note(text, e.robbed ? ['realm', 'road', 'loss'] : ['realm', 'road']);
+        break;
+      }
+      case 'wardenSweep': {
+        const k = this.campOf(e.camp);
+        const camp = k ? k.name : 'a camp on the road';
+        this.note(`${this.townName(e.town)}'s wardens rode against ${camp} and ${e.won ? `cut down ${e.slain}` : 'were beaten back'}.`, ['realm', 'road']);
+        // The camp broken for good is told as the realm's own news (`sweep`), with what went back to its owners.
+        if (e.won && e.strength <= 0) break;
+        const b = this.towns[e.town];
+        if (!b) break;
+        const out = `The wardens rode out by the ${b.placeName('gate')} against ${camp}`;
+        b.noteRealm(e.won && e.slain > 0 ? `${out} and cut down ${e.slain} of its ${k ? FOES[k.kind] : 'fighters'}.` : `${out} and were beaten back.`, ['realm', 'road']);
         break;
       }
       case 'campCleared': {
-        let camp = 'A camp on the road';
-        for (let i = 0; i < W.camps.length; i++) if (W.camps[i].id === e.camp) camp = W.camps[i].name;
-        const text = `${camp} was cleared by ${e.by === 'player' ? 'you' : 'the road wardens'}. What it had taken goes back to its owners.`;
-        this.chronicle(['realm', 'road', 'deed'], () => text, text);
+        const k = this.campOf(e.camp);
+        this.note(`${k ? k.name : 'A camp on the road'} was cleared by ${e.by === 'player' ? 'the player' : 'the road wardens'}.`, ['realm', 'road', 'deed']);
         break;
       }
-      case 'macroStarted': {
-        const town = this.townName(e.settlement);
-        const famine = e.kind === 'famine';
-        this.chronicle(famine ? ['realm', 'famine', 'loss'] : ['realm', 'feast'], (_b, id) => (id === e.settlement
-          ? (famine ? `Famine has come to ${town}.` : `A feast has begun in ${town}.`)
-          : (famine ? `Famine has struck ${town}, down ${this.roadName(id, e.settlement)}.` : `${town}, down ${this.roadName(id, e.settlement)}, is feasting.`)),
-        famine ? `Famine has struck ${town}.` : `A feast has begun in ${town}.`);
+      // ---- famine, feast, and what the towns owe each other
+      case 'macroStarted':
+        this.note(e.kind === 'famine' ? `Famine has struck ${this.townName(e.settlement)}.` : `A Feast has begun in ${this.townName(e.settlement)}.`, e.kind === 'famine' ? ['realm', 'famine', 'loss'] : ['realm', 'feast']);
+        break;
+      case 'macroEnded':
+        this.note(`The ${e.kind === 'famine' ? 'Famine' : 'Feast'} in ${this.townName(e.settlement)} is over.`, ['realm', e.kind]);
+        break;
+      case 'reliefCredit': {
+        const debtor = this.townName(e.debtor), creditor = this.townName(e.creditor);
+        const left = e.owed > 0 ? `${debtor} now owes ${creditor} ${e.owed} coin` : `${debtor} owes ${creditor} nothing more`;
+        if (e.credit > 0) {
+          // The hungry town has the food and the debt at once; the lender hears when its cart is home.
+          const key = `${e.creditor}:${e.debtor}`;
+          this.st.credit[key] = (this.st.credit[key] ?? 0) + e.credit;
+          this.note(`${creditor} left ${e.credit} coin of food in ${debtor} on credit.`, ['realm', 'famine']);
+          this.line(e.debtor, `${creditor}'s cart left ${e.credit} coin of food on credit. ${left}.`, ['realm', 'famine']);
+        }
+        if (e.repaid > 0) {
+          this.note(`${debtor} paid ${creditor} ${e.repaid} coin for food sent on credit. ${left}.`, ['realm', 'famine']);
+          // It is paid down a little every day: the day it is cleared is the one worth a line.
+          if (e.owed <= 0 && e.forgiven <= 0) {
+            const text = `${debtor} paid ${creditor} the last of what it owed for food sent on credit.`;
+            this.line(e.debtor, text, ['realm', 'famine']);
+            this.line(e.creditor, text, ['realm', 'famine']);
+          }
+        }
+        if (e.forgiven > 0) {
+          const text = `${creditor} wrote off ${e.forgiven} coin that ${debtor} owed for food sent on credit.`;
+          this.note(text, ['realm', 'famine']);
+          this.line(e.debtor, text, ['realm', 'famine']);
+          this.line(e.creditor, text, ['realm', 'famine']);
+        }
         break;
       }
-      case 'macroEnded': {
-        const town = this.townName(e.settlement);
-        const text = e.kind === 'famine' ? `The famine in ${town} is over.` : `The feast in ${town} is over.`;
-        this.chronicle(['realm', e.kind], () => text, text);
+      case 'giftDelivered':
+        // The town that got it hears from its own hall (the realm's `gift` news); the giver, when a carrier comes back.
+        this.note(`${this.townName(e.from)}'s gift of ${e.amount} coin reached ${this.townName(e.to)}.`, ['realm', 'gift']);
         break;
-      }
       case 'relationChanged': {
         const embargo = e.embargoUntil > W.minute;
         const now = standing(e.stance, e.tariff, embargo);
         const key = `${e.a}:${e.b}`;
         const before = this.st.relations[key];
         this.st.relations[key] = now;
-        // Regard drifts with every trade; only a change of standing, toll or embargo is worth a line.
+        // Regard drifts with every trade; only a change of standing, toll or embargo is worth a line, and the
+        // towns are told of it by the realm's own news (`tariff`, `embargo`, `embargo_lifted`).
         if (before === now) break;
-        const a = this.townName(e.a), b2 = this.townName(e.b);
-        const tail = `${e.tariff}% of every sale is taken at the gate${embargo ? ', and caravans are turned back' : ''}.`;
-        this.chronicle(['realm', 'tariff'], (_b, id) => (id === e.a || id === e.b
-          ? `Our standing with ${id === e.a ? b2 : a} is now ${e.stance}: ${tail}` : `${a} and ${b2} now stand ${e.stance}: ${tail}`),
-        `${a} and ${b2} now stand ${e.stance}: ${tail}`);
+        this.note(`${this.townName(e.a)} and ${this.townName(e.b)} now stand ${e.stance}: the gates take ${e.tariff}% of a cart's sales${embargo ? ', and a gate is closed' : ''}.`, ['realm', 'tariff']);
         break;
       }
+      // ---- the notice board (only what the player took up)
+      case 'contractAccepted': {
+        const k = this.world.contract(e.id);
+        if (!k) break;
+        this.note(`The player took up ${this.townName(k.poster)}'s notice: ${k.title}.`, ['realm', 'contract']);
+        this.line(k.poster, `You took up the notice "${k.title}": ${k.reward} coin when it is done.`, ['realm', 'contract']);
+        break;
+      }
+      case 'contractAbandoned': {
+        const k = this.world.contract(e.id);
+        if (!k) break;
+        this.note(`The player gave up ${this.townName(k.poster)}'s notice: ${k.title}.`, ['realm', 'contract']);
+        this.line(k.poster, `You gave up the notice "${k.title}". It cost you Standing in ${this.townName(k.poster)}.`, ['realm', 'contract']);
+        break;
+      }
+      case 'contractDone': {
+        const k = this.world.contract(e.id);
+        if (!k) break;
+        this.paidOut = true;
+        const poster = this.townName(k.poster);
+        this.note(`The player did ${poster}'s notice: ${k.title} (${e.paid} coin).`, ['realm', 'contract', 'deed']);
+        // The reward is paid over the counter of the town the player stands in.
+        const here = this.st.playerAt;
+        this.line(here, `You did ${here === k.poster ? 'the notice' : `${poster}'s notice`} "${k.title}" and were paid ${e.paid} coin.`, ['realm', 'contract', 'deed']);
+        break;
+      }
+      case 'contractFailed': {
+        const k = this.world.contract(e.id);
+        // Notices nobody took lapse every day: only the player's own failure is worth a line.
+        if (!k || k.acceptedAt <= 0) break;
+        this.note(`The player failed ${this.townName(k.poster)}'s notice: ${k.title} (${failure(e.reason)}).`, ['realm', 'contract']);
+        // Walking off with the goods has its own lines: the notice given up, and the theft.
+        if (e.reason === 'abandoned with the goods') break;
+        const text = `"${k.title}", came to nothing: ${failure(e.reason)}.`;
+        this.line(k.poster, `The notice you took up, ${text}`, ['realm', 'contract']);
+        if (this.st.playerAt !== k.poster) this.line(this.st.playerAt, `${this.townName(k.poster)}'s notice that you took up, ${text}`, ['realm', 'contract']);
+        break;
+      }
+      case 'settlementFounded':
+        this.note(`${upperFirst(e.name)} was founded.`, ['realm']);
+        break;
+      // Loading, a sale, an ambush begun, a notice posted: the day's business, and nobody's news.
       default:
         break;
     }
@@ -564,7 +928,7 @@ export class WorldBridge {
 
   // ---------------------------------------------------------------- reading it back
 
-  /** The realm's own log, oldest first. */
+  /** The realm's own log, oldest first: everything, at the moment it happened, whoever in the towns knows of it. */
   feed(): readonly RealmLine[] {
     return this.st.feed;
   }

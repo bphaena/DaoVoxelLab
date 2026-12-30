@@ -39,10 +39,13 @@ const PACK = { k: 'pack' } as const;
 
 const nameOf = (core: WorldCore, s: SettlementId): string => core.state.settlements[s].name;
 
-function stockText(s: Stock): string {
+/** Goods and coin as a sentence lists them: "12 grain, 12 wood and 9 coin" ('' when there is nothing). */
+function lootText(s: Stock, coin: number): string {
   const parts: string[] = [];
   for (let i = 0; i < GOODS.length; i++) if (s[GOODS[i]] > 0) parts.push(`${s[GOODS[i]]} ${GOODS[i]}`);
-  return parts.join(', ');
+  if (coin > 0) parts.push(`${coin} coin`);
+  if (parts.length < 2) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
 function stockUnits(s: Stock): number {
@@ -56,6 +59,11 @@ const FOES: Record<Camp['kind'], string> = { bandits: 'bandits', cultists: 'cult
 function roadName(core: WorldCore, c: Caravan): string {
   const road = core.state.roads[c.road];
   return road ? road.name : 'road';
+}
+
+/** A carrier as a sentence names it: "the Green Banner caravan", but "Old Pan the Peddler" (a man, not a cart's banner). */
+export function carrierTitle(c: Caravan): string {
+  return c.kind === 'cart' ? `the ${c.name} caravan` : c.kind === 'peddler' ? c.name : `the ${c.name}`;
 }
 
 /** Wolves and the boar harry; they do not rob. */
@@ -169,7 +177,7 @@ export function clearCamp(core: WorldCore, camp: Camp, by: 'player' | 'wardens',
     endAmbush(core, a, true, false);
   }
   core.emit({ type: 'campCleared', camp: camp.id, by, returnedCoin: coin, returnedGoods: back, town: heir });
-  const loot = coin > 0 || stockUnits(back) > 0 ? `; ${[coin > 0 ? `${coin} coin` : '', stockText(back)].filter((t) => t).join(' and ')} went back to their owners` : '';
+  const loot = coin > 0 || stockUnits(back) > 0 ? `; ${lootText(back, coin)} went back to their owners` : '';
   if (core.sims[heir]) {
     if (by === 'player') {
       // "You slew ...": the object of the verb, nothing more.
@@ -302,10 +310,10 @@ function endAmbush(core: WorldCore, a: Ambush, repelled: boolean, robNow: boolea
     // The Guard Captain details a guard to the cart for the next few days.
     c.escortUntilDay = day + t.escortDays;
     if (core.sims[j]) {
-      const loot = [stockText(goods), coin > 0 ? `${coin} coin` : ''].filter((x) => x).join(' and ');
+      const loot = lootText(goods, coin);
       urgentNews(core, j, {
         kind: 'ambush', about: c.name, weight: 4,
-        detail: `the ${c.name} caravan was robbed on the ${roadName(core, c)} by ${FOES[camp.kind]} from ${camp.name} and lost ${loot}`,
+        detail: `${carrierTitle(c)} was robbed on the ${roadName(core, c)} by ${FOES[camp.kind]} from ${camp.name}${loot === '' ? '' : ` and lost ${loot}`}`,
       }, j === c.home ? undefined : [c.home]);
       // A cart robbed on the neighbour's side of the border: their wardens are blamed.
       if (j !== c.home && relationOf(S, j, c.home)) {
@@ -314,9 +322,9 @@ function endAmbush(core: WorldCore, a: Ambush, repelled: boolean, robNow: boolea
     }
   } else if (core.sims[j]) {
     if (a.harass) {
-      if (!repelled) postNews(core, j, { kind: 'ambush', about: c.name, weight: 2, detail: `${FOES[camp.kind]} of ${camp.name} harried the ${c.name} caravan on the ${roadName(core, c)}` });
+      if (!repelled) postNews(core, j, { kind: 'ambush', about: c.name, weight: 2, detail: `${FOES[camp.kind]} of ${camp.name} harried ${carrierTitle(c)} on the ${roadName(core, c)}` });
     } else {
-      postNews(core, j, { kind: 'ambush', about: c.name, weight: 3, detail: `the ${c.name} caravan drove off ${FOES[camp.kind]} from ${camp.name} on the ${roadName(core, c)}` });
+      postNews(core, j, { kind: 'ambush', about: c.name, weight: 3, detail: `${carrierTitle(c)} drove off ${FOES[camp.kind]} from ${camp.name} on the ${roadName(core, c)}` });
     }
   }
 }
@@ -394,7 +402,7 @@ function outlaw(core: WorldCore, c: Caravan): SettlementId {
     // Told in the town whose road it was; the next cart or courier carries it to the cart's home.
     urgentNews(core, at, {
       kind: 'stole_from', about: 'player', weight: 5,
-      detail: `the ${c.name} caravan of ${nameOf(core, c.home)}, on the ${roadName(core, c)}`,
+      detail: `${carrierTitle(c)} of ${nameOf(core, c.home)}, on the ${roadName(core, c)}`,
     }, at === c.home ? undefined : [c.home]);
   }
   return at;

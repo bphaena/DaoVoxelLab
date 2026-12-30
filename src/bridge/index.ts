@@ -2,4 +2,4 @@
 export { SocialBridge, partyOf, personOf } from './SocialBridge';
 export type { BridgeEvent, SavedBridge, SupportRow, Tidings, TidingsResult } from './SocialBridge';
 export { WorldBridge } from './WorldBridge';
-export type { RealmLine, RegardNudge, SavedWorldBridge, TownChronicleEntry, WorldBridgeOptions } from './WorldBridge';
+export type { AppliedRegard, Delivery, RealmLine, RegardNudge, SavedWorldBridge, TownChronicleEntry, WorldBridgeOptions, WorldBridgeStats } from './WorldBridge';

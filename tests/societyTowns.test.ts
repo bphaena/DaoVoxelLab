@@ -829,8 +829,12 @@ describe('world bridge: two towns, one realm', () => {
     expect(R.facts.filter((f) => /robbed the Red Anvil caravan/.test(S.factText(R, f))).length).toBe(1);
     expect(r.wb.stats.supported).toBeGreaterThanOrEqual(1);
     expect(r.wb.stats.minted + r.wb.stats.supported).toBe(r.wb.stats.delivered);
+    // Two ways to hear a story twice: the same item from a later carrier (`newsRepeated`), and a second item that says the same.
+    const repeats = r.events.filter((x) => x.e.type === 'newsRepeated' && x.e.at === REDSTONE && x.e.item.kind === 'robbery');
+    expect(repeats.length).toBeGreaterThanOrEqual(1);
     const again = R.chronicle.filter((c) => c.card === 'News' && /brought the same word again: You robbed the Red Anvil caravan/.test(c.text));
-    expect(again.length).toBe(1);
+    expect(again.length).toBe(1 + repeats.length);
+    expect(r.wb.stats.repeated).toBe(r.events.filter((x) => x.e.type === 'newsRepeated').length);
     // Asked directly, the bridge is idempotent too.
     const b = r.wb.bridge(REDSTONE);
     const n = R.facts.length;
@@ -850,7 +854,8 @@ describe('world bridge: two towns, one realm', () => {
   it('famine, and news nobody has a name for, arrive as tidings: crisis talk, no blame', () => {
     const r = realm();
     const E = r.wb.society(EMERALD);
-    const famine = afar(E, /famine has struck Redstone Gorge/)!;
+    // (The realm's own famines come with their particulars; this one was posted with none.)
+    const famine = afar(E, /famine has struck Redstone Gorge$/)!;
     expect(famine.verb).toBe('tidings');
     expect(famine.valence).toBeLessThan(0);
     expect(E.people[famine.subject].name).toBe('Madam Hu');
@@ -930,12 +935,20 @@ describe('world bridge: two towns, one realm', () => {
     // Both chronicles say so, each from its own side.
     expect(E.social.chronicle.some((c) => c.card === 'Realm' && c.text === 'You left Emerald Hollow for Redstone Gorge.')).toBe(true);
     expect(R.social.chronicle.some((c) => c.card === 'Realm' && c.text === 'You crossed into the jurisdiction of Redstone Gorge.')).toBe(true);
-    // A rumor about a Chief colours how the other town sees the Chief's town.
-    const nudges = r.wb.drainRegard();
+    // A rumor about a Chief colours how the other town sees the Chief's town: the bridge told the realm so, once each.
+    const nudges = r.wb.regardApplied();
     expect(nudges.length).toBeGreaterThanOrEqual(1);
     for (const n of nudges) expect(n).toMatchObject({ of: REDSTONE, toward: EMERALD });
     expect(nudges.some((n) => n.delta < 0)).toBe(true);
-    expect(r.wb.drainRegard()).toEqual([]);
+    expect(r.wb.regardWaiting()).toEqual([]);
+    for (const n of nudges) {
+      expect(n.reason).toMatch(/^Redstone Gorge heard that Emerald Hollow's Chief /);
+      // The realm answered each with a `relationChanged` that names the bridge's reason, the minute it was given.
+      const answers = r.events.filter((x) => x.e.type === 'relationChanged' && x.e.reason === n.reason);
+      expect(answers.length, n.reason).toBe(1);
+      expect(answers[0].minute).toBe(n.minute + 1);
+      expect(n.regard).not.toBeNull();
+    }
   });
 
   it('realm events are written into both chronicles, each in its own words', () => {
@@ -958,33 +971,8 @@ describe('world bridge: two towns, one realm', () => {
     expect(r.wb.chronicleText(64).split('\n')[0]).toMatch(/^(Emerald Hollow|Redstone Gorge): \[Day 64/);
     expect(r.wb.feed().length).toBeGreaterThan(100);
 
-    // Famine, feast, ambush and a change of tariff are the realm's to announce; the bridge words them for each town.
-    const w = createWorldSim({ seed: 6 });
-    const wb = new WorldBridge(w);
-    wb.advance(30);
-    const camp = w.state.camps[0];
-    const cart = w.state.caravans.find((c) => c.kind === 'cart' && c.home === REDSTONE)!;
-    const events: WorldEvent[] = [
-      { type: 'macroStarted', id: 1, kind: 'famine', settlement: REDSTONE, endDay: 9 },
-      { type: 'macroEnded', id: 1, kind: 'famine', settlement: REDSTONE },
-      { type: 'macroStarted', id: 2, kind: 'feast', settlement: EMERALD, endDay: 9 },
-      { type: 'relationChanged', a: EMERALD, b: REDSTONE, regard: -40, stance: 'feud', tariff: 30, embargoUntil: 0, reason: 'test' },
-      { type: 'relationChanged', a: EMERALD, b: REDSTONE, regard: -41, stance: 'feud', tariff: 30, embargoUntil: 0, reason: 'a trade' },
-    ];
-    if (camp) events.push({ type: 'ambushEnded', id: 1, camp: camp.id, caravan: cart.id, robbed: true, coin: 12, goods: { ...w.state.player.pack }, live: false });
-    wb.ingestWorld(events);
-    const lines = (t: number): string[] => wb.society(t).chronicle.filter((c) => c.card === 'Realm').map((c) => c.text);
-    expect(lines(REDSTONE)).toContain('Famine has come to Redstone Gorge.');
-    expect(lines(EMERALD)).toContain('Famine has struck Redstone Gorge, down the Trade Road.');
-    expect(lines(EMERALD)).toContain('The famine in Redstone Gorge is over.');
-    expect(lines(EMERALD)).toContain('A feast has begun in Emerald Hollow.');
-    expect(lines(REDSTONE)).toContain('Emerald Hollow, down the Trade Road, is feasting.');
-    expect(lines(EMERALD)).toContain('Our standing with Redstone Gorge is now feud: 30% of every sale is taken at the gate.');
-    expect(lines(REDSTONE)).toContain('Our standing with Emerald Hollow is now feud: 30% of every sale is taken at the gate.');
-    // Regard drifting with a trade is not a line.
-    expect(lines(EMERALD).filter((t) => /Our standing/.test(t)).length).toBe(1);
-    if (camp) for (const t of [EMERALD, REDSTONE]) expect(lines(t).some((x) => /^The Red Anvil caravan was ambushed on the Trade Road by .+ and robbed of 12 coin\.$/.test(x)), lines(t).join(' | ')).toBe(true);
-    for (const t of [EMERALD, REDSTONE]) for (const x of lines(t)) expect(x).not.toMatch(/undefined|NaN/);
+    // Couriers are heard of by the word they bring, not by their comings and goings.
+    for (const t of realmE.concat(realmR)) expect(t).not.toMatch(/^A courier (from|riding)/);
   });
 
   it('a courier sent with the news outruns the cart', () => {
