@@ -366,6 +366,7 @@ function runStep(sim: SimCore, v: Villager): boolean {
 function maybeInterrupt(sim: SimCore, v: Villager): void {
   const cfg = sim.config, now = sim.state.minute;
   if (v.hunger < cfg.hungerUrgent || now < v.nextFoodCheck || v.planKind === 'eat') return;
+  if (v.planKind === 'jailed' || v.planKind === 'court') return; // nobody walks out of a cell or a hearing for a bun
   const head = v.plan[0];
   if (head && head.k === 'sleep' && v.hunger < cfg.hungerWake) return;
   if (v.pantryBread <= 0 && !nearestBread(sim, v)) {

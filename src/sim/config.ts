@@ -160,6 +160,34 @@ export function defaultConfig(): SimConfig {
     swingsMine: 2,
 
     eventCap: 4000,
+
+    courtFrom: 480, // 08:00
+    courtUntil: 1110, // 18:30
+    courtDelayMin: 20,
+    courtLeadMin: 40,
+    courtMin: 20,
+    courtProof: 60,
+    courtDoubt: 30,
+    fineMin: 5,
+    fineMax: 40,
+    jailSeverity: 50,
+    jailBaseMin: 120,
+    jailPerSeverity: 3,
+    jailMaxMin: 600,
+    playerFineNum: 1,
+    playerFineDen: 2,
+    playerJailBaseMin: 60,
+    playerJailPerHeat: 1,
+    bribeHeatPerCoin: 3,
+    breakoutHeat: 70,
+    electionMin: 120,
+    petitionStanding: 6,
+    petitionCooldownDays: 2,
+    taxDecreeMax: 5,
+    rivalFirstDay: 5,
+    rivalEveryDays: 6,
+    rivalTax: 4,
+    commissionMaxVoxels: 9000,
   };
 }
 

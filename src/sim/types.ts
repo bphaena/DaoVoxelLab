@@ -53,7 +53,9 @@ export type Action =
   | 'paywages'
   | 'investigate'
   | 'wait'
-  | 'ko';
+  | 'ko'
+  | 'court'
+  | 'jailed';
 
 export type NodeKind = 'plot' | 'tree' | 'vein';
 export interface NodeRef {
@@ -75,7 +77,7 @@ export interface Travel {
   deadline: number;
 }
 
-export type PlanKind = 'none' | 'work' | 'eat' | 'sleep' | 'routine' | 'repair' | 'investigate' | 'defend' | 'shelter';
+export type PlanKind = 'none' | 'work' | 'eat' | 'sleep' | 'routine' | 'repair' | 'investigate' | 'defend' | 'shelter' | 'court' | 'jailed';
 
 export type Step =
   | { k: 'go'; x: number; z: number; place?: PlaceId; node?: NodeRef; purpose: string }
@@ -331,6 +333,130 @@ export interface SocialState {
   relations: { a: number; b: number; affinity: number }[];
 }
 
+// ---------------------------------------------------------------------------- justice + office
+
+/** A party to a coin transfer or a court case: a villager id, the player, or the village treasury. */
+export type Party = number;
+export const PLAYER: Party = -1;
+export const TREASURY: Party = -2;
+export const NOBODY: Party = -3;
+
+export type Verdict = 'none' | 'guilty' | 'acquitted' | 'dismissed' | 'pardoned';
+
+export interface CourtCase {
+  id: number;
+  /** Villager id (never the player: the player answers to the guards directly). */
+  suspect: number;
+  /** Short machine key ('skimming', 'assault', 'vandalism', 'theft', ...). */
+  charge: string;
+  /** What the notice board says. */
+  label: string;
+  /** 0..100: how bad the deed is. */
+  severity: number;
+  /** 0..100: how well it can be proven (witnesses, ledgers, confessions). */
+  evidence: number;
+  /** Who brought it (villager id, PLAYER, or NOBODY). */
+  reporter: Party;
+  /** Extra coin the court takes back on top of the fine (stolen takings). */
+  restitution: number;
+  filedMinute: number;
+  /** Everyone summoned starts walking at this minute. */
+  summonsAt: number;
+  hearingAt: number;
+  endsAt: number;
+  state: 'pending' | 'summoned' | 'hearing' | 'closed';
+  verdict: Verdict;
+  magistrate: number;
+  bailiff: number;
+  finePaid: number;
+  jailMin: number;
+}
+
+export interface Inmate {
+  vid: number;
+  until: number;
+  caseId: number;
+  charge: string;
+}
+
+export interface JusticeState {
+  cases: CourtCase[];
+  nextCaseId: number;
+  inmates: Inmate[];
+  /** The Iron Cell Bars are blown out: nobody can be held until they are repaired. */
+  barsBroken: boolean;
+  player: {
+    status: 'free' | 'jailed';
+    until: number;
+    /** Coin that buys the player out of the cell right now. */
+    fineDue: number;
+    /** Why the player is inside ('surrender' | 'caught'). */
+    reason: string;
+    escapes: number;
+    served: number;
+    finesPaid: number;
+    bribesPaid: number;
+  };
+  convictions: number;
+  acquittals: number;
+  finesCollected: number;
+}
+
+export type ElectionReason = 'petition' | 'scandal' | 'ambition' | 'vacancy';
+
+export interface Election {
+  id: number;
+  reason: ElectionReason;
+  calledBy: Party;
+  /** Villager ids and/or PLAYER. */
+  candidates: Party[];
+  calledAt: number;
+  closesAt: number;
+  /** One entry per villager (a candidate), or null until the bridge supplies real opinions. */
+  ballots: Party[] | null;
+}
+
+export interface Commission {
+  id: number;
+  /** World prefab id (registry instance) the builders are raising. */
+  prefabId: number;
+  name: string;
+  x: number;
+  z: number;
+  voxels: number;
+  orderedDay: number;
+  state: 'building' | 'done';
+  doneDay: number;
+}
+
+export interface OfficeRecord {
+  day: number;
+  holder: Party;
+  how: string;
+}
+
+export interface OfficeState {
+  /** Sitting Village Chief: a villager id, or PLAYER. */
+  holder: Party;
+  since: number;
+  /** -1 = the usual treasury-driven rate; 0..5 = set by decree. */
+  taxOverride: number;
+  /** Goods the Chief has posted a bounty on (paid at the wanted rate). */
+  bounties: Good[];
+  election: Election | null;
+  nextElectionId: number;
+  /** Day of the last vote the player pressed (cooldown). */
+  petitionDay: number;
+  /** Next day the ambitious steward tries for the seat (0 = never again). */
+  rivalDay: number;
+  /** True once a scandal has been proven in court under the sitting chief. */
+  scandal: boolean;
+  history: OfficeRecord[];
+  commissions: Commission[];
+  nextCommissionId: number;
+  lastResult: { day: number; reason: ElectionReason; winner: Party; tally: { who: Party; votes: number }[] } | null;
+}
+
 // ---------------------------------------------------------------------------- whole state
 
 export interface Audit {
@@ -397,6 +523,8 @@ export interface VillageState {
   cave: CaveState;
   player: PlayerEconomy;
   social: SocialState;
+  justice: JusticeState;
+  office: OfficeState;
   stats: VillageStats;
 }
 
@@ -566,6 +694,40 @@ export interface SimConfig {
   swingsMine: number;
 
   eventCap: number;
+
+  /** Court sits between these minutes-of-day; a case filed outside waits for the morning. */
+  courtFrom: number;
+  courtUntil: number;
+  /** Filing -> summons, summons -> gavel, and the length of the hearing itself. */
+  courtDelayMin: number;
+  courtLeadMin: number;
+  courtMin: number;
+  /** Evidence at/above this convicts outright; below `courtDoubt` acquits; between is the magistrate's call. */
+  courtProof: number;
+  courtDoubt: number;
+  fineMin: number;
+  fineMax: number;
+  /** Severity at/above this means a cell as well as a fine. */
+  jailSeverity: number;
+  jailBaseMin: number;
+  jailPerSeverity: number;
+  jailMaxMin: number;
+  /** The player's fine is heat x num / den coin (at least `fineMin`). */
+  playerFineNum: number;
+  playerFineDen: number;
+  playerJailBaseMin: number;
+  playerJailPerHeat: number;
+  /** Heat a guard forgets per coin slipped into his sleeve. */
+  bribeHeatPerCoin: number;
+  breakoutHeat: number;
+  electionMin: number;
+  petitionStanding: number;
+  petitionCooldownDays: number;
+  taxDecreeMax: number;
+  rivalFirstDay: number;
+  rivalEveryDays: number;
+  rivalTax: number;
+  commissionMaxVoxels: number;
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -592,7 +754,20 @@ export type SimEvent =
   | { type: 'raidEnded'; id: number; target: PlaceId; size: number; slain: number; stolen: number; repelled: boolean; live: boolean }
   | { type: 'chamberCleared'; chamber: ChamberId }
   | { type: 'caveRespawn'; chamber: ChamberId }
-  | { type: 'xpGained'; amount: number; reason: string; level: number; leveled: boolean };
+  | { type: 'xpGained'; amount: number; reason: string; level: number; leveled: boolean }
+  | { type: 'caseFiled'; caseId: number; suspect: number; charge: string; label: string; hearingAt: number }
+  | { type: 'courtSummons'; caseId: number; suspect: number; magistrate: number; bailiff: number; hearingAt: number }
+  | { type: 'courtOpened'; caseId: number; suspect: number; magistrate: number }
+  | { type: 'verdict'; caseId: number; suspect: number; charge: string; label: string; verdict: Verdict; fine: number; jailMin: number; reporter: Party }
+  | { type: 'jailed'; who: Party; until: number; reason: string }
+  | { type: 'released'; who: Party; reason: 'served' | 'pardon' | 'paid' | 'escape' }
+  | { type: 'coinMoved'; from: Party; to: Party; amount: number; reason: string }
+  | { type: 'electionCalled'; id: number; reason: ElectionReason; calledBy: Party; candidates: Party[]; closesAt: number }
+  | { type: 'electionHeld'; id: number; reason: ElectionReason; winner: Party; previous: Party; tally: { who: Party; votes: number }[] }
+  | { type: 'chiefChanged'; holder: Party; previous: Party; how: string }
+  | { type: 'decree'; kind: 'tax' | 'bounty' | 'pardon' | 'sentence' | 'commission'; text: string }
+  | { type: 'commissionOrdered'; id: number; prefabId: number; name: string }
+  | { type: 'commissionDone'; id: number; prefabId: number; name: string };
 
 export type SimReport =
   | { type: 'arrived'; vid: number }
@@ -611,6 +786,8 @@ export type SimReport =
   | { type: 'raidLive'; id: number }
   | { type: 'raidOver'; id: number }
   | { type: 'raidAbandon'; id: number; remaining: number }
+  | { type: 'jailBars'; intact: boolean }
+  | { type: 'playerCaught' }
   | { type: 'worldReset' };
 
 // ---------------------------------------------------------------------------- ledger snapshot
@@ -679,6 +856,27 @@ export interface LedgerSnapshot {
   gear: {
     ore: number; shards: number; cores: number; swordTier: number; swordMult: number; standing: number;
     xp: number; level: number; xpNext: number; skills: boolean[]; kills: number;
+  };
+  justice: {
+    cases: { id: number; suspect: string; suspectId: number; label: string; state: CourtCase['state']; verdict: Verdict; hearingClock: string; hearingInMin: number; fine: number; jailMin: number }[];
+    inmates: { vid: number; name: string; charge: string; leftMin: number }[];
+    barsBroken: boolean;
+    player: { status: 'free' | 'jailed'; leftMin: number; fineDue: number; wantedFine: number; wantedJailMin: number; escapes: number };
+    convictions: number;
+    finesCollected: number;
+  };
+  office: {
+    holder: Party;
+    holderName: string;
+    playerIsChief: boolean;
+    taxOverride: number;
+    bounties: Good[];
+    election: { reason: ElectionReason; candidates: string[]; closesInMin: number; playerStanding: boolean } | null;
+    scandal: boolean;
+    petition: { ok: boolean; reason: string };
+    history: { day: number; holder: string; how: string }[];
+    commissions: { id: number; name: string; state: 'building' | 'done'; voxels: number }[];
+    lastResult: { day: number; reason: ElectionReason; winner: string; tally: { who: string; votes: number }[] } | null;
   };
   player: {
     job: PlayerJob | null;

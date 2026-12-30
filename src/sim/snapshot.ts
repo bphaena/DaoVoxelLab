@@ -7,6 +7,9 @@ import { placeName } from './places';
 import { findJobIndex } from './villagers';
 import { PAY_UNIT, martialLevel, swordMult, xpForNext } from './player';
 import { respawnInMin } from './cave';
+import { fineQuote } from './justice';
+import { partyName, petitionCheck } from './chief';
+import { PLAYER } from './types';
 
 function carryText(c: Stock): string {
   const parts: string[] = [];
@@ -19,7 +22,7 @@ const VERB: Record<string, string> = {
   chop: 'Chopping', plant: 'Planting a sapling at', mine: 'Mining', bake: 'Baking bread', smelt: 'Smelting iron',
   forge: 'Forging tools', serve: 'Serving at the inn', eat: 'Eating', sleep: 'Sleeping', repair: 'Repairing',
   patrol: 'On patrol', inspect: 'Inspecting', write: 'Writing', stocktake: 'Taking stock', paywages: 'Paying wages',
-  investigate: 'Investigating', wait: 'Waiting', ko: 'Knocked out',
+  investigate: 'Investigating', wait: 'Waiting', ko: 'Knocked out', court: 'In court', jailed: 'In the cell',
 };
 
 export function describeAction(sim: SimCore, v: Villager): string {
@@ -27,6 +30,8 @@ export function describeAction(sim: SimCore, v: Villager): string {
   if (v.koMinutes > 0) return 'Knocked out';
   if (v.planKind === 'defend') return v.travel ? 'Running to defend the stores' : 'Defending the stores';
   if (v.planKind === 'shelter') return v.travel ? 'Running home (raid!)' : 'Sheltering from the raid';
+  if (v.planKind === 'jailed') return v.travel ? 'Marched to the cell' : 'Locked in the cell';
+  if (v.planKind === 'court') return v.travel ? 'Summoned to court' : 'At the hearing';
   if (v.travel) {
     const t = v.travel;
     const dest = t.place ? placeName(L, t.place) : t.node ? nodeLabel(t.node) : t.purpose;
@@ -61,6 +66,55 @@ function villagerFlags(sim: SimCore, v: Villager): string[] {
   if (v.embodied) f.push('embodied');
   if (v.breadShort) f.push('no bread');
   return f;
+}
+
+function justiceView(sim: SimCore): LedgerSnapshot['justice'] {
+  const S = sim.state, J = S.justice, q = fineQuote(sim);
+  return {
+    cases: J.cases.map((c) => ({
+      id: c.id, suspect: partyName(sim, c.suspect), suspectId: c.suspect, label: c.label, state: c.state, verdict: c.verdict,
+      hearingClock: clockString(c.hearingAt), hearingInMin: Math.max(0, c.hearingAt - S.minute), fine: c.finePaid, jailMin: c.jailMin,
+    })),
+    inmates: J.inmates.map((m) => ({ vid: m.vid, name: partyName(sim, m.vid), charge: m.charge, leftMin: Math.max(0, m.until - S.minute) })),
+    barsBroken: J.barsBroken,
+    player: {
+      status: J.player.status,
+      leftMin: J.player.status === 'jailed' ? Math.max(0, J.player.until - S.minute) : 0,
+      fineDue: J.player.fineDue,
+      wantedFine: q.jailed ? 0 : q.fine,
+      wantedJailMin: q.jailed ? 0 : q.jailMin,
+      escapes: J.player.escapes,
+    },
+    convictions: J.convictions,
+    finesCollected: J.finesCollected,
+  };
+}
+
+function officeView(sim: SimCore): LedgerSnapshot['office'] {
+  const S = sim.state, O = S.office, e = O.election;
+  return {
+    holder: O.holder,
+    holderName: O.holder === PLAYER ? 'You' : partyName(sim, O.holder),
+    playerIsChief: O.holder === PLAYER,
+    taxOverride: O.taxOverride,
+    bounties: O.bounties.slice(),
+    election: e
+      ? {
+          reason: e.reason, candidates: e.candidates.map((c) => partyName(sim, c)),
+          closesInMin: Math.max(0, e.closesAt - S.minute), playerStanding: e.candidates.indexOf(PLAYER) >= 0,
+        }
+      : null,
+    scandal: O.scandal,
+    petition: petitionCheck(sim),
+    history: O.history.map((h) => ({ day: h.day, holder: partyName(sim, h.holder), how: h.how })),
+    commissions: O.commissions.map((c) => ({ id: c.id, name: c.name, state: c.state, voxels: c.voxels })),
+    lastResult: O.lastResult
+      ? {
+          day: O.lastResult.day, reason: O.lastResult.reason, winner: partyName(sim, O.lastResult.winner),
+          tally: O.lastResult.tally.map((t) => ({ who: partyName(sim, t.who), votes: t.votes })),
+        }
+      : null,
+  };
 }
 
 export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot {
@@ -145,6 +199,8 @@ export function makeSnapshot(sim: SimCore, coinExpected: number): LedgerSnapshot
       skills: P.skills.slice(),
       kills: P.kills,
     },
+    justice: justiceView(sim),
+    office: officeView(sim),
     player: {
       job: P.job,
       carry: carryText(P.carry),

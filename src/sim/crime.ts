@@ -28,7 +28,7 @@ export function shelterNear(sim: SimCore, x: number, z: number, radius: number, 
   let n = 0;
   for (let i = 0; i < S.villagers.length; i++) {
     const v = S.villagers[i];
-    if (v.role === 'guard' || v.koMinutes > 0 || v.action === 'sleep' || v.planKind === 'shelter') continue;
+    if (v.role === 'guard' || v.koMinutes > 0 || v.action === 'sleep' || v.planKind === 'shelter' || v.planKind === 'jailed') continue;
     const p = villagerPosition(v, S.minute);
     const near = distance(p.x, p.z, x, z) <= radius;
     const bound = !!place && (v.at === place || (!!v.travel && v.travel.place === place));

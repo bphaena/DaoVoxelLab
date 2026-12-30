@@ -3,6 +3,7 @@
  * priority list. Plans are finite lists of bounded steps, so nobody can wait forever.
  */
 import type { PlaceId } from './layout';
+import { planJustice } from './justice';
 import type { Action, NodeRef, Phase, SimConfig, SimCore, Step, Villager } from './types';
 import { minuteOfDay, phaseEnd, phaseOf, todayAt } from './clock';
 import { rngNext } from './rng';
@@ -493,6 +494,7 @@ export function planNext(sim: SimCore, v: Villager): void {
   const phase = phaseOf(cfg, v.shift, now);
   v.planKind = 'none';
   v.plan = [];
+  if (planJustice(sim, v)) return; // the cell and the court come before breakfast
 
   const supperFrom = phaseStart(cfg, v, 'supper');
   const breakfastFrom = phaseStart(cfg, v, 'breakfast');

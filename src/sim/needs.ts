@@ -64,6 +64,11 @@ export function computeWants(sim: SimCore): Want[] {
     const g = low[i][0];
     if (barn[g] * 2 < cfg.reserve[g]) push({ kind: 'stock', text: low[i][1], severity: 1, good: g, place: 'barn' });
   }
+  // The Chief's posted bounties.
+  for (let i = 0; i < S.office.bounties.length; i++) {
+    const g = S.office.bounties[i];
+    push({ kind: 'stock', text: `Chief's bounty: bring ${g} to the barn`, severity: 2, good: g, place: 'barn' });
+  }
   if (barn.wood < cfg.timberLow) push({ kind: 'timber', text: 'Timber low for repairs', severity: S.jobs.length > 0 ? 3 : 2, good: 'wood' });
 
   // Wages on the tab.
@@ -113,5 +118,5 @@ export function refreshWants(sim: SimCore): void {
 export function isWanted(sim: SimCore, good: Good): boolean {
   const w = sim.state.wants;
   for (let i = 0; i < w.length; i++) if (w[i].good === good) return true;
-  return false;
+  return sim.state.office.bounties.indexOf(good) >= 0;
 }

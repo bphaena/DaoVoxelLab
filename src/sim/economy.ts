@@ -62,6 +62,8 @@ export function setTax(sim: SimCore): void {
   for (let i = 0; i < S.villagers.length; i++) owed += S.villagers[i].owedWages;
   if (owed > 0 && S.treasury < owed + S.villagers.length * cfg.wage) idx = Math.max(0, idx - 1);
   S.taxRate = cfg.taxRates[idx];
+  // A decree from the Chief's seat overrides the treasury rule.
+  if (S.office.taxOverride >= 0) S.taxRate = Math.max(0, Math.min(cfg.taxDecreeMax, S.office.taxOverride));
 }
 
 function settleWage(sim: SimCore, w: Villager, day: number): boolean {

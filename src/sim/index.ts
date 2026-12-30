@@ -32,6 +32,17 @@ import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 import { hashState, parseSave, serializeSim } from './serialize';
 import { makeSnapshot } from './snapshot';
 import { emptySocial } from './social';
+import type { CaseSpec, FineQuote } from './justice';
+import {
+  emptyJustice, fileCase, fineQuote, pardon, playerBreakout, playerBribe, playerCaught, playerPayFine, playerSurrender,
+  resetJustice, setBars, tickJustice, transfer,
+} from './justice';
+import type { CommissionSpec } from './chief';
+import {
+  abdicate, callElection, castBallots, chiefBounty, chiefCommission, chiefPardon, chiefSentence, chiefSetTax, commissionCheck,
+  emptyOffice, onConviction, onJobClosed, petitionCheck, playerPetition, playerStand, playerSupport, tickOffice,
+} from './chief';
+import type { ElectionReason, Good, Party } from './types';
 
 export * from './types';
 export * from './layout';
@@ -46,6 +57,10 @@ export { computeWants, isWanted } from './needs';
 export { describeAction, describeLocation } from './snapshot';
 export { repairRate } from './repair';
 export { PAY_UNIT, martialLevel, skillsAvailable, swordMult, xpForNext } from './player';
+export type { CaseSpec, FineQuote } from './justice';
+export type { CommissionSpec } from './chief';
+export { fineFor, jailFor } from './justice';
+export { partyName } from './chief';
 export type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 export { CAVE_MOUTH, CHAMBER_IDS, caveActive } from './cave';
 export type { SlainInfo } from './cave';
@@ -98,6 +113,39 @@ export interface VillageSim {
   temperQuote(): TemperQuote;
   playerTemper(): TemperQuote;
   playerDonate(): { ore: number; shards: number; standing: number };
+
+  // ---- justice (Step 3)
+  /** Move coin between purses (villager id, PLAYER, TREASURY). Closed loop: returns what actually moved. */
+  transfer(from: Party, to: Party, amount: number, reason: string): number;
+  /** Raise (or with a negative amount, lower) the guards' heat on the player. */
+  addHeat(amount: number): void;
+  /** Bring a villager before the magistrate. Returns the case id (or -1). */
+  fileCase(spec: CaseSpec): number;
+  fineQuote(): FineQuote;
+  playerPayFine(): boolean;
+  playerSurrender(): boolean;
+  playerBribe(vid: number, amount: number): number;
+  /** The player left the cell early. `witnessed` = a guard saw it (fresh WANTED heat). */
+  playerBreakout(witnessed: boolean): boolean;
+
+  // ---- the Chief's seat (Step 3)
+  petitionCheck(): { ok: boolean; reason: string };
+  playerPetition(): { ok: boolean; reason: string };
+  playerStand(): boolean;
+  /** The sitting Chief steps down in favour of `to`. */
+  abdicate(to: Party, how?: string): boolean;
+  callElection(reason: ElectionReason, calledBy: Party, candidates: Party[]): boolean;
+  /** Real opinions for the open vote: one candidate per villager. */
+  castBallots(ballots: Party[]): boolean;
+  playerSupport(reason: ElectionReason): number;
+  chiefSetTax(rate: number): boolean;
+  chiefBounty(good: Good, on: boolean): boolean;
+  chiefPardon(vid: number): boolean;
+  chiefSentence(vid: number, minutes: number): boolean;
+  commissionCheck(voxels: number): { ok: boolean; reason: string };
+  chiefCommission(spec: CommissionSpec): { ok: boolean; reason: string; id: number };
+  /** Drop an open case / free an inmate without the seat (debug + social mercy). */
+  pardon(vid: number): boolean;
 }
 
 function createState(seed: number, layout: VillageLayout, cfg: SimConfig): VillageState {
@@ -142,12 +190,16 @@ function createState(seed: number, layout: VillageLayout, cfg: SimConfig): Villa
     cave: createCave({ config: cfg }, cfg.startMinute),
     player: createPlayer(),
     social: emptySocial(),
+    justice: emptyJustice(),
+    office: emptyOffice(0, cfg),
     stats: {
       reliefMeals: 0, meals: 0, forcedArrivals: 0, forcedRepairs: 0, jobsOpened: 0, jobsClosed: 0, maxJobAgeMin: 0,
       wagesPaid: 0, taxCollected: 0, ordersByChief: 0, ordersAuto: 0, bankedByScribe: 0, bankedAuto: 0,
       maxHunger: 0, starvingMinutes: 0, stolenFood: 0, shelterMinutes: 0,
     },
   };
+  for (let i = 0; i < state.villagers.length; i++) if (state.villagers[i].role === 'chief') state.office.holder = i;
+  state.office.history[0].holder = state.office.holder;
   state.audit.initial = totalGoods(state);
   return state;
 }
@@ -160,6 +212,9 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     layout,
     emit(e: SimEvent) {
       events.push(e);
+      // Two facts cross module lines: a conviction shakes the Chief's seat, a finished job may be his order.
+      if (e.type === 'verdict' && e.verdict === 'guilty') onConviction(core, e.suspect, e.reporter);
+      else if (e.type === 'jobClosed') onJobClosed(core, e.job.prefabId, e.job.mode);
       // A headless soak never drains: keep only the newest `eventCap` events.
       if (events.length > config.eventCap * 2) events = events.slice(events.length - config.eventCap);
     },
@@ -173,6 +228,8 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     tickCave(core);
     tickEconomy(core);
     tickJobs(core);
+    tickJustice(core);
+    tickOffice(core);
     for (let i = 0; i < state.villagers.length; i++) stepVillager(core, state.villagers[i]);
   }
 
@@ -298,8 +355,15 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
       case 'raidAbandon':
         raidAbandon(core, r.id, r.remaining);
         break;
+      case 'jailBars':
+        setBars(core, r.intact);
+        break;
+      case 'playerCaught':
+        if (!playerCaught(core)) clearHeat(core);
+        break;
       case 'worldReset': {
         while (state.jobs.length > 0) closeJob(core, state.jobs[0], false);
+        resetJustice(core);
         for (const key in state.places) {
           state.places[key].integrity = 1000;
           state.places[key].operational = true;
@@ -375,6 +439,28 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     temperQuote: () => temperQuote(core),
     playerTemper: () => playerTemper(core),
     playerDonate: () => playerDonate(core),
+    transfer: (from, to, amount, reason) => transfer(core, from, to, amount, reason),
+    addHeat: (amount) => addHeat(core, amount),
+    fileCase: (spec) => fileCase(core, spec),
+    fineQuote: () => fineQuote(core),
+    playerPayFine: () => playerPayFine(core),
+    playerSurrender: () => playerSurrender(core),
+    playerBribe: (vid, amount) => playerBribe(core, vid, amount),
+    playerBreakout: (witnessed) => playerBreakout(core, witnessed),
+    petitionCheck: () => petitionCheck(core),
+    playerPetition: () => playerPetition(core),
+    playerStand: () => playerStand(core),
+    abdicate: (to, how) => abdicate(core, to, how),
+    callElection: (reason, calledBy, candidates) => !!callElection(core, reason, calledBy, candidates),
+    castBallots: (ballots) => castBallots(core, ballots),
+    playerSupport: (reason) => playerSupport(core, reason),
+    chiefSetTax: (rate) => chiefSetTax(core, rate),
+    chiefBounty: (good, on) => chiefBounty(core, good, on),
+    chiefPardon: (vid) => chiefPardon(core, vid),
+    chiefSentence: (vid, minutes) => chiefSentence(core, vid, minutes),
+    commissionCheck: (voxels) => commissionCheck(core, voxels),
+    chiefCommission: (spec) => chiefCommission(core, spec),
+    pardon: (vid) => pardon(core, vid),
   };
 }
 
@@ -389,6 +475,13 @@ export function createVillageSim(opts: VillageSimOptions = {}): VillageSim {
 
 export function restoreVillageSim(json: string): VillageSim {
   const file = parseSave(json);
+  // Saves from before Step 3 have no court and no seat: give them the founding defaults.
+  if (!file.state.justice) file.state.justice = emptyJustice();
+  if (!file.state.office) {
+    file.state.office = emptyOffice(0, file.config);
+    for (let i = 0; i < file.state.villagers.length; i++) if (file.state.villagers[i].role === 'chief') file.state.office.holder = i;
+    file.state.office.history[0].holder = file.state.office.holder;
+  }
   return build(file.state, file.config, file.layout ?? defaultLayout(), !!file.layout);
 }
 
