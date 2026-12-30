@@ -86,10 +86,11 @@ export const woodenWardrobe = defineProp({
     // Right door thrown open towards the room.
     g.box(9, 3, 3, 9, 7, 5, C.LACQUER);
     for (const y of [5, 6]) g.face(9, y, 5, '+x', C.GOLD_LIGHT).face(9, y, 5, '-x', C.GOLD_LIGHT).face(9, y, 5, '+z', C.GOLD);
-    // Robes of different lengths hanging from a brass rail in the dark inside.
+    // One indigo robe on a brass rail: wide shoulders, sleeves, cream collar, red sash.
     for (let x = 6; x <= 8; x++) for (let y = 3; y <= 6; y++) g.face(x, y, 0, '+z', C.EBONY);
     g.box(6, 7, 1, 8, 7, 1, C.GOLD);
-    g.box(6, 3, 1, 6, 6, 1, C.INDIGO).box(7, 5, 1, 7, 6, 1, C.LINEN).box(8, 4, 1, 8, 6, 1, C.JADE);
+    g.box(6, 6, 1, 8, 6, 1, C.INDIGO).box(7, 3, 1, 7, 5, 1, C.INDIGO).set(6, 5, 1, C.INDIGO).set(8, 5, 1, C.INDIGO);
+    g.face(7, 6, 1, '+z', C.LINEN).face(7, 4, 1, '+z', C.SILK_RED);
     // Cornice one cell proud of the case, gold at the corners.
     g.box(0, 9, 0, 10, 9, 3, C.TIMBER);
     for (const x of [0, 10]) g.set(x, 9, 3, C.GOLD);
@@ -112,10 +113,10 @@ export const meditationMat = defineProp({
     g.face(3, 1, 3, '+y', C.GOLD);
     for (const x of [2, 3, 4]) g.face(x, 1, 5, '+z', C.GOLD).face(x, 1, 1, '-z', C.GOLD);
     for (const z of [2, 3, 4]) g.face(1, 1, z, '-x', C.GOLD).face(5, 1, z, '+x', C.GOLD);
-    // Squat bronze censer with a live coal on the ash and a wisp of smoke.
-    g.plan(1, 7, 1, ['dbd', 'bbb', 'dbd'], { b: C.BRONZE, d: C.BRONZE_DARK });
-    g.set(8, 2, 2, glow(0xff6a24, 1.5));
-    g.set(8, 3, 1, C.STEAM_THIN).set(9, 4, 1, C.STEAM_THIN).set(8, 5, 1, C.STEAM_THIN);
+    // Bronze censer: narrow foot, wide bowl, one lit incense stick, a wisp of smoke.
+    g.set(8, 1, 2, C.BRONZE_DARK).plan(2, 7, 1, ['dbd', 'bbb', 'dbd'], { b: C.BRONZE, d: C.BRONZE_DARK });
+    g.set(8, 3, 2, C.PALE_WOOD).set(8, 4, 2, glow(0xff6a24, 1.5));
+    g.set(8, 5, 1, C.STEAM_THIN);
   },
 });
 

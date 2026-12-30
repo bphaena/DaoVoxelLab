@@ -71,7 +71,9 @@ const COLOR_FRAGMENT = /* glsl */ `
   // Dark lacquer and iron are lifted further at night, or small props sink into the floor.
   diffuseColor.rgb = pow(diffuseColor.rgb, vec3(mix(0.86, 0.79, uNight)));
   float propLum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
-  diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * 0.6 * smoothstep(0.22, 0.6, propLum) * (1.0 - step(0.2, vPropGlow)));
+  diffuseColor.rgb *= mix(vec3(1.0), uNightTint, uNight * 0.35 * smoothstep(0.22, 0.6, propLum) * (1.0 - step(0.2, vPropGlow)));
+  // and lean them warm: furniture is lived beside lamps, not under open moonlight
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.14, 1.0, 0.8), uNight);
   vec3 propF = fract(vPropPos);
   vec3 propN = abs(vPropNormal);
   vec2 propUv = propN.x > 0.5 ? propF.yz : (propN.y > 0.5 ? propF.xz : propF.xy);
@@ -186,7 +188,7 @@ function lightSource(def: MicroPropDef, variant?: string): LightSource | null {
     // Fire and red paper cast the same amber as the town's lanterns, not the red of the paper.
     color: color.multiplyScalar(1 / Math.max(color.r, color.g, color.b)).lerp(AMBER, color.r > color.b ? 0.7 : 0),
     // A single incense ember is a spark; a lantern or a firebox lights the room.
-    power: Math.min(1, total / 18),
+    power: Math.min(1, total / 18) * (color.r > color.b ? 1 : 0.5),
   };
   lightCache.set(key, source);
   return source;
@@ -225,7 +227,7 @@ export class PropRenderer {
     this.material = createPropMaterial(this.uniforms, this.time);
     this.group.name = 'micro-props';
     for (let i = 0; i < (options.lights ?? 6); i++) {
-      const light = new THREE.PointLight(0xffffff, 0, 9, 2);
+      const light = new THREE.PointLight(0xffffff, 0, 14, 2);
       this.lights.push(light);
       this.group.add(light);
     }
@@ -271,7 +273,7 @@ export class PropRenderer {
       for (const batch of this.batches.values()) this.fill(batch);
       this.assignLights();
     }
-    const strength = 1.5 + this.uniforms.uNight.value * 20;
+    const strength = 1.5 + this.uniforms.uNight.value * 28;
     for (const light of this.lights) {
       const power = (light.userData.power as number | undefined) ?? 0;
       light.intensity = power * strength * (0.94 + 0.06 * Math.sin(this.time.value * 6.3 + light.position.x * 2.1 + light.position.z));

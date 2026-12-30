@@ -27,10 +27,10 @@ export const magistrateDesk = defineProp({
     g.box(9, 3, 3, 10, 3, 3, C.STONE_DARK).face(9, 3, 3, '+y', C.INK);
     // Gavel block near the judge's hand.
     g.box(4, 3, 4, 5, 3, 4, C.EBONY).face(4, 3, 4, '+y', C.GOLD);
-    // Brush rack: three brushes hanging tip down from a bar.
-    for (const x of [10, 14]) g.box(x, 3, 1, x, 6, 1, C.TIMBER);
-    g.box(11, 6, 1, 13, 6, 1, C.TIMBER);
-    for (const x of [11, 12, 13]) g.set(x, 5, 1, x === 12 ? C.LACQUER : C.EBONY).set(x, 4, 1, C.LINEN);
+    // Brush rack: three brushes hanging tip down from a bar, daylight between them.
+    for (const x of [8, 14]) g.box(x, 3, 1, x, 6, 1, C.TIMBER);
+    g.box(9, 6, 1, 13, 6, 1, C.TIMBER);
+    for (const x of [9, 11, 13]) g.set(x, 5, 1, C.END_GRAIN).set(x, 4, 1, C.INK);
   },
 });
 

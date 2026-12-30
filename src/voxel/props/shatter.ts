@@ -26,7 +26,7 @@ export interface MicroDebris {
 }
 
 export interface ShatterOptions {
-  /** Speed of the pieces at the heart of the blast. Default 6 + 1.5 * radius. */
+  /** Speed of the pieces at the heart of the blast. Default 4 + 1.2 * radius. */
   force?: number;
   /** Upper limit of pieces per prop; bigger props are sampled evenly. Default 56. */
   maxPiecesPerProp?: number;
@@ -73,7 +73,7 @@ export function propTouchesSphere(p: PlacedProp, center: Vec3, radius: number): 
 export function shatterPropsInRadius<P extends PlacedProp>(props: readonly P[], center: Vec3, radius: number, options: ShatterOptions = {}): ShatterResult<P> {
   const result: ShatterResult<P> = { remaining: [], destroyed: [], debris: [] };
   if (!(radius > 0) || !Number.isFinite(radius + center.x + center.y + center.z)) return { ...result, remaining: [...props] };
-  const force = options.force ?? 6 + radius * 1.5;
+  const force = options.force ?? 4 + radius * 1.2;
   props.forEach((p, i) => {
     if (!propTouchesSphere(p, center, radius)) result.remaining.push(p);
     else {
@@ -140,7 +140,7 @@ export function stepDebris(d: MicroDebris, dt: number, solidAt: (x: number, y: n
   const ny = p.y + v.y * dt;
   if (solidAt(p.x, ny + Math.sign(v.y) * h, p.z)) {
     v.y = Math.abs(v.y) > 1.2 ? v.y * -0.35 : 0;
-    const drag = Math.exp(-9 * dt);
+    const drag = Math.exp(-14 * dt);
     v.x *= drag; v.z *= drag;
     d.spin.x *= drag; d.spin.y *= drag; d.spin.z *= drag;
   } else p.y = ny;

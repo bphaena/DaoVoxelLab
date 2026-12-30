@@ -131,6 +131,11 @@ function hall() {
   world.fill(x0, FLOOR + h, z0, x1, FLOOR + h, z0, B.TIMBER);
   // A beam to hang the lanterns from.
   world.fill(x0, FLOOR + h, z0 + 4, x1, FLOOR + h, z0 + 4, B.TIMBER);
+  // Lantern posts at the open front corners.
+  for (const x of [x0, x1]) {
+    world.fill(x, FLOOR, z1, x, FLOOR + 1, z1, B.TIMBER);
+    world.setBlock(x, FLOOR + 2, z1, B.LANTERN);
+  }
   env.lanterns.rescan();
   chunks.flush();
 }

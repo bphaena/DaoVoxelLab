@@ -47,7 +47,7 @@ export const crateAndBarrelStack = defineProp({
   id: 'crate_and_barrel_stack',
   name: 'Crates, Barrel & Sack',
   category: 'lighting',
-  dims: { x: 11, y: 5, z: 9 },
+  dims: { x: 11, y: 5, z: 8 },
   build(g) {
     // Big crate: planks in a pale frame with a diagonal brace on every side.
     g.box(0, 0, 0, 4, 4, 4, (x, y, z) => {
@@ -60,8 +60,9 @@ export const crateAndBarrelStack = defineProp({
     g.disc(6, 0, 0, 4, 5, staves);
     g.disc(6, 0, 1, 1, 5, C.IRON).disc(6, 0, 3, 3, 5, C.IRON);
     for (let x = 6; x <= 10; x++) for (let z = 0; z <= 4; z++) if (g.has(x, 4, z)) g.face(x, 4, z, '+y', x === 6 || x === 10 || z === 0 || z === 4 ? C.WALNUT : x % 2 ? C.OAK : C.PALE_WOOD);
-    // Plump grain sack in front: rounded belly, neck tied with rope, gathered mouth.
-    g.disc(4, 5, 0, 2, 4, BURLAP).box(5, 3, 6, 6, 3, 7, C.BARK).box(5, 4, 6, 6, 4, 7, BURLAP);
+    // Plump grain sack in front, neck tied with twine, the gathered corners sticking up.
+    g.box(4, 0, 5, 7, 1, 7, BURLAP).plan(2, 4, 5, ['.bb.', 'bbbb', '.bb.'], { b: BURLAP });
+    g.box(5, 3, 6, 6, 3, 6, C.BARK).set(4, 4, 6, BURLAP).set(7, 4, 6, BURLAP);
   },
 });
 

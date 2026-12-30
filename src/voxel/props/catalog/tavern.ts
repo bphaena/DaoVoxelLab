@@ -10,10 +10,10 @@ export const teaTableSet = defineProp({
   build(g) {
     for (const x of [0, 8]) for (const z of [0, 6]) g.set(x, 0, z, C.EBONY);
     g.box(0, 1, 0, 8, 1, 6, C.TIMBER).box(1, 1, 1, 7, 1, 5, C.WALNUT);
-    // White porcelain teapot: round belly, blue lid knob, spout rising to the right, handle left.
-    g.box(3, 2, 1, 5, 3, 2, C.PORCELAIN).set(4, 4, 2, C.COBALT);
-    g.box(6, 2, 2, 7, 2, 2, C.PORCELAIN).set(7, 3, 2, C.PORCELAIN);
-    g.set(2, 3, 2, C.PORCELAIN);
+    // Celadon teapot: round belly, blue lid knob, stepped spout right, blue loop handle left.
+    g.box(3, 2, 1, 5, 2, 3, C.CELADON).plan(3, 3, 1, ['.p.', 'ppp', '.p.'], { p: C.CELADON }).set(4, 4, 2, C.COBALT);
+    g.box(6, 2, 2, 7, 2, 2, C.CELADON).set(7, 3, 2, C.CELADON);
+    g.box(1, 3, 2, 2, 3, 2, C.COBALT).set(1, 2, 2, C.COBALT);
     // Two cups of tea.
     for (const x of [2, 6]) g.set(x, 2, 5, C.PORCELAIN).face(x, 2, 5, '+y', C.TEA);
   },
@@ -31,7 +31,7 @@ export const tavernBanquetTable = defineProp({
   id: 'tavern_banquet_table',
   name: 'Banquet Table',
   category: 'tavern',
-  dims: { x: 14, y: 6, z: 10 },
+  dims: { x: 14, y: 7, z: 10 },
   build(g) {
     // Trestle legs under a thick plank top at waist height.
     for (const x of [1, 12]) g.box(x, 0, 3, x, 0, 6, C.TIMBER).box(x, 1, 4, x, 1, 5, C.TIMBER);
@@ -51,8 +51,8 @@ export const tavernBanquetTable = defineProp({
     bowl(g, 1, 3, 6, C.CELADON, C.RICE);
     bowl(g, 12, 3, 6, C.CELADON, C.RICE);
     bowl(g, 1, 3, 3, C.CELADON, C.BROTH);
-    // Dark glazed wine flagon: wide belly, tall narrow neck.
-    g.box(10, 3, 3, 11, 3, 4, C.CLAY_DARK).set(11, 4, 3, C.CLAY_DARK).set(11, 5, 3, C.CLAY);
+    // Dark glazed wine flagon: fat belly, narrow neck, gold stopper.
+    g.box(11, 3, 3, 12, 4, 4, C.CLAY_DARK).set(12, 5, 3, C.CLAY_DARK).set(12, 6, 3, C.GOLD);
   },
 });
 
@@ -119,7 +119,7 @@ export const steamingHearthPot = defineProp({
   id: 'steaming_hearth_pot',
   name: 'Hearth Cauldron',
   category: 'tavern',
-  dims: { x: 9, y: 8, z: 7 },
+  dims: { x: 9, y: 9, z: 7 },
   emissive: true,
   build(g) {
     // Ring of hearth stones around a bed of embers and two charred logs.
@@ -130,18 +130,14 @@ export const steamingHearthPot = defineProp({
     // Timber gantry.
     for (const x of [0, 8]) g.box(x, 0, 3, x, 7, 3, C.WALNUT).set(x, 0, 2, C.WALNUT).set(x, 0, 4, C.WALNUT);
     g.box(0, 7, 3, 8, 7, 3, C.OAK);
-    // Iron pot hung from the beam by one simple bail, brim-full of broth.
-    g.box(3, 2, 2, 5, 2, 4, C.IRON_DARK);
-    g.disc(2, 1, 3, 4, 5, C.IRON_DARK);
-    for (let x = 3; x <= 5; x++) {
-      g.face(x, 4, 5, '+z', C.IRON_LIGHT).face(x, 4, 1, '-z', C.IRON_LIGHT);
-      for (let z = 2; z <= 4; z++) g.face(x, 4, z, '+y', C.BROTH);
-    }
+    // Iron pot with a pale rim, hung from the beam by one simple bail, brim-full of broth.
+    g.box(3, 2, 2, 5, 2, 4, C.IRON_DARK).disc(2, 1, 3, 3, 5, C.IRON).disc(2, 1, 4, 4, 5, C.IRON_LIGHT);
+    for (let x = 3; x <= 5; x++) for (let z = 2; z <= 4; z++) g.face(x, 4, z, '+y', C.BROTH);
     g.face(3, 4, 4, '+y', C.CRUST_LIGHT).face(5, 4, 3, '+y', C.JADE);
     for (const x of [2, 6]) g.set(x, 5, 3, C.IRON);
     g.box(2, 6, 3, 6, 6, 3, C.IRON);
-    // Steam curling up in front of the beam.
-    g.set(4, 5, 4, C.STEAM).set(5, 6, 4, C.STEAM).set(5, 7, 5, C.STEAM_THIN);
+    // One unbroken curl of steam, clearing the beam.
+    g.box(5, 5, 4, 5, 7, 4, C.STEAM).set(5, 8, 4, C.STEAM_THIN).set(4, 8, 4, C.STEAM_THIN);
   },
 });
 
