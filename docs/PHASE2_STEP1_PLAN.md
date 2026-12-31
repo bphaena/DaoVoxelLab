@@ -1323,6 +1323,33 @@ checks:
 
 ---
 
+### 14.1 As built (the final build, measured)
+
+Software renderer, 1280×720, radius 14, both towns embodied, 11:00.
+
+| View | Draw calls | Triangles | Step (ms) | Budget |
+|---|---|---|---|---|
+| Emerald Hollow plaza | 427 | 203k | 0.46 | 620 / 330k / 0.5 |
+| Emerald Hollow overview | 632 | 240k | 0.33 | 800 / 350k / 0.6 |
+| Mid-road | 468 | 208k | 0.32 | 500 / 250k / 0.5 |
+| Redstone Gorge plaza | 511 | 260k | 0.43 | 700 / 350k / 0.5 |
+| Redstone Gorge overview | 590 | 255k | 0.39 | |
+| Valley from the south | 463 | 233k | 0.27 | |
+| Live ambush, 4 bandits | 656 | 236k | 0.45 | 750 / 350k / 0.7 |
+| Live ambush, 6 foes, pulled back | 744 | 273k | | 750 / 350k |
+
+Boot is 5.2 s with zero page errors. `scripts/stream-check.cjs --view=0` passes on the built
+bundle: two laps of 6,423 frames, no column unmeshed inside the curtain's start, backlog at most
+5, 805 geometries and 52 textures before and after each of three out-and-back flights, and no
+pixel changed by culling in nine views.
+
+**Bodies are built at load.** The first run of that check on the final code failed: the first
+cart rig, the first foe of each kind and Redstone Gorge's villagers getting their bodies each
+cost one step of 12 to 25 ms. Their geometry is cached for the life of the app, so
+`SettlementView.prewarm`, `CaravanViews.prewarm` and `RoadFoes.prewarm` build one of each while
+the game loads, and a town's bodies arrive two a frame. A town getting its bodies is now a step
+of about 5 ms, and boot time did not measurably change.
+
 ## 15. Risks and fallbacks
 
 | Risk | Mitigation or fallback |
