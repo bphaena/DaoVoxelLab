@@ -271,8 +271,8 @@ const SCENES = {
     const info = await page.evaluate(`(${scene.toString()})(${JSON.stringify(ROOMS)})`);
     await page.evaluate(() => { __dao.advance(0.05); });
     await page.waitForTimeout(350);
-    const file = path.join(OUT, `${name.replace(/_/g, '-')}.png`);
-    await page.screenshot({ path: file });
+    const file = path.join(OUT, `${name.replace(/_/g, '-')}.jpg`);
+    await page.screenshot({ path: file, type: 'jpeg', quality: 88 });
     report[name] = info;
     console.log(name, JSON.stringify(info));
   }

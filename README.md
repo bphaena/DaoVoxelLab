@@ -267,8 +267,8 @@ are allied; a camp they clear before you do closes its notice.
 
 | | |
 |---|---|
-| ![The Drunken Crane Inn, rebuilt roomy](docs/screenshots/polish/p01-inn-interior.png) | ![Asking a Chief why](docs/screenshots/polish/p11-why-answered.png) |
-| ![Hailing a carter from beside the ox](docs/screenshots/polish/p21-hailed-route-and-cargo.png) | ![The Iron Crane Forge](docs/screenshots/polish/p03-forge-interior.png) |
+| ![The Drunken Crane Inn, rebuilt roomy](docs/screenshots/polish/p01-inn-interior.jpg) | ![Asking a Chief why](docs/screenshots/polish/p11-why-answered.jpg) |
+| ![Hailing a carter from beside the ox](docs/screenshots/polish/p21-hailed-route-and-cargo.jpg) | ![The Iron Crane Forge](docs/screenshots/polish/p03-forge-interior.jpg) |
 
 ## Words to me (Phase 1 · Step 3)
 
