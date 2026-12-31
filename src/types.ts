@@ -15,6 +15,7 @@ import type { RegionManifest } from './voxel/RegionGenerator';
 import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
 import type { PropField } from './voxel/props/field';
+import type { EntityUniforms } from './voxel/entities/material';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -277,6 +278,11 @@ export interface IVoxelSystem {
   explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[];
   /** Force all pending chunk remeshes to finish now (screenshots / tests). */
   flushMeshes(): void;
+  /**
+   * The uniforms the world is drawn with (day / night, the lantern light volume): hand them to
+   * `createEntityMaterial` or `lanternLit` and a figure stands in the same light as the street.
+   */
+  readonly entityUniforms: EntityUniforms;
   /**
    * For a figure's `Object3D.intersectsFrustum`: does the pass that culls by `frustum` need what
    * lies inside this sphere? In the sun's shadow pass only while a shadow thrown from the sphere

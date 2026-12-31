@@ -14,6 +14,7 @@ import { castsVisibleShadow } from './ChunkCulling';
 import { ChunkRenderer, type CullView } from './ChunkRenderer';
 import { VIEW_RADIUS, clampViewRadius, curtainStart } from './ChunkStreamer';
 import { Effects } from './Effects';
+import { bindEntityUniforms } from './entities/material';
 import { Environment } from './Environment';
 import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
@@ -109,6 +110,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
   // ---- rendering
   const materials = createChunkMaterials();
+  // Entity materials made from here on (the caravans' rigs) follow this world's night and lantern light.
+  bindEntityUniforms(materials.uniforms);
   // Only meshes stream: the chunk columns around the view have one, the rest of the world is
   // data. The radius comes from the tuner (`tuning.viewRadius`) or `?view=N`.
   const viewParam = viewRadiusParam();
@@ -319,6 +322,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     flushMeshes(): void {
       chunks.flush(env.viewPosition);
     },
+
+    entityUniforms: materials.uniforms,
 
     figureInPass(frustum: THREE.Frustum, x: number, y: number, z: number, radius: number): boolean {
       const v = cullView;
