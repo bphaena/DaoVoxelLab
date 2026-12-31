@@ -327,6 +327,20 @@ radius 6 and 14: no column unmeshed inside the curtain's start, backlog ≤ 5, n
 geometry or texture, zero page errors. The script reads one pixel back after each frame so
 software GL cannot queue frames and blame a later step.
 
+**As built (figures).** A villager's seven body limbs are one skinned mesh (geometry shared per
+look, a 7-bone skeleton per avatar), every mesh of a figure is culled by one sphere around it,
+and a figure is drawn into the shadow map only when the chunk rule (`castsVisibleShadow`, via
+`IVoxelSystem.figureInPass`) says its shadow can reach the view. There is no distance cut and no
+indoor skipping. Emerald overview went from 831 to 633 draw calls at noon, Emerald plaza 578 to
+429, Redstone plaza 682 to 533; at most 19 of 921,600 pixels differ, on the edges of distant
+figures. Cart and animal rigs (`buildEntity`) and the player avatar are a different code path
+and are drawn as before.
+
+Villagers, carts and animals also stand in the baked lantern light now: the voxel system binds
+its chunk uniforms for entity materials (`bindEntityUniforms`, `IVoxelSystem.entityUniforms`,
+`lanternLit(material)`), so a cart under a lantern row at night is warm, not moonlit blue. By
+day the only change is a cart's own lantern cells following the world's day emissive value.
+
 ### 5.4 Everything else that was sized to the world
 
 | Subsystem | Today | Step 1 |
@@ -1088,6 +1102,17 @@ it can fire, and it aims at its own pit-level `y`.
   delivery, escort); Redstone Gorge reaches four.
 - Text lives in `src/npc/society/realmText.ts` (pure); the board pages hook into
   `src/npc/PlayerJobs.ts`, where the Notice Board lives.
+
+### 10.4 As built (the Guardian's leap, checked live)
+
+Checked in the browser against real Qi Rocket craters 3 to 6 deep, blasted shafts of 10, 12 and
+16, a rocket into the painted ring during the wind-up, and the player down a 9-deep shaft: the
+Guardian telegraphed, leapt, landed on standing ground inside the hall and fought on every time,
+and no leap carved a voxel. One drawing fault was fixed: from a shaft about 8 or more deep the
+hop arc passed through the rock under the rim, so the drawn height now climbs the depth beyond
+`leapArcDepth` (3) in the first `leapClimb` (0.35) of the way across (`guardianLeapLift`). Body,
+landing, timing and strike are unchanged. If its ring is cratered during the wind-up it lands on
+the nearest standing cell, up to about 4 voxels from the painted ring.
 
 ## 11. Changes to locked files
 
