@@ -45,10 +45,20 @@ Detailed engineering for Phase 1 Steps 1–2 lives in [`MILESTONE1_PLAN.md`](./M
 
 ## Phase 2 — A Whole New World
 
-### Step 1 — `A Tale of Two Cities`
-- **3D Chunk Streaming + Off-Screen Headless Sim.**
-- 2nd village + road + Cart Merchants, comparative advantage.
-- `Famine` (crops die) and `Feast` (crops doubled) events.
+### Step 1 — `A Tale of Two Cities` (→ **Playtest Stop #4**)
+Engineering plan and as-built notes: [`PHASE2_STEP1_PLAN.md`](./PHASE2_STEP1_PLAN.md).
+- **3D Chunk Streaming + Off-Screen Headless Sim.** A 768×64×384 world whose voxel data is always
+  kept and whose meshes stream; every town is a headless sim that keeps its hours off screen and
+  gets bodies when the player is near. Settlements are a list, never `town1` / `town2`.
+- 2nd village (Redstone Gorge) + the Trade Road + Cart Merchants, comparative advantage, with coin
+  conserved across towns, caravans, escrow, stashes and the player.
+- `Famine` (harvest cut to about a third) and `Feast` (harvest doubled) events, with relief on credit.
+- Regard, stance, tariffs, gifts and embargoes between the two Chiefs; news and rumours that travel
+  with the carts.
+- Road threats: bandits, cultists, wolves and the spirit boar; live ambushes near the player, dice
+  elsewhere; wardens; robbing a cart yourself.
+- Notice Board contracts, building labels, the alarm bell with compass and edge arrow, and the
+  Stone Guardian's leap out of a crater.
 
 ### Step 2 — `Founding & Growth`
 - Founding a new settlement from 1 Town Hall where everyone lives and works until Builders construct homes and workshops.

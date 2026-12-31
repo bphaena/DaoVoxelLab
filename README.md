@@ -17,6 +17,13 @@ villagers and talk in building blocks, be seen (or not) doing what you do, get r
 jailed behind bars you can blast, and — by trust, by a vote or by scandal — take the Chief's seat and commission
 new buildings the builders raise block by block. See [Words to me](#words-to-me-phase-1--step-3).
 
+**Phase 2 · Step 1 — "A tale of two cities"** widens the world to 768 × 64 × 384 and puts a second town in
+it: **Redstone Gorge**, a forge town in red rock country, joined to Emerald Hollow by the Trade Road. Both towns
+live their days whether you are there or not, caravans carry what each is short of, camps beside the road rob
+them, and the two Chiefs fall out and make up over it. See
+[A tale of two cities](#a-tale-of-two-cities-phase-2--step-1) and
+[`docs/PHASE2_STEP1_PLAN.md`](docs/PHASE2_STEP1_PLAN.md).
+
 Runs in any desktop browser with WebGL2. No engine install.
 
 ## Screenshots
@@ -118,6 +125,96 @@ courtyard, its walls and the air above it); hit one from outside and it answers 
 - **Orb Target** — passive, bobs and orbits; shows floating damage numbers.
 - **T-Posing Fire Master** — telegraphs, then slings fireballs *at* you. Practise the gold parry and dashing around cover.
 - **T-Posing Sky Master** — lobs high-arc orb barrages *near / above* you. Practise flying, grappling and air dodges.
+
+## A tale of two cities (Phase 2 · Step 1)
+
+The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Emerald Hollow's
+256 × 256 region stands in the west exactly as before; the cobbled Trade Road leaves its South Gate
+and runs east through Jade Serpent Valley, over the covered Serpent Bridge and past the Border Stone,
+into the red rock country, where it enters **Redstone Gorge** by the West Gate. The Gorge is a forge
+town on a flat floor between red cliffs: Main Street from the gate through Anvil Square to the Deep
+Vein Mine in the head wall, slate roofs, smoke stacks, slag heaps, an ore rail, terrace plots and an
+ore face of ten veins. Four wilderness sites stand a short trail off the road: Broken Axle Camp,
+Hollow Moon Shrine, a wolf den and Boar Thicket. The town and the sites are built, furnished,
+destructible and hammer-repairable.
+
+Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
+both keep their hours whether you are there or not; a town's people have bodies while you are
+within about 190 voxels of it and go back to being book-keeping when you are 256 away. The plate in
+the corner, the Ledger's Chronicle, the Needs Board, the guards and the Chief's seat are those of
+the town you stand in: crossing the Border Stone moves your purse to the other town's books, and
+there it is that town's law and that town's opinion of you that count.
+The wilderness sites have their own occupants, below.
+
+Caravans travel the Trade Road in the open. Each town's cart (a covered cart behind a draft ox, its
+driver on the seat), the peddler leading a pack mule and a courier leading a horse have bodies
+while you are within about 200 voxels of them. A cart loads in its town's caravan yard in the
+morning, the bed filling a piece at a time with what the town is sending (grain and bread in sacks,
+wood in barrels, ore, iron and tools in crates), keeps to the right of the road, stands in the
+other town's yard while it trades and comes home to unload (in Redstone Gorge's street the carts
+line up down the middle and pack animals stand along the side). `E` beside a driver asks where they
+are bound and what they carry. A crater or a wall in the road ahead stops a cart: mend the road and
+it rolls on, or after two hours the crew lay planks over the break themselves (the road is
+repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
+take them for enemies; for a few days after a cart is robbed a Road Guard walks beside it.
+
+**Trouble on the road.** Broken Axle Camp holds bandits, Hollow Moon Shrine cultists; a wolf pack
+dens in the valley and the spirit boar keeps Boar Thicket. Those who are at home stand at their
+site when you come within about 110 voxels. From time to time a party comes down to the road and
+falls on a cart. If you are far away the realm settles it by dice; within about 120 voxels of the
+cart it is fought in front of you: the bell rings, the plate reads **AMBUSH!**, the compass and an
+arrow at the screen's edge point at the cart, and `N` hands the fight back to the dice. Bandits
+fight the cart's Road Guard while one of them runs for the camp with the dearest lot on its back
+(bring the runner down and the lot goes back on the cart). Cultists stand off and throw orbs you
+can see coming, and one walks in for a lot. Wolves harry the draft animal and take nothing; the
+boar paws the ground and charges the cart in a straight line. Every party breaks off after a short
+fight, and walking away from one leaves it to the dice. Striking anyone at a camp makes the camp
+known, and the town on whose side of the border it stands posts a notice for it the next morning; bring down everyone there
+and the camp is cleared, its stash goes back to its owners, and it stands empty until it regroups.
+Road foes drop no loot.
+
+**Robbing a cart yourself.** Strike a cart and for the next 45 seconds `E` beside its bed takes
+one lot into your pack, and `E` beside the driver takes the purse. The cart does not stop for you.
+The towns hear of it: one robbed cart makes the guards wary, a second the same day makes you
+WANTED, and a town that has heard of the robbery will not buy the goods.
+
+**Contracts.** At 05:00 each town pins paid work to its notice board, four notices at most: carry
+grain or iron to a neighbour that is short of it, break up a robber camp or bring down the spirit
+boar on its side of the border, thin its cave when the cave is full or has just raided the stores,
+ride with the day's cart when robbers are known on its road. The reward is set aside from the
+paying treasury when the notice goes up and is paid, with Standing, when the work is done. The
+Contracts page of the board lists each notice with what it asks, the reward, the time left and its
+state. You take a notice at the board it hangs on and carry three at most; a delivery puts the lots
+in your pack and is handed over at the receiving town's board. Abandoning costs a point of Standing
+and puts the notice back up, but walking away with a delivery's lots is theft: the contract fails
+and the town hears of it. Contracts you hold show under the village plate with the time left, and
+each has a compass marker: the camp or the cave, the town a delivery is for, the cart you ride
+with. A finished or failed contract is announced once, in the realm's own words. Goods in your pack
+that belong to no delivery can be sold on the board's **Sell** page at the town's posted price, out
+of the treasury's spare coin; a town that has heard of a robbery will not buy from the robber for
+five days.
+
+**The Chief and the neighbours.** Two towns that share a road hold each other in a regard from -100
+to 100, which sets their stance (allied, cordial, tense, feud) and the customary tariff each gate
+takes from the sales of the other town's carts (0, 5, 15 and 30 per cent). The Realm page of the
+Chief's Desk shows, for each neighbour, the regard and stance, what each gate charges, any embargo,
+any debt and the last few incidents. A Chief decrees a tariff from 0 to 40 per cent or returns to
+custom (raising it costs regard at once, and a Chief who is not you answers a tariff above custom
+with the same), sends a gift of spare treasury coin by courier (3 coin buys a point of regard when
+it is handed over, 20 points at most), and declares or lifts an embargo: two days in which no
+chartered cart passes between the two towns, at a cost of 10 regard, not to be repeated for five
+days and never declared on a town that is going hungry. The peddler and the couriers still pass.
+The page says what an action costs before you confirm it and gives the realm's answer after.
+Anyone can read the page at the bench; only the Chief signs.
+
+**Hard times and good ones.** A **Famine** (three to five days) cuts a town's harvest to about a
+third and makes its steward hold more grain back, so food is dear there and the carts bring grain
+and bread first; a neighbour that cannot pay is sent food on credit, the debt is shown in the
+Ledger and on the desk, and an old debt is forgiven after twelve days. A **Feast** (two to three
+days) doubles the harvest, and the surplus goes over the border. The Ledger's **Caravans & Region**
+tab names a running Famine or Feast with its days left, the contracts on both boards, and what each
+gate charges. Each town's **wardens** ride out every third day against the worst camp known on its
+side of the border, an ally's wardens with them; a camp they clear before you do closes its notice.
 
 ## Words to me (Phase 1 · Step 3)
 
@@ -313,73 +410,9 @@ src/
 tests/               Vitest suites
 ```
 
-The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Emerald Hollow's
-256 × 256 region stands in the west exactly as before; the cobbled Trade Road leaves its South Gate
-and runs east through Jade Serpent Valley, over the covered Serpent Bridge and past the Border Stone,
-into the red rock country, where it enters **Redstone Gorge** by the West Gate. The Gorge is a forge
-town on a flat floor between red cliffs: Main Street from the gate through Anvil Square to the Deep
-Vein Mine in the head wall, slate roofs, smoke stacks, slag heaps, an ore rail, terrace plots and an
-ore face of ten veins. Four wilderness sites stand a short trail off the road: Broken Axle Camp,
-Hollow Moon Shrine, a wolf den and Boar Thicket. The town and the sites are built, furnished,
-destructible and hammer-repairable.
-
-Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
-both keep their hours whether you are there or not; a town's people have bodies while you are
-within about 190 voxels of it and go back to being book-keeping when you are 256 away. The plate in
-the corner, the Ledger's Chronicle, the Needs Board, the guards and the Chief's seat are those of
-the town you stand in: crossing the Border Stone moves your purse to the other town's books, and
-there it is that town's law and that town's opinion of you that count. The wilderness sites are
-still empty.
-
-Caravans travel the Trade Road in the open. Each town's cart (a covered cart behind a draft ox, its
-driver on the seat), the peddler leading a pack mule and a courier leading a horse have bodies
-while you are within about 200 voxels of them. A cart loads in its town's caravan yard in the
-morning, the bed filling a piece at a time with what the town is sending (grain and bread in sacks,
-wood in barrels, ore, iron and tools in crates), keeps to the right of the road, stands in the
-other town's yard while it trades and comes home to unload (in Redstone Gorge's street the carts
-line up down the middle and pack animals stand along the side). `E` beside a driver asks where they
-are bound and what they carry. A crater or a wall in the road ahead stops a cart: mend the road and
-it rolls on, or after two hours the crew lay planks over the break themselves (the road is
-repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
-take them for enemies; for a few days after a cart is robbed a Road Guard walks beside it.
-
-**Contracts.** At 05:00 each town pins paid work to its notice board, four notices at most: carry
-grain or iron to a neighbour that is short of it, break up a robber camp or bring down the spirit
-boar on its side of the border, thin its cave when the cave is full or has just raided the stores,
-ride with the day's cart when robbers are known on its road. The reward is set aside from the
-paying treasury when the notice goes up and is paid, with Standing, when the work is done. The
-Contracts page of the board lists each notice with what it asks, the reward, the time left and its
-state. You take a notice at the board it hangs on and carry three at most; a delivery puts the lots
-in your pack and is handed over at the receiving town's board. Abandoning costs a point of Standing
-and puts the notice back up, but walking away with a delivery's lots is theft: the contract fails
-and the town hears of it. Contracts you hold show under the village plate with the time left, and
-each has a compass marker: the camp or the cave, the town a delivery is for, the cart you ride
-with. A finished or failed contract is announced once, in the realm's own words. Goods in your pack
-that belong to no delivery can be sold on the board's **Sell** page at the town's posted price, out
-of the treasury's spare coin; a town that has heard of a robbery will not buy from the robber for
-five days.
-
-**The Chief and the neighbours.** Two towns that share a road hold each other in a regard from -100
-to 100, which sets their stance (allied, cordial, tense, feud) and the customary tariff each gate
-takes from the sales of the other town's carts (0, 5, 15 and 30 per cent). The Realm page of the
-Chief's Desk shows, for each neighbour, the regard and stance, what each gate charges, any embargo,
-any debt and the last few incidents. A Chief decrees a tariff from 0 to 40 per cent or returns to
-custom (raising it costs regard at once, and a Chief who is not you answers a tariff above custom
-with the same), sends a gift of spare treasury coin by courier (3 coin buys a point of regard when
-it is handed over, 20 points at most), and declares or lifts an embargo: two days in which no
-chartered cart passes between the two towns, at a cost of 10 regard, not to be repeated for five
-days and never declared on a town that is going hungry. The peddler and the couriers still pass.
-The page says what an action costs before you confirm it and gives the realm's answer after.
-Anyone can read the page at the bench; only the Chief signs.
-
-**Hard times and good ones.** A **Famine** (three to five days) cuts a town's harvest to about a
-third and makes its steward hold more grain back, so food is dear there and the carts bring grain
-and bread first; a neighbour that cannot pay is sent food on credit, the debt is shown in the
-Ledger and on the desk, and an old debt is forgiven after twelve days. A **Feast** (two to three
-days) doubles the harvest, and the surplus goes over the border. The Ledger's **Caravans & Region**
-tab names a running Famine or Feast with its days left, the contracts on both boards, and what each
-gate charges. Each town's **wardens** ride out every third day against the worst camp known on its
-side of the border, an ally's wardens with them; a camp they clear before you do closes its notice.
+The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Voxel data for the
+whole world is always in memory; meshes exist only inside the view distance and are rebuilt from the
+data as you travel.
 
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.
@@ -403,5 +436,6 @@ node scripts/screenshots.cjs   # in another; writes docs/screenshots/*.jpg
 node scripts/village-shots.cjs # the village scenes + perf probe -> docs/screenshots/village/
 node scripts/combat-shots.cjs  # guards, raids, cave, boss, dojo, skills + perf -> docs/screenshots/combat/
 node scripts/society-shots.cjs # furnished rooms, talk, court, jail, the Chief + perf -> docs/screenshots/society/
+node scripts/realm-shots.cjs   # both towns, the road, caravans, ambushes, contracts, the realm desk -> docs/screenshots/realm/
 node scripts/stream-check.cjs  # flies the camera round the world: streaming budgets, leaks, page errors (exit 1 on a breach)
 ```
