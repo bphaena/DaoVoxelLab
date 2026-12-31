@@ -9,6 +9,12 @@
  * chunk border never thrashes). Wanted columns wait in a queue; `next()` hands out the best one:
  * nearest first, leaning forward along the view's velocity so a fast flight meshes what is ahead.
  *
+ * A loaded column is VEILED while every part of it is further than the distance at which the fog
+ * curtain turns opaque (`veilDistance`): all of it is exactly the fog colour. The ring of such
+ * columns out to the unload radius is there for hysteresis. Their meshes are still drawn (a
+ * fog-coloured ridge hides what stands behind it), but what cannot show through the fog, such as
+ * their lantern halos, is not.
+ *
  * Only meshes stream. Voxel data, prefab tables and props are never touched from here.
  */
 
@@ -59,15 +65,39 @@ export function curtainStart(radius: number): number {
   return (curtainEnd(radius) * CURTAIN_START) / CURTAIN_END;
 }
 
+/** Slack (voxels) beyond the curtain's end before a column counts as veiled by it. */
+export const VEIL_MARGIN = 1;
+
+/**
+ * Horizontal distance (voxels) beyond which a column is wholly inside the opaque part of the fog
+ * curtain: every fragment of it is exactly the fog colour, whatever is there. The curtain goes
+ * by the true distance from the camera, which is never less than the horizontal one.
+ */
+export function veilDistance(radius: number): number {
+  return curtainEnd(radius) + VEIL_MARGIN;
+}
+
+/** Is some part of column (cx, cz) within `distance` voxels (horizontally) of the point? */
+export function columnWithin(cx: number, cz: number, x: number, z: number, distance: number): boolean {
+  const nx = Math.max(cx * COLUMN_SIZE, Math.min(x, (cx + 1) * COLUMN_SIZE)) - x;
+  const nz = Math.max(cz * COLUMN_SIZE, Math.min(z, (cz + 1) * COLUMN_SIZE)) - z;
+  return nx * nx + nz * nz <= distance * distance;
+}
+
 export class ChunkStreamer {
   /** Columns along X and Z. A column's id is `cx + cz * columnsX`. */
   readonly columnsX: number;
   readonly columnsZ: number;
   /** Per column: COLUMN_UNLOADED, COLUMN_QUEUED or COLUMN_LOADED. One byte per column. */
   private readonly state: Uint8Array;
+  /** Per column: 1 while it is loaded and wholly behind the opaque part of the fog curtain. */
+  private readonly veiled: Uint8Array;
+  private veiledTotal = 0;
+  private veil = true;
   private readonly queue: number[] = [];
   private readonly loaded: number[] = [];
   private readonly unloads: number[] = [];
+  private readonly changes: number[] = [];
   private r = VIEW_RADIUS;
   /** View position in chunk units. */
   private vx = Infinity;
@@ -84,6 +114,7 @@ export class ChunkStreamer {
     this.columnsX = Math.max(1, columnsX | 0);
     this.columnsZ = Math.max(1, columnsZ | 0);
     this.state = new Uint8Array(this.columnsX * this.columnsZ);
+    this.veiled = new Uint8Array(this.state.length);
     this.r = clampViewRadius(radius);
   }
 
@@ -124,6 +155,32 @@ export class ChunkStreamer {
     return this.loaded;
   }
 
+  /** Loaded columns that are wholly behind the opaque part of the fog curtain. */
+  get veiledCount(): number {
+    return this.veiledTotal;
+  }
+
+  /** Is this column loaded and wholly behind the opaque part of the fog curtain? */
+  isVeiled(column: number): boolean {
+    return this.veiled[column] === 1;
+  }
+
+  /**
+   * Columns that stayed loaded through the last `update()` but went behind the curtain or came
+   * out of it (ask `isVeiled`). Columns that loaded or unloaded are not listed. The array is
+   * reused: read it before the next call.
+   */
+  get veilChanges(): readonly number[] {
+    return this.changes;
+  }
+
+  /** Turn the veil rule off (no loaded column counts as veiled) or back on. For probes. */
+  setVeil(on: boolean): void {
+    if (on === this.veil) return;
+    this.veil = on;
+    this.stale = true;
+  }
+
   stateOf(column: number): number {
     return this.state[column] ?? COLUMN_UNLOADED;
   }
@@ -147,8 +204,9 @@ export class ChunkStreamer {
    * reused: read it before the next call.
    */
   update(viewX: number, viewZ: number, velX = 0, velZ = 0): readonly number[] {
-    const unloads = this.unloads;
+    const unloads = this.unloads, changes = this.changes;
     unloads.length = 0;
+    changes.length = 0;
     const speed = Math.sqrt(velX * velX + velZ * velZ);
     if (speed >= BIAS_MIN_SPEED && Number.isFinite(speed)) {
       this.ux = velX / speed;
@@ -161,17 +219,30 @@ export class ChunkStreamer {
     this.stale = false;
     this.vx = vx;
     this.vz = vz;
-    const cols = this.columnsX, state = this.state;
+    const cols = this.columnsX, state = this.state, veiled = this.veiled;
     const r2 = this.r * this.r, u = this.unloadRadius, u2 = u * u;
+    const draw = this.veil ? veilDistance(this.r) : Infinity;
 
-    // Loaded columns beyond the unload radius leave.
+    // Loaded columns beyond the unload radius leave; the rest go behind the curtain or come out.
     const loaded = this.loaded;
     for (let i = loaded.length - 1; i >= 0; i--) {
       const col = loaded[i];
       const cx = col % cols, cz = (col - cx) / cols;
       const dx = cx + 0.5 - vx, dz = cz + 0.5 - vz;
-      if (dx * dx + dz * dz <= u2) continue;
+      if (dx * dx + dz * dz <= u2) {
+        const hidden = columnWithin(cx, cz, viewX, viewZ, draw) ? 0 : 1;
+        if (hidden !== veiled[col]) {
+          veiled[col] = hidden;
+          this.veiledTotal += hidden === 1 ? 1 : -1;
+          changes.push(col);
+        }
+        continue;
+      }
       state[col] = COLUMN_UNLOADED;
+      if (veiled[col] === 1) {
+        veiled[col] = 0;
+        this.veiledTotal--;
+      }
       loaded[i] = loaded[loaded.length - 1];
       loaded.pop();
       unloads.push(col);
@@ -232,6 +303,12 @@ export class ChunkStreamer {
     this.state[col] = COLUMN_LOADED;
     this.loaded.push(col);
     this.lastDistance = bestDist * COLUMN_SIZE;
+    // A column mostly loads behind the curtain: it enters at the view radius, a chunk further out.
+    const cx = col % cols;
+    if (this.veil && !columnWithin(cx, (col - cx) / cols, vx * COLUMN_SIZE, vz * COLUMN_SIZE, veilDistance(this.r))) {
+      this.veiled[col] = 1;
+      this.veiledTotal++;
+    }
     return col;
   }
 
@@ -268,9 +345,12 @@ export class ChunkStreamer {
   /** Forget everything (every column unloaded, nothing queued). The caller disposes its meshes. */
   clear(): void {
     this.state.fill(COLUMN_UNLOADED);
+    this.veiled.fill(0);
+    this.veiledTotal = 0;
     this.queue.length = 0;
     this.loaded.length = 0;
     this.unloads.length = 0;
+    this.changes.length = 0;
     this.stale = true;
   }
 }

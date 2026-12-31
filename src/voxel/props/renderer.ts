@@ -360,6 +360,8 @@ export class MicroDebrisPool {
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
+    // An empty pool is still a draw call in each pass.
+    this.mesh.visible = false;
     this.mesh.name = 'micro-debris';
   }
 
@@ -384,6 +386,7 @@ export class MicroDebrisPool {
       this.mesh.setColorAt(i, this.color.setHex(d.color).multiplyScalar(1 + d.glow * 2));
     });
     this.mesh.count = this.pieces.length;
+    this.mesh.visible = this.pieces.length > 0;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }

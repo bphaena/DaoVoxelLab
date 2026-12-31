@@ -4,7 +4,9 @@
  *  - tracks every lantern voxel, indexed per chunk column (initial scan + `world.onChange`, so
  *    destroyed lanterns go dark and repaired ones light up again),
  *  - one instanced draw call of additive camera-facing halo sprites, built only for the columns
- *    that currently have a mesh (`setColumnLoaded`, driven by the ChunkRenderer),
+ *    that currently have a mesh (`setColumnLoaded`, driven by the ChunkRenderer) and are not
+ *    wholly behind the opaque part of the fog curtain (`setColumnVeiled`): a halo fades with the
+ *    curtain, so out there it adds exactly nothing,
  *  - a baked light field (see LanternLightField) so every lantern lights the voxels around
  *    it at any distance. In a world larger than LIGHT_WINDOW the field is a window that follows
  *    the camera: when the camera has moved WINDOW_REBAKE voxels from the window's centre a second
@@ -129,7 +131,14 @@ export class LanternGlow {
   private readonly byColumn = new Map<number, number[]>();
   /** 1 for every column that has a mesh. */
   private readonly columnLoaded: Uint8Array;
-  /** Loaded columns that hold at least one glowing voxel, and how many those hold together. */
+  /** 1 for every column reported as wholly behind the opaque part of the fog curtain. */
+  private readonly columnVeiled: Uint8Array;
+  /** Halos have to be rebuilt, though no glowing voxel and no mesh came or went. */
+  private halosStale = false;
+  /**
+   * Loaded columns that hold at least one glowing voxel (in the order they loaded: the order the
+   * halos are drawn in), and how many glowing voxels those of them that are not veiled hold.
+   */
   private readonly lit = new Set<number>();
   private litCount = 0;
   private readonly uniforms: LightVolumeUniforms;
@@ -166,6 +175,7 @@ export class LanternGlow {
     this.group.name = 'lantern-glow';
     this.uniforms = options.uniforms ?? createLightVolumeUniforms();
     this.columnLoaded = new Uint8Array(world.chunksX * world.chunksZ);
+    this.columnVeiled = new Uint8Array(world.chunksX * world.chunksZ);
     if (!options.streamed) this.columnLoaded.fill(1);
     this.window = [Math.min(world.sizeX, LIGHT_WINDOW[0]), Math.min(world.sizeY, LIGHT_WINDOW[1]), Math.min(world.sizeZ, LIGHT_WINDOW[2])];
     this.follows = this.window[0] < world.sizeX || this.window[1] < world.sizeY || this.window[2] < world.sizeZ;
@@ -248,21 +258,39 @@ export class LanternGlow {
     return this.haloGeo.instanceCount;
   }
 
-  /** The ChunkRenderer reports every column that gained or lost its mesh: halos follow. */
+  /**
+   * The ChunkRenderer reports every column that gained or lost its mesh: halos follow. A column
+   * that loses its mesh is no longer veiled either.
+   */
   setColumnLoaded(column: number, loaded: boolean): void {
     const flag = loaded ? 1 : 0;
     if (this.columnLoaded[column] === flag) return;
     this.columnLoaded[column] = flag;
+    const veiled = this.columnVeiled[column] === 1;
+    if (!loaded) this.columnVeiled[column] = 0;
     const list = this.byColumn.get(column);
     if (!list || list.length === 0) return;
-    if (loaded) {
-      this.lit.add(column);
-      this.litCount += list.length;
-    } else {
-      this.lit.delete(column);
-      this.litCount -= list.length;
-    }
+    if (loaded) this.lit.add(column);
+    else this.lit.delete(column);
+    if (!veiled) this.litCount += loaded ? list.length : -list.length;
     this.dirty = true;
+  }
+
+  /**
+   * The ChunkRenderer reports the columns that go wholly behind the opaque part of the fog
+   * curtain and come out of it. Their halos are left out (they would add nothing to the frame).
+   * Unlike a mesh coming or going this does not make the light pool choose again: the pool only
+   * looks near the camera.
+   */
+  setColumnVeiled(column: number, veiled: boolean): void {
+    const flag = veiled ? 1 : 0;
+    if (this.columnVeiled[column] === flag) return;
+    this.columnVeiled[column] = flag;
+    if (this.columnLoaded[column] === 0) return;
+    const list = this.byColumn.get(column);
+    if (!list || list.length === 0) return;
+    this.litCount += veiled ? -list.length : list.length;
+    this.halosStale = true;
   }
 
   private index(idx: number, id: number, col: number): void {
@@ -272,7 +300,7 @@ export class LanternGlow {
     list.push(idx * 256 + id);
     if (this.columnLoaded[col] === 1) {
       this.lit.add(col);
-      this.litCount++;
+      if (this.columnVeiled[col] === 0) this.litCount++;
       this.dirty = true;
     }
   }
@@ -287,7 +315,7 @@ export class LanternGlow {
     if (list.length === 0) this.byColumn.delete(col);
     if (this.columnLoaded[col] === 1) {
       if (list.length === 0) this.lit.delete(col);
-      this.litCount--;
+      if (this.columnVeiled[col] === 0) this.litCount--;
       this.dirty = true;
     }
   }
@@ -450,7 +478,7 @@ export class LanternGlow {
       // Too many to draw: nearest columns first, so the ones left out are the furthest.
       const order = this.order, f = this.focus;
       order.length = 0;
-      for (const col of this.lit) order.push(col);
+      for (const col of this.lit) if (this.columnVeiled[col] === 0) order.push(col);
       const d = (col: number): number => {
         const cx = col % world.chunksX, cz = (col - cx) / world.chunksX;
         const dx = (cx + 0.5) * CHUNK_SIZE - f.x, dz = (cz + 0.5) * CHUNK_SIZE - f.z;
@@ -461,6 +489,7 @@ export class LanternGlow {
     }
     let n = 0;
     fill: for (const col of columns) {
+      if (this.columnVeiled[col] === 1) continue;
       const list = this.byColumn.get(col)!;
       for (let i = 0; i < list.length; i++) {
         if (n >= MAX_HALOS) break fill;
@@ -492,8 +521,12 @@ export class LanternGlow {
     if (this.follows) this.updateWindow(dt);
     if (this.dirty) {
       this.dirty = false;
+      this.halosStale = false;
       this.rebuildHalos();
       this.assignTimer = 0;
+    } else if (this.halosStale) {
+      this.halosStale = false;
+      this.rebuildHalos();
     }
     const u = this.haloMat.uniforms;
     u.uTime.value = time;

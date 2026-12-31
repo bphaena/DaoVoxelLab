@@ -21,8 +21,10 @@ import type { GameContext } from '../types';
 import { BlockId } from './blocks';
 import { BLOCK_TOP_LINEAR } from './ChunkMesher';
 import type { ChunkMaterials } from './ChunkMaterial';
-import { VIEW_RADIUS, clampViewRadius, curtainEnd } from './ChunkStreamer';
-import { installFogCurtain, setFogCurtainRadius } from './FogCurtain';
+import { RING_PLANES, SLIVER_PIXELS, addRingPlanes } from './ChunkCulling';
+import type { CullView } from './ChunkRenderer';
+import { VEIL_MARGIN, VIEW_RADIUS, clampViewRadius, curtainEnd } from './ChunkStreamer';
+import { fogCurtainRange, installFogCurtain, setFogCurtainRadius } from './FogCurtain';
 import { LanternGlow } from './LanternGlow';
 import { GROUND_Y } from './TownGenerator';
 
@@ -262,6 +264,17 @@ function lerpLook(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+/** A frustum's six planes as four numbers each (normal, constant), the form ChunkCulling takes. */
+function packPlanes(frustum: THREE.Frustum, out: Float64Array): void {
+  for (let i = 0; i < 6; i++) {
+    const p = frustum.planes[i];
+    out[i * 4] = p.normal.x;
+    out[i * 4 + 1] = p.normal.y;
+    out[i * 4 + 2] = p.normal.z;
+    out[i * 4 + 3] = p.constant;
+  }
+}
+
 export class Environment {
   /** 0 = day, 1 = night (eased blend currently displayed). */
   night = 0;
@@ -299,6 +312,22 @@ export class Environment {
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
   private readonly m4 = new THREE.Matrix4();
+  /** False when this three.js build's fog chunks could not be patched: nothing hides in the fog then. */
+  private readonly curtain: boolean;
+  private readonly frustum = new THREE.Frustum();
+  private readonly cullView: CullView = {
+    x: 0, y: 0, z: 0,
+    sliver: 0,
+    frustum: new Float64Array(6 * 4),
+    shadowView: new Float64Array((6 + RING_PLANES) * 4), shadowViewCount: 6,
+    light: new Float64Array(6 * 4), lx: 0, ly: 1, lz: 0,
+    shadowCamera: null, shadowFrustum: null,
+  };
+  /**
+   * Called from `render()` once the camera and the shadow frustum are final, before anything is
+   * drawn: whoever owns meshes decides there what this frame needs (ChunkRenderer.cull).
+   */
+  onCull: ((view: CullView) => void) | null = null;
   /** Optional camera override applied at render time (debug / screenshots). */
   private debugCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
@@ -315,7 +344,7 @@ export class Environment {
     this.centerZ = ctx.world.sizeZ / 2;
     const { scene, renderer, world } = ctx;
     // Before any program compiles: every fogged material gets the curtain.
-    installFogCurtain();
+    this.curtain = installFogCurtain();
     setFogCurtainRadius(this.viewRadius);
 
     renderer.shadowMap.enabled = true;
@@ -825,6 +854,32 @@ export class Environment {
     this.sun.updateMatrixWorld();
   }
 
+  /** Describe the frame about to be drawn to `onCull`: camera frustum, shadow frustum, light. */
+  private describeView(): CullView {
+    const camera = this.ctx.camera, v = this.cullView;
+    camera.updateMatrixWorld();
+    this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    packPlanes(this.frustum.setFromProjectionMatrix(this.m4, camera.coordinateSystem, camera.reversedDepth), v.frustum);
+    v.x = camera.position.x;
+    v.y = camera.position.y;
+    v.z = camera.position.z;
+    // Focal length in pixels: half the picture's height over tan(half the field of view).
+    v.sliver = SLIVER_PIXELS / Math.max(1, 0.5 * this.ctx.renderer.domElement.height * camera.projectionMatrix.elements[5]);
+    // A shadow is seen only inside the camera's frustum and in front of the opaque fog.
+    v.shadowView.set(v.frustum);
+    v.shadowViewCount = this.curtain ? addRingPlanes(v.shadowView, 6, v.x, v.z, fogCurtainRange().end + VEIL_MARGIN) : 6;
+    const shadow = this.sun.shadow;
+    shadow.updateMatrices(this.sun);
+    packPlanes(shadow.getFrustum(), v.light);
+    v.lx = this.lightDir.x;
+    v.ly = this.lightDir.y;
+    v.lz = this.lightDir.z;
+    const casting = this.sun.castShadow && this.ctx.renderer.shadowMap.enabled;
+    v.shadowCamera = casting ? shadow.camera : null;
+    v.shadowFrustum = casting ? shadow.getFrustum() : null;
+    return v;
+  }
+
   /** Where the frame is drawn from: the game camera, or the debug camera while one is set. */
   get viewPosition(): THREE.Vector3 {
     return this.debugCam ? this.debugCam.pos : this.ctx.camera.position;
@@ -853,6 +908,7 @@ export class Environment {
     this.hazeFloor.position.set(camera.position.x, GROUND_Y + 0.5, camera.position.z);
     this.hazeFloor.updateMatrixWorld();
     this.updateShadowFrustum();
+    if (this.onCull) this.onCull(this.describeView());
     renderer.info.reset();
     if (this.composer) {
       try {

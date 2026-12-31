@@ -15,7 +15,8 @@ import { BlockId } from '../src/voxel/blocks';
 import { meshChunk } from '../src/voxel/ChunkMesher';
 import {
   COLUMN_LOADED, COLUMN_QUEUED, COLUMN_SIZE, COLUMN_UNLOADED, CURTAIN_END, CURTAIN_START, MAX_VIEW_RADIUS,
-  MIN_VIEW_RADIUS, UNLOAD_MARGIN, UNLOAD_RADIUS, VIEW_RADIUS, ChunkStreamer, clampViewRadius, curtainEnd, curtainStart,
+  MIN_VIEW_RADIUS, UNLOAD_MARGIN, UNLOAD_RADIUS, VEIL_MARGIN, VIEW_RADIUS, ChunkStreamer, clampViewRadius, columnWithin, curtainEnd,
+  curtainStart, veilDistance,
 } from '../src/voxel/ChunkStreamer';
 import { LanternGlow } from '../src/voxel/LanternGlow';
 import { LIGHT_WINDOW, createLightVolumeUniforms } from '../src/voxel/LanternLightField';
@@ -292,6 +293,123 @@ describe('ChunkStreamer: set logic on a 768 x 384 world', () => {
       }
     expect(hot).toBeLessThanOrEqual(Math.ceil(Math.PI * (UNLOAD_RADIUS + 2) ** 2));
     expect(hot).toBeLessThan(COLS_X * COLS_Z);
+  });
+});
+
+// ------------------------------------------------------------------------------------------
+// The veil: loaded columns wholly behind the opaque part of the fog curtain
+// ------------------------------------------------------------------------------------------
+
+/** Horizontal distance from the point to the nearest and to the farthest point of a column. */
+function reach(col: number, x: number, z: number): { near: number; far: number } {
+  const x0 = colX(col) * COLUMN_SIZE, z0 = colZ(col) * COLUMN_SIZE, x1 = x0 + COLUMN_SIZE, z1 = z0 + COLUMN_SIZE;
+  const near = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+  const far = Math.hypot(Math.max(x - x0, x1 - x), Math.max(z - z0, z1 - z));
+  return { near, far };
+}
+
+describe('ChunkStreamer: columns behind the curtain', () => {
+  it('measures to the nearest point of a column, not to its centre', () => {
+    expect(veilDistance(14)).toBe(curtainEnd(14) + VEIL_MARGIN);
+    expect(VEIL_MARGIN).toBeGreaterThan(0);
+    // Column (2, 3) covers x 32..48, z 48..64.
+    expect(columnWithin(2, 3, 40, 56, 0)).toBe(true); // inside it
+    expect(columnWithin(2, 3, 20, 56, 12)).toBe(true); // 12 west of its west face
+    expect(columnWithin(2, 3, 20, 56, 11.9)).toBe(false);
+    expect(columnWithin(2, 3, 51, 68, 5)).toBe(true); // 3-4-5 from its south-east corner
+    expect(columnWithin(2, 3, 51, 68, 4.9)).toBe(false);
+    expect(columnWithin(2, 3, 40, 100, Infinity)).toBe(true);
+  });
+
+  it('veils exactly the loaded columns with no point inside the curtain\'s end', () => {
+    for (const radius of [6, 10, 14]) {
+      const s = new ChunkStreamer(COLS_X, COLS_Z, radius);
+      const x = 401.3, z = 197.6;
+      s.update(x, z);
+      drain(s);
+      let veiled = 0, open = 0;
+      for (const col of s.loadedColumns) {
+        const { near, far } = reach(col, x, z);
+        expect(s.isVeiled(col)).toBe(near > veilDistance(radius));
+        if (s.isVeiled(col)) veiled++;
+        else open++;
+        // Nothing the curtain leaves visible is ever veiled.
+        if (near < curtainEnd(radius)) expect(s.isVeiled(col)).toBe(false);
+        // The whole of a veiled column is in the opaque part.
+        if (s.isVeiled(col)) expect(far).toBeGreaterThan(curtainEnd(radius));
+      }
+      expect(s.veiledCount).toBe(veiled);
+      expect(veiled).toBeGreaterThan(0); // the view radius is a chunk wider than the curtain
+      expect(open).toBeGreaterThan(veiled);
+      // An unloaded column is never veiled.
+      for (let col = 0; col < COLS_X * COLS_Z; col++) if (s.stateOf(col) !== COLUMN_LOADED) expect(s.isVeiled(col)).toBe(false);
+    }
+  });
+
+  it('reports the columns that go behind the curtain or come out, and only those', () => {
+    const s = new ChunkStreamer(COLS_X, COLS_Z, 8);
+    let x = 300;
+    const z = 200;
+    s.update(x, z);
+    drain(s);
+    expect(s.veilChanges.length).toBe(0); // loading is not a change
+    let flips = 0;
+    for (let step = 0; step < 40; step++) {
+      const before = new Map<number, boolean>();
+      for (const col of s.loadedColumns) before.set(col, s.isVeiled(col));
+      x += 5;
+      const left = new Set(s.update(x, z));
+      const changed = [...s.veilChanges];
+      expect(new Set(changed).size).toBe(changed.length);
+      for (const col of changed) {
+        expect(left.has(col)).toBe(false);
+        expect(before.has(col)).toBe(true);
+        expect(s.isVeiled(col)).toBe(!before.get(col));
+      }
+      // Every column that stayed loaded and is not listed kept its flag.
+      for (const [col, was] of before) {
+        if (left.has(col)) expect(s.isVeiled(col)).toBe(false);
+        else if (!changed.includes(col)) expect(s.isVeiled(col)).toBe(was);
+      }
+      flips += changed.length;
+      const fresh = drain(s);
+      for (const col of fresh) expect(s.isVeiled(col)).toBe(reach(col, x, z).near > veilDistance(8));
+      let veiled = 0;
+      for (const col of s.loadedColumns) {
+        expect(s.isVeiled(col)).toBe(reach(col, x, z).near > veilDistance(8));
+        if (s.isVeiled(col)) veiled++;
+      }
+      expect(s.veiledCount).toBe(veiled);
+    }
+    expect(flips).toBeGreaterThan(20);
+    // Standing still changes nothing.
+    s.update(x, z);
+    expect(s.veilChanges.length).toBe(0);
+  });
+
+  it('follows the radius, switches off for a probe, and forgets on clear', () => {
+    const s = new ChunkStreamer(COLS_X, COLS_Z, 14);
+    const x = 400, z = 200;
+    s.update(x, z);
+    drain(s);
+    const veiled = s.loadedColumns.filter((col) => s.isVeiled(col));
+    expect(veiled.length).toBe(s.veiledCount);
+    expect(veiled.length).toBeGreaterThan(0);
+    s.setVeil(false);
+    s.update(x, z);
+    expect(s.veiledCount).toBe(0);
+    expect([...s.veilChanges].sort((a, b) => a - b)).toEqual([...veiled].sort((a, b) => a - b));
+    s.setVeil(true);
+    s.update(x, z);
+    expect(s.veiledCount).toBe(veiled.length);
+    // A smaller radius pulls the curtain in: columns that were in the open are behind it now.
+    s.setRadius(10);
+    s.update(x, z);
+    for (const col of s.loadedColumns) expect(s.isVeiled(col)).toBe(reach(col, x, z).near > veilDistance(10));
+    expect(s.veiledCount).toBeGreaterThan(0);
+    s.clear();
+    expect(s.veiledCount).toBe(0);
+    for (const col of veiled) expect(s.isVeiled(col)).toBe(false);
   });
 });
 
@@ -675,6 +793,56 @@ describe('Lantern light on a world wider than its window', () => {
       expect(glow.halosDropped).toBe(0);
     }
     expect(glow.haloCount).toBeGreaterThanOrEqual(9); // the eastern cluster
+    glow.dispose();
+  }, SLOW);
+
+  it('draws no halo for a column behind the curtain: the veil drives the same switch', () => {
+    const { world, posts } = lanternWorld();
+    const pos = new THREE.Vector3(100, GROUND + 2, 190);
+    const glow = new LanternGlow(world, { center: pos, streamed: true });
+    const streamer = new ChunkStreamer(world.chunksX, world.chunksZ, 6);
+    // What the ChunkRenderer reports: a column shows its halos while it is loaded and not veiled.
+    const sync = (): void => {
+      for (const col of streamer.update(pos.x, pos.z)) glow.setColumnLoaded(col, false);
+      for (const col of streamer.veilChanges) glow.setColumnVeiled(col, streamer.isVeiled(col));
+      for (const col of drain(streamer)) {
+        if (streamer.isVeiled(col)) glow.setColumnVeiled(col, true);
+        glow.setColumnLoaded(col, true);
+      }
+      settle(glow, pos, 2);
+    };
+    const column = (x: number, z: number): number => (x >> 4) + (z >> 4) * world.chunksX;
+    const shown = (): number => posts.filter(([x, , z]) => streamer.isLoaded(x >> 4, z >> 4) && !streamer.isVeiled(column(x, z))).length;
+    let hidden = 0;
+    for (pos.x = 100; pos.x < 620; pos.x += 8) {
+      sync();
+      expect(glow.haloCount).toBe(shown());
+      // A halo the veil took away stood wholly in the opaque fog: it had no alpha left.
+      for (const [x, , z] of posts) {
+        if (!streamer.isVeiled(column(x, z))) continue;
+        hidden++;
+        expect(Math.hypot(x + 0.5 - pos.x, z + 0.5 - pos.z)).toBeGreaterThan(curtainEnd(6));
+      }
+    }
+    expect(hidden).toBeGreaterThan(0);
+    // A lantern hung behind the curtain stays dark until its column comes out; one broken there is forgotten.
+    const far = posts.find(([x, , z]) => streamer.isVeiled(column(x, z)))!;
+    const n = glow.haloCount;
+    world.setBlock(far[0], far[1] + 2, far[2], BlockId.Lantern);
+    settle(glow, pos, 2);
+    expect(glow.haloCount).toBe(n);
+    glow.setColumnVeiled(column(far[0], far[2]), false);
+    settle(glow, pos, 2);
+    expect(glow.haloCount).toBe(n + 2);
+    glow.setColumnVeiled(column(far[0], far[2]), true);
+    world.setBlock(far[0], far[1] + 2, far[2], BlockId.Air);
+    settle(glow, pos, 2);
+    expect(glow.haloCount).toBe(n);
+    // Losing its mesh lifts the veil: loaded again, the column shows its halos until it is reported veiled.
+    glow.setColumnLoaded(column(far[0], far[2]), false);
+    glow.setColumnLoaded(column(far[0], far[2]), true);
+    settle(glow, pos, 2);
+    expect(glow.haloCount).toBe(n + 1);
     glow.dispose();
   }, SLOW);
 });

@@ -67,6 +67,8 @@ class DebrisPool {
       this.mesh.setColorAt(i, tmpColor.set(0xffffff));
     }
     this.mesh.name = 'fx-debris';
+    // An idle pool is 1,024 zero-size boxes in the main pass and again in the shadow pass.
+    this.mesh.visible = false;
   }
 
   spawn(voxels: readonly VoxelRecord[], origin: THREE.Vector3, force: number): void {
@@ -108,6 +110,7 @@ class DebrisPool {
       this.mesh.setColorAt(i, tmpColor);
     }
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.visible = true;
   }
 
   update(dt: number): void {
@@ -173,6 +176,7 @@ class DebrisPool {
       this.mesh.setMatrixAt(i, tmpMat);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.visible = this.alive > 0;
   }
 
   clear(): void {
@@ -182,6 +186,7 @@ class DebrisPool {
     }
     this.alive = 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.visible = false;
   }
 }
 
@@ -268,6 +273,8 @@ class ParticlePool {
     this.points.frustumCulled = false;
     this.points.renderOrder = glow ? 6 : 5;
     this.points.name = glow ? 'fx-glow-particles' : 'fx-dust-particles';
+    // Drawn only while a particle lives (a dead one has no size and no alpha).
+    this.points.visible = false;
   }
 
   burst(o: BurstOptions): void {
@@ -304,6 +311,7 @@ class ParticlePool {
       this.baseSize[i] = o.size * (0.6 + Math.random() * 0.7);
       this.grav[i] = g;
     }
+    this.points.visible = true;
   }
 
   update(dt: number): void {
@@ -336,6 +344,7 @@ class ParticlePool {
     this.geo.attributes.aColor.needsUpdate = true;
     this.geo.attributes.aSize.needsUpdate = true;
     this.geo.attributes.aAlpha.needsUpdate = true;
+    this.points.visible = this.alive > 0;
   }
 
   clear(): void {
@@ -345,6 +354,7 @@ class ParticlePool {
     this.alive = 0;
     this.geo.attributes.aSize.needsUpdate = true;
     this.geo.attributes.aAlpha.needsUpdate = true;
+    this.points.visible = false;
   }
 }
 

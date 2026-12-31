@@ -16,20 +16,66 @@
  *    and its cached mesh data dropped; a dirty flag for a column without a mesh is discarded,
  *    because the column meshes from the current voxel data when it next loads.
  *
+ * What is loaded is not all drawn. `cull()` runs before every frame is rendered and decides,
+ * per column (rules in ChunkCulling): whether the main pass draws it (its box touches the view
+ * frustum), whether the shadow pass does (its shadow can reach the view), and which face
+ * directions each pass needs (those turned towards the camera, those turned away from the
+ * light). All of it is exact: no pixel changes.
+ *
  * Only meshes stream: nothing here ever touches voxel data.
  */
 import * as THREE from 'three';
 import { meshChunk, type ChunkMeshData, type MeshArrays } from './ChunkMesher';
 import type { ChunkMaterials } from './ChunkMaterial';
+import {
+  boxOutsidePlanes, buildFaceIndex, castsVisibleShadow, createFaceLayout, faceMask, faceWindow, fullWindow, shadowFaceMask,
+  sliverSlack,
+  type DrawWindow, type FaceLayout,
+} from './ChunkCulling';
 import { COLUMN_LOADED, ChunkStreamer, VIEW_RADIUS, curtainStart } from './ChunkStreamer';
 import { CHUNK_SIZE, type VoxelWorld } from './VoxelWorld';
 
 interface ChunkMeshes {
   opaque: THREE.Mesh | null;
   water: THREE.Mesh | null;
+  /** The face runs of the opaque mesh's index buffer. */
+  layout: FaceLayout;
+  /** Does the main pass draw the opaque mesh, and the shadow pass? */
+  inView: boolean;
+  caster: boolean;
+  /** Index range the opaque mesh draws in the main pass and in the shadow pass. */
+  mainStart: number;
+  mainCount: number;
+  shadowStart: number;
+  shadowCount: number;
 }
 
-/** Dirty sets up to this size are remeshed immediately. */
+/**
+ * What `cull()` needs to know about the frame about to be drawn. Planes are packed four numbers
+ * each (normal, constant; inside is positive), as in ChunkCulling.
+ */
+export interface CullView {
+  /** Camera position. */
+  x: number;
+  y: number;
+  z: number;
+  /** SLIVER_PIXELS over the camera's focal length in pixels (see `sliverSlack`). */
+  sliver: number;
+  /** The six planes of the camera's frustum. */
+  frustum: Float64Array;
+  /** The volume a shadow has to reach to be seen: `shadowViewCount` planes. */
+  shadowView: Float64Array;
+  shadowViewCount: number;
+  /** The six planes of the shadow map's frustum, and the unit direction to its light. */
+  light: Float64Array;
+  lx: number;
+  ly: number;
+  lz: number;
+  /** That shadow map's camera and frustum objects: a pass with any other draws everything. */
+  shadowCamera: THREE.Camera | null;
+  shadowFrustum: THREE.Frustum | null;
+}
+
 const INSTANT_LIMIT = 40;
 /** Chunks per frame when working through a big backlog. */
 const BACKLOG_BUDGET = 14;
@@ -57,6 +103,17 @@ export class ChunkRenderer {
   /** Called after a column got its meshes / after its meshes were disposed. `column = cx + cz * chunksX`. */
   onColumnLoad: ((column: number) => void) | null = null;
   onColumnUnload: ((column: number) => void) | null = null;
+  /**
+   * Called when a loaded column goes wholly behind the fog curtain's opaque edge (`true`) or
+   * comes out from behind it (`false`): ChunkStreamer's veil. A column that loads behind it is
+   * reported just before its `onColumnLoad`; one that unloads is not reported.
+   */
+  onColumnVeil: ((column: number, veiled: boolean) => void) | null = null;
+  /** False: every loaded column is drawn whole in both passes (as before culling; for probes). */
+  culling = true;
+  /** Columns the last `cull()` let into the main pass, and into the shadow map. */
+  drawnColumns = 0;
+  shadowColumns = 0;
   /** Cached mesher output per chunk key (loaded columns only). */
   private readonly meshData = new Map<number, ChunkMeshData>();
   /** GPU meshes per chunk column (cx + cz * chunksX). */
@@ -82,8 +139,34 @@ export class ChunkRenderer {
   /** Columns loaded / unloaded since the renderer was made. */
   loads = 0;
   unloads = 0;
+  private shadowCamera: THREE.Camera | null = null;
+  private shadowFrustum: THREE.Frustum | null = null;
+  private readonly window: DrawWindow = { start: 0, count: 0 };
+  /** Shadow pass: the mesh draws the faces turned away from the light, then goes back to its main range. */
+  private readonly beforeShadow = (_r: unknown, object: THREE.Object3D, _camera: unknown, shadowCamera: THREE.Camera, geometry: THREE.BufferGeometry): void => {
+    const e = object.userData.column as ChunkMeshes;
+    if (shadowCamera === this.shadowCamera) geometry.setDrawRange(e.shadowStart, e.shadowCount);
+    else {
+      const full = fullWindow(e.layout, this.window);
+      geometry.setDrawRange(full.start, full.count);
+    }
+  };
+  private readonly afterShadow = (_r: unknown, object: THREE.Object3D, _camera: unknown, _shadowCamera: unknown, geometry: THREE.BufferGeometry): void => {
+    const e = object.userData.column as ChunkMeshes;
+    geometry.setDrawRange(e.mainStart, e.mainCount);
+  };
+  /**
+   * three asks each mesh whether a pass draws it (in place of its bounding-sphere test): the
+   * shadow pass gets the casters, every other pass what is in view.
+   */
+  private readonly inPass: (this: THREE.Object3D, frustum: THREE.Frustum) => boolean;
 
   constructor(private readonly world: VoxelWorld, private readonly materials: ChunkMaterials, options: ChunkRendererOptions = {}) {
+    const self = this;
+    this.inPass = function (this: THREE.Object3D, frustum: THREE.Frustum): boolean {
+      const e = this.userData.column as ChunkMeshes;
+      return frustum === self.shadowFrustum ? e.caster : e.inView;
+    };
     this.group.name = 'voxel-chunks';
     this.streamer = new ChunkStreamer(world.chunksX, world.chunksZ, options.radius ?? VIEW_RADIUS);
     this.columnLayer = world.chunksX * world.chunksZ;
@@ -145,8 +228,64 @@ export class ChunkRenderer {
     }
     this.lastX = focus.x;
     this.lastZ = focus.z;
-    const left = this.streamer.update(focus.x, focus.z, this.velX, this.velZ);
+    const streamer = this.streamer;
+    streamer.setVeil(this.culling);
+    const left = streamer.update(focus.x, focus.z, this.velX, this.velZ);
     for (let i = 0; i < left.length; i++) this.unloadColumn(left[i]);
+    if (this.onColumnVeil) {
+      const changed = streamer.veilChanges;
+      for (let i = 0; i < changed.length; i++) this.onColumnVeil(changed[i], streamer.isVeiled(changed[i]));
+    }
+  }
+
+  /**
+   * Once per rendered frame, after the camera and the shadow frustum are final: decide what each
+   * loaded column draws. Cost follows the number of loaded columns, never the world.
+   */
+  cull(view: CullView): void {
+    const win = this.window, on = this.culling;
+    this.shadowCamera = view.shadowCamera;
+    this.shadowFrustum = view.shadowFrustum;
+    const shadowFaces = shadowFaceMask(view.lx, view.ly, view.lz);
+    let drawnColumns = 0, shadowColumns = 0;
+    for (const e of this.columns.values()) {
+      const mesh = e.opaque, water = e.water;
+      if (water) {
+        const b = water.geometry.boundingBox!;
+        water.visible = !on || !boxOutsidePlanes(view.frustum, 6, b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
+      }
+      if (!mesh) continue;
+      if (!on) {
+        fullWindow(e.layout, win);
+        e.mainStart = e.shadowStart = win.start;
+        e.mainCount = e.shadowCount = win.count;
+        e.inView = e.caster = true;
+      } else {
+        const b = mesh.geometry.boundingBox!;
+        const x0 = b.min.x, y0 = b.min.y, z0 = b.min.z, x1 = b.max.x, y1 = b.max.y, z1 = b.max.z;
+        e.inView = false;
+        if (!boxOutsidePlanes(view.frustum, 6, x0, y0, z0, x1, y1, z1)) {
+          const slack = sliverSlack(view.sliver, view.x, view.y, view.z, x0, y0, z0, x1, y1, z1);
+          faceWindow(e.layout, faceMask(e.layout, view.x, view.y, view.z, slack), win);
+          e.mainStart = win.start;
+          e.mainCount = win.count;
+          e.inView = win.count > 0;
+        }
+        faceWindow(e.layout, shadowFaces, win);
+        e.shadowStart = win.start;
+        e.shadowCount = win.count;
+        e.caster = win.count > 0 &&
+          castsVisibleShadow(view.light, view.shadowView, view.shadowViewCount, x0, y0, z0, x1, y1, z1, view.lx, view.ly, view.lz, 0);
+      }
+      mesh.visible = e.inView || e.caster;
+      if (e.inView) {
+        mesh.geometry.setDrawRange(e.mainStart, e.mainCount);
+        drawnColumns++;
+      }
+      if (e.caster) shadowColumns++;
+    }
+    this.drawnColumns = drawnColumns;
+    this.shadowColumns = shadowColumns;
   }
 
   /**
@@ -237,6 +376,7 @@ export class ChunkRenderer {
     this.dirtyColumns.delete(col);
     this.restitch(col, cx, cz);
     this.loads++;
+    if (this.onColumnVeil && this.streamer.isVeiled(col)) this.onColumnVeil(col, true);
     this.onColumnLoad?.(col);
   }
 
@@ -303,14 +443,16 @@ export class ChunkRenderer {
   private restitch(col: number, cx: number, cz: number): void {
     let entry = this.columns.get(col);
     if (!entry) {
-      entry = { opaque: null, water: null };
+      entry = { opaque: null, water: null, layout: createFaceLayout(), inView: true, caster: true, mainStart: 0, mainCount: 0, shadowStart: 0, shadowCount: 0 };
       this.columns.set(col, entry);
     }
-    entry.opaque = this.stitch(entry.opaque, cx, cz, true);
-    entry.water = this.stitch(entry.water, cx, cz, false);
+    entry.opaque = this.stitch(entry.opaque, cx, cz, entry);
+    entry.water = this.stitch(entry.water, cx, cz, null);
   }
 
-  private stitch(old: THREE.Mesh | null, cx: number, cz: number, opaque: boolean): THREE.Mesh | null {
+  /** Build one mesh of a column: the opaque one (`entry` given, its face layout is filled) or the water. */
+  private stitch(old: THREE.Mesh | null, cx: number, cz: number, entry: ChunkMeshes | null): THREE.Mesh | null {
+    const opaque = entry !== null;
     const w = this.world;
     const parts = this.partScratch;
     parts.length = 0;
@@ -338,7 +480,7 @@ export class ChunkRenderer {
     let normals: Float32Array;
     let colors: Float32Array;
     let data: Float32Array;
-    let indices: Uint32Array;
+    let indices: Uint16Array | Uint32Array;
     if (parts.length === 1) {
       ({ positions, normals, colors, data, indices } = parts[0]);
     } else {
@@ -346,7 +488,7 @@ export class ChunkRenderer {
       normals = new Float32Array(quads * 12);
       colors = new Float32Array(quads * 12);
       data = new Float32Array(quads * 12);
-      indices = new Uint32Array(quads * 6);
+      indices = new Uint32Array(entry ? 0 : quads * 6);
       let vOff = 0;
       let iOff = 0;
       for (let p = 0; p < parts.length; p++) {
@@ -355,11 +497,21 @@ export class ChunkRenderer {
         normals.set(part.normals, vOff * 3);
         colors.set(part.colors, vOff * 3);
         data.set(part.data, vOff * 3);
-        const src = part.indices;
-        for (let i = 0; i < src.length; i++) indices[iOff + i] = src[i] + vOff;
+        if (!entry) {
+          const src = part.indices;
+          for (let i = 0; i < src.length; i++) indices[iOff + i] = src[i] + vOff;
+          iOff += src.length;
+        }
         vOff += part.quadCount * 4;
-        iOff += src.length;
       }
+    }
+    // The opaque mesh's triangles are sorted by face direction, so a frame can draw only the
+    // directions it can see. Until the first `cull()` it draws every face once.
+    if (entry) {
+      indices = buildFaceIndex(parts, entry.layout);
+      const full = fullWindow(entry.layout, this.window);
+      entry.mainStart = entry.shadowStart = full.start;
+      entry.mainCount = entry.shadowCount = full.count;
     }
     parts.length = 0;
 
@@ -376,6 +528,7 @@ export class ChunkRenderer {
     geo.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x0 + CHUNK_SIZE, y1, z0 + CHUNK_SIZE));
     geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
     geo.boundingSphere.radius += 0.01;
+    if (entry) geo.setDrawRange(entry.mainStart, entry.mainCount);
     if (old) {
       old.geometry.dispose();
       old.geometry = geo;
@@ -386,6 +539,12 @@ export class ChunkRenderer {
     mesh.castShadow = opaque;
     mesh.receiveShadow = true;
     mesh.renderOrder = opaque ? 0 : 2;
+    if (entry) {
+      mesh.userData.column = entry;
+      mesh.onBeforeShadow = this.beforeShadow;
+      mesh.onAfterShadow = this.afterShadow;
+      mesh.intersectsFrustum = this.inPass;
+    }
     this.group.add(mesh);
     return mesh;
   }

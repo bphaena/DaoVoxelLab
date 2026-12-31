@@ -1,6 +1,7 @@
 /**
  * Mesh streaming check: flies the camera round the world at boosted flight speed and asserts
- * the streaming budgets, that nothing leaks, and that the page stays free of errors.
+ * the streaming budgets, that nothing leaks, that culling changes no pixel, and that the page
+ * stays free of errors.
  *
  *   npm run dev                                          # in one terminal
  *   node scripts/stream-check.cjs                        # http://localhost:5173, view radius 6
@@ -9,12 +10,14 @@
  * Options: --view=N (chunks, default 6: small enough that columns stream on any world; 0 keeps
  * the page's own radius), --speed=V (voxels/s, default 41.8 = boosted flight), --laps=N
  * (default 2; 0 = only the leak flight), --max-step=MS (12), --max-stream=MS (9), --max-backlog=N (60), --json=FILE,
- * --size=WxH (viewport, default 320x180: software GL is slow), --verbose (a line per leg).
+ * --size=WxH (viewport, default 320x180: software GL is slow), --cull-shots=N (views compared
+ * with culling off and on, default 9; 0 skips), --verbose (a line per leg).
  *
  * The flight path is laid out from `ctx.world.sizeX/Z`: from the spawn out to a corner, round
  * the edge, across both diagonals and home. Each frame moves the debug camera, runs one fixed
  * `__dao.step(1/60)` (which streams under its frame budget; `__dao.advance()` and
- * `__dao.render()` would finish all meshing and hide the budget) and draws.
+ * `__dao.render()` would finish all meshing and hide the budget), draws, and waits for the GPU,
+ * so that no frame's drawing is billed to a later step.
  *
  * Asserts, per lap and overall:
  *   - no page error and no console error;
@@ -30,7 +33,13 @@
  *   - the same lap flown twice ends with the same columns loaded;
  *   - a straight flight out and back, repeated with the village frozen, returns
  *     `renderer.info.memory.geometries` and `.textures` to their start value every time
- *     (anything else is a leak).
+ *     (anything else is a leak);
+ *   - from the middle of each leg, by day and by night in turn, the frame drawn with culling on
+ *     (`voxel.setCulling`) is the frame drawn with it off, pixel for pixel, and has fewer
+ *     triangles.
+ *
+ * Also printed per lap, not judged: the most draw calls and triangles in a frame and the most
+ * columns drawn in the main pass and into the shadow map.
  *
  * Exits 0 when everything holds, 1 otherwise.
  */
@@ -51,6 +60,7 @@ const MAX_STREAM_MS = Number(flag('max-stream', 9));
 /** Slow frames a lap may have that no other lap repeats (see the judging below). */
 const SPIKE_ALLOWANCE = 3;
 const MAX_BACKLOG = Number(flag('max-backlog', 60));
+const CULL_SHOTS = Math.max(0, Number(flag('cull-shots', 9)));
 const JSON_OUT = flag('json', '');
 const SIZE = flag('size', '320x180').split('x').map(Number);
 const VERBOSE = args.includes('--verbose');
@@ -98,9 +108,11 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
   const pos = new THREE.Vector3(from[0], height, from[1]);
   const target = new THREE.Vector3();
   const dt = 1 / 60, stride = speed * dt;
+  const gl = ctx.renderer.getContext(), pixel = new Uint8Array(4);
   const out = {
     steps: [], distance: 0, stepMax: 0, streamMax: 0, backlogMax: 0, unmeshedNearMax: 0, unmeshedFrames: 0,
     columnsMax: 0, geometriesMax: 0, pendingEditsMax: 0, worstAt: null, streamOver: 0, streamColumns: 0, streamTotal: 0,
+    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0,
     slow: [],
   };
   const frame = (dx, dz) => {
@@ -113,6 +125,11 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
     else window.__dao.step(dt);
     const ms = performance.now() - t0;
     voxel.render();
+    // Wait for the GPU to finish this frame (a one-pixel read-back does; `gl.finish()` may only
+    // flush). Without it a long leg queues frames faster than software GL draws them, and the
+    // wait lands on whichever later call fills the queue: a step that did no work reads 300 ms.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const s = voxel.streamStats();
     if (ms > out.stepMax) {
       out.stepMax = ms;
@@ -132,6 +149,11 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
     if (s.unmeshedNear > 0) out.unmeshedFrames++;
     out.columnsMax = Math.max(out.columnsMax, s.columns);
     out.geometriesMax = Math.max(out.geometriesMax, info.memory.geometries);
+    const drawn = voxel.debugStats();
+    out.drawsMax = Math.max(out.drawsMax, drawn.calls);
+    out.trianglesMax = Math.max(out.trianglesMax, drawn.triangles);
+    out.drawnMax = Math.max(out.drawnMax, s.drawnColumns || 0);
+    out.shadowMax = Math.max(out.shadowMax, s.shadowColumns || 0);
   };
   if (leg < 0) {
     for (let i = 0; i < 60; i++) frame(0, 1);
@@ -153,18 +175,66 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
   return out;
 }
 
+/**
+ * Runs in the page: from a point of the path, draw the frame with culling off, on and off again
+ * and count the pixels that differ. Culling may leave out only what could not be seen.
+ */
+function cullShot({ leg, at, night }) {
+  const { ctx, THREE } = window.__dao;
+  const voxel = ctx.voxel, world = ctx.world, path = window.__streamPath;
+  if (typeof voxel.setCulling !== 'function') return null;
+  const from = path[leg], to = path[leg + 1];
+  const height = Math.min(world.sizeY - 4, world.sizeY * 0.75);
+  const x = from[0] + (to[0] - from[0]) * at, z = from[1] + (to[1] - from[1]) * at;
+  const d = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+  // By day the sun casts the shadows, by night the moon and the lantern halos show.
+  ctx.village.debug.skipTo(night ? 23 * 60 : 11 * 60);
+  voxel.debugCamera(new THREE.Vector3(x, height, z), new THREE.Vector3(x + ((to[0] - from[0]) / d) * 30, height - 14, z + ((to[1] - from[1]) / d) * 30));
+  window.__dao.step(0.05);
+  voxel.finishDayNightTransition();
+  window.__dao.step(0.05);
+  voxel.flushMeshes(); // every column in range: both frames must show the same world
+  const gl = ctx.renderer.getContext();
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+  const grab = (on) => {
+    voxel.setCulling(on);
+    voxel.update(0); // what follows the switch (halos behind the curtain) settles here
+    voxel.render();
+    const pixels = new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    const drawn = voxel.debugStats(), s = voxel.streamStats();
+    return { pixels, calls: drawn.calls, triangles: drawn.triangles, columns: s.columns, drawn: s.drawnColumns, shadow: s.shadowColumns, veiled: s.veiledColumns };
+  };
+  const differ = (a, b) => {
+    let n = 0;
+    for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++;
+    return n;
+  };
+  const off = grab(false), on = grab(true), again = grab(false);
+  voxel.setCulling(true);
+  voxel.update(0);
+  let lit = 0;
+  for (let i = 0; i < off.pixels.length; i += 4) if (off.pixels[i] + off.pixels[i + 1] + off.pixels[i + 2] > 0) lit++;
+  const out = { leg, night, x: Math.round(x), z: Math.round(z), pixels: w * h, lit, changed: differ(off.pixels, on.pixels), unsteady: differ(off.pixels, again.pixels), off, on };
+  delete off.pixels;
+  delete on.pixels;
+  return out;
+}
+
 /** One lap: every leg, then the stand at home; the legs' figures folded together. */
 async function flyLap(page, legs, lap) {
   const r = {
     frames: 0, distance: 0, stepMax: 0, streamMax: 0, backlogMax: 0, unmeshedNearMax: 0, unmeshedFrames: 0,
     columnsMax: 0, geometriesMax: 0, pendingEditsMax: 0, worstAt: null, end: null, streamOver: 0, streamColumns: 0, streamTotal: 0,
+    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0,
     slow: [],
   };
   const steps = [];
   for (let leg = 0; leg <= legs; leg++) {
     const part = await page.evaluate(flyLeg, { leg: leg < legs ? leg : -1, speed: SPEED, trip: false, maxStep: MAX_STEP_MS, maxStream: MAX_STREAM_MS });
     if (part.stepMax > r.stepMax) r.worstAt = part.worstAt;
-    for (const k of ['stepMax', 'streamMax', 'backlogMax', 'unmeshedNearMax', 'columnsMax', 'geometriesMax', 'pendingEditsMax']) r[k] = Math.max(r[k], part[k]);
+    for (const k of ['stepMax', 'streamMax', 'backlogMax', 'unmeshedNearMax', 'columnsMax', 'geometriesMax', 'pendingEditsMax', 'drawsMax', 'trianglesMax', 'drawnMax', 'shadowMax']) r[k] = Math.max(r[k], part[k]);
     for (const k of ['unmeshedFrames', 'streamOver', 'streamColumns', 'streamTotal']) r[k] += part[k];
     for (const f of part.slow) r.slow.push(f);
     r.distance += part.distance;
@@ -270,6 +340,24 @@ async function flyLap(page, legs, lap) {
     });
     if (setup.columns < setup.columnsTotal && report.trips[2].unloads === report.trips[0].unloads) failures.push('the leak flight unloaded nothing');
     if (LAPS > 0 && setup.columns < setup.columnsTotal && report.laps[0].end.unloads === 0) failures.push('nothing was unloaded: the flight did not exercise streaming');
+
+    // ---- culling: the same frame with it off and on, from the middle of each leg.
+    report.cull = [];
+    for (let i = 0; i < CULL_SHOTS; i++) {
+      const shot = await page.evaluate(cullShot, { leg: i % legs, at: (0.5 + Math.floor(i / legs)) / (1 + Math.floor((CULL_SHOTS - 1) / legs)), night: i % 2 === 1 });
+      if (!shot) {
+        report.notes.push('this build has no voxel.setCulling: the culling comparison was skipped');
+        break;
+      }
+      report.cull.push(shot);
+      const where = `leg ${shot.leg} (${shot.x}, ${shot.z}) by ${shot.night ? 'night' : 'day'}`;
+      if (VERBOSE) console.log(`  culling at ${where}: ${shot.off.calls} -> ${shot.on.calls} draws, ${shot.off.triangles} -> ${shot.on.triangles} triangles, ${shot.changed} pixels changed`);
+      if (shot.lit === 0) failures.push(`culling: the frame at ${where} could not be read back (all black)`);
+      else if (shot.unsteady > 0) report.notes.push(`culling: the frame at ${where} is not steady (${shot.unsteady} pixels differ between two frames with culling off); not compared`);
+      else if (shot.changed > 0) failures.push(`culling changed ${shot.changed} of ${shot.pixels} pixels at ${where}`);
+      if (shot.on.triangles >= shot.off.triangles) failures.push(`culling saved nothing at ${where}: ${shot.off.triangles} -> ${shot.on.triangles} triangles`);
+    }
+    if (report.cull.length > 0 && report.cull.every((c) => c.unsteady > 0)) failures.push('culling: no steady frame to compare');
   } catch (e) {
     failures.push(`script: ${e.message}`);
   }
@@ -286,12 +374,20 @@ async function flyLap(page, legs, lap) {
       console.log(
         `lap ${i + 1}: ${r.frames} frames, ${r.distance.toFixed(0)} voxels | step median ${r.stepMedian.toFixed(2)} p99 ${r.stepP99.toFixed(2)} worst ${r.stepMax.toFixed(2)} ms` +
         ` | stream worst ${r.streamMax.toFixed(2)} ms (${r.streamOver} frames over 4 ms, ${(r.streamTotal / Math.max(1, r.streamColumns)).toFixed(2)} ms a column) | backlog max ${r.queuedPeak} (${r.backlogMax} left at a frame's end) | unmeshed near max ${r.unmeshedNearMax}` +
-        ` | columns max ${r.columnsMax} | loads ${r.end.loads} unloads ${r.end.unloads} | end: ${r.end.columns} columns, ${r.end.geometries} geometries, ${r.end.textures} textures`,
+        ` | columns max ${r.columnsMax} | loads ${r.end.loads} unloads ${r.end.unloads} | end: ${r.end.columns} columns, ${r.end.geometries} geometries, ${r.end.textures} textures` +
+        ` | drawn at most: ${r.drawsMax} draws, ${r.trianglesMax} triangles, ${r.drawnMax} columns in the main pass, ${r.shadowMax} in the shadow map`,
       );
     });
   }
   if (report.trips) {
     console.log(`leak flight (out and back x3, village frozen): geometries ${report.trips.map((t) => t.geometries).join(' -> ')}, textures ${report.trips.map((t) => t.textures).join(' -> ')}, columns ${report.trips.map((t) => t.columns).join(' -> ')}`);
+  }
+  if (report.cull && report.cull.length > 0) {
+    const sum = (f) => report.cull.reduce((n, c) => n + f(c), 0);
+    console.log(
+      `culling (${report.cull.length} views, off -> on): draws ${sum((c) => c.off.calls)} -> ${sum((c) => c.on.calls)}, triangles ${sum((c) => c.off.triangles)} -> ${sum((c) => c.on.triangles)},` +
+      ` pixels changed ${report.cull.map((c) => (c.unsteady > 0 ? 'n/a' : c.changed)).join(' ')}`,
+    );
   }
   for (const n of report.notes || []) console.log(`note: ${n}`);
   if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify(report, null, 2));
@@ -300,5 +396,5 @@ async function flyLap(page, legs, lap) {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log('\nOK: budgets held, nothing leaked, no page errors.');
+  console.log('\nOK: budgets held, nothing leaked, culling changed no pixel, no page errors.');
 })();

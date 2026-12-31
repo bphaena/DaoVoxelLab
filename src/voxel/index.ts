@@ -35,6 +35,12 @@ export interface VoxelSystem extends IVoxelSystem {
   streamStats(): StreamStats;
   /** Forget the worst-case stream figures (`streamMsMax`, `backlogMax`). */
   resetStreamStats(): void;
+  /**
+   * Probe switch. Off: every loaded column is drawn whole in both passes, with no frustum test
+   * at all, and its lantern halos are drawn even behind the curtain. The picture must be the
+   * same either way (`scripts/stream-check.cjs` compares the two).
+   */
+  setCulling(on: boolean): void;
 }
 
 export interface StreamStats {
@@ -44,6 +50,13 @@ export interface StreamStats {
   /** Chunk columns that have a mesh, and columns inside the radius still waiting for one. */
   columns: number;
   backlog: number;
+  /**
+   * Of the loaded columns: those wholly behind the opaque part of the fog curtain, and those the
+   * last frame drew in its main pass and into the shadow map.
+   */
+  veiledColumns: number;
+  drawnColumns: number;
+  shadowColumns: number;
   /** The most columns the streamer can ever hold at this radius (about pi r^2, whatever the world size). */
   maxColumns: number;
   /** Dirty chunks of loaded columns waiting for a remesh. */
@@ -105,6 +118,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   env.setViewRadius(chunks.viewRadius);
   chunks.onColumnLoad = (column) => env.lanterns.setColumnLoaded(column, true);
   chunks.onColumnUnload = (column) => env.lanterns.setColumnLoaded(column, false);
+  // Behind the fog curtain's opaque edge a halo adds nothing to the frame.
+  chunks.onColumnVeil = (column, veiled) => env.lanterns.setColumnVeiled(column, veiled);
+  env.onCull = (view) => chunks.cull(view);
   const fx = new Effects(world, ctx.camera, ctx.renderer);
   scene.add(fx.group);
   const ghosts = new GhostVoxels(ctx, prefabs);
@@ -323,6 +339,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         columns: chunks.loadedColumns,
         maxColumns: chunks.streamer.maxLoaded,
         backlog: chunks.backlog,
+        veiledColumns: chunks.streamer.veiledCount,
+        drawnColumns: chunks.drawnColumns,
+        shadowColumns: chunks.shadowColumns,
         pendingEdits: chunks.pendingCount,
         unmeshedNear: chunks.streamer.unloadedWithin(view.x, view.z, near),
         streamMs: chunks.streamMs,
@@ -338,6 +357,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     },
     resetStreamStats(): void {
       chunks.resetStreamStats();
+    },
+    setCulling(on: boolean): void {
+      chunks.culling = on;
     },
   };
 }
