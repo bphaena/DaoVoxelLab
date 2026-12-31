@@ -906,6 +906,32 @@ live foes cause it.
   the deadline the crew "lay planks" and the sim forces it through.
 - The cart and crew are `CombatTarget`s with the new faction `'caravan'`.
 
+### As built (commits 11–12)
+
+`src/npc/realm/`: `Realm.ts` owns the `WorldSim`, the `WorldBridge`, the shared clock and one
+`VillageRuntime` per town; `SettlementView.ts` is one town's bodies (avatars, guards, monsters,
+dojo, jobs, society, alerts); `CaravanViews.ts` embodies caravans; `caravanMath.ts` is the pure
+road geometry (`RoadTrack`); `EntityActor.ts` wraps an entity-pack rig as a `CombatTarget`.
+Wiring is in `src/npc/index.ts`; `ctx.village.debug` exposes `realm`, `views`, `caravans`.
+
+- A town's bodies appear within 192 voxels of its bounds and go beyond 256; caravans within 208
+  and beyond 240, at most two carts embodied. A dehydrated town keeps living headless.
+- `G` restores the voxels of the town you stand in (in the wilds, a ±48 box around you);
+  `Shift+G` rerolls the whole realm; `N` skips the whole realm and caravans snap to where the sim
+  has them. The HUD plate, Chronicle, Needs Board, law and Chief's seat follow the town you are in.
+- The Ledger has a Books tab per town, **Caravans & Region** (every caravan, the realm's books,
+  relations, running Famine or Feast, known camps, open contracts) and **Chronicle & Web**.
+- Crews are wardrobe villagers, not pack humanoids: a driver on the bench, a "Road Guard" only
+  while the sim has an escort riding (three days after a robbery). The peddler and couriers walk
+  beside their animal. `caravanLoading` shows the cart being loaded in the yard.
+- Only an embodied cart probes the road: a crater ahead stops it (`caravanBlocked`), and past
+  the deadline the crew lay planks and drive on. Inside a town its own builders may mend the
+  road first. An unseen crater stops nothing.
+- Hooks for the next layer: `CaravanViews.onAmbush`, `onAmbushEnded`, `onStruck`, `onEmbodied`,
+  `onReleased`. Faction `'caravan'` is ignored by guards, villagers and ally projectiles.
+- Known gaps: a cart may stand in the yard a moment after the sim has it leaving; two caravans
+  meeting in a narrow gate overlap.
+
 ### 9.4 Foes and combat
 
 | Foe | Rig | Brain | Attack |
