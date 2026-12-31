@@ -24,7 +24,7 @@ import { ScreenFx } from './ScreenFx';
 import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
 import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
-import { JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
+import { ContractTracker, JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 import { BuildingLabels } from './BuildingLabels';
 import { AlarmPointer, Compass } from './Compass';
 import { placeLabels, regionLabels } from './labelSources';
@@ -45,6 +45,7 @@ export class Hud implements IHud {
   private readonly vilPlate: VillagePlate;
   private readonly vilPrompt: PromptPlate;
   private readonly vilJob: JobTracker;
+  private readonly vilContracts: ContractTracker;
   private readonly vilBoard: JobBoard;
   private readonly vilLedger: Ledger;
   private readonly perf: PerfPlate;
@@ -76,13 +77,21 @@ export class Hud implements IHud {
     // Every town's buildings: the home town's places, then each other town's, then the buildings
     // that are no sim place (caravan yards, market, bank, bathhouse).
     const boxes = ctx.voxel.prefabs.prefabs;
+    const home = ctx.voxel.manifest.id;
     this.labels.setLabels([
-      ...regionLabels(ctx.voxel.manifest, boxes),
+      ...regionLabels(ctx.voxel.manifest, boxes).map((l) => ({ ...l, town: home })),
       ...ctx.voxel.realm.settlements.flatMap((s) => [
-        ...(s.id === ctx.voxel.manifest.id ? [] : placeLabels(s.layout.places, boxes)),
+        ...(s.id === home ? [] : placeLabels(s.layout.places, boxes)),
         ...placeLabels(s.sites.map((b) => ({ id: b.name, name: b.name, rect: b.rect })), boxes),
-      ]),
+      ].map((l) => ({ ...l, town: s.id }))),
     ]);
+    // A town's names show only in that town: each label carries its settlement, and these are their bounds.
+    const towns: ({ x0: number; z0: number; x1: number; z1: number } | null)[] = [];
+    for (const s of ctx.voxel.realm.settlements) {
+      while (towns.length <= s.id) towns.push(null);
+      towns[s.id] = s.layout.bounds ?? null;
+    }
+    this.labels.setTowns(towns);
 
     const hud = el('div', 'dv-hud', root);
     this.crosshair = new Crosshair(hud);
@@ -97,6 +106,7 @@ export class Hud implements IHud {
     this.compass = new Compass(hud, ctx);
     this.vilPlate = new VillagePlate(hud);
     this.vilJob = new JobTracker(hud);
+    this.vilContracts = new ContractTracker(hud, hud.querySelector<HTMLElement>('.dv-job')!);
     this.vilPrompt = new PromptPlate(hud);
     this.perf = new PerfPlate(hud);
     this.vilLedger = new Ledger(hud);
@@ -108,7 +118,7 @@ export class Hud implements IHud {
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
 
-    for (const sel of ['.dv-vil', '.dv-hint']) {
+    for (const sel of ['.dv-vil', '.dv-hint', '.dv-contracts']) {
       const plate = hud.querySelector<HTMLElement>(sel);
       if (plate) this.plates.push(plate);
     }
@@ -158,6 +168,7 @@ export class Hud implements IHud {
         this.root.classList.toggle('is-ledger', vil.ledgerOpen);
         this.vilPlate.update(vil);
         this.vilJob.update(vil);
+        this.vilContracts.update(vil);
         this.vilPrompt.update(vil);
         this.vilBoard.update(vil);
         const soc = ctx.village?.society ?? null;
@@ -178,12 +189,14 @@ export class Hud implements IHud {
           ctx.audio.play('ui', 0.6, on ? 1.2 : 0.9);
         }
         this.compass.update(vil.compass);
+        this.pointer.setLeftColumn(this.vilContracts.bottom);
         this.pointer.update(vil.alert, modal || vil.ledgerOpen || game.tunerOpen);
       }
       // Twice a second (the plate grows with the Chief's wants): where the top plates are, so no name slides under them.
       if ((this.platesIn -= step) <= 0) {
         this.platesIn = 0.5;
-        this.labels.setKeepOut(this.plates.map((p) => p.getBoundingClientRect()), window.innerWidth || 1280, window.innerHeight || 720);
+        // The contracts plate only counts while it shows.
+        this.labels.setKeepOut(this.plates.filter((p) => !p.classList.contains('dv-contracts') || p.classList.contains('is-on')).map((p) => p.getBoundingClientRect()), window.innerWidth || 1280, window.innerHeight || 720);
       }
       this.labels.update(step);
     } catch (err) {

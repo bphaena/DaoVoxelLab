@@ -46,7 +46,8 @@ export function labelAlpha(dist: number, rules: LabelRules = LABEL_RULES): numbe
  * `alpha` is also read: it must hold the previous call's result (or zeros), so a label that is
  * already showing keeps its slot against an equally near newcomer. Ties break by list order, so
  * the result is stable from frame to frame. `rank` is caller-owned scratch of the same length.
- * Returns how many labels show.
+ * `town` is the settlement the player is in or nearest to (see `nearestTown`): a label that
+ * belongs to another town does not show at all. Returns how many labels show.
  */
 export function selectLabels(
   labels: readonly BuildingLabel[],
@@ -55,12 +56,15 @@ export function selectLabels(
   alpha: number[] | Float32Array,
   rank: number[] | Float32Array,
   rules: LabelRules = LABEL_RULES,
+  town = -1,
 ): number {
   const n = labels.length;
   let eligible = 0;
   for (let i = 0; i < n; i++) {
     const d = footprintDistance(labels[i], x, z);
-    const a = labelAlpha(d, rules);
+    // A town's buildings are named only in that town (`town` < 0: no town is known, so distance alone decides).
+    const away = town >= 0 && labels[i].town !== undefined && labels[i].town !== town;
+    const a = away ? 0 : labelAlpha(d, rules);
     // rank < 0 marks "not eligible"; an incumbent ranks as if it were `sticky` voxels nearer.
     rank[i] = a > 0 ? Math.max(0, d - (alpha[i] > 0 ? rules.sticky : 0)) : -1;
     alpha[i] = a;
@@ -148,47 +152,78 @@ export function labelWorldHeight(depth: number, tanHalfFov: number): number {
 /** A label close overhead would sit above the top of the view: its top edge is held at this NDC height instead. */
 export const LABEL_TOP_NDC = 0.62;
 
+/** Inclusive bounds of a town on the ground. */
+export interface TownRect {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+/** Index of the town whose bounds are nearest to a point (0 inside them); -1 with no towns. A null entry is skipped. */
+export function nearestTown(bounds: readonly (TownRect | null)[], x: number, z: number): number {
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < bounds.length; i++) {
+    const b = bounds[i];
+    if (!b) continue;
+    const dx = x < b.x0 ? b.x0 - x : x > b.x1 + 1 ? x - (b.x1 + 1) : 0;
+    const dz = z < b.z0 ? b.z0 - z : z > b.z1 + 1 ? z - (b.z1 + 1) : 0;
+    const d = Math.hypot(dx, dz);
+    if (d < bd) (bd = d), (best = i);
+  }
+  return best;
+}
+
+/** A label that held its place last frame counts as this much nearer than it is (a fraction of its distance, and at least `DECLUTTER_STICKY_MIN` voxels). */
+export const DECLUTTER_STICKY = 0.2;
+export const DECLUTTER_STICKY_MIN = 4;
+/** A newcomer must clear a held label by this much more than the held label needs to stay (screen heights). */
+export const DECLUTTER_ENTER = 0.012;
+
+/** The order two overlapping labels are decided in: the distance, less a bonus for the one already showing. */
+export function declutterRank(dist: number, held: boolean): number {
+  return held ? dist - Math.max(DECLUTTER_STICKY_MIN, dist * DECLUTTER_STICKY) : dist;
+}
+
 /**
- * Screen-space tidy-up so labels never pile on top of each other.
+ * Screen-space declutter: where two labels' boxes would overlap, the nearer one stays and the
+ * other is switched off (the caller fades it).
  *
- * Boxes are given nearest first, in screen-height units (x right, y up, both centred on the box):
- * `cx[i]`, `cy[i]`, half sizes `hw[i]`, `hh[i]`; `on[i]` is 1 for a label that is in play.
- * A box that overlaps a nearer one rides up above it; one that would have to climb more than
- * `maxShift` is dropped instead (`on[i]` = 0). `cy` is updated in place. Returns the count kept.
+ * Boxes are in screen-height units (x right, y up, both centred on the box): `cx[i]`, `cy[i]`,
+ * half sizes `hw[i]`, `hh[i]`; `on[i]` is 1 for a label that is in play, and is set to 0 for one
+ * that loses. `rank[i]` decides who wins (lower first; ties go to the lower index): pass
+ * `declutterRank`, so a label that is showing is not displaced by one that is only just nearer
+ * and the pair cannot flicker. `held[i]` is 1 for a label that kept its place last frame: it
+ * stays until a box really touches it, while a newcomer needs `enter` more clearance to come in,
+ * so a label on the edge of another does not blink either. Returns the count kept.
  */
-export function resolveOverlaps(
+export function declutter(
   n: number,
   cx: ArrayLike<number>,
-  cy: number[] | Float32Array,
+  cy: ArrayLike<number>,
   hw: ArrayLike<number>,
   hh: ArrayLike<number>,
   on: number[] | Uint8Array,
+  rank: ArrayLike<number>,
+  held: ArrayLike<number>,
   gap = 0.006,
-  maxShift = 0.09,
+  enter = DECLUTTER_ENTER,
 ): number {
+  // on: 1 = waiting, 2 = kept, 0 = out. Take the best-ranked waiting box each round.
   let kept = 0;
-  for (let i = 0; i < n; i++) {
-    if (!on[i]) continue;
-    const y0 = cy[i];
-    let y = y0;
-    // Each pass can only push up past one more placed box, so n passes always settle.
-    for (let pass = 0; pass < n; pass++) {
-      let moved = false;
-      for (let j = 0; j < i; j++) {
-        if (!on[j]) continue;
-        if (Math.abs(cx[j] - cx[i]) < hw[j] + hw[i] + gap && Math.abs(cy[j] - y) < hh[j] + hh[i] + gap) {
-          y = cy[j] + hh[j] + hh[i] + gap;
-          moved = true;
-        }
-      }
-      if (!moved) break;
+  for (let round = 0; round < n; round++) {
+    let i = -1;
+    for (let k = 0; k < n; k++) if (on[k] === 1 && (i < 0 || rank[k] < rank[i])) i = k;
+    if (i < 0) break;
+    const pad = gap + (held[i] ? 0 : enter);
+    let clear = true;
+    for (let j = 0; j < n && clear; j++) {
+      if (on[j] !== 2) continue;
+      if (Math.abs(cx[j] - cx[i]) < hw[j] + hw[i] + pad && Math.abs(cy[j] - cy[i]) < hh[j] + hh[i] + pad) clear = false;
     }
-    if (y - y0 > maxShift) {
-      on[i] = 0;
-      continue;
-    }
-    cy[i] = y;
-    kept++;
+    on[i] = clear ? 2 : 0;
+    if (clear) kept++;
   }
+  for (let k = 0; k < n; k++) if (on[k] === 2) on[k] = 1;
   return kept;
 }

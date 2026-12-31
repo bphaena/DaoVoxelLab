@@ -18,6 +18,7 @@ import type { WorldEvent } from '../sim/world';
 import { SPEEDS } from './VillageRuntime';
 import { Pickups } from './Pickups';
 import { FILTERS, buildChronicle } from './society/chronicle';
+import { RealmPlayer } from './society/RealmPlayer';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
 import { CaravanViews } from './realm/CaravanViews';
 import { SettlementView } from './realm/SettlementView';
@@ -72,6 +73,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   /** Indexed by settlement id; null for a settlement that lives in the sim alone. */
   const views: (SettlementView | null)[] = [];
   const dojoTown = voxel.manifest.name;
+  /** The player's dealings with the realm: the Notice Board's Contracts and Sell pages, held contracts on the HUD. */
+  const realmPlayer = new RealmPlayer(ctx, realm, hud, () => views[realm.here]?.runtime.manifest.places.board?.name ?? 'Notice Board');
 
   function adopt(town: RealmTown): void {
     while (views.length <= town.id) views.push(null);
@@ -79,6 +82,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       ctx, realm, town, hud, society: shud, pickups,
       dojo: town.manifest === voxel.realm.settlements[voxel.manifest.id], dojoTown,
     });
+    views[town.id]!.jobs.pages = realmPlayer;
+    views[town.id]!.society.realm = realm;
   }
   for (const t of realm.towns) if (t) adopt(t);
   realm.onAdopt = adopt;
@@ -133,6 +138,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       } else if (e.type === 'settlementFounded') listSettlements();
     }
     caravans.hear(events, headless);
+    realmPlayer.hear(events);
   };
 
   // ------------------------------------------------------------------ G: one settlement, or the wilds around you
@@ -195,6 +201,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     rerolling = false;
     realm.reroll();
     caravans.reset();
+    realmPlayer.reset();
     for (let i = views.length - 1; i >= 0; i--) {
       const v = views[i];
       if (!v) continue;
@@ -437,6 +444,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       if (here && here.active) here.interact(dt);
       else if (!hud.board.open) hud.prompt = null;
       caravans.interact();
+      realmPlayer.frame(dt);
       ledgerKeys(dt);
       refreshHud(dt);
       game.modal = hud.board.open || shud.mouse;

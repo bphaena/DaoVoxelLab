@@ -8,7 +8,9 @@
  *
  * Every scene is a free camera posed from the generated manifest (`ctx.voxel.realm`), with the
  * simulation paused; night scenes skip the village clock to after dusk. The caravan scenes
- * (r50 on) follow one cart from its yard to the other town's, so they run in order.
+ * (r50 on) follow one cart from its yard to the other town's, so they run in order. The scenes from
+ * r60 on (the Chief's Desk, the Notice Boards, the labels) are taken through the player's own eyes
+ * and keys, and also run in order: `node scripts/realm-shots.cjs <url> <outDir> r6,r7,r8`.
  */
 const { chromium } = require('playwright');
 const path = require('path');
@@ -139,6 +141,42 @@ const HELPERS = () => {
         if (c.phase === 'loading' && H.lots(c) > 0 && H.body(c)) return c;
       }
       return null;
+    },
+    // ---- the realm's papers (r60 on): the Notice Boards, the Chief's Desk, labels
+    world() { return dbg.realm.world; },
+    keys(...codes) { for (const c of codes) H.key(c); },
+    /** Stand at a town's notice board, in the player's own eyes. */
+    atBoard(name) { const b = H.town(name).board.stand; H.eyes(); H.stand({ x: b.x, y: b.y, z: b.z }, 0); },
+    /** Stand a few steps before the Chief's bench in a town's court. */
+    atBench(name) { const b = H.town(name).court.bench; H.eyes(); H.stand({ x: b.x, y: b.y, z: b.z + 4 }, 0); __dao.advance(0.6); },
+    /** The open board page, as text. */
+    board() {
+      const B = ctx.village.hud.board;
+      return [B.title, (B.tabs || []).map((t) => `${t.label}${t.active ? '*' : ''}`).join(' '), ...B.options.map((o) => `${o.selected ? '> ' : ''}${o.title} [${o.tag || ''}] ${o.pay} · ${o.due || ''}`), B.empty || '', B.footer];
+    },
+    /** The open desk page, as text. */
+    desk() {
+      const D = dbg.society.hud.desk;
+      return [D.title, (D.tabs || []).map((t) => `${t.label}${t.active ? '*' : ''}`).join(' '), ...D.sections.flatMap((x) => x.rows.map((r) => `${r.selected ? '> ' : ''}${r.label}: ${r.detail}`)), D.footer];
+    },
+    toasts() { return [...document.querySelectorAll('.dv-toast')].map((t) => t.textContent); },
+    /** Building labels on screen: name, opacity, distance in voxels. */
+    labels() {
+      const L = ctx.hud.labels;
+      return L.labels.map((b, i) => [b.name, +L.shown[i].toFixed(2), Math.round(L.dist[i])]).filter((x) => x[1] > 0.02).map((x) => x.join(' '));
+    },
+    /** Let label fades settle, the game running. */
+    settle(s = 2.5) { for (let i = 0; i < s * 20; i++) __dao.advance(0.05); },
+    /** Stand `off` voxels out from the wall of a labelled building on its (ox, oz) side, facing it. */
+    front(name, off, ox, oz) {
+      const b = ctx.hud.labels.labels.find((x) => x.name === name);
+      if (!b) return null;
+      const px = Math.round(ox > 0 ? b.max.x + off : ox < 0 ? b.min.x - off : (b.min.x + b.max.x) / 2);
+      const pz = Math.round(oz > 0 ? b.max.z + off : oz < 0 ? b.min.z - off : (b.min.z + b.max.z) / 2);
+      H.eyes();
+      H.stand({ x: px, y: ctx.world.surfaceY(px, pz), z: pz }, Math.atan2(ox, oz));
+      H.settle();
+      return [`${off} voxels from ${name}`, ...H.labels()];
     },
   };
   window.H = H;
@@ -291,6 +329,112 @@ const SCENES = {
     if (!H.ride(c, (x) => x.phase === 'inbound' && x.s < H.realm.road.road.length - 60, 2) || !H.body(c)) return null;
     return [H.frame(H.body(c), 6.5, -3.4, 2.2, 0), H.brief(c), `escort ${!!H.body(c).escort}`];
   },
+  // ---- the realm's papers: these run in order on one page (the desk first, then the boards, then labels)
+  r60_desk_papers_not_chief: () => { H.day(); H.atBench('Redstone Gorge'); H.key('KeyE'); __dao.advance(0.3); return H.desk(); },
+  r61_desk_town_page_as_chief: () => {
+    H.key('Escape');
+    H.atBench('Emerald Hollow');
+    // Staging, as scripts/society-shots.cjs does it: the seat changes hands the way it does when the Elder agrees to step down.
+    const v = H.dbg.view(H.town('Emerald Hollow').id);
+    v.runtime.sim.abdicate(-1, 'stepdown');
+    v.runtime.pump();
+    __dao.advance(0.6);
+    H.key('KeyE');
+    __dao.advance(0.3);
+    return [`player is Chief: ${H.world().playerIsChief(H.town('Emerald Hollow').id)}`, ...H.desk()];
+  },
+  r62_desk_realm_page: () => { H.key('Digit2'); return H.desk(); },
+  r63_desk_tariff_preview: () => { H.keys('ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight'); return H.desk(); },
+  r64_desk_tariff_decreed: () => { H.key('Enter'); return H.desk(); },
+  r65_desk_gift_preview: () => { H.keys('ArrowDown', 'ArrowRight', 'ArrowRight'); return H.desk(); },
+  r66_desk_gift_sent: () => { H.key('Enter'); return [...H.desk(), ...H.world().state.caravans.filter((c) => c.kind === 'courier' && c.phase !== 'idle').map((c) => `${c.name}: ${c.phase}, purse ${c.purse}`)]; },
+  r67_desk_embargo_preview: () => { H.key('ArrowDown'); return H.desk(); },
+  r68_desk_embargo_declared: () => { H.key('Enter'); return H.desk(); },
+  r69_desk_embargo_lifted: () => { H.key('Enter'); return H.desk(); },
+  r70_contracts_emerald: () => {
+    H.key('Escape');
+    const w = H.world();
+    // Staging: the realm is told of every camp, as it is when one is fought, and a Famine is called
+    // in the Gorge, so that both boards have work the next morning.
+    for (const camp of w.state.camps) w.report({ type: 'campAssaulted', camp: camp.id });
+    w.triggerMacro('famine', H.town('Redstone Gorge').id, 3);
+    H.atBoard('Emerald Hollow');
+    H.time(5 * 60 + 20);
+    H.run(1);
+    H.keys('KeyE', 'ArrowRight');
+    return H.board();
+  },
+  r71_contract_taken: () => { H.key('Enter'); H.holdToasts(); return [...H.board(), ...H.toasts()]; },
+  r72_contract_abandon_asked: () => { H.key('KeyX'); return H.board(); },
+  r73_hud_contract_and_compass: () => {
+    H.key('Escape');
+    // West of the plaza, looking east: both towns and the delivery's town lie ahead.
+    const p = H.town('Emerald Hollow').places.plaza.arrive;
+    H.stand({ x: p.x - 40, y: __dao.ctx.world.surfaceY(p.x - 40, p.z), z: p.z }, -Math.PI / 2);
+    __dao.advance(0.6);
+    return [__dao.ctx.village.hud.contracts.map((k) => `${k.title} · ${k.left}`), [...document.querySelectorAll('.dv-compass-mk')].filter((e) => e.style.visibility === 'visible').map((e) => e.textContent || e.className)];
+  },
+  r74_ledger_region_famine: () => H.ledger(__dao.ctx.village.hud.ledgerTabs.findIndex((t) => t.label === 'Caravans & Region')),
+  r75_contracts_gorge_delivery_due: () => {
+    if (__dao.ctx.village.hud.ledgerOpen) H.key('KeyL');
+    H.atBoard('Redstone Gorge');
+    H.keys('KeyE', 'ArrowRight');
+    return H.board();
+  },
+  r76_delivery_handed_over: () => {
+    const B = __dao.ctx.village.hud.board, i = B.options.findIndex((o) => /HAND OVER/.test(o.tag));
+    if (i < 0) return null;
+    H.keys(`Digit${i + 1}`, 'Enter');
+    __dao.advance(0.4);
+    H.holdToasts();
+    return [...H.board(), ...H.toasts()];
+  },
+  r77_sell_refused_where_robbed: () => {
+    H.key('Escape');
+    const t = H.town('Redstone Gorge'), c = H.loadingDay(t), w = H.world();
+    if (!c) return null;
+    // Staging: what the realm is told when the player strikes a laden cart and lifts its lots.
+    w.report({ type: 'caravanStruck', id: c.id, by: 'player' });
+    for (const g of Object.keys(c.cargo)) if (c.cargo[g] > 0) w.report({ type: 'cargoGrabbed', caravan: c.id, good: g, qty: c.cargo[g], by: 'player' });
+    H.atBoard('Redstone Gorge');
+    H.keys('KeyE', 'ArrowLeft');
+    return H.board();
+  },
+  r78_sell_offer_other_town: () => { H.key('Escape'); H.atBoard('Emerald Hollow'); H.keys('KeyE', 'ArrowLeft'); return H.board(); },
+  r79_sell_sold: () => { H.key('Enter'); H.holdToasts(); const a = H.world().snapshot().audit; return [...H.board(), ...H.toasts(), `coin ${a.coinOk ? 'balances' : 'OFF'}, goods ${a.goodsOk ? 'balance' : 'OFF'}`]; },
+  r80_anvil_square_labels: () => {
+    H.key('Escape');
+    const t = H.town('Redstone Gorge'), p = t.places.plaza.arrive;
+    H.live(t, 7 * 60, 3);
+    H.cam(H.V(p.x - 25, p.y + 17, p.z + 6), H.V(p.x + 1, p.y, p.z - 4));
+    H.settle();
+    return H.labels();
+  },
+  r81_anvil_square_from_the_street: () => { const p = H.town('Redstone Gorge').places.plaza.arrive; H.eyes(); H.stand({ x: p.x - 8, y: p.y, z: p.z + 3 }, -Math.PI / 2); H.settle(); return H.labels(); },
+  r82_gorge_inn_at_8_voxels: () => H.front('Ember Kettle Inn', 8, 0, -1),
+  r83_emerald_plaza_labels: () => {
+    const t = H.town('Emerald Hollow'), p = t.places.plaza.arrive;
+    H.live(t, 9 * 60, 3);
+    H.cam(H.V(p.x - 22, p.y + 16, p.z + 14), H.V(p.x + 2, p.y, p.z - 2));
+    H.settle();
+    return H.labels();
+  },
+  r84_emerald_plaza_from_the_street: () => { const p = H.town('Emerald Hollow').places.plaza.arrive; H.eyes(); H.stand({ x: p.x - 8, y: p.y, z: p.z + 3 }, -Math.PI / 2); H.settle(); return H.labels(); },
+  r85_emerald_bakery_at_8_voxels: () => H.front('Golden Wheat Bakery', 8, 0, -1),
+  r86_contracts_gorge_full_board: () => {
+    const w = H.world(), gorge = H.town('Redstone Gorge').id;
+    // Staging: a Famine is called in Emerald Hollow, so the Gorge's board also asks for food to be carried west.
+    w.triggerMacro('famine', H.town('Emerald Hollow').id, 5);
+    H.atBoard('Redstone Gorge');
+    for (let d = 0; d < 6; d++) {
+      H.time(5 * 60 + 20);
+      H.run(1);
+      if (w.snapshot().boards[gorge].contracts.length >= w.state.rules.contracts.perBoard) break;
+    }
+    H.keys('KeyE', 'ArrowRight');
+    return H.board();
+  },
+  r87_contracts_emerald_same_morning: () => { H.key('Escape'); H.atBoard('Emerald Hollow'); H.keys('KeyE', 'ArrowRight'); return H.board(); },
 };
 
 (async () => {

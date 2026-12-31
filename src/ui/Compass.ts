@@ -4,7 +4,9 @@
  *   Compass       N / E / S / W tape that slides with the view, with markers from a caller-supplied
  *                 list `{ id, kind, label, x, z }`: towns (neutral), the active alarm (red), an
  *                 accepted contract (gold), an escorted cart (teal). A marker outside the strip's
- *                 arc is pinned to the end on the side to turn towards.
+ *                 arc is pinned to the end on the side to turn towards. Markers on one bearing
+ *                 never overprint: the higher rank (alarm, escort, contract, town) keeps the spot
+ *                 and its name, the other stacks beside it, or is dropped when there is no room.
  *   AlarmPointer  while an alarm is active: an arrow on the screen edge pointing at its target
  *                 with the distance in voxels ("Harvest Barn · 84") when the target is out of
  *                 view, a small marker over the target when it is in view. Projected the same
@@ -16,7 +18,7 @@
 import * as THREE from 'three';
 import type { CompassMarker, GameContext, VillageAlert } from '../types';
 import { alarmWord, pointerCaption } from './alarmText';
-import { STRIP_HALF_ARC, bearingTo, edgeSpot, headingOf, stripSpot, type EdgeInsets, type EdgeSpot, type StripSpot } from './compassMath';
+import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, edgeSpot, headingOf, stripSpot, type EdgeInsets, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from './compassMath';
 import { el } from './dom';
 import { LABEL_RULES, labelWorldHeight } from './labelMath';
 import { NEAR_DEPTH, toCameraSpace } from './project';
@@ -24,9 +26,11 @@ import { NEAR_DEPTH, toCameraSpace } from './project';
 /** Strip width in HUD pixels (authored for 720p; the HUD layer scales it). */
 const STRIP_W = 340;
 const PX_PER_RAD = STRIP_W / 2 / STRIP_HALF_ARC;
-const MAX_MARKERS = 8;
+const MAX_MARKERS = 12;
 /** A marker's name shows while it is within this of the nose (alarms always show theirs). */
 const NAME_ARC = (12 * Math.PI) / 180;
+/** Markers nearer than 11 px would overprint (a diamond is 8 px wide, a pinned arrow 7); two names need 90 px. */
+const LAYOUT: MarkerLayout = { halfWidth: STRIP_W / 2, gap: 11, nameWithin: NAME_ARC * PX_PER_RAD, nameGap: 90 };
 const POINTS: [number, string][] = [[0, 'N'], [45, 'NE'], [90, 'E'], [135, 'SE'], [180, 'S'], [225, 'SW'], [270, 'W'], [315, 'NW']];
 
 interface MarkerNode {
@@ -45,6 +49,7 @@ export class Compass {
   private readonly pool: MarkerNode[] = [];
   private readonly dir = new THREE.Vector3();
   private readonly spot: StripSpot = { x: 0, pinned: 0 };
+  private readonly slots: MarkerSlot[] = [];
   private heading = 0;
   private lastTape = NaN;
 
@@ -69,6 +74,7 @@ export class Compass {
       el('i', '', node);
       const name = el('span', '', node);
       this.pool.push({ node, name, id: '', cls: '', label: '', x: NaN, shown: false });
+      this.slots.push({ x: 0, pinned: 0, rank: 0, at: 0, shown: false, named: false });
     }
   }
 
@@ -90,13 +96,18 @@ export class Compass {
     }
 
     const eye = ctx.voxel.viewPosition;
-    let alarmX = NaN;
-    for (let i = 0; i < markers.length && i < MAX_MARKERS; i++) {
-      if (markers[i].kind === 'alarm') alarmX = stripSpot(bearingTo(eye.x, eye.z, markers[i].x, markers[i].z), this.heading, STRIP_W / 2, this.spot).x;
+    const count = Math.min(markers.length, MAX_MARKERS);
+    for (let i = 0; i < count; i++) {
+      const m = markers[i], slot = this.slots[i];
+      const s = stripSpot(bearingTo(eye.x, eye.z, m.x, m.z), this.heading, STRIP_W / 2, this.spot);
+      slot.x = s.x;
+      slot.pinned = s.pinned;
+      slot.rank = MARKER_RANK[m.kind] ?? MARKER_RANK.town;
     }
+    arrangeMarkers(this.slots, count, LAYOUT);
     for (let i = 0; i < MAX_MARKERS; i++) {
-      const slot = this.pool[i], m = i < markers.length ? markers[i] : null;
-      if (!m) {
+      const slot = this.pool[i], m = i < count ? markers[i] : null, s = this.slots[i];
+      if (!m || !s.shown) {
         if (slot.shown) {
           slot.shown = false;
           slot.id = '';
@@ -104,11 +115,7 @@ export class Compass {
         }
         continue;
       }
-      const bearing = bearingTo(eye.x, eye.z, m.x, m.z);
-      const s = stripSpot(bearing, this.heading, STRIP_W / 2, this.spot);
-      const alarm = m.kind === 'alarm';
-      // Names: an alarm's always; anything else while it is near the nose and not under the alarm's.
-      const named = alarm || (s.pinned === 0 && Math.abs(s.x) < NAME_ARC * PX_PER_RAD && !(Math.abs(s.x - alarmX) < 90));
+      const named = s.named;
       const cls = `dv-compass-mk is-${m.kind}${s.pinned < 0 ? ' is-left' : s.pinned > 0 ? ' is-right' : ''}${named ? ' is-named' : ''}`;
       if (slot.cls !== cls) {
         slot.cls = cls;
@@ -119,7 +126,7 @@ export class Compass {
         slot.label = m.label;
         slot.name.textContent = m.label;
       }
-      const x = Math.round(s.x * 2) / 2;
+      const x = Math.round(s.at * 2) / 2;
       if (x !== slot.x) {
         slot.x = x;
         slot.node.style.transform = `translate3d(${x}px,0,0)`;
@@ -147,6 +154,7 @@ export class AlarmPointer {
   private width = 1280;
   private height = 720;
   private k = 1;
+  private leftBottom = 300;
   private shown = false;
   private mode = '';
   private caption = '';
@@ -159,6 +167,11 @@ export class AlarmPointer {
     this.root = el('div', 'dv-alarm-ptr', parent);
     this.arrow = el('i', 'dv-alarm-arrow', this.root);
     this.text = el('span', 'dv-alarm-text', this.root);
+  }
+
+  /** Where the left column of plates (village plate, job, contracts) ends, in HUD pixels: an edge arrow slides along under it. */
+  setLeftColumn(bottom: number): void {
+    this.leftBottom = Math.max(300, bottom + 24);
   }
 
   setViewport(w: number, h: number, k: number): void {
@@ -214,8 +227,8 @@ export class AlarmPointer {
     } else {
       s = edgeSpot(cx, cy, cz, tan, camera.aspect, this.width, this.height, this.safe, this.spot);
       y = s.y;
-      // The top-left corner belongs to the village plate and the job tracker: slide along under them.
-      if (s.x < 280 * k && y < 300 * k) y = 300 * k;
+      // The top-left corner belongs to the village plate, the job tracker and the contracts: slide along under them.
+      if (s.x < 280 * k && y < this.leftBottom * k) y = this.leftBottom * k;
       mode = 'is-edge';
       caption = pointerCaption(alert.label, distance);
       angle = Math.round((s.angle * 180) / Math.PI);

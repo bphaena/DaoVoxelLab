@@ -35,7 +35,25 @@ type Target =
   | { kind: 'bread' }
   | { kind: 'work'; work: PlayerWorkKind; id: number; x: number; y: number; z: number };
 
+/**
+ * More pages for the Notice Board (the realm's contracts, selling from the pack). The board
+ * itself stays here; a page set only fills the shared panel and reads its own keys.
+ */
+export interface BoardPages {
+  /** The board has just been opened at the Notice Board: start on the Needs page. */
+  open(): void;
+  /**
+   * Read the page-turning keys. True while one of its own pages is up: it has then read that
+   * page's keys and filled the panel, and the Needs page must leave both alone.
+   */
+  update(board: VillageHudState['board']): boolean;
+  /** Dress the Needs page: the tab strip, and how to turn the page. */
+  needs(board: VillageHudState['board']): void;
+}
+
 export class PlayerJobs {
+  /** Set by the realm layer: what else is pinned to this town's Notice Board. */
+  pages: BoardPages | null = null;
   private target: Target | null = null;
   /** Someone else (the Dojo Master) has the shared board open: leave it and the E key alone. */
   external = false;
@@ -154,6 +172,7 @@ export class PlayerJobs {
     if (due > 0) this.paid(this.sim.playerCollectPay(), 'pay collected');
     this.hud.board.open = true;
     this.ctx.audio.play('ui', 0.7, 1.1);
+    if (source === 'board') this.pages?.open();
     this.fillBoard();
   }
 
@@ -177,10 +196,21 @@ export class PlayerJobs {
     }
     b.options = options;
     b.footer = S.player.job ? 'Press 1–5 to switch job · X to quit your job · E to close' : 'Press 1–5 to take a job · E to close';
+    b.tabs = undefined;
+    b.empty = undefined;
+    if (this.boardSource === 'board') this.pages?.needs(b);
   }
 
   private boardKeys(): void {
     const input = this.ctx.input, S = this.sim.state;
+    // Another page of the Notice Board is up: it has the keys, bar the ones that close the board.
+    if (this.boardSource === 'board' && this.pages?.update(this.hud.board)) {
+      if (input.rawPressed('KeyE') || input.rawPressed('Escape') || input.rawPressed('KeyQ') || !this.nearBoardSource()) {
+        this.hud.board.open = false;
+        this.ctx.audio.play('ui', 0.5, 0.9);
+      }
+      return;
+    }
     for (let i = 0; i < JOB_ORDER.length; i++) {
       if (!input.rawPressed(`Digit${i + 1}`) && !input.rawPressed(`Numpad${i + 1}`)) continue;
       const job = JOB_ORDER[i];

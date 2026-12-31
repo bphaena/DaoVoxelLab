@@ -99,6 +99,8 @@ export interface DeskRow {
   label: string;
   detail?: string;
   buttons: DeskButton[];
+  /** The row the arrow keys are on (the Realm page is walked with ↑ ↓). */
+  selected?: boolean;
 }
 
 export interface DeskSection {
@@ -117,6 +119,10 @@ export interface DeskView {
   subtitle: string;
   sections: DeskSection[];
   footer: string;
+  /** The desk's pages, when it has more than one ("The Town", "The Realm"). */
+  tabs?: { label: string; cmd: string; active: boolean }[];
+  /** The keys that drive the page showing, printed beside the footer. */
+  keys?: string;
 }
 
 export type SocietyCmd =

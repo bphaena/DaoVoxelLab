@@ -3,7 +3,9 @@
  *   VillagePlate   top-left: day + clock + speed, coin purse, alarm, the Chief's top wants
  *   PromptPlate    under the crosshair: "[E] Talk to Chief Wen"
  *   JobTracker     left, under the plate: the job the player holds + what to do next
- *   JobBoard       centre panel opened with E at the Chief / Needs Board (keys 1-5)
+ *   JobBoard       centre panel opened with E at the Chief / Needs Board (keys 1-5); at the Notice
+ *                  Board it has pages (Needs, Contracts, Sell) turned with ← →
+ *   ContractTracker left, under the job: the contracts the player holds and the time left on each
  *   Ledger         the live Ledger (L): Books per town, Caravans & Region, Chronicle & Web
  *   PerfPlate      ?perf=1 readout
  * Every widget diffs its text before touching the DOM.
@@ -15,6 +17,7 @@ import type { SocietyHud } from '../societyTypes';
 import { ChroniclePane } from './Society';
 import { el } from './dom';
 import { alarmWord, skipHint } from './alarmText';
+import { debtLine, embargoLine, gateLine, ledgerContract, macroLine } from '../npc/society/realmText';
 
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
@@ -156,12 +159,16 @@ export class JobBoard {
   private readonly sub: HTMLElement;
   private readonly list: HTMLElement;
   private readonly footer: HTMLElement;
+  private readonly tabs: HTMLElement;
+  private readonly panel: HTMLElement;
   private key = '';
+  private tabKey = '-';
 
   constructor(parent: HTMLElement) {
     const root = (this.root = el('div', 'dv-board', parent));
-    const panel = el('div', 'dv-board-panel dv-plate', root);
+    const panel = (this.panel = el('div', 'dv-board-panel dv-plate', root));
     this.title = el('div', 'dv-board-title', panel);
+    this.tabs = el('div', 'dv-board-tabs', panel);
     this.sub = el('div', 'dv-board-sub', panel);
     this.list = el('div', 'dv-board-list', panel);
     this.footer = el('div', 'dv-board-foot', panel);
@@ -174,21 +181,72 @@ export class JobBoard {
     setText(this.title, b.title);
     setText(this.sub, b.subtitle);
     setText(this.footer, b.footer);
-    const key = b.options.map((o) => `${o.key}${o.title}${o.detail}${o.pay}${o.wanted}${o.active}${o.tag ?? ''}`).join('|');
+    // The pages of a board that has more than one (the Notice Board), as a strip under the title.
+    const tabKey = b.tabs ? b.tabs.map((t) => `${t.label}${t.active ? '*' : ''}`).join('|') : '';
+    if (tabKey !== this.tabKey) {
+      this.tabKey = tabKey;
+      this.tabs.textContent = '';
+      this.tabs.style.display = b.tabs ? '' : 'none';
+      this.panel.classList.toggle('is-wide', !!b.tabs);
+      for (const t of b.tabs ?? []) el('span', `dv-board-tab${t.active ? ' is-on' : ''}`, this.tabs, t.label);
+    }
+    const key = `${b.empty ?? ''}#${b.options.map((o) => `${o.key}${o.title}${o.detail}${o.pay}${o.wanted}${o.active}${o.tag ?? ''}${o.tone ?? ''}${o.due ?? ''}${o.selected ? '>' : ''}`).join('|')}`;
     if (key === this.key) return;
     this.key = key;
     this.list.textContent = '';
+    if (!b.options.length && b.empty) el('div', 'dv-board-empty', this.list, b.empty);
     for (const o of b.options) {
-      const row = el('div', `dv-board-row${o.active ? ' is-active' : ''}${o.wanted ? ' is-wanted' : ''}`, this.list);
+      const row = el('div', `dv-board-row${o.active ? ' is-active' : ''}${o.wanted ? ' is-wanted' : ''}${o.selected ? ' is-sel' : ''}`, this.list);
       el('span', 'dv-board-key', row, o.key);
       const mid = el('div', 'dv-board-mid', row);
       const t = el('div', 'dv-board-name', mid, o.title);
-      if (o.tag) el('span', `dv-board-tag${o.active ? '' : ' is-locked'}`, t, o.tag);
+      if (o.tag) el('span', `dv-board-tag${o.tone ? ` is-${o.tone}` : o.active ? '' : ' is-locked'}`, t, o.tag);
       else if (o.active) el('span', 'dv-board-tag', t, 'YOUR JOB');
       if (o.wanted) el('span', 'dv-board-tag is-wanted', t, 'WANTED ×1.5');
       el('div', 'dv-board-detail', mid, o.detail);
-      el('div', 'dv-board-pay', row, o.pay);
+      const pay = el('div', 'dv-board-pay', row, o.pay);
+      if (o.due) el('i', '', pay, o.due);
     }
+  }
+}
+
+/** The contracts the player holds: a title and the time left each, under the job tracker. */
+export class ContractTracker {
+  private readonly root: HTMLElement;
+  private readonly lines: HTMLElement;
+  private key = '';
+  private top = -1;
+
+  constructor(parent: HTMLElement, private readonly job: HTMLElement) {
+    const root = (this.root = el('div', 'dv-contracts dv-plate', parent));
+    el('div', 'dv-job-cap', root, 'CONTRACTS');
+    this.lines = el('div', 'dv-contracts-lines', root);
+  }
+
+  /** Bottom edge of the left column in HUD pixels (plate, job, contracts), for whatever must slide under it. */
+  bottom = 190;
+
+  update(h: VillageHudState): void {
+    const list = h.contracts ?? [];
+    const on = list.length > 0;
+    this.root.classList.toggle('is-on', on);
+    // It sits under the job tracker when there is a job, and in its place when there is none.
+    const jobOn = !!h.job;
+    const key = `${jobOn ? h.job!.lines.length : -1}#${list.map((c) => `${c.id}${c.title}${c.left}${c.urgent ? '!' : ''}`).join('|')}`;
+    if (key === this.key) return;
+    this.key = key;
+    const top = jobOn ? this.job.offsetTop + this.job.offsetHeight + 8 : this.job.offsetTop;
+    if (top !== this.top) {
+      this.top = top;
+      this.root.style.top = `${top}px`;
+    }
+    this.lines.textContent = '';
+    for (const c of list) {
+      const row = el('div', `dv-contracts-row${c.urgent ? ' is-urgent' : ''}`, this.lines);
+      el('span', '', row, c.title);
+      el('b', '', row, c.left);
+    }
+    this.bottom = on ? top + this.root.offsetHeight : jobOn ? top - 8 : this.job.offsetTop - 6;
   }
 }
 
@@ -276,8 +334,8 @@ export class Ledger {
     this.caravans = el('table', 'dv-ledger-table is-people', wide);
     el('div', 'dv-ledger-cap', wide, "THE REALM'S BOOKS");
     this.audit = el('div', 'dv-ledger-money', wide);
-    el('div', 'dv-ledger-cap', wide, 'CONTRACTS');
-    this.contracts = el('div', 'dv-ledger-jobs', wide);
+    el('div', 'dv-ledger-cap', wide, 'CONTRACTS ON THE NOTICE BOARDS');
+    this.contracts = el('table', 'dv-ledger-contracts', wide);
     el('div', 'dv-ledger-cap', side, 'BETWEEN THE TOWNS');
     this.relations = el('div', 'dv-ledger-jobs', side);
     el('div', 'dv-ledger-cap', side, 'THE TIMES');
@@ -416,30 +474,39 @@ export class Ledger {
     for (const g of A.goodsLines) if (!g.ok) this.coin(this.audit, `${GOOD_LABEL[g.good] ?? g.good} on the road`, `${g.held} held of ${g.out} sent`, 'is-bad');
     this.coin(this.audit, 'You are in', R.player.name, 'is-you');
 
-    // ---- contracts
+    // ---- contracts: what is pinned to each town's board, and what the player has taken
     this.contracts.textContent = '';
     let listed = 0;
-    for (const c of R.contracts) {
-      if (c.state !== 'open' && c.state !== 'accepted') continue;
-      if (listed++ >= 6) break;
-      const poster = R.settlements.find((s) => s.id === c.poster)?.name ?? '';
-      el('div', '', this.contracts, `${c.title} — ${c.reward} coin${poster ? ` · posted by ${poster}` : ''}${c.state === 'accepted' ? ' · taken' : ''}`);
+    for (const board of R.boards) {
+      for (const k of board.contracts) {
+        if (k.state !== 'open' && k.state !== 'accepted') continue;
+        if (listed++ >= 6) break;
+        const c = ledgerContract(k), tr = el('tr', '', this.contracts);
+        cell(tr, c.title);
+        cell(tr, `${c.board}'s board`, 'is-dim');
+        cell(tr, c.reward, 'is-num');
+        cell(tr, `${c.left} left`, 'is-num is-dim');
+        cell(tr, c.mark, 'is-mark');
+      }
     }
-    if (!listed) el('div', 'is-none', this.contracts, 'No contract is posted.');
+    if (!listed) cell(el('tr', '', this.contracts), 'No contract is posted.', 'is-dim');
 
-    // ---- relations
+    // ---- relations: the stance, what each gate charges the other town's carts, any embargo or debt
     this.relations.textContent = '';
     for (const r of R.relations) {
-      el('div', `is-${r.stance}`, this.relations, `${r.names[0]} & ${r.names[1]} — ${r.stance} (${r.regard > 0 ? '+' : ''}${r.regard}) · ${r.embargo ? 'embargo' : `tariff ${r.tariff}%`}`);
-      if (r.debt) el('div', '', this.relations, `${r.names[r.debt > 0 ? 0 : 1]} owes ${r.names[r.debt > 0 ? 1 : 0]} ${Math.abs(r.debt)} coin for food sent on credit`);
+      el('div', `is-${r.stance}`, this.relations, `${r.names[0]} & ${r.names[1]} — ${r.stance} (${r.regard > 0 ? '+' : ''}${r.regard})`);
+      el('div', '', this.relations, `Tariffs: ${gateLine(r)}`);
+      const shut = embargoLine(r), debt = debtLine(r);
+      if (shut) el('div', 'is-tense', this.relations, shut);
+      if (debt) el('div', '', this.relations, debt);
       const last = r.incidents[r.incidents.length - 1];
       if (last) el('div', 'is-none', this.relations, `Day ${last.day}: ${last.text}`);
     }
     if (!R.relations.length) el('div', 'is-none', this.relations, 'No town has dealings with another yet.');
 
-    // ---- the times
+    // ---- the times: a Famine or a Feast, and how long it has to run
     this.times.textContent = '';
-    for (const m of R.macro) el('div', '', this.times, `${m.kind === 'famine' ? 'Famine' : m.kind === 'feast' ? 'Feast' : m.kind} in ${m.name} until day ${m.endDay}`);
+    for (const m of R.macro) el('div', m.kind === 'famine' ? 'is-famine' : 'is-feast', this.times, macroLine(m));
     if (!R.macro.length) el('div', 'is-none', this.times, 'Quiet times.');
 
     // ---- camps

@@ -12,6 +12,7 @@
  */
 import * as THREE from 'three';
 import { SocialBridge, type BridgeEvent } from '../../bridge';
+import type { RealmLink } from './RealmPlayer';
 import { DAY, PLAYER, clockString, dayOf, minuteOfDay, type SimEvent } from '../../sim';
 import type { GameContext, VillageHudState } from '../../types';
 import type { Bubble, SocietyCmd, SocietyHud, Tone } from '../../societyTypes';
@@ -52,6 +53,8 @@ const MAX_BUBBLES = 5;
 const GUARD_REACH = 12;
 
 export class Society {
+  /** Set by the realm layer: the realm this town is part of (the Chief's Desk reads and acts on it). */
+  realm: RealmLink | null = null;
   bridge: SocialBridge;
   readonly hud: SocietyHud;
   readonly talk: Talk;

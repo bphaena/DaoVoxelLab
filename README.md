@@ -80,7 +80,9 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench) — otherwise **Qi grappling hook** (quick-cast) |
+| `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
+| `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
 | `P` / `K` | While WANTED, beside a guard or inside the Jade Cloud Pavilion: **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
@@ -96,8 +98,8 @@ Requires Node 20+.
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
 | `B` | **Building labels** on / off — floating names over the buildings, the Dojo, the quarry and the cave mouth (on by default; a name hides only within 6 voxels of its building, indoors or underground, behind a nearer building, or beyond about 140 voxels) |
 | `N` | Skip to dusk / dawn for the whole realm: every town and every caravan lives through the hours (the clock runs day and night by itself). During a raid the skip settles it without you; a banner and a Chronicle line report how many raiders were slain and what food was lost |
-| `G` | Restore the voxels of the town you are in (its economy keeps running; the other town is untouched; out in the wilds it restores the ground around you) · `Shift+G` starts a brand-new realm: the whole world restored and new people in every town |
-| `Tab` | Open the live **Feel Tuner** drawer |
+| `G` / `Shift+G` | `G`: restore the voxels of the town you are in (its economy keeps running; the other town is untouched; out in the wilds it restores the ground around you) · `Shift+G` starts a brand-new realm: the whole world restored and new people in every town |
+| `Tab` | Open the live **Feel Tuner** drawer (the strip in the corner calls it Tuner) |
 
 ### Hotbar
 
@@ -340,6 +342,44 @@ are bound and what they carry. A crater or a wall in the road ahead stops a cart
 it rolls on, or after two hours the crew lay planks over the break themselves (the road is
 repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
 take them for enemies; for a few days after a cart is robbed a Road Guard walks beside it.
+
+**Contracts.** At 05:00 each town pins paid work to its notice board, four notices at most: carry
+grain or iron to a neighbour that is short of it, break up a robber camp or bring down the spirit
+boar on its side of the border, thin its cave when the cave is full or has just raided the stores,
+ride with the day's cart when robbers are known on its road. The reward is set aside from the
+paying treasury when the notice goes up and is paid, with Standing, when the work is done. The
+Contracts page of the board lists each notice with what it asks, the reward, the time left and its
+state. You take a notice at the board it hangs on and carry three at most; a delivery puts the lots
+in your pack and is handed over at the receiving town's board. Abandoning costs a point of Standing
+and puts the notice back up, but walking away with a delivery's lots is theft: the contract fails
+and the town hears of it. Contracts you hold show under the village plate with the time left, and
+each has a compass marker: the camp or the cave, the town a delivery is for, the cart you ride
+with. A finished or failed contract is announced once, in the realm's own words. Goods in your pack
+that belong to no delivery can be sold on the board's **Sell** page at the town's posted price, out
+of the treasury's spare coin; a town that has heard of a robbery will not buy from the robber for
+five days.
+
+**The Chief and the neighbours.** Two towns that share a road hold each other in a regard from -100
+to 100, which sets their stance (allied, cordial, tense, feud) and the customary tariff each gate
+takes from the sales of the other town's carts (0, 5, 15 and 30 per cent). The Realm page of the
+Chief's Desk shows, for each neighbour, the regard and stance, what each gate charges, any embargo,
+any debt and the last few incidents. A Chief decrees a tariff from 0 to 40 per cent or returns to
+custom (raising it costs regard at once, and a Chief who is not you answers a tariff above custom
+with the same), sends a gift of spare treasury coin by courier (3 coin buys a point of regard when
+it is handed over, 20 points at most), and declares or lifts an embargo: two days in which no
+chartered cart passes between the two towns, at a cost of 10 regard, not to be repeated for five
+days and never declared on a town that is going hungry. The peddler and the couriers still pass.
+The page says what an action costs before you confirm it and gives the realm's answer after.
+Anyone can read the page at the bench; only the Chief signs.
+
+**Hard times and good ones.** A **Famine** (three to five days) cuts a town's harvest to about a
+third and makes its steward hold more grain back, so food is dear there and the carts bring grain
+and bread first; a neighbour that cannot pay is sent food on credit, the debt is shown in the
+Ledger and on the desk, and an old debt is forgiven after twelve days. A **Feast** (two to three
+days) doubles the harvest, and the surplus goes over the border. The Ledger's **Caravans & Region**
+tab names a running Famine or Feast with its days left, the contracts on both boards, and what each
+gate charges. Each town's **wardens** ride out every third day against the worst camp known on its
+side of the border, an ally's wardens with them; a camp they clear before you do closes its notice.
 
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.

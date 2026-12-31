@@ -519,6 +519,7 @@ export class DeskPanel {
   private readonly root: HTMLElement;
   private readonly title: HTMLElement;
   private readonly sub: HTMLElement;
+  private readonly tabs: HTMLElement;
   private readonly body: HTMLElement;
   private readonly foot: HTMLElement;
   private serial = -1;
@@ -530,6 +531,7 @@ export class DeskPanel {
     const panel = el('div', 'dv-desk-panel dv-plate', root);
     this.title = el('div', 'dv-board-title', panel);
     this.sub = el('div', 'dv-board-sub', panel);
+    this.tabs = el('div', 'dv-desk-tabs', panel);
     this.body = el('div', 'dv-desk-body', panel);
     this.foot = el('div', 'dv-desk-foot', panel);
     for (const type of ['mousedown', 'mouseup', 'click', 'wheel', 'contextmenu']) root.addEventListener(type, (e) => e.stopPropagation());
@@ -549,6 +551,16 @@ export class DeskPanel {
     if (old) this.scroll = old.scrollTop;
     this.title.textContent = D.title;
     this.sub.textContent = D.subtitle;
+    this.tabs.textContent = '';
+    this.tabs.style.display = D.tabs ? '' : 'none';
+    for (const t of D.tabs ?? []) {
+      const tab = el('button', `dv-chip is-verb${t.active ? ' is-on' : ''}`, this.tabs, t.label);
+      tab.type = 'button';
+      tab.addEventListener('click', (e) => {
+        e.stopPropagation();
+        h.dispatch({ type: 'desk', cmd: t.cmd });
+      });
+    }
     this.body.textContent = '';
     for (const s of D.sections) {
       const sec = el('div', 'dv-desk-sec', this.body);
@@ -556,7 +568,7 @@ export class DeskPanel {
       if (s.note) el('div', 'dv-desk-note', sec, s.note);
       const rows = el('div', `dv-desk-rows${s.scroll ? ' is-scroll' : ''}`, sec);
       for (const r of s.rows) {
-        const row = el('div', 'dv-desk-row', rows);
+        const row = el('div', `dv-desk-row${r.selected ? ' is-sel' : ''}`, rows);
         const mid = el('div', 'dv-desk-mid', row);
         el('b', '', mid, r.label);
         if (r.detail) el('i', '', mid, r.detail);
@@ -576,6 +588,7 @@ export class DeskPanel {
     }
     this.foot.textContent = '';
     el('span', '', this.foot, D.footer);
+    if (D.keys) el('span', 'dv-desk-keys', this.foot, D.keys);
     const close = el('button', 'dv-chip is-close', this.foot, 'Close  ·  Esc');
     close.type = 'button';
     close.addEventListener('click', (e) => {

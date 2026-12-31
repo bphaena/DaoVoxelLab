@@ -6,14 +6,16 @@
  * caravan yards or anything else with a name and bounds is just more entries. Which labels
  * show and how strongly is decided by the pure rules in labelMath.ts:
  *   - hidden only when the player is closer than 6 voxels to the footprint (indoors = 0), and
- *     past the 110 -> 140 range fade; the eight nearest show.
+ *     past the 110 -> 140 range fade; the eight nearest show;
+ *   - a town's buildings are named only in the town the player is in or nearest to (`setTowns`).
  *
  * Drawing: a pool of 16 canvas-text sprites with the name plates' lettering (`drawPlateName`),
  * drawn over the world (no depth test or write, no fog) and anchored 2.5 voxels above the
  * roofline, centred on the footprint. Three screen-space courtesies keep them readable:
  *   - a label close overhead is held at the top of the view instead of leaving it;
- *   - a label that would cover a nearer one rides above it, or is dropped if that is too far,
- *     and one that slides under a HUD plate (`setKeepOut`) fades instead of being cut in half;
+ *   - where two labels' boxes would overlap, the nearer one stays and the other fades; the one
+ *     showing keeps its place against a rival that is only just nearer, so a pair never flickers;
+ *     one that slides under a HUD plate (`setKeepOut`) fades instead of being cut in half;
  *   - a label fades while its building is behind another labelled building (so a name never
  *     sits on the wrong house, and indoors no other name shows through the walls), and all of
  *     them fade while the lens is under rock or a roof (the cave), so none floats on a ceiling.
@@ -22,7 +24,7 @@
 import * as THREE from 'three';
 import { drawPlateName } from '../combat/gfx';
 import type { BuildingLabel, GameContext } from '../types';
-import { LABEL_RULES, LABEL_TOP_NDC, footprintDistance, labelWorldHeight, resolveOverlaps, selectLabels, sightBlocked } from './labelMath';
+import { LABEL_RULES, LABEL_TOP_NDC, declutter, declutterRank, footprintDistance, labelWorldHeight, nearestTown, selectLabels, sightBlocked, type TownRect } from './labelMath';
 import { NEAR_DEPTH, toCameraSpace } from './project';
 
 const POOL = 16;
@@ -60,13 +62,13 @@ export class BuildingLabels {
   private readonly group = new THREE.Group();
   private readonly slots: Slot[] = [];
   private labels: readonly BuildingLabel[] = [];
-  /** Per label: target alpha from the rules, scratch rank, shown alpha, sight 0 / 1, sprite slot, eased overlap lift, distance. */
+  /** Per label: target alpha from the rules, scratch rank, shown alpha, sight 0 / 1, sprite slot, kept its place in the last overlap pass, distance. */
   private target = new Float32Array(0);
   private rank = new Float32Array(0);
   private shown = new Float32Array(0);
   private sight = new Float32Array(0);
   private slotOf = new Int8Array(0);
-  private rise = new Float32Array(0);
+  private held = new Uint8Array(0);
   private dist = new Float32Array(0);
   // Per slot, nearest first: screen boxes for the overlap pass (screen-height units).
   private readonly order = new Int8Array(POOL);
@@ -75,9 +77,10 @@ export class BuildingLabels {
   private readonly boxHw = new Float32Array(POOL);
   private readonly boxHh = new Float32Array(POOL);
   private readonly boxOn = new Uint8Array(POOL);
-  /** Per slot in the same order: was in the overlap pass at all, and its centre before any nudge. */
+  /** Per slot in the same order: was in the overlap pass at all, its rank there, and whether it held its place last frame. */
   private readonly inPass = new Uint8Array(POOL);
-  private readonly baseY = new Float32Array(POOL);
+  private readonly passRank = new Float32Array(POOL);
+  private readonly passHeld = new Uint8Array(POOL);
   private readonly depthOf = new Float32Array(POOL);
   /** HUD plates as boxes in the overlap pass's units: centre x, centre y, half width, half height. */
   private readonly keep = new Float32Array(MAX_KEEP_OUT * 4);
@@ -85,6 +88,8 @@ export class BuildingLabels {
   private readonly v = new THREE.Vector3();
   private frame = 0;
   private covered = false;
+  /** Every town's bounds, indexed by the `town` a label carries (null: no such town). */
+  private towns: readonly (TownRect | null)[] = [];
 
   constructor(private readonly ctx: GameContext) {
     this.group.name = 'building-labels';
@@ -116,13 +121,18 @@ export class BuildingLabels {
     this.shown = new Float32Array(n);
     this.sight = new Float32Array(n).fill(1);
     this.slotOf = new Int8Array(n).fill(-1);
-    this.rise = new Float32Array(n);
+    this.held = new Uint8Array(n);
     this.dist = new Float32Array(n);
     for (const s of this.slots) {
       s.label = -1;
       s.sprite.visible = false;
     }
     this.group.visible = false;
+  }
+
+  /** The bounds of each settlement, by id: a label with a `town` shows only while that town is the nearest. */
+  setTowns(bounds: readonly (TownRect | null)[]): void {
+    this.towns = bounds;
   }
 
   /**
@@ -163,10 +173,10 @@ export class BuildingLabels {
     // town shows the labels of the one the player stands in and none of its own.
     const body = ctx.player.state.position;
     const p = Math.hypot(eye.x - body.x, eye.z - body.z) > LENS_LEASH ? eye : body;
-    const { target, rank, shown, sight, slotOf, rise, dist } = this;
+    const { target, rank, shown, sight, slotOf, held, dist } = this;
 
     // 1. The rules: who is in play, and how strongly.
-    if (this.enabled) selectLabels(labels, p.x, p.z, target, rank);
+    if (this.enabled) selectLabels(labels, p.x, p.z, target, rank, LABEL_RULES, nearestTown(this.towns, p.x, p.z));
     else target.fill(0);
 
     let alive = false;
@@ -228,19 +238,21 @@ export class BuildingLabels {
       this.boxY[a] = (ndcY + hNdc / 2) / 2;
       this.boxHh[a] = hNdc / 4;
       this.boxHw[a] = (hNdc / 4) * (CANVAS_W / CANVAS_H) * slot.textFrac;
-      // Only labels that are in play AND in view take part in the overlap pass.
-      this.boxOn[a] = this.inPass[a] = target[i] > 0 && sight[i] > 0 && Math.abs(ndcX) < 1.4 && ndcY < 1.2 && ndcY > -1.2 ? 1 : 0;
-      this.baseY[a] = this.boxY[a];
+      // Only labels that are in play AND in view take part in the overlap pass (one a HUD plate hides is in nobody's way).
+      this.boxOn[a] = this.inPass[a] = target[i] > 0 && sight[i] > 0 && Math.abs(ndcX) < 1.4 && ndcY < 1.2 && ndcY > -1.2 && !this.underPlate(a) ? 1 : 0;
+      this.passHeld[a] = this.inPass[a] && held[i] ? 1 : 0;
+      this.passRank[a] = declutterRank(dist[i], this.passHeld[a] === 1);
     }
-    resolveOverlaps(m, this.boxX, this.boxY, this.boxHw, this.boxHh, this.boxOn);
+    declutter(m, this.boxX, this.boxY, this.boxHw, this.boxHh, this.boxOn, this.passRank, this.passHeld);
 
     // 4. Fade, place and size each sprite.
     for (let a = 0; a < m; a++) {
       const slot = this.slots[this.order[a]], i = slot.label, sprite = slot.sprite;
       const depth = this.depthOf[a];
       const inView = depth > NEAR_DEPTH;
-      // Dropped by the overlap pass: it would have had to climb too far over nearer labels.
+      // Lost the overlap pass: a nearer label holds this patch of screen, so this one fades.
       const crowded = this.inPass[a] === 1 && this.boxOn[a] === 0;
+      held[i] = this.inPass[a] === 1 && this.boxOn[a] === 1 ? 1 : 0;
       const want = crowded || this.underPlate(a) ? 0 : target[i] * sight[i];
       shown[i] = Math.abs(want - shown[i]) < 0.01 ? want : shown[i] + (want - shown[i]) * k;
       if (shown[i] <= 0 && target[i] <= 0) {
@@ -248,19 +260,16 @@ export class BuildingLabels {
         sprite.visible = false;
         slot.label = -1;
         slotOf[i] = -1;
-        rise[i] = 0;
+        held[i] = 0;
         continue;
       }
       if (!inView || shown[i] <= 0.01) {
         sprite.visible = false;
         continue;
       }
-      // Ease the overlap nudge so a label glides up out of another's way instead of jumping.
-      const nudge = this.boxOn[a] ? this.boxY[a] - this.baseY[a] : 0;
-      rise[i] += (nudge - rise[i]) * k;
       const h = labelWorldHeight(depth, tan);
       // Back from screen space to the world, in the label's own depth plane.
-      const bottomNdcY = (this.baseY[a] + rise[i]) * 2 - h / (depth * tan) / 2;
+      const bottomNdcY = this.boxY[a] * 2 - h / (depth * tan) / 2;
       v.set(this.boxX[a] * 2 * depth * tan, bottomNdcY * depth * tan, -depth).applyMatrix4(camera.matrixWorld);
       sprite.position.copy(v);
       sprite.scale.set((h * CANVAS_W) / CANVAS_H, h, 1);
@@ -289,7 +298,7 @@ export class BuildingLabels {
       slot.label = i;
       this.slotOf[i] = s;
       this.shown[i] = 0;
-      this.rise[i] = 0;
+      this.held[i] = 0;
       const g = slot.g;
       if (g) {
         g.clearRect(0, 0, CANVAS_W, CANVAS_H);

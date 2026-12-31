@@ -173,7 +173,7 @@ const CSS = /* css */ `
 
 /* ------------------------------------------------------------------ controls hint (top right) */
 .dv-hint{position:absolute;right:12px;top:10px;padding:5px 9px 6px;text-align:right;font-size:11px;background:rgba(10,12,18,.56);border-radius:3px;transition:opacity .18s}
-.dv-hint-row{display:flex;justify-content:flex-end;align-items:center;gap:5px;white-space:nowrap}
+.dv-hint-row{display:flex;justify-content:flex-end;align-items:center;gap:4px;white-space:nowrap}
 .dv-hint-sep{color:rgba(245,240,228,.4)}
 .dv-hint-dn{width:14px;height:14px;margin-left:6px;color:var(--gold)}
 .dv-hint-dn.is-night{color:#b9cdfd}
@@ -537,6 +537,36 @@ const CSS = /* css */ `
 /* ------------------------------------------------------------------ perf readout */
 .dv-perf{position:absolute;left:18px;bottom:92px;display:none;padding:5px 8px;white-space:pre;font:10.5px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:rgba(200,255,246,.92)}
 .dv-perf.is-on{display:block}
+/* ---- the realm: Notice Board pages, the contracts the player holds, the desk's Realm page ---- */
+.dv-board-panel.is-wide{width:660px}
+.dv-board-tabs{display:flex;gap:6px;margin-top:8px}
+.dv-board-tab{padding:2px 10px;border-radius:3px;border:1px solid rgba(255,255,255,.16);font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.dv-board-tab.is-on{border-color:var(--gold);color:var(--gold);background:rgba(255,211,107,.12)}
+.dv-board-tabs+.dv-board-sub{margin-top:8px}
+.dv-board-row.is-sel{background:rgba(255,255,255,.12);box-shadow:inset 3px 0 0 var(--txt)}
+.dv-board-row.is-sel.is-active{background:rgba(255,211,107,.18);box-shadow:inset 3px 0 0 var(--gold)}
+.dv-board-tag.is-dim{background:rgba(255,255,255,.1);color:var(--dim)}
+.dv-board-tag.is-bad{background:rgba(216,67,46,.28);color:#ffb4a3}
+.dv-board-tag.is-good{background:rgba(120,220,140,.2);color:#9be7a8}
+.dv-board-pay>i{display:block;margin-top:2px;font-style:normal;font-size:10.5px;font-weight:600;color:var(--dim)}
+.dv-board-empty{padding:16px 12px;font-size:12px;line-height:1.4;color:var(--dim);text-align:center;border:1px dashed rgba(255,255,255,.16);border-radius:3px}
+.dv-contracts{position:absolute;left:14px;top:196px;width:232px;padding:6px 10px 7px;border-left:2px solid var(--gold);opacity:0;transition:opacity .18s}
+.dv-contracts.is-on{opacity:1}
+.dv-contracts-row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;line-height:1.45;white-space:nowrap}
+.dv-contracts-row>span{overflow:hidden;text-overflow:ellipsis}
+.dv-contracts-row>b{flex:none;font-weight:700;color:var(--dim)}
+.dv-contracts-row.is-urgent>b{color:#ffb4a3}
+.dv-root.is-ledger .dv-contracts,.dv-root.is-mouse .dv-contracts{opacity:0}
+.dv-desk-tabs{display:flex;gap:6px;margin-top:8px}
+.dv-desk-row.is-sel{border-color:var(--gold);background:rgba(255,211,107,.1)}
+.dv-desk-keys{margin:0 12px 0 14px;font-size:10.5px;color:var(--dim);white-space:nowrap}
+.dv-desk-foot .dv-chip.is-close{white-space:nowrap;flex:none}
+.dv-ledger-contracts{width:100%;border-collapse:collapse;font-size:11.5px}
+.dv-ledger-contracts td{padding:2px 4px;border-top:1px solid rgba(255,255,255,.07);white-space:nowrap}
+.dv-ledger-contracts td.is-dim{color:var(--dim)}
+.dv-ledger-contracts td.is-num{text-align:right}
+.dv-ledger-contracts td.is-mark{color:var(--gold);font-size:9px;font-weight:800;letter-spacing:.1em;text-align:right}
+.dv-ledger-jobs>.is-famine{color:#ffb4a3}.dv-ledger-jobs>.is-feast{color:#9be7a8}
 `;
 
 let injected = false;

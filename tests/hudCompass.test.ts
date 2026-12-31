@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BELL, BellSchedule, bellVolume, raidOutcome, raidSettledLine, raidSettledToast } from '../src/npc/alarmMath';
 import { alarmWord, pointerCaption, skipHint } from '../src/ui/alarmText';
-import { STRIP_HALF_ARC, bearingTo, compassPoint, edgeSpot, headingOf, stripSpot, wrapAngle, type EdgeSpot, type StripSpot } from '../src/ui/compassMath';
+import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, compassPoint, edgeSpot, headingOf, stripSpot, wrapAngle, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from '../src/ui/compassMath';
 
 const DEG = Math.PI / 180;
 const spot = (): StripSpot => ({ x: 0, pinned: 0 });
@@ -162,6 +162,71 @@ describe('alarm bell', () => {
   });
   it('stays quiet with no raid', () => {
     expect(tolls(30, () => null)).toEqual([]);
+  });
+});
+
+describe('compass: markers that share a bearing', () => {
+  const L: MarkerLayout = { halfWidth: 170, gap: 11, nameWithin: 150, nameGap: 90 };
+  const slot = (kind: keyof typeof MARKER_RANK, x: number, pinned: -1 | 0 | 1 = 0): MarkerSlot => ({ x, pinned, rank: MARKER_RANK[kind], at: 0, shown: false, named: false });
+  const arrange = (...m: MarkerSlot[]): MarkerSlot[] => {
+    arrangeMarkers(m, m.length, L);
+    return m;
+  };
+  const clear = (m: MarkerSlot[]): void => {
+    const shown = m.filter((x) => x.shown);
+    for (let i = 0; i < shown.length; i++) for (let j = 0; j < i; j++) expect(Math.abs(shown[i].at - shown[j].at)).toBeGreaterThanOrEqual(L.gap - 1e-6);
+  };
+
+  it('ranks alarm over escort over contract over town', () => {
+    expect(MARKER_RANK.alarm).toBeLessThan(MARKER_RANK.escort);
+    expect(MARKER_RANK.escort).toBeLessThan(MARKER_RANK.contract);
+    expect(MARKER_RANK.contract).toBeLessThan(MARKER_RANK.town);
+  });
+  it('leaves markers at different bearings where they are, each with its name', () => {
+    const [town, contract] = arrange(slot('town', -100), slot('contract', 40));
+    expect(town).toMatchObject({ shown: true, at: -100, named: true });
+    expect(contract).toMatchObject({ shown: true, at: 40, named: true });
+  });
+  it('gives the true spot and the name to the higher rank; the other steps aside on its own side, unnamed', () => {
+    // A contract in the town it points at: same bearing, whatever order they were added in.
+    const [town, contract] = arrange(slot('town', 52), slot('contract', 50));
+    expect(contract).toMatchObject({ shown: true, at: 50, named: true });
+    expect(town).toMatchObject({ shown: true, at: 61, named: false });
+    const [town2] = arrange(slot('town', 48), slot('contract', 50));
+    expect(town2).toMatchObject({ shown: true, at: 39, named: false });
+  });
+  it('keeps the alarm on its bearing over everything else', () => {
+    const m = arrange(slot('town', 0), slot('contract', 1), slot('escort', -1), slot('alarm', 0.5));
+    expect(m[3]).toMatchObject({ shown: true, at: 0.5, named: true });
+    expect(m[2]).toMatchObject({ shown: true, named: false });
+    expect(m[2].at).toBeCloseTo(0.5 - L.gap);
+    expect(m[1].at).toBeCloseTo(0.5 + L.gap);
+    expect(m[0].shown).toBe(true);
+    clear(m);
+  });
+  it('drops the lowest ranks when a bearing is too crowded to stack', () => {
+    const m = arrange(slot('alarm', 0), slot('escort', 0), slot('contract', 0), slot('contract', 0), slot('contract', 0), slot('town', 0), slot('town', 0));
+    clear(m);
+    expect(m.slice(0, 5).every((x) => x.shown)).toBe(true);
+    expect(m[5].shown || m[6].shown).toBe(false);
+    for (const x of m) if (x.shown) expect(Math.abs(x.at)).toBeLessThanOrEqual(2 * L.gap + 1e-6);
+  });
+  it('stacks inward from the end of the strip, never past it', () => {
+    // Two things behind the player, both pinned to the right end.
+    const [town, contract] = arrange(slot('town', 170, 1), slot('contract', 170, 1));
+    expect(contract).toMatchObject({ shown: true, at: 170 });
+    expect(town).toMatchObject({ shown: true, at: 159, named: false });
+    const [townL, escortL] = arrange(slot('town', -170, -1), slot('escort', -170, -1));
+    expect(escortL.at).toBe(-170);
+    expect(townL.at).toBe(-159);
+  });
+  it('names no marker within reach of a higher-ranked name, so the words do not overprint', () => {
+    const [town, contract] = arrange(slot('town', 30), slot('contract', 70));
+    expect(contract).toMatchObject({ shown: true, at: 70, named: true });
+    expect(town).toMatchObject({ shown: true, at: 30, named: false });
+    // Pinned and far-off-centre markers show as a diamond only.
+    expect(arrange(slot('town', 170, 1))[0]).toMatchObject({ shown: true, named: false });
+    expect(arrange(slot('town', 160))[0]).toMatchObject({ shown: true, named: false });
   });
 });
 

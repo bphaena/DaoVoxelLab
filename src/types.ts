@@ -450,6 +450,21 @@ export interface VillageJobOption {
   active: boolean;
   /** Extra tag after the title (e.g. "LEARNED"). */
   tag?: string;
+  /** How the tag reads: gold (default), `dim` for a closed or locked row, `bad` for a failure, `good` for a success. */
+  tone?: 'dim' | 'bad' | 'good';
+  /** A second line under the pay (a contract's time left). */
+  due?: string;
+  /** The row the arrow keys are on (pages that are walked with ↑ ↓). */
+  selected?: boolean;
+}
+
+/** One accepted contract on the HUD: its title and how long is left. */
+export interface ContractLine {
+  id: number;
+  title: string;
+  left: string;
+  /** Under three hours left. */
+  urgent: boolean;
 }
 
 /** Perf probe numbers (shown with ?perf=1, read by scripts/screenshots.cjs). */
@@ -492,6 +507,8 @@ export interface BuildingLabel {
   max: { x: number; y: number; z: number };
   /** An open-air compound or a frame (a walled yard, a cave mouth): only its outer walls hide what is behind them. */
   open?: boolean;
+  /** The settlement it belongs to: it shows only while that is the town the player is in or nearest to. */
+  town?: number;
 }
 
 /** One tab of the Ledger: a settlement's books, the realm's caravans and books, or the town's chronicle. */
@@ -524,7 +541,15 @@ export interface VillageHudState {
   wants: { text: string; severity: number }[];
   /** "[E] Talk to Chief Wen" style prompt for whatever is in reach, or null. */
   prompt: { key: string; text: string; detail?: string } | null;
-  board: { open: boolean; title: string; subtitle: string; options: VillageJobOption[]; footer: string };
+  board: {
+    open: boolean; title: string; subtitle: string; options: VillageJobOption[]; footer: string;
+    /** The pages of a board that has more than one (the Notice Board: Needs, Contracts, Sell), left to right. */
+    tabs?: { label: string; active: boolean }[];
+    /** Shown in place of the rows when a page has none. */
+    empty?: string;
+  };
+  /** The contracts the player has accepted (three at most), soonest deadline first. */
+  contracts?: ContractLine[];
   /** Tracker for the job the player holds, or null. */
   job: { title: string; lines: string[] } | null;
   ledgerOpen: boolean;

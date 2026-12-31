@@ -102,11 +102,13 @@ export class ControlsHint {
     const root = el('div', 'dv-hint', parent);
     const row = el('div', 'dv-hint-row', root);
     const keys: [string, string][] = [
-      ['[Tab]', 'Feel Tuner'],
+      // The strip is as wide as the move lines under it; "Tuner" and a 4px gap make room for Shift+G.
+      ['[Tab]', 'Tuner'],
       ['[L]', 'Ledger'],
       ['[B]', 'Labels'],
       ['[N]', 'Skip to Dusk/Dawn'],
       ['[G]', 'Reset Town'],
+      ['[Shift+G]', 'New Realm'],
     ];
     keys.forEach(([key, label], i) => {
       if (i > 0) el('span', 'dv-hint-sep', row, '·');

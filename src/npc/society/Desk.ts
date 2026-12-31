@@ -4,6 +4,9 @@
  * timber and raise it through the same `construct` job they use for repairs.
  *
  * The desk only calls the sim's own `chief*` functions; it holds no power of its own.
+ *
+ * In a realm the desk has a second page, The Realm (DeskRealm.ts): tariffs, gifts and embargoes
+ * with the neighbours. Anyone may read that page at the bench; only the Chief can act on it.
  */
 import { PLAYER, clockString, type Good } from '../../sim';
 import type { DeskRow, DeskSection, DeskView } from '../../societyTypes';
@@ -14,6 +17,7 @@ import {
   type PrefabBlueprint, type Rotation,
 } from '../../voxel/prefabs';
 import { findPlot, sideToward, type RectXZ } from './plots';
+import { DeskRealm } from './DeskRealm';
 import type { Society } from './Society';
 
 const BOUNTY: Good[] = ['grain', 'wood', 'ore'];
@@ -77,6 +81,9 @@ export class ChiefDesk {
   private refreshTimer = 0;
   private readonly takenRects: RectXZ[] = [];
   private takenSeen = 0;
+  /** The Realm page, and which page is up. Someone who is not the Chief only ever sees the Realm page. */
+  private readonly realm: DeskRealm;
+  private page: 'town' | 'realm' = 'town';
 
   constructor(private readonly soc: Society) {
     this.view = soc.hud.desk;
@@ -84,6 +91,17 @@ export class ChiefDesk {
     const plaza = L.places.find((p) => p.id === 'plaza') ?? L.places[0];
     this.town = { x: plaza.x, z: plaza.z };
     this.sites = MEADOWS.filter((m) => !b || (m.x0 >= b.x0 && m.x1 <= b.x1 && m.z0 >= b.z0 && m.z1 <= b.z1));
+    this.realm = new DeskRealm(soc);
+  }
+
+  /** Is the seat the player's? (The Realm page can be read without it.) */
+  private get chief(): boolean {
+    return this.soc.runtime.sim.state.office.holder === PLAYER;
+  }
+
+  /** May the player read the realm papers here without holding the seat? */
+  canRead(): boolean {
+    return !this.chief && this.realm.any && this.soc.runtime.sim.state.justice.player.status !== 'jailed';
   }
 
   get open(): boolean {
@@ -94,9 +112,11 @@ export class ChiefDesk {
     return this.soc.runtime.sim.state.office.holder === PLAYER && this.soc.runtime.sim.state.justice.player.status !== 'jailed';
   }
 
-  openDesk(force = false): boolean {
-    if (this.open || (!force && !this.canOpen())) return false;
+  openDesk(force = false, page: 'town' | 'realm' = 'town'): boolean {
+    if (this.open || (!force && !this.canOpen() && !(page === 'realm' && this.canRead()))) return false;
     const { runtime, ctx } = this.soc;
+    this.page = page;
+    this.realm.reset();
     this.savedSpeed = runtime.speedIndex;
     runtime.speedIndex = 0;
     this.view.open = true;
@@ -189,6 +209,21 @@ export class ChiefDesk {
   private refresh(): void {
     const { runtime, bridge } = this.soc, sim = runtime.sim, S = sim.state, O = S.office, J = S.justice, V = this.view;
     const cfg = sim.config;
+    const chief = this.chief, realm = this.realm.any;
+    if (!chief || !realm) this.page = chief ? 'town' : 'realm';
+    V.tabs = chief && realm
+      ? [{ label: '1 · The Town', cmd: 'page:town', active: this.page === 'town' }, { label: '2 · The Realm', cmd: 'page:realm', active: this.page === 'realm' }]
+      : undefined;
+    if (this.page === 'realm') {
+      const who = chief ? 'you hold the seat' : O.holder === PLAYER || !S.villagers[O.holder as number] ? 'the seat is empty' : `${S.villagers[O.holder as number].name} holds the seat`;
+      V.title = "THE CHIEF'S DESK";
+      V.subtitle = `${bridge.placeName('hall')} · ${who} · ${sim.name} and its neighbours`;
+      V.sections = this.realm.sections();
+      V.footer = this.realm.message || (chief ? 'Nothing is signed until you confirm it.' : 'Read only.');
+      V.keys = `${chief ? `${this.realm.keys} · ` : ''}${V.tabs ? '1 2 page · ' : ''}Esc close`;
+      V.serial++;
+      return;
+    }
     const sections: DeskSection[] = [];
 
     const tax: DeskRow = { label: 'Daily head tax', detail: O.taxOverride < 0 ? 'By custom: the Steward sets it from the treasury' : `By your decree: ${O.taxOverride} coin a head`, buttons: [] };
@@ -245,6 +280,7 @@ export class ChiefDesk {
     V.subtitle = `${bridge.placeName('hall')} · you hold the seat · ${sup.backers}/${sup.voters} villagers stand behind you`;
     V.sections = sections;
     V.footer = this.message || 'Esc to close';
+    V.keys = V.tabs ? '1 2 page' : undefined;
     V.serial++;
   }
 
@@ -253,6 +289,24 @@ export class ChiefDesk {
     const { runtime } = this.soc, sim = runtime.sim;
     const [verb, arg] = cmd.split(':');
     let ok = true;
+    if (verb === 'page') {
+      this.page = arg === 'realm' ? 'realm' : 'town';
+      this.message = '';
+      this.realm.message = '';
+      this.soc.ctx.audio.play('ui', 0.5, 1.1);
+      this.refresh();
+      return;
+    }
+    if (verb === 'realm') {
+      // realm:<row|step|do>:<row index>[:<±1>]
+      const rest = cmd.split(':');
+      if (this.page === 'realm' && this.realm.command(rest[1] ?? '', rest.slice(2).join(':'))) {
+        runtime.pump();
+        this.soc.ctx.audio.play('ui', 0.5, 1.2);
+        this.refresh();
+      }
+      return;
+    }
     switch (verb) {
       case 'tax':
         ok = sim.chiefSetTax(Number(arg));
@@ -292,12 +346,24 @@ export class ChiefDesk {
     this.frames++;
     const { ctx, vhud, runtime } = this.soc, input = ctx.input;
     if (this.open) {
-      if (!this.canOpen() && this.frames - this.openedAt > 2 && runtime.sim.state.office.holder !== PLAYER) {
+      // Lost the seat with the Town page up: the desk is no longer yours to sit at.
+      if (!this.canOpen() && this.frames - this.openedAt > 2 && !this.chief && this.page === 'town') {
         this.close();
         return;
       }
-      if (this.frames - this.openedAt > 1 && (input.rawPressed('Escape') || input.rawPressed('KeyO'))) {
+      if (this.frames - this.openedAt > 1 && (input.rawPressed('Escape') || input.rawPressed('KeyO') || (!this.chief && input.rawPressed('KeyE')))) {
         this.close();
+        return;
+      }
+      if (this.view.tabs) {
+        if (input.rawPressed('Digit1') || input.rawPressed('Numpad1')) this.command('page:town');
+        else if (input.rawPressed('Digit2') || input.rawPressed('Numpad2')) this.command('page:realm');
+      }
+      if (this.page === 'realm' && this.chief && this.realm.readKeys((code) => input.rawPressed(code))) {
+        runtime.pump();
+        ctx.audio.play('ui', 0.4, 1.25);
+        this.refreshTimer = 2;
+        this.refresh();
         return;
       }
       this.refreshTimer -= dt;
@@ -307,12 +373,15 @@ export class ChiefDesk {
       }
       return;
     }
-    if (!this.canOpen() || this.soc.hud.talk.open || vhud.board.open || vhud.prompt) return;
+    const sit = this.canOpen(), read = !sit && this.canRead();
+    if ((!sit && !read) || this.soc.hud.talk.open || vhud.board.open || vhud.prompt) return;
     const p = ctx.player.state.position;
     if (this.soc.placeAt(p.x, p.y, p.z) !== 'hall') return;
     const bench = this.soc.runtime.manifest.court.bench;
     if (Math.hypot(bench.x + 0.5 - p.x, bench.z + 0.5 - p.z) > 6) return;
-    vhud.prompt = { key: 'E', text: "Sit at the Chief's Desk", detail: 'Tax, bounties, the cell, building orders' };
-    if (input.pressed('KeyE')) this.openDesk();
+    vhud.prompt = sit
+      ? { key: 'E', text: "Sit at the Chief's Desk", detail: this.realm.any ? 'Tax, bounties, the cell, building orders, the realm' : 'Tax, bounties, the cell, building orders' }
+      : { key: 'E', text: "Read the papers on the Chief's Desk", detail: 'Tariffs, gifts and embargoes with the neighbours' };
+    if (input.pressed('KeyE')) this.openDesk(false, sit ? 'town' : 'realm');
   }
 }

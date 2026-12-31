@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { BuildingLabel } from '../src/types';
-import { LABEL_FAR_SHRINK, LABEL_RULES, LABEL_SCREEN_H, footprintDistance, labelAlpha, labelWorldHeight, resolveOverlaps, selectLabels, sightBlocked } from '../src/ui/labelMath';
+import { LABEL_FAR_SHRINK, LABEL_RULES, LABEL_SCREEN_H, footprintDistance, labelAlpha, labelWorldHeight, DECLUTTER_ENTER, declutter, declutterRank, nearestTown, selectLabels, sightBlocked } from '../src/ui/labelMath';
 import { groupLabel, placeLabels, regionLabels } from '../src/ui/labelSources';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { generateRegion, type RegionManifest } from '../src/voxel/RegionGenerator';
@@ -202,34 +202,91 @@ describe('building labels: size on screen', () => {
   });
 });
 
-describe('building labels: overlap tidy-up', () => {
+describe('building labels: overlap declutter', () => {
+  const hw = [0.1, 0.1, 0.1], hh = [0.02, 0.02, 0.02];
   it('leaves separate labels alone', () => {
-    const cy = [0.2, 0.2];
     const on = [1, 1];
-    expect(resolveOverlaps(2, [-0.3, 0.3], cy, [0.1, 0.1], [0.02, 0.02], on)).toBe(2);
-    expect(cy).toEqual([0.2, 0.2]);
-  });
-  it('lifts the farther of two overlapping labels clear of the nearer one', () => {
-    const cy = [0.2, 0.21];
-    const on = [1, 1];
-    resolveOverlaps(2, [0, 0.05], cy, [0.1, 0.1], [0.02, 0.02], on);
-    expect(cy[0]).toBe(0.2);
-    expect(cy[1]).toBeGreaterThanOrEqual(0.2 + 0.04);
+    expect(declutter(2, [-0.3, 0.3], [0.2, 0.2], hw, hh, on, [20, 30], [0, 0])).toBe(2);
     expect(on).toEqual([1, 1]);
   });
-  it('stacks a third label above the second, and drops one that would have to climb too far', () => {
-    const cx = [0, 0, 0, 0, 0];
-    const cy = [0.2, 0.2, 0.2, 0.2, 0.2];
-    const on = [1, 1, 1, 1, 1];
-    const kept = resolveOverlaps(5, cx, cy, [0.1, 0.1, 0.1, 0.1, 0.1], [0.02, 0.02, 0.02, 0.02, 0.02], on, 0.006, 0.1);
-    expect(cy[1]).toBeGreaterThan(cy[0]);
-    expect(cy[2]).toBeGreaterThan(cy[1]);
-    expect(on[4]).toBe(0);
-    expect(kept).toBe(on.filter(Boolean).length);
-    // No two kept labels overlap.
-    for (let i = 0; i < 5; i++) for (let j = 0; j < i; j++) {
-      if (on[i] && on[j]) expect(Math.abs(cy[i] - cy[j])).toBeGreaterThanOrEqual(0.04);
-    }
+  it('keeps the nearer of two overlapping labels and puts the other out, without moving either', () => {
+    const cx = [0, 0.05], cy = [0.2, 0.21];
+    const on = [1, 1];
+    expect(declutter(2, cx, cy, hw, hh, on, [30, 12], [0, 0])).toBe(1);
+    expect(on).toEqual([0, 1]);
+    expect(cx).toEqual([0, 0.05]);
+    expect(cy).toEqual([0.2, 0.21]);
+  });
+  it('lets a label through that the loser of an earlier clash was covering', () => {
+    // 0 (nearest) covers 1; 1 covered 2; with 1 out, 2 is clear of 0 and shows.
+    const on = [1, 1, 1];
+    expect(declutter(3, [0, 0.15, 0.3], [0.2, 0.2, 0.2], hw, hh, on, [10, 20, 30], [0, 0, 0])).toBe(2);
+    expect(on).toEqual([1, 0, 1]);
+  });
+  it('is sticky: the label that holds a spot keeps it until the other is clearly nearer', () => {
+    // Walking between two shopfronts: the distances cross, and the kept label does not flip at the crossing.
+    const cx = [0, 0.05], cy = [0.2, 0.2];
+    const held = [1, 0];
+    const run = (d0: number, d1: number): number[] => {
+      const on = [1, 1];
+      declutter(2, cx, cy, hw, hh, on, [declutterRank(d0, !!held[0]), declutterRank(d1, !!held[1])], held);
+      held[0] = on[0];
+      held[1] = on[1];
+      return on;
+    };
+    expect(run(20, 22)).toEqual([1, 0]);
+    expect(run(21, 20)).toEqual([1, 0]); // the other is a voxel nearer: not enough
+    expect(run(22, 19)).toEqual([1, 0]);
+    expect(run(26, 19)).toEqual([0, 1]); // clearly nearer now: it takes the spot
+    expect(run(24, 21)).toEqual([0, 1]); // and holds it on the way back
+    expect(run(20, 22)).toEqual([0, 1]);
+  });
+  it('makes a hidden label wait for clear room before it comes back, so it does not flicker at the edge of a box', () => {
+    const gap = 0.006;
+    const touching = 0.2 + gap + DECLUTTER_ENTER * 0.5; // clear of the box, inside the entry margin
+    const on = [1, 1];
+    declutter(2, [0, touching], [0.2, 0.2], hw, hh, on, [10, 20], [1, 0], gap);
+    expect(on).toEqual([1, 0]);
+    const held = [1, 1]; // the same boxes, with the second already showing: it stays
+    const on2 = [1, 1];
+    declutter(2, [0, touching], [0.2, 0.2], hw, hh, on2, [10, 20], held, gap);
+    expect(on2).toEqual([1, 1]);
+    const on3 = [1, 1];
+    declutter(2, [0, 0.2 + gap + DECLUTTER_ENTER * 1.5], [0.2, 0.2], hw, hh, on3, [10, 20], [1, 0], gap);
+    expect(on3).toEqual([1, 1]);
+  });
+  it('skips boxes that are not waiting', () => {
+    const on = [1, 0, 1];
+    expect(declutter(3, [0, 0, 0.5], [0.2, 0.2, 0.2], hw, hh, on, [10, 5, 30], [0, 0, 0])).toBe(2);
+    expect(on).toEqual([1, 0, 1]);
+  });
+});
+
+describe('building labels: only the town the player is in or near', () => {
+  const towns = [{ x0: 0, x1: 255, z0: 0, z1: 255 }, null, { x0: 512, x1: 735, z0: 96, z1: 288 }];
+  it('finds the town a point is in, or the nearest one from the wilds', () => {
+    expect(nearestTown(towns, 100, 100)).toBe(0);
+    expect(nearestTown(towns, 600, 200)).toBe(2);
+    expect(nearestTown(towns, 300, 150)).toBe(0); // 44 voxels past the first town's wall, 212 short of the other
+    expect(nearestTown(towns, 480, 150)).toBe(2);
+    expect(nearestTown([], 0, 0)).toBe(-1);
+  });
+  it('shows no label of another town, however close its building is', () => {
+    const labels: BuildingLabel[] = [
+      { ...box('Harvest Barn', 240, 100), town: 0 },
+      { ...box('Gorge Watchtower', 262, 100), town: 2 },
+      box('Old Shrine', 250, 120), // belongs to no town: shows for whoever is near
+    ];
+    const alpha = [0, 0, 0];
+    selectLabels(labels, 252, 80, alpha, [0, 0, 0], LABEL_RULES, 0);
+    expect(alpha[0]).toBe(1);
+    expect(alpha[1]).toBe(0);
+    expect(alpha[2]).toBe(1);
+    selectLabels(labels, 252, 80, alpha, [0, 0, 0], LABEL_RULES, 2);
+    expect(alpha).toEqual([0, 1, 1]);
+    // With no town given, the old behaviour: distance alone decides.
+    selectLabels(labels, 252, 80, alpha, [0, 0, 0]);
+    expect(alpha).toEqual([1, 1, 1]);
   });
 });
 
