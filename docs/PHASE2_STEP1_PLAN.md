@@ -308,6 +308,25 @@ What differs from the text above:
 - Measured on the 768×384 realm at radius 14: boot 5.2 s to first frame (7 s with the whole
   world meshed), 450–630 of 1,152 columns loaded, zero page errors.
 
+**As built (culling).** On the wide world the shadow pass drew every loaded column whole
+(37–50 % of the frame) and half of all chunk triangles faced away from the camera.
+`src/voxel/ChunkCulling.ts` (pure) now decides per loaded column, per frame: a column's index
+buffer holds its triangles once per useful set of directions, and each pass draws one range
+(faces towards the camera in the main pass, faces away from the light in the shadow map); a
+column outside the view frustum is not in the main pass; a column casts only if its swept
+shadow reaches the view in front of the opaque fog. A column is still one draw call, and cost
+follows loaded columns, never world size. Idle debris and particle pools are hidden while
+empty. The picture is unchanged: `scripts/stream-check.cjs` compares culling off and on along
+the flight and fails on any differing pixel. Columns beyond the curtain's end are still drawn,
+because hiding them changes the horizon band under the distant peaks.
+
+Measured at 1280×720, radius 14, both towns embodied: Emerald plaza 573 draws / 212k
+triangles, Emerald overview 830 / 240k, mid-road 468 / 208k, Redstone plaza 656 / 260k
+(before culling the world alone was 350–390k everywhere). The wide-world flight passes at
+radius 6 and 14: no column unmeshed inside the curtain's start, backlog ≤ 5, no leaked
+geometry or texture, zero page errors. The script reads one pixel back after each frame so
+software GL cannot queue frames and blame a later step.
+
 ### 5.4 Everything else that was sized to the world
 
 | Subsystem | Today | Step 1 |
