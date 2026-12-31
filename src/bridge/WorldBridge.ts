@@ -876,7 +876,7 @@ export class WorldBridge {
         // Regard drifts with every trade; only a change of standing, toll or embargo is worth a line, and the
         // towns are told of it by the realm's own news (`tariff`, `embargo`, `embargo_lifted`).
         if (before === now) break;
-        this.note(`${this.townName(e.a)} and ${this.townName(e.b)} now stand ${e.stance}: the gates take ${e.tariff}% of a cart's sales${embargo ? ', and a gate is closed' : ''}.`, ['realm', 'tariff']);
+        this.note(`${this.townName(e.a)} and ${this.townName(e.b)} ${e.stance === 'feud' ? 'are now at feud' : `now stand ${e.stance}`}: the gates take ${e.tariff}% of a cart's sales${embargo ? ', and a gate is closed' : ''}.`, ['realm', 'tariff']);
         break;
       }
       // ---- the notice board (only what the player took up)

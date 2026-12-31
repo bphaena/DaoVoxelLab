@@ -801,10 +801,12 @@ export class CaravanViews {
     this.stats.planks++;
     v.driver.avatar.emote('hammer', 3);
     const road = track.road.name;
-    this.ctx.hud?.toast(`${c.name}: the crew lay planks over the ${road}`, '#ffd36b');
+    // A cart has a crew; the peddler and a courier walk alone.
+    const cart = c.kind === 'cart';
+    this.ctx.hud?.toast(cart ? `${c.name}: the crew lay planks over the ${road}` : `${c.name}: planks laid over the ${road}`, '#ffd36b');
     if (this.realm.wb.has(c.home)) {
       const soc = this.realm.wb.bridge(c.home).social;
-      log(soc, soc.playerId, null, 'Realm', `The crew of the ${c.name} laid planks over the broken ${road}${restored > 0 ? '' : ' as best they could'} and drove on.`, [], ['realm', 'caravan', 'road']);
+      log(soc, soc.playerId, null, 'Realm', `${cart ? `The crew of the ${c.name}` : c.kind === 'peddler' ? c.name : `The ${c.name}`} laid planks over the broken ${road}${restored > 0 ? '' : cart ? ' as best they could' : ' as best could be done'} and ${cart ? 'drove' : 'went'} on.`, [], ['realm', 'caravan', 'road']);
     }
   }
 

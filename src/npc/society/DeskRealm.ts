@@ -121,7 +121,7 @@ export class DeskRealm {
           label: `Tariff at the ${gate}`, selected: this.row === index,
           detail: at === stood
             ? `${myGate}% of every sale ${name}'s carts make here${stood === 0 ? ', by custom' : ', by your decree'}. Step to change it.`
-            : tariffPreview(pct, myGate, r.tariff, name),
+            : tariffPreview(pct, myGate, r.tariff, name, d.tariff.cordial),
           buttons: [
             { label: '◀', cmd: `realm:step:${index}:-1`, enabled: at > 0, title: 'Lower' },
             { label: pct < 0 ? `Custom (${r.tariff}%)` : `${pct}%`, cmd: `realm:row:${index}`, enabled: true, active: at === stood },

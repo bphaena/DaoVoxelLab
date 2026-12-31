@@ -341,7 +341,7 @@ export function acceptContract(core: WorldCore, id: number): ActionResult {
   const k = contractById(core, id);
   if (!k || k.state !== 'open') return no('That notice is no longer up');
   if (S.minute >= k.deadline) return no('That notice has lapsed');
-  if (S.player.settlement !== k.poster) return no(`Take it from the Notice Board in ${nameOf(core, k.poster)}`);
+  if (S.player.settlement !== k.poster) return no(`Take it from the notice board in ${nameOf(core, k.poster)}`);
   if (acceptedCount(core) >= r.maxAccepted) return no(`You already carry ${r.maxAccepted} contracts`);
   if (k.kind === 'deliver') {
     if (k.good === undefined || k.to === undefined) return no('That notice is no longer up');

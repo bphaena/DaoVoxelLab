@@ -11,7 +11,7 @@ import { TRADE_GOODS, createWorldSim, defaultWorldSpec } from '../src/sim/world'
 import type { Ambush, Camp, CampKind, Caravan, WorldEvent, WorldSim } from '../src/sim/world';
 import { BellSchedule, pickAlert, type AlertChoice } from '../src/npc/alarmMath';
 import {
-  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeKind, type FoeSense, type TargetChoice, type TargetSense,
 } from '../src/npc/realm/roadFoeMath';
@@ -318,9 +318,12 @@ describe('road foes: how it ends', () => {
     expect(ambushLabel('cultists', 'Trade Road')).toBe('Ambush on the Trade Road');
     expect(ambushLabel('wolves', 'Ford Track')).toBe('Wolves on the Ford Track');
     expect(ambushLabel('boar', '')).toBe('Boar on the road');
-    expect(ambushToast('bandits', 3, 'Emerald Hollow Cart', 'Trade Road')).toBe('AMBUSH ON THE TRADE ROAD · 3 bandits on the Emerald Hollow Cart');
-    expect(ambushToast('wolves', 1, 'Redstone Cart', 'Trade Road')).toBe('WOLVES ON THE TRADE ROAD · 1 wolf on the Redstone Cart');
-    expect(ambushToast('boar', 1, 'Peddler', 'Trade Road')).toContain('a spirit boar');
+    expect(ambushToast('bandits', 3, carrierPhrase('cart', 'Green Banner'), 'Trade Road')).toBe('AMBUSH ON THE TRADE ROAD · 3 bandits on the Green Banner');
+    expect(ambushToast('wolves', 1, carrierPhrase('cart', 'Red Anvil'), 'Trade Road')).toBe('WOLVES ON THE TRADE ROAD · 1 wolf on the Red Anvil');
+    // A man is not a cart's banner: no article before the peddler's name.
+    expect(ambushToast('boar', 1, carrierPhrase('peddler', 'Old Pan the Peddler'), 'Trade Road')).toBe('BOAR ON THE TRADE ROAD · a spirit boar on Old Pan the Peddler');
+    expect(carrierPhrase('courier', 'Emerald Hollow Courier')).toBe('the Emerald Hollow Courier');
+    expect(carrierPhrase(undefined, undefined)).toBe('the cart');
   });
 
   it('one alert at a time: a raid where you stand, else the nearest, else the latest', () => {

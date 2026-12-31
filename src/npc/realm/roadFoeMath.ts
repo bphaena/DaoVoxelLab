@@ -11,7 +11,7 @@
  * one for what happened in front of the player.
  */
 import type { Good, Stock } from '../../sim';
-import type { CampKind, WorldReport } from '../../sim/world';
+import type { CampKind, CaravanKind, WorldReport } from '../../sim/world';
 
 export type FoeKind = 'bandit' | 'acolyte' | 'elder' | 'wolf' | 'boar';
 export type FoeBrainKind = 'melee' | 'caster' | 'charger';
@@ -563,8 +563,14 @@ export function ambushLabel(kind: CampKind | undefined, road: string): string {
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** "Bandits on the Trade Road: 3 of them on the Emerald Hollow Cart". */
+/** How a banner names a carrier: "the Green Banner", "the Emerald Hollow Courier", but "Old Pan the Peddler" (a man, not a cart's banner). */
+export function carrierPhrase(kind: CaravanKind | undefined, name: string | undefined): string {
+  if (!name) return 'the cart';
+  return kind === 'peddler' ? name : `the ${name}`;
+}
+
+/** "AMBUSH ON THE TRADE ROAD · 3 bandits on the Emerald Hollow Cart"; `cart` is the carrier as a sentence names it (`carrierPhrase`). */
 export function ambushToast(kind: CampKind | undefined, foes: number, cart: string, road: string): string {
   const who = kind === 'wolves' ? count(foes, 'wolf', 'wolves') : kind === 'boar' ? 'a spirit boar' : kind === 'cultists' ? count(foes, 'cultist', 'cultists') : count(foes, 'bandit', 'bandits');
-  return `${ambushLabel(kind, road).toUpperCase()} · ${who} on the ${cart}`;
+  return `${ambushLabel(kind, road).toUpperCase()} · ${who} on ${cart}`;
 }

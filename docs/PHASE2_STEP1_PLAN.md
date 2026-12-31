@@ -1086,8 +1086,10 @@ it can fire, and it aims at its own pit-level `y`.
 `src/npc/realm/RoadFoes.ts` (with the three.js-free `roadFoeMath.ts`) stands the sim's road
 threats in the world and reports what the player does back to it.
 
-- **Garrison.** A camp's fighters who are not out on the road stand at the camp. Striking one
-  reports `campAssaulted`, which makes the camp known, so its clear notice posts next morning;
+- **Garrison.** A camp's fighters who are not out on the road stand at the camp. Striking one,
+  or coming within a fighter's reach, reports `campAssaulted`, which makes the camp known, so its
+  notice can post at the next 05:00 under the posting rules (bandits and cultists at strength 3
+  or after a robbery in the last three days, the boar always, wolves never);
   each kill reports `foeSlain`, and a camp at strength 0 is cleared and pays the contract.
 - **Live ambush.** When the sim's ambush falls on a cart near the player, its foes are embodied
   around the cart: bandits fight the Road Guard while one runner takes the dearest lot towards
@@ -1096,8 +1098,9 @@ threats in the world and reports what the player does back to it.
   in a straight line. Every foe has a deadline and turns for home when it is carrying, badly
   hurt or out of time. Walking away reports `ambushAbandon` and the sim rolls its dice at once.
 - **Outlaw raid.** The player can take a lot or the purse from a cart with `E`; the cart keeps
-  rolling, the pack holds the lot, and heat follows the sim's rule (one cart 40, a second the
-  same day WANTED). Blows on a cart during a live ambush are not a robbery.
+  rolling, the pack holds the lot, and heat follows the sim's rule (the first blow on a cart
+  each day is 40; a second cart makes WANTED only while the first 40 has not cooled below 20).
+  Blows on a cart during a live ambush are not a robbery.
 - **Alarm.** `alarmMath.pickAlert` chooses the one alert shown: a raid in the town the player
   stands in, else the nearest, else the latest.
 - **Cap.** At most 6 road foes are embodied (the plan said 8): eight bodies broke the 750 draw

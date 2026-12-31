@@ -1236,7 +1236,7 @@ describe('realm: contracts (plan 6.11)', () => {
     const C = w.state.rules.contracts, k = w.contract(id)!;
     // Taken from the board it hangs on, nowhere else.
     standIn(w, REDSTONE);
-    expect(w.acceptContract(id)).toEqual({ ok: false, reason: 'Take it from the Notice Board in Emerald Hollow' });
+    expect(w.acceptContract(id)).toEqual({ ok: false, reason: 'Take it from the notice board in Emerald Hollow' });
     expect(w.acceptContract(999)).toEqual({ ok: false, reason: 'That notice is no longer up' });
     expect(w.deliverContract(id)).toEqual({ ok: false, reason: 'You hold no such delivery', delivered: 0 });
     standIn(w, EMERALD);

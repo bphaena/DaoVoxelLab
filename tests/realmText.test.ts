@@ -183,6 +183,9 @@ describe('realm text: the Chief\'s Desk, Realm page', () => {
     expect(after.tariffAtA).toBe(20);
     expect(tariffPreview(-1, after.tariffAtA, after.tariff, 'Redstone Gorge')).toBe(`Back to custom (${after.tariff}%): Redstone Gorge takes it kindly, +1 regard.`);
     expect(tariffPreview(20, 20, after.tariff, 'Redstone Gorge')).toBe('20% at your gate: what the gate charges now.');
+    // Allies charge nothing by custom, and a Chief lets 5% pass unanswered: the page must not promise an answer.
+    expect(tariffPreview(5, 0, 0, 'Redstone Gorge', D.tariff.cordial)).toBe('5% at your gate: costs 1 regard with Redstone Gorge at once.');
+    expect(tariffPreview(10, 0, 0, 'Redstone Gorge', D.tariff.cordial)).toBe('10% at your gate: costs 2 regard with Redstone Gorge at once, and its Chief answers a tariff above custom in kind.');
     expect(w.setTariff(EMERALD, REDSTONE, -1).ok).toBe(true);
     expect(w.snapshot().relations[0].regard).toBe(after.regard + 1);
   });

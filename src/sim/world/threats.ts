@@ -402,7 +402,7 @@ function outlaw(core: WorldCore, c: Caravan): SettlementId {
     // Told in the town whose road it was; the next cart or courier carries it to the cart's home.
     urgentNews(core, at, {
       kind: 'stole_from', about: 'player', weight: 5,
-      detail: `${carrierTitle(c)} of ${nameOf(core, c.home)}, on the ${roadName(core, c)}`,
+      detail: `${carrierTitle(c)}${c.kind === 'courier' ? '' : ` of ${nameOf(core, c.home)}`}, on the ${roadName(core, c)}`,
     }, at === c.home ? undefined : [c.home]);
   }
   return at;

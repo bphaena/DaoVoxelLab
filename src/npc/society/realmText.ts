@@ -193,14 +193,15 @@ export function tariffChoices(max: number): number[] {
 
 /**
  * What decreeing `pct` (-1 = custom) would do, said before it is done. `now` is what this gate
- * charges today, `custom` the stance's customary rate.
+ * charges today, `custom` the stance's customary rate, `answered` the rate above which the other
+ * Chief answers in kind (custom, and never less than the cordial rate: see `diplomacy.ts`).
  */
-export function tariffPreview(pct: number, now: number, custom: number, other: string): string {
+export function tariffPreview(pct: number, now: number, custom: number, other: string, answered = custom): string {
   const after = pct < 0 ? custom : pct;
   const what = pct < 0 ? `Back to custom (${custom}%)` : `${pct}% at your gate`;
   if (after > now) {
     const cost = Math.ceil((after - now) / 5);
-    return `${what}: costs ${cost} regard with ${other} at once${after > custom ? `, and its Chief answers a tariff above custom in kind` : ''}.`;
+    return `${what}: costs ${cost} regard with ${other} at once${after > Math.max(custom, answered) ? `, and its Chief answers a tariff above custom in kind` : ''}.`;
   }
   if (after < now) return `${what}: ${other} takes it kindly, +1 regard.`;
   return `${what}: what the gate charges now.`;

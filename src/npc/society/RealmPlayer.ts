@@ -11,7 +11,7 @@
  *
  * It owns no rule: every action is the `WorldSim`'s own call, and a refusal is the sim's `reason`.
  */
-import type { Good } from '../../sim';
+import { clockString, type Good } from '../../sim';
 import type { RealmSnapshot, SettlementId, WorldEvent, WorldSim } from '../../sim/world';
 import type { CompassMarker, GameContext, VillageHudState, VillageJobOption } from '../../types';
 import {
@@ -197,7 +197,7 @@ export class RealmPlayer implements BoardPages {
     board.subtitle = `The reward is set aside when a notice goes up and paid when the work is done. You hold ${held} of ${rules.contracts.maxAccepted} contracts.`;
     board.options = options;
     board.tabs = this.tabs(snap);
-    board.empty = rows.length ? undefined : `Nothing is pinned here today. ${snap.settlements[here]?.name ?? 'The town'} posts its notices at first light.`;
+    board.empty = rows.length ? undefined : `Nothing is pinned here today. ${snap.settlements[here]?.name ?? 'The town'} posts its notices at ${clockString(rules.contracts.postAt)}.`;
     const cur = rows[this.sel];
     if (cur && this.armed === cur.id) {
       board.footer = `${abandonCost(cur, names, here, rules)} X again to abandon.`;

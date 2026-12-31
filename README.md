@@ -87,8 +87,8 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench) — otherwise **Qi grappling hook** (quick-cast) |
-| `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse) — otherwise **Qi grappling hook** (quick-cast) |
+| `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods that belong to no delivery), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
 | `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
 | `P` / `K` | While WANTED, beside a guard or inside the Jade Cloud Pavilion: **pay the fine** / **surrender**. In the cell `P` pays your way out |
@@ -103,8 +103,8 @@ Requires Node 20+.
 | `R` | Quick-swing the repair hammer |
 | `L` | **Ledger** — one **Books** tab per town (stock, coin, trade, wants, repair jobs, and what every villager is doing), **Caravans & Region** (every caravan's cargo, purse and arrival, and the realm's books) and, for the town you are in, **Chronicle & Web**; `←` / `→` switch tabs (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
-| `B` | **Building labels** on / off — floating names over the buildings, the Dojo, the quarry and the cave mouth (on by default; a name hides only within 6 voxels of its building, indoors or underground, behind a nearer building, or beyond about 140 voxels) |
-| `N` | Skip to dusk / dawn for the whole realm: every town and every caravan lives through the hours (the clock runs day and night by itself). During a raid the skip settles it without you; a banner and a Chronicle line report how many raiders were slain and what food was lost |
+| `B` | **Building labels** on / off — floating names over the buildings, the Dojo, the quarry and the cave mouth of the town you are in or nearest to, eight at most (on by default; a name hides only within 6 voxels of its building, indoors or underground, behind a nearer building, or beyond about 140 voxels) |
+| `N` | Skip to dusk / dawn for the whole realm: every town and every caravan lives through the hours (the clock runs day and night by itself). During a raid the skip settles it without you; a banner and a Chronicle line report how many raiders were slain and what food was lost. A live ambush on the road is handed to the realm's dice the same way |
 | `G` / `Shift+G` | `G`: restore the voxels of the town you are in (its economy keeps running; the other town is untouched; out in the wilds it restores the ground around you) · `Shift+G` starts a brand-new realm: the whole world restored and new people in every town |
 | `Tab` | Open the live **Feel Tuner** drawer (the strip in the corner calls it Tuner) |
 
@@ -130,18 +130,18 @@ courtyard, its walls and the air above it); hit one from outside and it answers 
 
 The world is 768 × 64 × 384 voxels in 16³ chunks; one voxel is one world unit. Emerald Hollow's
 256 × 256 region stands in the west exactly as before; the cobbled Trade Road leaves its South Gate
-and runs east through Jade Serpent Valley, over the covered Serpent Bridge and past the Border Stone,
+and runs east through Jade Serpent Valley, past the Border Stone and over the covered Serpent Bridge,
 into the red rock country, where it enters **Redstone Gorge** by the West Gate. The Gorge is a forge
 town on a flat floor between red cliffs: Main Street from the gate through Anvil Square to the Deep
 Vein Mine in the head wall, slate roofs, smoke stacks, slag heaps, an ore rail, terrace plots and an
 ore face of ten veins. Four wilderness sites stand a short trail off the road: Broken Axle Camp,
-Hollow Moon Shrine, a wolf den and Boar Thicket. The town and the sites are built, furnished,
+Hollow Moon Shrine, Wolf Den and Boar Thicket. The town and the sites are built, furnished,
 destructible and hammer-repairable.
 
 Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
 both keep their hours whether you are there or not; a town's people have bodies while you are
 within about 190 voxels of it and go back to being book-keeping when you are 256 away. The plate in
-the corner, the Ledger's Chronicle, the Needs Board, the guards and the Chief's seat are those of
+the corner, the Ledger's Chronicle, the notice board, the guards and the Chief's seat are those of
 the town you stand in: crossing the Border Stone moves your purse to the other town's books, and
 there it is that town's law and that town's opinion of you that count.
 The wilderness sites have their own occupants, below.
@@ -154,67 +154,86 @@ wood in barrels, ore, iron and tools in crates), keeps to the right of the road,
 other town's yard while it trades and comes home to unload (in Redstone Gorge's street the carts
 line up down the middle and pack animals stand along the side). `E` beside a driver asks where they
 are bound and what they carry. A crater or a wall in the road ahead stops a cart: mend the road and
-it rolls on, or after two hours the crew lay planks over the break themselves (the road is
+it rolls on, or after two game hours the crew lay planks over the break themselves (the road is
 repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
-take them for enemies; for a few days after a cart is robbed a Road Guard walks beside it.
+take them for enemies; for three days after a camp robs a cart a Road Guard walks beside it.
 
 **Trouble on the road.** Broken Axle Camp holds bandits, Hollow Moon Shrine cultists; a wolf pack
-dens in the valley and the spirit boar keeps Boar Thicket. Those who are at home stand at their
-site when you come within about 110 voxels. From time to time a party comes down to the road and
-falls on a cart. If you are far away the realm settles it by dice; within about 120 voxels of the
-cart it is fought in front of you: the bell rings, the plate reads **AMBUSH!**, the compass and an
-arrow at the screen's edge point at the cart, and `N` hands the fight back to the dice. Bandits
-fight the cart's Road Guard while one of them runs for the camp with the dearest lot on its back
-(bring the runner down and the lot goes back on the cart). Cultists stand off and throw orbs you
-can see coming, and one walks in for a lot. Wolves harry the draft animal and take nothing; the
-boar paws the ground and charges the cart in a straight line. Every party breaks off after a short
-fight, and walking away from one leaves it to the dice. Striking anyone at a camp makes the camp
-known, and the town on whose side of the border it stands posts a notice for it the next morning; bring down everyone there
-and the camp is cleared, its stash goes back to its owners, and it stands empty until it regroups.
-Road foes drop no loot.
+dens at Wolf Den and the spirit boar keeps Boar Thicket. Those who are at home stand at their site
+when you come within about 110 voxels, and turn on you if you walk in close or strike one. After
+the first two days a party of up to three comes down to the road from time to time and falls on a
+caravan: bandits and cultists on a cart with goods or coin aboard, wolves and the boar on a cart or
+the peddler, nobody on a courier. If you are far away the realm settles it by dice; within about
+120 voxels of the cart it is fought in front of you: the bell rings, the plate reads **AMBUSH!**,
+the compass and an arrow at the screen's edge point at the cart, and skipping the clock with `N`
+hands the fight back to the dice. Bandits fight you and the cart's Road Guard, if it has one, while
+one of them runs for the camp with the dearest lot on its back (bring the runner down and the lot
+goes back on the cart). Cultists stand off and throw orbs you can see coming, and while you are
+out of their range one walks in for a lot. Wolves harry the draft animal and take nothing; the
+boar paws the ground and charges the cart in a straight line, or you once you have hurt it. Every
+party breaks off after a short fight, and walking away from one leaves it to the dice. Road foes
+drop no loot.
 
-**Robbing a cart yourself.** Strike a cart and for the next 45 seconds `E` beside its bed takes
-one lot into your pack, and `E` beside the driver takes the purse. The cart does not stop for you.
-The towns hear of it: one robbed cart makes the guards wary, a second the same day makes you
-WANTED, and a town that has heard of the robbery will not buy the goods.
+A camp becomes known when it comes down on a caravan or when its fighters turn on you. The town on
+whose side of the Border Stone a known camp stands can post a notice for it at the next 05:00: for
+bandits or cultists once they are three strong or have robbed a cart in the last three days, for
+the boar always, for the wolves never. Wolf Den is on Emerald Hollow's side and the other three
+sites on Redstone Gorge's, so those notices hang on the Gorge Notice Board. Bring down everyone at
+a camp and it is cleared: its stash goes back to its owners, and it stands empty for six days
+before it regroups (two strong; the boar alone), unknown again.
+
+**Robbing a cart yourself.** Strike a caravan that is not standing idle between trips and not in a
+live ambush, and for the next 45 seconds `E` beside a cart's bed takes one lot into your pack, the
+dearest first, and `E` beside the driver takes coin from the purse: 40 per cent of it, 24 coin at
+most, once a trip. The peddler and the couriers have a purse but no bed. The cart does not stop for
+you. The first blow on each caravan in a day is the crime, whether or not you take anything. The
+town on whose side of the Border Stone you stand hears at once, and the caravan's home town when a
+courier or another caravan brings the news. A town that hears adds 40 to your heat there (its guards
+are wary at 15, you are WANTED at 60, and heat cools by a point or more every two game minutes), so
+one caravan makes the guards wary and a second, struck before the first has cooled, makes you
+WANTED; and it buys nothing from your pack until five days after the robbery.
 
 **Contracts.** At 05:00 each town pins paid work to its notice board, four notices at most: carry
 grain or iron to a neighbour that is short of it, break up a robber camp or bring down the spirit
-boar on its side of the border, thin its cave when the cave is full or has just raided the stores,
-ride with the day's cart when robbers are known on its road. The reward is set aside from the
-paying treasury when the notice goes up and is paid, with Standing, when the work is done. The
-Contracts page of the board lists each notice with what it asks, the reward, the time left and its
-state. You take a notice at the board it hangs on and carry three at most; a delivery puts the lots
-in your pack and is handed over at the receiving town's board. Abandoning costs a point of Standing
-and puts the notice back up, but walking away with a delivery's lots is theft: the contract fails
-and the town hears of it. Contracts you hold show under the village plate with the time left, and
-each has a compass marker: the camp or the cave, the town a delivery is for, the cart you ride
-with. A finished or failed contract is announced once, in the realm's own words. Goods in your pack
-that belong to no delivery can be sold on the board's **Sell** page at the town's posted price, out
-of the treasury's spare coin; a town that has heard of a robbery will not buy from the robber for
-five days.
+boar on its side of the border, thin its cave when the cave is full or has just raided the stores
+(Emerald Hollow only: the Gorge has no cave), ride with the day's cart when robbers are known on its
+road. The reward is set aside from the paying treasury when the notice goes up and is paid, with
+Standing, when the work is done. The Contracts page of the board lists each notice with what it
+asks, the reward, the time left and its state. You take a notice at the board it hangs on and carry
+three at most; a delivery puts the lots in your pack and is handed over at the receiving town's
+board. Abandoning costs a point of Standing and puts the notice back up, but a delivery abandoned,
+or left to run out of time, while you hold its lots on the far side of the Border Stone is theft:
+the contract fails, and the town that sent the goods hears of it and its guards grow wary. Contracts
+you hold show under the village plate with the time left, and each has a compass marker: the camp or
+the cave, the town a delivery is for, the cart you ride with. A finished or failed contract is
+announced once, in the realm's own words. Goods in your pack that belong to no delivery can be sold
+on the board's **Sell** page at the town's posted price, out of the treasury's spare coin; a town
+that has heard of a robbery will not buy from the robber for five days.
 
 **The Chief and the neighbours.** Two towns that share a road hold each other in a regard from -100
 to 100, which sets their stance (allied, cordial, tense, feud) and the customary tariff each gate
 takes from the sales of the other town's carts (0, 5, 15 and 30 per cent). The Realm page of the
 Chief's Desk shows, for each neighbour, the regard and stance, what each gate charges, any embargo,
 any debt and the last few incidents. A Chief decrees a tariff from 0 to 40 per cent or returns to
-custom (raising it costs regard at once, and a Chief who is not you answers a tariff above custom
-with the same), sends a gift of spare treasury coin by courier (3 coin buys a point of regard when
-it is handed over, 20 points at most), and declares or lifts an embargo: two days in which no
-chartered cart passes between the two towns, at a cost of 10 regard, not to be repeated for five
-days and never declared on a town that is going hungry. The peddler and the couriers still pass.
-The page says what an action costs before you confirm it and gives the realm's answer after.
-Anyone can read the page at the bench; only the Chief signs.
+custom (raising it costs regard at once, and a Chief who is not you answers a tariff above both
+custom and 5 per cent with the same), sends a gift of spare treasury coin by courier (6 coin at
+least; 3 coin buys a point of regard when it is handed over, 20 points at most), and declares or
+lifts an embargo: two days in which no chartered cart passes between the two towns, at a cost of 10
+regard, not to be repeated for five days and never declared while either town is going hungry
+(hunger in either town also ends one). The peddler and the couriers still pass. The page says what
+an action costs before you confirm it and gives the realm's answer after. Anyone can read the page
+at the bench; only the Chief signs.
 
 **Hard times and good ones.** A **Famine** (three to five days) cuts a town's harvest to about a
 third and makes its steward hold more grain back, so food is dear there and the carts bring grain
 and bread first; a neighbour that cannot pay is sent food on credit, the debt is shown in the
 Ledger and on the desk, and an old debt is forgiven after twelve days. A **Feast** (two to three
 days) doubles the harvest, and the surplus goes over the border. The Ledger's **Caravans & Region**
-tab names a running Famine or Feast with its days left, the contracts on both boards, and what each
-gate charges. Each town's **wardens** ride out every third day against the worst camp known on its
-side of the border, an ally's wardens with them; a camp they clear before you do closes its notice.
+tab names a running Famine or Feast with its days left, the contracts on both boards, what each
+gate charges and every known camp with its strength. Each town's **wardens** ride out every third
+day against a known camp on its side of the border (one sitting on stolen goods first, then the
+weakest; never the boar) and cut down one or two if they win, with better odds while the two towns
+are allied; a camp they clear before you do closes its notice.
 
 ## Words to me (Phase 1 · Step 3)
 
@@ -420,10 +439,11 @@ which is what makes ghost-voxel repair and one-key town reset possible.
 ### Debug handle
 
 `window.__dao` exposes `{ ctx, THREE, paused, advance(seconds), step(dt), render() }` in the browser console;
-`ctx.village.debug` holds the village runtime (`sim`, `skipTo(minuteOfDay)`, `setSpeed(i)`, …) and
-`ctx.village.debug.society` the society layer (`debug.bridge()`, `duels`, `talk`, `desk`).
+`ctx.village.debug` holds the realm (`realm`, `views`, `caravans`, `foes`) and the runtime of the
+town you are in (`sim`, `skipTo(minuteOfDay)`, `setSpeed(i)`, …), and `ctx.village.debug.society`
+that town's society layer (`debug.bridge()`, `duels`, `talk`, `desk`).
 Append `?shot=1` to the URL to hide the click-to-play overlay (used for automated screenshots),
-`?perf=1` for a small frame / sim / pathfinding cost plate, `?seed=7` for a different village,
+`?perf=1` for a small frame / sim / pathfinding cost plate, `?seed=7` for a different realm,
 `?view=10` for a different view distance in 16-voxel chunks (default 14; the Feel Tuner's
 **View Distance** slider does the same live). Terrain is meshed only inside that distance and a
 fog curtain closes just before its edge; `ctx.voxel.streamStats()` reports what is loaded.

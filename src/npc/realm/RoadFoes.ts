@@ -46,7 +46,7 @@ import type { CaravanPart, CaravanView, CaravanViews } from './CaravanViews';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
 import {
-  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeIntent, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
 } from './roadFoeMath';
@@ -284,23 +284,24 @@ export class RoadFoes {
         if (headless) continue;
         const c = this.caravan(e.id);
         const took = e.coin > 0 ? `${e.coin} coin` : cargoText(e.goods);
-        this.ctx.hud?.toast(`YOU ROBBED THE ${(c?.name ?? 'cart').toUpperCase()} · ${took}`, '#ff9d88');
+        this.ctx.hud?.toast(`YOU ROBBED ${carrierPhrase(c?.kind, c?.name).toUpperCase()} · ${took}`, '#ff9d88');
       }
     }
   }
 
   private banner(e: Extract<WorldEvent, { type: 'ambushEnded' }>): void {
-    const name = this.caravan(e.caravan)?.name ?? 'cart';
+    const c = this.caravan(e.caravan);
+    const name = carrierPhrase(c?.kind, c?.name);
     const hud = this.ctx.hud;
     if (!hud) return;
     if (e.robbed) {
       const goods = cargoText(e.goods);
       const lost = goods !== '' && e.coin > 0 ? `${goods} and ${e.coin} coin` : goods !== '' ? goods : `${e.coin} coin`;
-      hud.toast(`THE ${name.toUpperCase()} WAS ROBBED · lost ${lost}`, '#ff9d88');
+      hud.toast(`${name.toUpperCase()} WAS ROBBED · lost ${lost}`, '#ff9d88');
     } else if (e.repelled) {
-      hud.toast(`AMBUSH BEATEN OFF · the ${name} drives on`, '#9be7a8');
+      hud.toast(`AMBUSH BEATEN OFF · ${name} ${c && c.kind !== 'cart' ? 'goes' : 'drives'} on`, '#9be7a8');
     } else if ((e.delayed ?? 0) > 0) {
-      hud.toast(`THE ${name.toUpperCase()} WAS HARRIED · it stands shaken on the road`, '#ffb86b');
+      hud.toast(`${name.toUpperCase()} WAS HARRIED · ${c?.kind === 'peddler' ? 'the mule' : 'it'} stands shaken on the road`, '#ffb86b');
     }
   }
 
@@ -617,7 +618,7 @@ export class RoadFoes {
         f.guard = new GuardFighter(body);
       }
     }
-    ctx.hud?.toast(ambushToast(camp.kind, f.foes.length, c?.name ?? 'cart', road), '#ff9d88');
+    ctx.hud?.toast(ambushToast(camp.kind, f.foes.length, carrierPhrase(c?.kind, c?.name), road), '#ff9d88');
     ctx.audio.play('telegraph', 0.6, 0.7);
     // The camp's head-count at home is re-read on the next frame: the party is not in two places.
     this.streamTimer = 0;
@@ -1410,7 +1411,7 @@ export class RoadFoes {
       this.promptGood = good;
       this.prompt = what === 'bed'
         ? { key: 'E', text: 'Take a lot from the bed', detail: `${this.lot.qty} ${good} · ${c.name}` }
-        : { key: 'E', text: 'Take the purse', detail: c.name };
+        : { key: 'E', text: 'Take from the purse', detail: c.name };
     }
     if (!this.prompt) return;
     if (hud.prompt && hud.prompt !== this.prompt && !this.caravans.ownsPrompt(hud.prompt)) return;
