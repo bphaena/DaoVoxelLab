@@ -14,6 +14,7 @@ import type { IPrefabRegistry, Vec3i } from '../types';
 import { BlockId as B, SOLID, WALKABLE } from './blocks';
 import type { FurnishExtra, FurnishRequest } from './Furnish';
 import { getAnyPrefab } from './prefabs';
+import type { PaletteRemap } from './prefabs/palette';
 import { rotateSide, type Rotation, type SocketSide } from './prefabs/schema';
 import { isRedGround, riverX } from './RealmTerrain';
 import { RoomPlanner } from './RedstoneGorge';
@@ -142,7 +143,7 @@ class Part {
 }
 
 /** Stamp a catalog building on a local rect with its door toward local (dx, dz). */
-function stampLocal(c: Ctx, name: string, prefab: string, lx0: number, lz0: number, lx1: number, lz1: number, doorDir: Dir, remap?: (id: B, x: number, y: number, z: number) => B): StampedSite {
+function stampLocal(c: Ctx, name: string, prefab: string, lx0: number, lz0: number, lx1: number, lz1: number, doorDir: Dir, remap?: PaletteRemap): StampedSite {
   const a = c.F.at(lx0, lz0), b = c.F.at(lx1, lz1);
   const rect: RectXZ = { x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z) };
   const door = sideOf(c.F.dir(doorDir.x, doorDir.z));
