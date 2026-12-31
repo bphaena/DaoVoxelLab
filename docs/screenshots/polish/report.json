@@ -1,0 +1,23 @@
+{
+  "p10_vow_mentioned_why_offered": [
+    "[E] Talk to Forge-Matron Lei Hongyu",
+    "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
+    "them: That was me, today. What of it?",
+    "chips: Why?"
+  ],
+  "p11_why_answered": [
+    "clicked true",
+    "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
+    "them: That was me, today. What of it?",
+    "you: Why?",
+    "them: Simple enough: Emerald Hollow's buyers had beaten the price of Redstone iron down season after season.",
+    "chips: "
+  ],
+  "p12_why_after_a_tariff": [
+    "tariff set: false",
+    "you: Why?",
+    "them: Simple enough: Emerald Hollow's buyers had beaten the price of Redstone iron down season after season.",
+    "you: Why?",
+    "them: Because Emerald Hollow's buyers had beaten the price of Redstone iron down season after season."
+  ]
+}
