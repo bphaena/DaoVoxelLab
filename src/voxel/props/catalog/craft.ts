@@ -28,22 +28,23 @@ export const weaponRack = defineProp({
   id: 'weapon_rack',
   name: 'Weapon Rack',
   category: 'craft',
-  dims: { x: 14, y: 13, z: 3 },
+  dims: { x: 14, y: 11, z: 3 },
   build(g) {
-    for (const x of [0, 13]) g.box(x, 0, 0, x, 0, 2, C.TIMBER).box(x, 1, 1, x, 5, 1, C.TIMBER).set(x, 6, 1, C.GOLD);
-    g.box(1, 4, 1, 12, 4, 1, C.WALNUT).box(1, 0, 1, 12, 0, 2, C.WALNUT);
+    // Chest-high posts (1.5 with their caps); the swords stand 1.75 and the spear 2.5.
+    for (const x of [0, 13]) g.box(x, 0, 0, x, 0, 2, C.TIMBER).box(x, 1, 1, x, 4, 1, C.TIMBER).set(x, 5, 1, C.GOLD);
+    g.box(1, 3, 1, 12, 3, 1, C.WALNUT).box(1, 0, 1, 12, 0, 2, C.WALNUT);
     /** A weapon standing in the rack, listed from the ground up. */
     const stand = (x: number, tones: readonly Tone[]): void => tones.forEach((t, i) => g.set(x, 1 + i, 2, t));
     // Two jian: long straight steel, winged guard, short grip, pommel.
-    stand(2, [C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.GOLD, C.SILK_RED, C.GOLD]);
-    g.set(1, 6, 2, C.GOLD).set(3, 6, 2, C.GOLD);
-    stand(8, [C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.JADE, C.EBONY, C.JADE]);
-    g.set(7, 6, 2, C.JADE).set(9, 6, 2, C.JADE);
+    stand(2, [C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.GOLD, C.SILK_RED, C.GOLD]);
+    g.set(1, 5, 2, C.GOLD).set(3, 5, 2, C.GOLD);
+    stand(8, [C.STEEL, C.STEEL, C.STEEL, C.STEEL, C.JADE, C.EBONY, C.JADE]);
+    g.set(7, 5, 2, C.JADE).set(9, 5, 2, C.JADE);
     // Katana: straight black scabbard, small gold guard, pale grip.
-    stand(5, [C.INK, C.INK, C.INK, C.INK, C.INK, C.GOLD, C.LINEN, C.LINEN]);
+    stand(5, [C.INK, C.INK, C.INK, C.INK, C.GOLD, C.LINEN, C.LINEN]);
     // Spear: long plain shaft, steel point, red tassel hanging down one side below it.
-    stand(11, [C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.SILK_RED, C.SILK_RED, C.STEEL, C.STEEL]);
-    g.box(11, 8, 1, 11, 10, 1, C.SILK_RED);
+    stand(11, [C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.OAK, C.SILK_RED, C.SILK_RED, C.STEEL, C.STEEL]);
+    g.box(11, 6, 1, 11, 8, 1, C.SILK_RED);
   },
 });
 

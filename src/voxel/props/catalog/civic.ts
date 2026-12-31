@@ -59,25 +59,25 @@ export const noticeBoardProp = defineProp({
   id: 'notice_board_prop',
   name: 'Village Notice Board',
   category: 'civic',
-  dims: { x: 13, y: 12, z: 5 },
+  dims: { x: 13, y: 10, z: 5 },
   build(g) {
-    for (const x of [1, 11]) g.box(x, 0, 2, x, 9, 2, C.WALNUT).set(x, 0, 1, C.STONE_DARK).set(x, 0, 3, C.STONE_DARK);
+    // Eye level for a 1.8-voxel reader: the paper spans 0.5 to 1.75, the ridge tops out at 2.5.
+    for (const x of [1, 11]) g.box(x, 0, 2, x, 7, 2, C.WALNUT).set(x, 0, 1, C.STONE_DARK).set(x, 0, 3, C.STONE_DARK);
     // One dark board in a paler frame, so the paper pops.
-    g.box(2, 2, 2, 10, 8, 2, C.TIMBER).box(2, 2, 2, 10, 2, 2, C.WALNUT).box(2, 9, 2, 10, 9, 2, C.TIMBER);
+    g.box(2, 1, 2, 10, 6, 2, C.TIMBER).box(2, 1, 2, 10, 1, 2, C.WALNUT).box(2, 7, 2, 10, 7, 2, C.TIMBER);
     // Three sheets of different sizes: t = a stroke of ink, s = red seal.
-    g.mural(2, 2, 3, [
+    g.mural(2, 2, 2, [
       'ppppp..qq',
       'ptptp..qs',
       'ptptp....',
       'ppspp.www',
       '......wtw',
-      '......wtw',
     ], { p: C.PARCHMENT, w: C.RICE, q: C.PARCHMENT_SHADE, t: 0x6a5a48, s: C.SILK_RED });
     // Slate roof: two slopes and a ridge with upturned gold ends.
     const tile: Paint = (x) => (x % 2 ? C.SLATE : C.SLATE_DARK);
-    g.box(0, 9, 0, 12, 9, 1, tile).box(0, 9, 3, 12, 9, 4, tile);
-    g.box(0, 10, 1, 12, 10, 3, tile);
-    g.box(1, 11, 2, 11, 11, 2, C.SLATE_DARK).pair(0, 11, 2, C.GOLD);
+    g.box(0, 7, 0, 12, 7, 1, tile).box(0, 7, 3, 12, 7, 4, tile);
+    g.box(0, 8, 1, 12, 8, 3, tile);
+    g.box(1, 9, 2, 11, 9, 2, C.SLATE_DARK).pair(0, 9, 2, C.GOLD);
   },
 });
 
