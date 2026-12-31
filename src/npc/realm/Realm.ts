@@ -125,6 +125,11 @@ export class Realm {
     return SPEEDS[this.clock.speedIndex];
   }
 
+  /** How far into the current sim minute the clock is, 0..1 (views ease between ticks with it). */
+  get minuteFraction(): number {
+    return this.acc;
+  }
+
   /** The settlement whose law the player stands under (the sim has their purse). */
   get here(): SettlementId {
     return this.world.state.player.settlement;

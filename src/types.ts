@@ -363,8 +363,12 @@ export interface CombatTarget {
   readonly position: Vector3;
   readonly hitRadius: number;
   readonly alive: boolean;
-  /** 'monster' targets are fair game for guards; 'villager' hits by the player are crimes. */
-  readonly faction?: 'master' | 'villager' | 'monster';
+  /**
+   * 'monster' targets are fair game for guards; 'villager' hits by the player are crimes;
+   * 'caravan' is a cart, its animal and its crew on the road: they can be hit, and no guard or
+   * villager ever goes for them.
+   */
+  readonly faction?: 'master' | 'villager' | 'monster' | 'caravan';
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 

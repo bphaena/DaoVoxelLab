@@ -98,6 +98,9 @@ const EMOTE_SIZE = 0.62;
 const EMOTE_FAR = 48;
 const MAX_LAG = 0.15;
 const MOVING_SPEED = 0.25;
+/** Seated: the hips come down so the underside of the thighs is at the feet position, the legs lie forward. */
+const SEAT_DROP = -(HIP_Y - 0.1);
+const SEAT_LEG = 1.38;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -164,6 +167,7 @@ export class VillagerAvatar {
   private readonly focus = new Vector3();
   private emoteLeft = 0;
   private emoteAge = 0;
+  private seated = false;
 
   /** The joints in the shape `socketsFromHinges` takes, for gear that is hung on rather than merged in. */
   get hinges(): AvatarHinges {
@@ -303,6 +307,14 @@ export class VillagerAvatar {
     if (p) this.focus.set(p.x, p.y, p.z);
   }
 
+  /**
+   * Sit on a bench that moves (a cart's driving seat): `pose` is then the top of the seat, the
+   * body follows it exactly instead of easing after it, and the legs rest forward.
+   */
+  setSeated(on: boolean): void {
+    this.seated = on;
+  }
+
   /** Role tool visible in hand (false = empty hands). */
   setTool(has: boolean): void {
     this.hasTool = has;
@@ -344,7 +356,7 @@ export class VillagerAvatar {
     this.sinceStrike += dt;
 
     // ---- position: follow the body closely, soften 1-block step pops
-    if (!this.placed) {
+    if (!this.placed || this.seated) {
       r.set(pose.x, pose.y, pose.z);
       this.yaw = pose.yaw;
       this.placed = true;
@@ -371,7 +383,7 @@ export class VillagerAvatar {
     }
     let dYaw = yawTarget - this.yaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
-    this.yaw += dYaw * (1 - Math.exp(-12 * dt));
+    this.yaw += this.seated ? dYaw : dYaw * (1 - Math.exp(-12 * dt));
     if (!Number.isFinite(this.yaw)) this.yaw = 0;
     this.root.rotation.y = this.yaw;
 
@@ -692,6 +704,21 @@ export class VillagerAvatar {
       }
     }
 
+    // ---- on a driving bench: hips on the seat, legs out to the footboard, hands on the reins
+    if (this.seated && act !== 'ko' && act !== 'sleep') {
+      toolShown = false;
+      aim = NaN;
+      T[LIFT_Y] = SEAT_DROP + Math.sin(t * 1.7) * 0.006;
+      T[LEG_L] = SEAT_LEG;
+      T[LEG_R] = SEAT_LEG - 0.08;
+      T[ARM_LX] = 0.72 + Math.sin(t * 1.3) * 0.04;
+      T[ARM_RX] = 0.72 - Math.sin(t * 1.3) * 0.04;
+      T[ARM_LZ] = 0.1;
+      T[ARM_RZ] = -0.1;
+      T[WAIST_X] = -0.05;
+      T[WAIST_Y_] = 0;
+    }
+
     // ---- fighting (guards): overrides the arms and the weapon, keeps the legs' gait
     const ck = this.combatKind;
     if (ck !== 'none' && act !== 'ko' && act !== 'sleep') {
@@ -764,7 +791,7 @@ export class VillagerAvatar {
     const lie = Math.min(1, Math.abs(this.cur[LIFT_ROT]) / HALF_PI);
     // scale with distance (small up close, larger far away) so the name stays one legible size, then fade out
     const grow = clamp(dist / 9, 0.5, 2.4);
-    const baseY = this.plateY * (1 - 0.62 * lie) + (grow - 1) * 0.22;
+    const baseY = this.plateY * (1 - 0.62 * lie) + (grow - 1) * 0.22 + Math.min(0, this.cur[LIFT_Y]) * this.heightScale;
     let fade = dist <= PLATE_NEAR ? 1 : dist >= PLATE_FAR ? 0 : 1 - (dist - PLATE_NEAR) / (PLATE_FAR - PLATE_NEAR);
     const rp = this.root.position;
     const seen = fade > 0.01 || this.emoteLeft > 0 ? this.sight.at(rp.x, rp.y + baseY - 0.3, rp.z) : 1;

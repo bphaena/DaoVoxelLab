@@ -19,6 +19,7 @@ import { SPEEDS } from './VillageRuntime';
 import { Pickups } from './Pickups';
 import { FILTERS, buildChronicle } from './society/chronicle';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
+import { CaravanViews } from './realm/CaravanViews';
 import { SettlementView } from './realm/SettlementView';
 
 const DAWN = 5 * 60 + 30;
@@ -84,6 +85,9 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   realm.onHydrate = (t) => views[t.id]?.onHydrate();
   realm.onDehydrate = (t) => views[t.id]?.onDehydrate();
 
+  // ------------------------------------------------------------------ the caravans on the roads between them
+  const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
+
   function hereView(): SettlementView | null {
     return views[realm.here] ?? null;
   }
@@ -128,6 +132,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
         hudTimer = 0;
       } else if (e.type === 'settlementFounded') listSettlements();
     }
+    caravans.hear(events, headless);
   };
 
   // ------------------------------------------------------------------ G: one settlement, or the wilds around you
@@ -177,6 +182,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     const m = minuteOfDay(realm.world.state.minute);
     const toDusk = m >= DAWN && m < DUSK;
     realm.skipTo(toDusk ? DUSK : 6 * 60);
+    caravans.snap();
     applyClock();
     lastDay = dayOf(realm.world.state.minute);
     ctx.hud?.toast(toDusk ? 'DUSK' : `DAWN · DAY ${lastDay}`, '#ffd36b');
@@ -188,6 +194,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     voxel.resetTown();
     rerolling = false;
     realm.reroll();
+    caravans.reset();
     for (let i = views.length - 1; i >= 0; i--) {
       const v = views[i];
       if (!v) continue;
@@ -346,6 +353,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     debug: {
       realm,
       views,
+      caravans,
       view: (id: number) => views[id] ?? null,
       // The town the player is in, under the names the single-village game used.
       get runtime() {
@@ -377,6 +385,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       skip,
       skipTo(mod: number) {
         realm.skipTo(((mod % DAY) + DAY) % DAY);
+        caravans.snap();
         applyClock();
         lastDay = dayOf(realm.world.state.minute);
       },
@@ -422,10 +431,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       if (here) here.setActive(here.hydrated);
 
       for (let i = 0; i < views.length; i++) views[i]?.update(dt);
+      caravans.update(dt);
       pickups.update(dt);
       applyClock();
       if (here && here.active) here.interact(dt);
       else if (!hud.board.open) hud.prompt = null;
+      caravans.interact();
       ledgerKeys(dt);
       refreshHud(dt);
       game.modal = hud.board.open || shud.mouse;

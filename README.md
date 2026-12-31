@@ -80,7 +80,7 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any of the 17 villagers, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the Needs Board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours) — otherwise **Qi grappling hook** (quick-cast) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
 | `P` / `K` | While WANTED, beside a guard or inside the Jade Cloud Pavilion: **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
@@ -328,6 +328,19 @@ the corner, the Ledger's Chronicle, the Needs Board, the guards and the Chief's 
 the town you stand in: crossing the Border Stone moves your purse to the other town's books, and
 there it is that town's law and that town's opinion of you that count. The wilderness sites are
 still empty.
+
+Caravans travel the Trade Road in the open. Each town's cart (a covered cart behind a draft ox, its
+driver on the seat), the peddler leading a pack mule and a courier leading a horse have bodies
+while you are within about 200 voxels of them. A cart loads in its town's caravan yard in the
+morning, the bed filling a piece at a time with what the town is sending (grain and bread in sacks,
+wood in barrels, ore, iron and tools in crates), keeps to the right of the road, stands in the
+other town's yard while it trades and comes home to unload (in Redstone Gorge's street the carts
+line up down the middle and pack animals stand along the side). `E` beside a driver asks where they
+are bound and what they carry. A crater or a wall in the road ahead stops a cart: mend the road and
+it rolls on, or after two hours the crew lay planks over the break themselves (the road is
+repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
+take them for enemies; for a few days after a cart is robbed a Road Guard walks beside it.
+
 Every building, wall, tree and street tile registers its original voxel map as a **prefab blueprint**,
 which is what makes ghost-voxel repair and one-key town reset possible.
 

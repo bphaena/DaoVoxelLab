@@ -7,7 +7,8 @@
  * e.g. node scripts/realm-shots.cjs http://localhost:5173 docs/screenshots/realm
  *
  * Every scene is a free camera posed from the generated manifest (`ctx.voxel.realm`), with the
- * simulation paused; night scenes skip the village clock to after dusk.
+ * simulation paused; night scenes skip the village clock to after dusk. The caravan scenes
+ * (r50 on) follow one cart from its yard to the other town's, so they run in order.
  */
 const { chromium } = require('playwright');
 const path = require('path');
@@ -97,6 +98,48 @@ const HELPERS = () => {
       }
     },
     ledger(tab) { H.eyes(); dbg.ledger(tab); __dao.advance(1.2); return `tab ${tab}`; },
+    // ---- caravans: the sim drives them, so a scene waits for the sim and rides along
+    /** A town's own cart (the realm's caravan, not its body). */
+    cartOf(town) { return dbg.realm.world.state.caravans.find((c) => c.kind === 'cart' && c.home === town.id); },
+    peddler() { return dbg.realm.world.state.caravans.find((c) => c.kind === 'peddler'); },
+    /** A caravan's body, when the player is near enough for it to have one. */
+    body(c) { return c ? dbg.caravans.view(c.id) : null; },
+    lots(c) { return Object.values(c.cargo).reduce((a, b) => a + b, 0); },
+    brief(c) { return `${c.name}: ${c.phase} at ${c.s.toFixed(0)}, ${Object.entries(c.cargo).filter(([, n]) => n > 0).map(([g, n]) => `${n} ${g}`).join(', ') || 'empty'}`; },
+    /** The road cell `back` voxels behind a travelling caravan (where the player walks to keep it embodied). */
+    behind(c, back = 7) {
+      const road = realm.road, dir = (c.phase === 'outbound') === (c.dest === road.road.b) ? 1 : -1;
+      return road.centre[Math.max(0, Math.min(road.centre.length - 1, Math.round(c.s - dir * back)))];
+    },
+    /** Walk the player along behind a caravan, the game running at speed index `sp`, until `done(c)`. */
+    ride(c, done, sp = 3, max = 4000) {
+      for (let i = 0; i < max && !done(c); i++) {
+        const cell = H.behind(c);
+        ctx.player.teleport(V(cell.x + 0.5, cell.y + 0.05, cell.z + 0.5), 0, 0);
+        dbg.setSpeed(sp);
+        for (let k = 0; k < 6 && !done(c); k++) __dao.advance(1 / 30);
+      }
+      dbg.setSpeed(1);
+      __dao.advance(0.05);
+      return done(c);
+    },
+    /** Frame a body from its own heading: `ahead` and `side` (right) of it, `up` above; look `lead` ahead of it. */
+    frame(v, ahead, side, up, lead = 0, ty = 1) {
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = -fz, rz = fx;
+      return H.cam(V(v.x + fx * ahead + rx * side, v.y + up, v.z + fz * ahead + rz * side), V(v.x + fx * lead, v.y + ty, v.z + fz * lead));
+    },
+    /** Stand in a town's caravan yard on mornings until its cart is loading something (it may first go out empty, to buy). */
+    loadingDay(town, days = 14) {
+      const c = H.cartOf(town), yard = town.caravanYard.arrive, trade = dbg.realm.world.state.trade;
+      for (let d = 0; d < days; d++) {
+        H.eyes();
+        H.stand({ x: yard.x + 7, y: yard.y, z: yard.z + 4 }, 0);
+        H.time(trade.loadAt - 3);
+        H.run(2.5);
+        if (c.phase === 'loading' && H.lots(c) > 0 && H.body(c)) return c;
+      }
+      return null;
+    },
   };
   window.H = H;
 };
@@ -149,6 +192,105 @@ const SCENES = {
   r40_ledger_caravans_and_region: () => H.ledger(2),
   r41_ledger_chronicle: () => { const out = H.ledger(3); return out; },
   r42_border_stone_crossing: () => { if (__dao.ctx.village.hud.ledgerOpen) H.key('KeyL'); const w = H.waypoint('Border Stone'); H.stand({ x: w.cell.x - 14, y: w.cell.y + 1, z: w.cell.z }, Math.PI / 2); H.stand({ x: w.cell.x + 14, y: w.cell.y + 1, z: w.cell.z }, Math.PI / 2); H.holdToasts(); return __dao.ctx.village.hud.settlement; },
+  // ---- caravans in 3D. These run in order: one cart is followed from its yard to the other town's.
+  r50_cart_loading_in_emerald_yard: () => {
+    const c = H.loadingDay(H.town('Emerald Hollow'));
+    if (!c) return null;
+    H.holdToasts();
+    H.run(9);
+    return [H.frame(H.body(c), -4.5, 5.5, 2.4, 0), H.brief(c), `${H.body(c).cart.rig.cargoCount} on the bed`];
+  },
+  r51_hail_the_driver: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), v = H.body(c);
+    if (!v || !v.standing) return null;
+    H.eyes();
+    const p = v.driver.pose;
+    __dao.ctx.player.teleport(H.V(p.x - 2.3, v.y, p.z - 0.6), -Math.PI / 2, 0.02);
+    __dao.advance(0.3);
+    H.key('KeyE');
+    __dao.advance(0.15);
+    return __dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`);
+  },
+  r52_cart_on_the_trade_road: () => {
+    const c = H.cartOf(H.town('Emerald Hollow'));
+    if (c.phase !== 'loading' && c.phase !== 'outbound') return null;
+    if (!H.ride(c, (x) => x.phase === 'outbound' && x.s > 74, 2) || !H.body(c)) return null;
+    return [H.frame(H.body(c), 7, 3.4, 2.1, 0), H.brief(c)];
+  },
+  r53_cart_stopped_by_a_crater: () => {
+    const c = H.cartOf(H.town('Emerald Hollow'));
+    // Past the Border Stone, in nobody's town: a rocket crater in the road ahead of the cart.
+    const cells = H.realm.road.centre, stone = H.waypoint('Border Stone');
+    let from = Math.ceil(stone ? stone.s : 0) + 8;
+    const level = (i) => { for (let k = -4; k <= 26; k++) if (!cells[i + k] || cells[i + k].y !== cells[i].y) return false; return true; };
+    while (from < cells.length - 60 && !level(from)) from++;
+    if (c.phase !== 'outbound' || c.s > from || !level(from) || !H.ride(c, (x) => x.s > from, 3)) return null;
+    const at = cells[Math.round(c.s) + 22];
+    __dao.ctx.voxel.explode(H.V(at.x + 0.5, at.y - 0.5, at.z + 0.5), 4);
+    if (!H.ride(c, (x) => x.blocked, 1, 600) || !H.body(c)) return null;
+    H.run(0.4);
+    H.holdToasts();
+    H.run(0.8);
+    return [H.frame(H.body(c), -8, 1.5, 8, 9, 0), H.brief(c), `blocked ${c.blockedMin} min`];
+  },
+  r54_crew_lay_planks_and_drive_on: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), views = H.dbg.caravans;
+    if (!c.blocked || !H.body(c)) return null;
+    const before = views.stats.planks;
+    // The realm holds a blocked cart for two hours at most; then it goes through, and its crew mend the road.
+    for (let i = 0; i < 600 && views.stats.planks === before; i++) { H.dbg.setSpeed(4); __dao.advance(0.2); }
+    H.dbg.setSpeed(1);
+    __dao.advance(0.05);
+    if (views.stats.planks === before || !H.body(c)) return null;
+    H.run(0.4);
+    H.holdToasts();
+    return [H.frame(H.body(c), -8, 1.5, 8, 9, 0), H.brief(c)];
+  },
+  r55_cart_on_serpent_bridge: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), bridge = H.realm.road.bridge;
+    if (c.phase !== 'outbound' || !bridge || !H.ride(c, (x) => x.s > (bridge.s0 + bridge.s1) / 2, 3) || !H.body(c)) return null;
+    return [H.frame(H.body(c), 7.5, 0.9, 1.9, 0), H.brief(c)];
+  },
+  r56_cart_arriving_at_gorge_mouth: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), w = H.waypoint('Gorge Mouth');
+    if (c.phase !== 'outbound' || !w || !H.ride(c, (x) => x.s > w.s + 9, 3) || !H.body(c)) return null;
+    return [H.frame(H.body(c), 6.5, -2.4, 2.0, 0), H.brief(c)];
+  },
+  r57_cart_in_redstone_yard: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), t = H.town('Redstone Gorge');
+    if (c.phase !== 'outbound' || !t) return null;
+    const yard = t.caravanYard.arrive;
+    H.stand({ x: yard.x - 4, y: yard.y, z: yard.z - 2 }, 0);
+    for (let i = 0; i < 3000; i++) {
+      __dao.advance(1 / 30);
+      const v = H.body(c);
+      if (v && c.phase === 'trading' && v.standing && Math.abs(v.speed) < 0.01 && Math.abs(v.turn) < 0.01) break;
+    }
+    if (c.phase !== 'trading' || !H.body(c)) return null;
+    H.run(10);
+    return [H.frame(H.body(c), 5.5, -4.2, 2.6, 0), H.brief(c), `${H.body(c).cart.rig.cargoCount} on the bed`];
+  },
+  r58_peddler_and_mule: () => {
+    const c = H.peddler();
+    if (!c) return null;
+    // Wherever the realm has the peddler: in a yard, or on the road.
+    const road = H.realm.road, cell = c.phase === 'outbound' ? H.behind(c, 5) : road.centre[Math.max(0, Math.min(road.centre.length - 1, Math.round(c.s)))];
+    const yard = H.realm.settlements[c.home].caravanYard.arrive;
+    H.stand(c.phase === 'outbound' ? cell : { x: yard.x - 3, y: yard.y, z: yard.z - 3 }, 0);
+    H.run(1.5);
+    const v = H.body(c);
+    return v ? [H.frame(v, 3.6, 2.6, 1.7, 0, 0.9), H.brief(c)] : null;
+  },
+  r59_road_guard_beside_the_cart: () => {
+    // The realm details a guard to a cart for a few days after it is robbed; this scene sets that flag to see him.
+    const c = H.cartOf(H.town('Emerald Hollow'));
+    if (c.phase !== 'trading') return null;
+    c.escort = 1;
+    const t = H.town('Redstone Gorge'), yard = t.caravanYard.arrive;
+    H.stand({ x: yard.x - 14, y: yard.y, z: yard.z - 1 }, 0);
+    if (!H.ride(c, (x) => x.phase === 'inbound' && x.s < H.realm.road.road.length - 60, 2) || !H.body(c)) return null;
+    return [H.frame(H.body(c), 6.5, -3.4, 2.2, 0), H.brief(c), `escort ${!!H.body(c).escort}`];
+  },
 };
 
 (async () => {
