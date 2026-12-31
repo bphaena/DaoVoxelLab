@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BELL, BellSchedule, bellVolume, raidOutcome, raidSettledLine, raidSettledToast } from '../src/npc/alarmMath';
 import { alarmWord, pointerCaption, skipHint } from '../src/ui/alarmText';
-import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, compassPoint, edgeSpot, headingOf, stripSpot, wrapAngle, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from '../src/ui/compassMath';
+import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, compassPoint, edgeSpot, headingOf, spotFloor, stripSpot, wrapAngle, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from '../src/ui/compassMath';
 
 const DEG = Math.PI / 180;
 const spot = (): StripSpot => ({ x: 0, pinned: 0 });
@@ -120,6 +120,41 @@ describe('alarm pointer: on the target when in view, on the screen edge when not
         }
       }
     }
+  });
+});
+
+describe('alarm pointer: a marker on its target stays clear of the compass', () => {
+  // 720p: the strip is 340 wide at the top centre and prints the alarm's name under itself, down to y = 114.
+  const CENTRE = 640, HALF = 225, RAMP = 40, HIGH = 90, LOW = 149;
+  const floor = (x: number): number => spotFloor(x, CENTRE, HALF, RAMP, HIGH, LOW);
+  // The marker's caption hangs from 31 to 16 above its point.
+  const captionTop = (x: number, y: number): number => Math.max(floor(x), y) - 31;
+
+  it('drops below the strip and its caption when the target is dead ahead', () => {
+    expect(floor(CENTRE)).toBe(LOW);
+    expect(captionTop(CENTRE, 60)).toBeGreaterThan(114);
+  });
+  it('holds that line under the whole strip, on both sides', () => {
+    for (let x = CENTRE - HALF; x <= CENTRE + HALF; x += 25) expect(floor(x)).toBe(LOW);
+  });
+  it('keeps the ordinary top of the view away from the strip', () => {
+    expect(floor(CENTRE - HALF - RAMP)).toBe(HIGH);
+    expect(floor(CENTRE + HALF + RAMP + 200)).toBe(HIGH);
+    expect(floor(40)).toBe(HIGH);
+  });
+  it('slides between the two rather than jumping as the player turns', () => {
+    let last = floor(CENTRE + HALF);
+    for (let x = CENTRE + HALF + 1; x <= CENTRE + HALF + RAMP; x++) {
+      const f = floor(x);
+      expect(f).toBeLessThanOrEqual(last);
+      expect(last - f).toBeLessThan(2);
+      last = f;
+    }
+    expect(floor(CENTRE + HALF + RAMP / 2)).toBeCloseTo((HIGH + LOW) / 2);
+    expect(floor(CENTRE - HALF - RAMP / 2)).toBeCloseTo((HIGH + LOW) / 2);
+  });
+  it('never lifts a marker that is already lower', () => {
+    expect(Math.max(floor(CENTRE), 300)).toBe(300);
   });
 });
 

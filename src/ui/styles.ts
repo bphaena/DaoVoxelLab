@@ -165,7 +165,8 @@ const CSS = /* css */ `
 .dv-repair-bar>i{position:absolute;inset:0;transform-origin:0 50%;background:linear-gradient(90deg,var(--verm),var(--gold));transition:transform .18s ease-out}
 .dv-repair-hint{font-size:10px;color:var(--dim);text-align:center}
 .dv-toasts{display:flex;flex-direction:column;align-items:center;gap:5px}
-.dv-toast{--c:var(--txt);padding:5px 20px 5px 22px;font-size:14px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;white-space:nowrap;color:var(--c);
+.dv-toast{--c:var(--txt);padding:5px 20px 5px 22px;font-size:14px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;white-space:normal;color:var(--c);
+  max-width:640px;box-sizing:border-box;text-align:center;text-wrap:balance;
   background:rgba(10,12,18,.74);border-left:2px solid var(--c);border-right:2px solid var(--c);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(255,255,255,.14),0 2px 10px rgba(0,0,0,.28);
   animation:dv-toast 1.6s cubic-bezier(.2,.8,.2,1) forwards}
@@ -365,8 +366,8 @@ const CSS = /* css */ `
 .dv-ledger-fed{display:block;width:44px;height:5px;border-radius:2px;background:rgba(255,255,255,.14);position:relative;overflow:hidden;--f:1}
 .dv-ledger-fed::after{content:"";position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(var(--f));background:#9be7a8}
 .dv-ledger-fed.is-low::after{background:var(--verm)}
-.dv-ledger-coin{display:flex;justify-content:space-between;padding:2px 4px;font-size:11.5px;border-top:1px solid rgba(255,255,255,.07)}
-.dv-ledger-coin b{color:var(--gold)}
+.dv-ledger-coin{display:flex;justify-content:space-between;gap:12px;padding:2px 4px;font-size:11.5px;border-top:1px solid rgba(255,255,255,.07)}
+.dv-ledger-coin b{color:var(--gold);text-align:right}
 .dv-ledger-coin.is-you span{color:var(--qi)}
 .dv-ledger-coin.is-total{font-weight:800;border-top:1px solid var(--line)}
 .dv-ledger-coin.is-bad b{color:#ff8a73}
@@ -500,7 +501,7 @@ const CSS = /* css */ `
 .dv-chron{display:none;gap:16px;margin-top:4px}
 .dv-chron.is-on{display:flex}
 .dv-chron-main{flex:1;min-width:0}
-.dv-chron-col{width:300px;flex:none;min-width:0}
+.dv-chron-col{width:300px;flex:none;min-width:0;max-height:552px;overflow:hidden}
 .dv-chron-col:last-child{width:340px}
 .dv-chron-filters{display:flex;align-items:center;gap:5px;margin:8px 0 5px}
 .dv-chron-filter{padding:2px 9px;border-radius:10px;font-size:10.5px;font-weight:700;color:var(--dim);border:1px solid rgba(255,255,255,.16)}

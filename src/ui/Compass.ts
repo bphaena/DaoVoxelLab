@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import type { CompassMarker, GameContext, VillageAlert } from '../types';
 import { alarmWord, pointerCaption } from './alarmText';
-import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, edgeSpot, headingOf, stripSpot, type EdgeInsets, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from './compassMath';
+import { MARKER_RANK, STRIP_HALF_ARC, arrangeMarkers, bearingTo, edgeSpot, headingOf, spotFloor, stripSpot, type EdgeInsets, type EdgeSpot, type MarkerLayout, type MarkerSlot, type StripSpot } from './compassMath';
 import { el } from './dom';
 import { LABEL_RULES, labelWorldHeight } from './labelMath';
 import { NEAR_DEPTH, toCameraSpace } from './project';
@@ -142,6 +142,8 @@ export class Compass {
 /** Screen space the pointer keeps clear, in HUD pixels: the loose one decides "in view", the safe one holds the arrow. */
 const IN_VIEW: EdgeInsets = { left: 36, right: 36, top: 104, bottom: 96 };
 const SAFE: EdgeInsets = { left: 56, right: 56, top: 132, bottom: 132 };
+/** Where a marker on its target gives way to the compass, in HUD pixels: half the strip plus half a caption, and the line under the strip's own caption. */
+const SPOT_CLEAR = { half: 225, ramp: 40, low: 149 };
 
 export class AlarmPointer {
   private readonly root: HTMLElement;
@@ -223,7 +225,8 @@ export class AlarmPointer {
     if (s.onScreen) {
       mode = 'is-spot';
       caption = pointerCaption(alarmWord(alert.kind), distance);
-      y = Math.max(this.loose.top - 14 * k, y);
+      // Dead ahead and high, the marker would sit on the compass and overprint the name the strip gives the alarm: hold it below both.
+      y = Math.max(spotFloor(s.x, this.width / 2, SPOT_CLEAR.half * k, SPOT_CLEAR.ramp * k, this.loose.top - 14 * k, SPOT_CLEAR.low * k), y);
     } else {
       s = edgeSpot(cx, cy, cz, tan, camera.aspect, this.width, this.height, this.safe, this.spot);
       y = s.y;

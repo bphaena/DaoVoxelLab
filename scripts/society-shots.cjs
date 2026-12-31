@@ -159,6 +159,8 @@ const HELPERS = () => {
       return removed.length;
     },
     chronicle(n = 5) { return H.soc.debug.bridge().social.chronicle.slice(-n).map((e) => e.text); },
+    /** Turn the open Ledger to its Chronicle & Web tab, which sits after the towns' books and the region. */
+    chronTab(filter) { ctx.village.debug.ledger(ctx.village.hud.ledgerTabs.findIndex((t) => t.kind === 'chronicle'), filter); },
   });
 };
 
@@ -216,7 +218,7 @@ const GROUPS = [
         return { ...t, actions: H.hud.talk.actions.map((a) => `${a.label}${a.enabled ? '' : ' (off)'}`) };
       },
       's15-job-board-from-the-dialog': () => {
-        const ok = H.click('.dv-talk', 'Village jobs');
+        const ok = H.click('.dv-talk', 'Town jobs');
         return { ok, board: __dao.ctx.village.hud.board.open, title: __dao.ctx.village.hud.board.title };
       },
       's16-blacksmith-temper-and-donate': () => {
@@ -271,7 +273,7 @@ const GROUPS = [
         __dao.advance(8);
         __dao.ctx.player.teleport(H.V(128.5, 9, 150.5), 0, 0);
         H.key('KeyL');
-        H.soc.debug.setTab(1, 2);
+        H.chronTab(2);
         __dao.advance(0.2);
         return { tab: H.hud.ledgerTab, lines: H.hud.chronicle.lines.length, bonds: H.hud.chronicle.bonds.length, rumors: H.hud.chronicle.rumors.length };
       },
@@ -298,7 +300,7 @@ const GROUPS = [
         H.eyes();
         __dao.advance(1.5);
         H.key('KeyL');
-        H.soc.debug.setTab(1, 1);
+        H.chronTab(1);
         __dao.advance(0.2);
         return { heat: H.S.crime.heat, level: H.S.crime.level, chronicle: H.chronicle(4) };
       },
@@ -408,7 +410,7 @@ const GROUPS = [
         H.eyes();
         __dao.ctx.player.teleport(H.V(128.5, 9, 150.5), 0, 0);
         H.key('KeyL');
-        H.soc.debug.setTab(1, 0);
+        H.chronTab(0);
         __dao.advance(0.2);
         return { lines: H.hud.chronicle.lines.slice(0, 4).map((l) => l.text), court: H.hud.chronicle.court };
       },
@@ -442,7 +444,7 @@ const GROUPS = [
         const t = H.until(() => !H.S.office.election, 900, 4);
         __dao.advance(0.5);
         H.key('KeyL');
-        H.soc.debug.setTab(1, 2);
+        H.chronTab(2);
         __dao.advance(0.2);
         return { t, holder: H.S.office.holder, seat: H.hud.chronicle.seat, chronicle: H.chronicle(3) };
       },

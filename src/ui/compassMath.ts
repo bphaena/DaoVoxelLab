@@ -54,6 +54,19 @@ export function stripSpot(bearing: number, heading: number, halfWidth: number, o
   return out;
 }
 
+/**
+ * How high a marker drawn on its target may sit at screen `x`. Under the compass strip (within
+ * `half` of `centre`) it stays at `low`, below the strip and the name the strip prints under an
+ * alarm; `ramp` further out it is back at `high`, the ordinary top of the view, and it slides
+ * between the two so the marker does not jump as the player turns. Screen y grows downward.
+ */
+export function spotFloor(x: number, centre: number, half: number, ramp: number, high: number, low: number): number {
+  const d = Math.abs(x - centre);
+  if (d <= half) return low;
+  if (d >= half + ramp) return high;
+  return low + ((high - low) * (d - half)) / ramp;
+}
+
 /** Who keeps a place on the strip when two markers share a bearing: the lower number wins. */
 export const MARKER_RANK: Readonly<Record<'alarm' | 'escort' | 'contract' | 'town', number>> = { alarm: 0, escort: 1, contract: 2, town: 3 };
 
