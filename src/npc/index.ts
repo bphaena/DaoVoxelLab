@@ -101,6 +101,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
   // ...and the camps beside them: garrisons, live ambushes, the player's own hand on a cart.
   const foes = new RoadFoes({ ctx, realm, caravans, hud, society: shud });
+  // Every body the realm can show is built once now, so none of them is a slow frame on the road.
+  for (const v of views) v?.prewarm();
+  caravans.prewarm();
+  foes.prewarm();
 
   function hereView(): SettlementView | null {
     return views[realm.here] ?? null;

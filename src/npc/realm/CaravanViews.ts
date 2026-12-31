@@ -465,6 +465,28 @@ export class CaravanViews {
 
   // ------------------------------------------------------------------ bodies
 
+  /**
+   * Build every rig and crew look once while the game loads. Their geometry is cached for the
+   * life of the app, so the first cart to come into range costs no frame.
+   */
+  prewarm(): void {
+    const mat = this.material;
+    new EntityActor('merchant_cart', { material: mat, faction: 'caravan', centreY: 1.0, hitRadius: 1.25 });
+    for (const kind of Object.keys(ANIMAL) as Caravan['kind'][]) {
+      const spec = ANIMAL[kind];
+      new EntityActor(spec.entity, { material: mat, gear: spec.gear, faction: 'caravan', centreY: spec.centreY, hitRadius: spec.radius });
+    }
+    const caravans = this.realm.world.state.caravans;
+    for (let i = 0; i < caravans.length; i++) new VillagerAvatar(this.driverLook(caravans[i])).dispose();
+  }
+
+  private driverLook(c: Caravan): AvatarLook & { title: string } {
+    return {
+      id: 9000 + c.id * 4, name: c.name, role: 'farmer', title: CREW_TITLE[c.kind], town: this.townName(c.home),
+      outfit: { wear: [{ id: 'bamboo_douli' }, { id: 'peasant_linen' }] },
+    };
+  }
+
   private embody(c: Caravan, index: number, track: RoadTrack): void {
     const ctx = this.ctx, v = new CaravanView(c.id, index, c.kind);
     v.track = track;
@@ -477,11 +499,7 @@ export class CaravanViews {
     v.animal = new EntityActor(spec.entity, { material: mat, gear: spec.gear, faction: 'caravan', centreY: spec.centreY, hitRadius: spec.radius });
     v.animal.onHit = (_a, amount, info) => this.struck(v, 'animal', amount, info);
     v.animal.spawn(ctx.scene, ctx.combat);
-    const home = this.townName(c.home);
-    v.driver = new CrewMember({
-      id: 9000 + c.id * 4, name: c.name, role: 'farmer', title: CREW_TITLE[c.kind], town: home,
-      outfit: { wear: [{ id: 'bamboo_douli' }, { id: 'peasant_linen' }] },
-    }, ctx);
+    v.driver = new CrewMember(this.driverLook(c), ctx);
     v.driver.avatar.setTool(false);
     v.driver.avatar.setSeated(c.kind === 'cart');
     v.driver.onHit = (amount, info) => this.struck(v, 'driver', amount, info);

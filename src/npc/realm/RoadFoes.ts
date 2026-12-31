@@ -378,6 +378,14 @@ export class RoadFoes {
 
   // ------------------------------------------------------------------ bodies
 
+  /** Build one rig of every foe kind while the game loads: the geometry is cached, so a party coming into range costs no frame. */
+  prewarm(): void {
+    for (const kind of Object.keys(FOES) as FoeKind[]) {
+      const st = FOES[kind];
+      new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });
+    }
+  }
+
   private spawn(kind: FoeKind, camp: number, site: WildSite | null, cell: Cell): RoadFoe {
     const st = FOES[kind], ctx = this.ctx;
     const actor = new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });

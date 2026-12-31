@@ -35,7 +35,7 @@ import { RaidAlerts } from '../RaidAlerts';
 import type { Realm, RealmTown } from './Realm';
 
 const HEAR = 42;
-const AVATARS_PER_FRAME = 4;
+const AVATARS_PER_FRAME = 2;
 const CARRY_ORDER: readonly Good[] = ['grain', 'bread', 'wood', 'ore', 'iron', 'tools', 'shards'];
 /** Roles whose tool comes from the smithy and can be missing (sim `usesTools`); everyone else always has theirs. */
 const TOOL_ROLES = new Set(['farmer', 'woodcutter', 'miner', 'builder']);
@@ -214,6 +214,19 @@ export class SettlementView {
   }
 
   // ------------------------------------------------------------------ avatars
+
+  /**
+   * Dress every villager once while the game loads. The dressed geometry is cached per look, so
+   * a town that gets its bodies later builds them from the cache and costs no frame.
+   */
+  prewarm(): void {
+    // From the sim's own list: a town without bodies has no actors yet.
+    const sim = this.runtime.sim, V = sim.state.villagers;
+    for (let i = 0; i < V.length; i++) {
+      const v = V[i];
+      new VillagerAvatar({ id: v.id + this.id * 101, name: v.name, role: v.role, town: sim.name }).dispose();
+    }
+  }
 
   private buildAvatars(): void {
     const runtime = this.runtime, V = runtime.sim.state.villagers;
