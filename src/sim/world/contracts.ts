@@ -285,7 +285,7 @@ function postFor(core: WorldCore, s: SettlementId): void {
     } else if (camp.kind === 'boar') {
       post(core, s, {
         kind: 'hunt', title: 'Hunt Spirit Boar', camp: camp.id, target: 'boar',
-        detail: `Bring down the spirit boar of ${camp.name}; it has been at the carts on the ${road.name}.`,
+        detail: `Bring down the spirit boar of ${camp.name}, a short trail off the ${road.name}.`,
         deadline: now + r.deadlineMin.hunt,
       });
     }

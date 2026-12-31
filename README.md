@@ -91,7 +91,7 @@ Requires Node 20+.
 | `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods that belong to no delivery), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
 | `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
-| `P` / `K` | While WANTED, beside a guard or inside the Jade Cloud Pavilion: **pay the fine** / **surrender**. In the cell `P` pays your way out |
+| `P` / `K` | While WANTED, beside a guard or inside the town's hall (the Jade Cloud Pavilion, Red Anvil Hall): **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
 | `1`–`5` / scroll | Hotbar |
 | `LMB` | Use the active slot |

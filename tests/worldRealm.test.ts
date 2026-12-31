@@ -1378,7 +1378,7 @@ describe('realm: contracts (plan 6.11)', () => {
     expect(bandits).toMatchObject({ reward: C.reward.clear, camp: campNamed(w, 'Broken Axle Camp').id, detail: 'Break up Broken Axle Camp beside the Trade Road. What they took goes back to its owners.' });
     expect(bandits.poster).toBe(campJurisdiction(coreOf(w), campNamed(w, 'Broken Axle Camp')));
     expect(bandits.deadline).toBe(w.state.minute - 1 + C.deadlineMin.clear);
-    expect(boar).toMatchObject({ reward: C.reward.hunt, target: 'boar', detail: 'Bring down the spirit boar of Boar Thicket; it has been at the carts on the Trade Road.' });
+    expect(boar).toMatchObject({ reward: C.reward.hunt, target: 'boar', detail: 'Bring down the spirit boar of Boar Thicket, a short trail off the Trade Road.' });
     for (const k of [bandits, cult, boar]) {
       standIn(w, k.poster);
       expect(w.acceptContract(k.id)).toEqual({ ok: true, reason: '' });
