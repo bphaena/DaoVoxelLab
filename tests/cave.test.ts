@@ -11,7 +11,7 @@ import {
 import type { SimEvent, VillageSim } from '../src/sim';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
-  guardianGoalY, guardianLanding, guardianPitted, type GuardianArena, type GuardianEscapeInput, type GuardianProgress,
+  guardianGoalY, guardianLanding, guardianLeapLift, guardianPitted, type GuardianArena, type GuardianEscapeInput, type GuardianProgress,
   type GuardianState, type Sense,
 } from '../src/npc/monsters/brains';
 import { NpcBody } from '../src/npc/NpcBody';
@@ -512,6 +512,63 @@ describe('Stone Guardian crater-leap', () => {
     expect(guardianPitted(body.position.x, body.position.y, body.position.z, ARENA)).toBe(false);
     expect(t.world.revision).toBe(revision);
     expect(worldHash(t.world)).toBe(before);
+  });
+
+  it('out of a deep shaft the leap is drawn up the hole and over the rim, not through the rock', () => {
+    // A rocket crater is drawn exactly as the body's own hop arc: nothing added.
+    for (const across of [0, 0.2, 0.5, 0.9, 1]) {
+      expect(guardianLeapLift(GUARDIAN.leapArcDepth, across)).toBe(0);
+      expect(guardianLeapLift(2, across)).toBe(0);
+      expect(guardianLeapLift(-4, across)).toBe(0); // a leap down off its dais
+    }
+    // Deeper: take-off and landing stay put, and the rest is only ever lifted.
+    expect(guardianLeapLift(12, 0)).toBe(0);
+    expect(guardianLeapLift(12, 1)).toBeCloseTo(0, 9);
+    for (let across = 0; across <= 1.0001; across += 0.05) expect(guardianLeapLift(12, across)).toBeGreaterThanOrEqual(0);
+
+    // A shaft 12 deep in the arena floor, three voxels across each way, and the real hop out of it.
+    const arena: GuardianArena = { ...ARENA, y: 20 };
+    const world = new VoxelWorld(64, 48, 64);
+    world.fill(0, 0, 0, 63, arena.y - 1, 63, BlockId.Stone);
+    const depth = 12, shaft = { x: 28, z: 30 };
+    for (let y = arena.y - depth; y < arena.y; y++) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+      if (Math.hypot(dx, dz) <= 3) world.setBlock(shaft.x + dx, y, shaft.z + dz, BlockId.Air);
+    }
+    const standable = (x: number, y: number, z: number): boolean => isStandable(world, x, y, z);
+    const paths = new PathService(world, { expansionsPerUpdate: 4000 });
+    const body = new NpcBody(world, paths, { speed: GUARDIAN.speed });
+    body.placeAt({ x: shaft.x, y: arena.y - depth, z: shaft.z });
+    for (let i = 0; i < 30; i++) body.update(DT);
+    expect(body.position.y).toBeCloseTo(arena.y - depth, 3);
+    const from = { x: body.position.x, y: body.position.y, z: body.position.z };
+    const cell = guardianLanding(arena, from, { x: from.x + 9, z: from.z }, standable)!;
+    body.hopTo(cell, GUARDIAN.leapSeconds);
+    const rise = body.position.y - from.y, span = Math.hypot(body.position.x - from.x, body.position.z - from.z);
+    expect(rise).toBeCloseTo(depth, 3);
+    expect(span).toBeGreaterThanOrEqual(GUARDIAN.leapMin);
+    // Three probes up the middle of the figure, as drawn: how many frames have one inside rock?
+    const inRock = (x: number, y: number, z: number): boolean => [0.6, 1.6, 2.6].some((h) => world.isSolid(Math.floor(x), Math.floor(y + h), Math.floor(z)));
+    let plain = 0, lifted = 0, frames = 0, top = -Infinity, last = from.y;
+    while (body.hopping) {
+      const rp = body.renderPosition;
+      const y = rp.y + guardianLeapLift(rise, 1 - Math.hypot(rp.x - body.position.x, rp.z - body.position.z) / span);
+      if (inRock(rp.x, rp.y, rp.z)) plain++;
+      if (inRock(rp.x, y, rp.z)) lifted++;
+      // One continuous flight: a fast launch (12 voxels up in a third of the leap), never a jump cut.
+      expect(Math.abs(y - last)).toBeLessThan(1.5);
+      last = y;
+      top = Math.max(top, y);
+      frames++;
+      body.update(DT);
+    }
+    expect(frames).toBeGreaterThan(30);
+    expect(plain, 'control: the bare hop arc cuts through the rim').toBeGreaterThanOrEqual(3);
+    expect(lifted).toBe(0);
+    // It clears the floor, and does not fly off into the hall's roof to do it.
+    expect(top).toBeGreaterThan(arena.y + 0.5);
+    expect(top).toBeLessThan(arena.y + 5);
+    expect(body.position.y).toBeCloseTo(arena.y, 3);
+    expect(body.renderPosition.y).toBeCloseTo(arena.y, 3);
   });
 
   it('the live leap and its landing never call a voxel-removing function', () => {

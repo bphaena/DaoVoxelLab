@@ -30,6 +30,8 @@ export const GUARDIAN = {
   // Crater-leap (`guardianEscape`): how it gets itself out of a rocket crater in its arena.
   pitDepth: 1.5, stallSeconds: 2.5, stallMove: 1, stallCloser: 0.5,
   leapTelegraph: 0.9, leapSeconds: 0.7, leapRadius: 5, leapCooldown: 4, leapMin: 3, leapBias: 0.5,
+  // Drawing a leap out of a pit deeper than `leapArcDepth` (`guardianLeapLift`).
+  leapArcDepth: 3, leapClimb: 0.35,
 } as const;
 
 /** What a body perceives this frame. */
@@ -644,4 +646,20 @@ export function guardianLanding(
       best = { x, y: arena.y, z };
     }
   return best;
+}
+
+/**
+ * Extra height to DRAW a crater-leap at, on top of the body's hop arc (`NpcBody.renderPosition`).
+ * That arc ramps straight from take-off to landing, which is right for a rocket crater but, out
+ * of a pit deeper than `leapArcDepth`, runs through the rock under the rim. The depth beyond
+ * `leapArcDepth` is climbed in the first `leapClimb` of the way across instead, so the Guardian
+ * comes up out of the hole before it travels. `rise` = landing height minus take-off height,
+ * `across` = 0..1 of the horizontal way. Zero at both ends: take-off and landing do not move.
+ */
+export function guardianLeapLift(rise: number, across: number): number {
+  const extra = rise - GUARDIAN.leapArcDepth;
+  if (!(extra > 0)) return 0;
+  const s = Math.min(1, Math.max(0, across));
+  const left = 1 - Math.min(1, s / GUARDIAN.leapClimb);
+  return extra * (1 - left * left - s);
 }

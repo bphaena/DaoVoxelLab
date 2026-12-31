@@ -18,7 +18,7 @@ import type { Pickups } from '../Pickups';
 import type { CaveManifest } from '../../voxel/CaveGenerator';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
-  guardianGoalY, guardianLanding, type GuardianEscapeInput, type GuardianIntent, type Sense,
+  guardianGoalY, guardianLanding, guardianLeapLift, type GuardianEscapeInput, type GuardianIntent, type Sense,
 } from './brains';
 import { GoblinView, GuardianView, SlimeView, type MobView, type ViewState } from './MonsterViews';
 
@@ -81,6 +81,9 @@ export class Mob implements CombatTarget {
   // guardian crater-leap: its own stall timer, and where the leap in progress comes down
   readonly escape = createGuardianProgress();
   leapTo: Cell | null = null;
+  /** A crater-leap in flight: how far up and how far across it goes (`leapSpan` 0 = none to draw). */
+  leapRise = 0;
+  leapSpan = 0;
   wasTelegraph = false;
   damageMult = 1;
   onDamaged: ((m: Mob, dealt: number, info?: DamageInfo) => void) | null = null;
@@ -471,7 +474,14 @@ export class Monsters implements RaidHost {
       const rp = m.body.renderPosition;
       const root = m.view.root;
       root.visible = true;
-      root.position.set(rp.x, rp.y, rp.z);
+      // A crater-leap out of a deep pit is drawn coming up out of the hole before it crosses the rim.
+      let lift = 0;
+      if (m.leapSpan > 0) {
+        const to = m.body.position;
+        if (m.body.hopping) lift = guardianLeapLift(m.leapRise, 1 - Math.hypot(rp.x - to.x, rp.z - to.z) / m.leapSpan);
+        else m.leapSpan = 0;
+      }
+      root.position.set(rp.x, rp.y + lift, rp.z);
       root.rotation.y = m.body.yaw;
       vs.speed = m.body.walkSpeed;
       m.view.update(vs);
@@ -996,8 +1006,11 @@ export class Monsters implements RaidHost {
     const to = m.leapTo;
     if (!to) return false;
     if (it.leap) {
+      const fromX = p.x, fromY = p.y, fromZ = p.z;
       body.planState = 'none';
       body.hopTo(to, GUARDIAN.leapSeconds);
+      m.leapRise = p.y - fromY;
+      m.leapSpan = Math.hypot(p.x - fromX, p.z - fromZ);
       ctx.audio.play('dash', 0.8, 0.5);
     }
     if (it.landing) {
