@@ -14,7 +14,7 @@ import * as S from '../src/social/index';
 import type { Block, FactId, PersonId, Reply, SocialState } from '../src/social/index';
 import { DAY, PLAYER } from '../src/sim';
 import { createWorldSim } from '../src/sim/world';
-import type { NewsItem } from '../src/sim/world';
+import type { NewsItem, WorldEvent } from '../src/sim/world';
 import { WorldBridge } from '../src/bridge';
 
 const VOICES = ['blunt', 'courtly', 'hothead', 'sly', 'pious', 'shy'] as const;
@@ -245,6 +245,33 @@ describe('why: the realm gives its reasons', () => {
       expect(line, voice).toContain("Emerald Hollow set its gate tariff on Redstone Gorge's carts to 40%");
       expect(line, voice).not.toMatch(HOLE);
     }
+  });
+
+  it('only the wronged town cites an incident: a robbery on its own stretch is no grudge of Redstone\'s', () => {
+    const w = createWorldSim({ seed: 1 });
+    const wb = new WorldBridge(w);
+    wb.advance(30);
+    const R = wb.society(REDSTONE);
+    const vow = R.facts.find((f) => f.against === 'Emerald Hollow')!;
+    // Emerald Hollow's cart robbed on Redstone's road: Emerald Hollow blames Redstone, not the other way.
+    const robbed: WorldEvent & { type: 'relationChanged' } = { type: 'relationChanged', a: EMERALD, b: REDSTONE, regard: -4, stance: 'tense', tariff: 10, embargoUntil: 0, reason: "The Green Banner was robbed on Redstone Gorge's stretch of road", blame: REDSTONE };
+    wb.ingestWorld([robbed]);
+    expect(vow.since).toBeUndefined();
+    // No blame at all (regard drifting, a gift, a Feast): nobody's grievance.
+    wb.ingestWorld([{ ...robbed, reason: 'Redstone Gorge keeps a Feast and its neighbours are welcome', blame: undefined }]);
+    expect(vow.since).toBeUndefined();
+    // The realm itself says who is to blame for each incident that costs regard.
+    w.settlement(EMERALD).sim.state.office.holder = PLAYER;
+    expect(w.setTariff(EMERALD, REDSTONE, 40).ok).toBe(true);
+    const ev = w.drainEvents().filter((e) => e.type === 'relationChanged');
+    expect(ev.length).toBeGreaterThan(0);
+    expect(ev[ev.length - 1].type === 'relationChanged' && ev[ev.length - 1].blame).toBe(EMERALD);
+    wb.ingestWorld(ev);
+    expect(vow.since).toBe("Emerald Hollow set its gate tariff on Redstone Gorge's carts to 40%");
+    // Once the Ledger has forgotten the incident, the vow stops citing it.
+    w.state.relations[0].incidents.length = 0;
+    wb.ingestWorld([{ ...robbed, blame: undefined }]);
+    expect(vow.since).toBeUndefined();
   });
 
   it('news carries its real cause, and the town that hears it can say why', () => {

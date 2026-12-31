@@ -902,6 +902,38 @@ export class SocialBridge {
   }
 
   /**
+   * `town` has wronged this town afresh (an incident of its doing that cost the two regard):
+   * every standing grievance against it (`Fact.against`) now cites that incident.
+   * Returns how many facts changed.
+   */
+  noteGrievance(town: string, since: string): number {
+    let n = 0;
+    const F = this.social.facts;
+    for (let i = 0; i < F.length; i++) {
+      if (since === '' || F[i].against !== town || F[i].since === since) continue;
+      F[i].since = since;
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * The realm's Ledger keeps only so many incidents. A grievance against `town` stops citing one
+   * that is no longer among `live` (the incidents still remembered). Returns how many were dropped.
+   */
+  dropGrievance(town: string, live: readonly string[]): number {
+    let n = 0;
+    const F = this.social.facts;
+    for (let i = 0; i < F.length; i++) {
+      const since = F[i].since;
+      if (F[i].against !== town || since === undefined || live.indexOf(since) >= 0) continue;
+      delete F[i].since;
+      n++;
+    }
+    return n;
+  }
+
+  /**
    * A carrier has come in with word from another town. It becomes a fact of THIS town (minted
    * here, with this town's ids) that the innkeeper has straight from the carrier, and it is told
    * to whoever is at the inn or in the square through the same `tellFact` everyone's gossip uses:
@@ -912,23 +944,6 @@ export class SocialBridge {
    * `again`: the carrier is known to be repeating a story this town was already told. It can only
    * strengthen the fact the town has; a town that has forgotten the story is not told it afresh.
    */
-  /**
-   * `town` has given this town fresh cause for an old grievance (the realm's newest incident that
-   * cost the two regard): every standing grievance against it (`Fact.against`) now cites it.
-   * An empty `since` means the realm remembers no such incident any more: the citation is dropped.
-   * Returns how many facts changed.
-   */
-  noteGrievance(town: string, since: string): number {
-    let n = 0;
-    const F = this.social.facts;
-    for (let i = 0; i < F.length; i++) {
-      if (F[i].against !== town || (F[i].since ?? '') === since) continue;
-      if (since === '') delete F[i].since; else F[i].since = since;
-      n++;
-    }
-    return n;
-  }
-
   hearTidings(t: Tidings, again = false): TidingsResult {
     return this.run(() => {
       const soc = this.social, me = soc.playerId;

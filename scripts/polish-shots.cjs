@@ -75,6 +75,12 @@ const HELPERS = () => {
       return H.cam(V(ex, y + up, ez), V(tx, y + 0.6, tz));
     },
     /** The player's own camera: what it sees, and how far behind the body it sits. */
+    /** The speech bubbles as drawn on screen (the DOM, not the state behind it). */
+    drawn() {
+      return [...document.querySelectorAll('.dv-bubble')]
+        .filter((n) => getComputedStyle(n).visibility === 'visible' && +getComputedStyle(n).opacity > 0.5)
+        .map((n) => `${n.children[0].textContent}: ${n.children[1].textContent}`);
+    },
     own() {
       const p = ctx.player.state.position, c = ctx.camera.position;
       return `camera ${Math.hypot(c.x - p.x, c.z - p.z).toFixed(2)} behind, ${(c.y - p.y).toFixed(2)} above the feet`;
@@ -131,7 +137,7 @@ const SCENES = {
   p02_pavilion_interior: (R) => { H.day(); return [H.corner(R.hall, -1, 1, 10, 3.4), H.room(R.hall)]; },
   p03_forge_interior: (R) => { H.day(); return [H.corner(R.forge, 1, 1, 10, 3.6, 1.4), H.room(R.forge)]; },
   p04_bakery_interior: (R) => { H.day(); return [H.corner(R.bakery, -1, 1, 10, 3.6, 1.4), H.room(R.bakery)]; },
-  p05_watchtower_and_jail: (R) => { H.day(); return [H.corner(R.tower, -1, 1, 10, 3.4), H.room(R.tower)]; },
+  p05_watchtower_and_jail: (R) => { H.day(); return [H.corner(R.tower, 1, 1, 10, 3.4), H.room(R.tower)]; },
   p06_farmstead_cottage: (R) => { H.day(); return [H.corner(R.farmstead, -1, 1, 10, 3.6, 1.4), H.room(R.farmstead)]; },
   // ---------------------------------------------------------------- interiors, the player's own camera
   p07_inn_own_camera: (R) => {
@@ -146,12 +152,12 @@ const SCENES = {
   },
   p09_forge_own_camera: (R) => {
     H.eyes();
-    H.stand({ x: R.forge.x0 + 4, y: 10, z: R.forge.z1 - 3 }, { x: R.forge.x1 - 4, z: R.forge.z0 + 3 });
+    H.stand({ x: R.forge.x1 - 7, y: 10, z: R.forge.z0 + 6 }, { x: R.forge.x0 + 2, z: R.forge.z0 + 4 });
     return H.own();
   },
   p09b_bakery_own_camera: (R) => {
     H.eyes();
-    H.stand({ x: R.bakery.x0 + 4, y: 10, z: R.bakery.z1 - 3 }, { x: R.bakery.x1 - 3, z: R.bakery.z0 + 3 });
+    H.stand({ x: R.bakery.x1 - 6, y: 10, z: R.bakery.z0 + 6 }, { x: R.bakery.x0 + 2, z: R.bakery.z0 + 4 });
     return H.own();
   },
   // ---------------------------------------------------------------- "Why?"
@@ -195,12 +201,15 @@ const SCENES = {
     // The talk paused the clock: let the realm's word of it reach the Gorge before asking again.
     H.run(2, 1);
     const who = H.dbg.society.bridge.social.people.find((q) => q.name === 'Forge-Matron Lei Hongyu');
+    // She keeps her rounds: hold the clock while walking up, and try again if she has moved on.
     let met = false;
-    for (let i = 0; i < 40 && !met; i++) { met = H.face(who.id - 1, who.name); if (!met) H.run(2, 2); }
+    for (let i = 0; i < 40 && !met; i++) {
+      H.dbg.setSpeed(0);
+      if (H.face(who.id - 1, who.name)) { H.key('KeyE'); __dao.advance(0.3); met = H.hud.talk.open; }
+      H.dbg.setSpeed(1);
+      if (!met) H.run(2, 2);
+    }
     if (!met) return [`tariff set: ${res.ok}`, 'could not get the Forge-Matron alone again'];
-    H.key('KeyE');
-    __dao.advance(0.3);
-    if (!H.hud.talk.open) return [`tariff set: ${res.ok}`, 'talk did not open again'];
     H.hud.dispatch({ type: 'say', block: { verb: 'ask_about', topic: { t: 'fact', id: window.__vow } } });
     __dao.advance(0.3);
     H.click('Why?');
@@ -234,9 +243,9 @@ const SCENES = {
     const p = v.driver.pose, me = __dao.ctx.player.state.position;
     return [H.prompt(), `player ${Math.hypot(me.x - p.x, me.z - p.z).toFixed(2)} from the driver across the ground, ${(p.y - me.y).toFixed(2)} below the bench`, `${c.name}: ${c.phase} at s=${c.s.toFixed(0)}`];
   },
-  p21_hailed_route_and_cargo: () => { H.key('KeyE'); __dao.advance(0.3); return [H.prompt(), ...__dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`)]; },
-  p22_hailed_again_the_road: () => { H.key('KeyE'); __dao.advance(0.3); return __dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`); },
-  p23_hailed_again_the_word_they_carry: () => { H.key('KeyE'); __dao.advance(0.3); const r = __dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`); H.dbg.setSpeed(1); return r; },
+  p21_hailed_route_and_cargo: () => { H.key('KeyE'); __dao.advance(0.3); return [H.prompt(), ...H.drawn()]; },
+  p22_hailed_again_the_road: () => { H.key('KeyE'); __dao.advance(0.3); return H.drawn(); },
+  p23_hailed_again_the_word_they_carry: () => { H.key('KeyE'); __dao.advance(0.3); const r = H.drawn(); H.dbg.setSpeed(1); return r; },
 };
 
 (async () => {

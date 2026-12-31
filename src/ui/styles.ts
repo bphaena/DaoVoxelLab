@@ -378,7 +378,8 @@ const CSS = /* css */ `
 .dv-ledger-panel{background:rgba(10,12,18,.985)}
 
 /* ------------------------------------------------------------------ society: bubbles, law, talk, chronicle, desk */
-.dv-bubbles{position:absolute;inset:0;pointer-events:none}
+.dv-bubbles{position:absolute;inset:0;pointer-events:none;transition:opacity .12s}
+body.is-talking .dv-bubbles{opacity:0}
 .dv-bubble{position:absolute;left:0;top:0;visibility:hidden;max-width:250px;padding:5px 9px 6px;border-radius:9px;background:rgba(250,246,236,.95);color:#1b1710;
   font-size:12.5px;line-height:1.25;font-weight:600;text-align:center;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.4);transform-origin:50% 100%;will-change:transform}
 .dv-bubble::after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:rgba(250,246,236,.95)}

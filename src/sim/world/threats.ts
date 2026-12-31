@@ -322,7 +322,7 @@ function endAmbush(core: WorldCore, a: Ambush, repelled: boolean, robNow: boolea
       }, j === c.home ? undefined : [c.home]);
       // A cart robbed on the neighbour's side of the border: their wardens are blamed.
       if (j !== c.home && relationOf(S, j, c.home)) {
-        shiftRegard(core, j, c.home, -S.rules.diplomacy.robBlame, `The ${c.name} was robbed on ${nameOf(core, j)}'s stretch of road`);
+        shiftRegard(core, j, c.home, -S.rules.diplomacy.robBlame, `The ${c.name} was robbed on ${nameOf(core, j)}'s stretch of road`, j);
       }
     }
   } else if (core.sims[j]) {

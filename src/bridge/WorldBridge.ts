@@ -543,21 +543,23 @@ export class WorldBridge {
   }
 
   /**
-   * The newest incident that cost two towns regard is fresh cause for whatever either holds
-   * against the other (`Fact.against`): the answer to "Why?" names it.
+   * An incident that cost two towns regard through one town's doing is fresh cause for whatever
+   * the other holds against it (`Fact.against`): the answer to "Why?" names it. Only the wronged
+   * town cites it, and only while the realm's Ledger still remembers the incident.
    */
-  private grievance(a: SettlementId, b: SettlementId): void {
+  private grievance(a: SettlementId, b: SettlementId, blame: SettlementId, reason: string): void {
+    const wronged = blame === a ? b : blame === b ? a : -1;
+    const tw = wronged >= 0 ? this.towns[wronged] : null;
+    if (tw) tw.noteGrievance(this.townName(blame), lowerFirst(spoken(reason)));
     const R = this.world.state.relations;
     for (let i = 0; i < R.length; i++) {
       const r = R[i];
       if (!((r.a === a && r.b === b) || (r.a === b && r.b === a))) continue;
-      let since = '';
-      for (let k = r.incidents.length - 1; k >= 0 && since === ''; k--) {
-        if (r.incidents[k].delta < 0) since = lowerFirst(spoken(r.incidents[k].text));
-      }
+      const live: string[] = [];
+      for (let k = 0; k < r.incidents.length; k++) if (r.incidents[k].delta < 0) live.push(lowerFirst(spoken(r.incidents[k].text)));
       const ta = this.towns[a], tb = this.towns[b];
-      if (ta) ta.noteGrievance(this.townName(b), since);
-      if (tb) tb.noteGrievance(this.townName(a), since);
+      if (ta) ta.dropGrievance(this.townName(b), live);
+      if (tb) tb.dropGrievance(this.townName(a), live);
       return;
     }
   }
@@ -629,7 +631,8 @@ export class WorldBridge {
     this.st.regard = [];
     for (let i = 0; i < waiting.length; i++) {
       const n = waiting[i];
-      const regard = this.world.adjustRegard(n.of, n.toward, n.delta, n.reason);
+      // What a town holds against a neighbour's Chief, it holds against the neighbour.
+      const regard = this.world.adjustRegard(n.of, n.toward, n.delta, n.reason, n.toward);
       this.st.applied.push({ ...n, minute: this.world.state.minute, regard });
     }
     if (this.st.applied.length > REGARD_CAP) this.st.applied.splice(0, this.st.applied.length - REGARD_CAP);
@@ -897,7 +900,7 @@ export class WorldBridge {
         const key = `${e.a}:${e.b}`;
         const before = this.st.relations[key];
         this.st.relations[key] = now;
-        this.grievance(e.a, e.b);
+        this.grievance(e.a, e.b, e.blame ?? -1, e.reason);
         // Regard drifts with every trade; only a change of standing, toll or embargo is worth a line, and the
         // towns are told of it by the realm's own news (`tariff`, `embargo`, `embargo_lifted`).
         if (before === now) break;

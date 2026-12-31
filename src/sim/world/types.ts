@@ -594,7 +594,8 @@ export type WorldEvent =
   /** `was` / `now`: the town's posted prices just before and just after (a Famine re-posts them at once). */
   | { type: 'macroStarted'; id: number; kind: MacroKind; settlement: SettlementId; endDay: number; was?: Prices; now?: Prices }
   | { type: 'macroEnded'; id: number; kind: MacroKind; settlement: SettlementId }
-  | { type: 'relationChanged'; a: SettlementId; b: SettlementId; regard: number; stance: Stance; tariff: number; embargoUntil: number; reason: string }
+  /** `blame`: the town whose doing cost the two regard (absent when nobody is at fault, or regard rose). */
+  | { type: 'relationChanged'; a: SettlementId; b: SettlementId; regard: number; stance: Stance; tariff: number; embargoUntil: number; reason: string; blame?: SettlementId }
   | { type: 'contractPosted'; contract: Contract }
   | { type: 'contractDone'; id: number; paid: number; standing: number }
   | { type: 'contractFailed'; id: number; reason: string; refunded: number }

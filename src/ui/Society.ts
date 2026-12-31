@@ -20,6 +20,8 @@ interface BubbleNode {
   name: HTMLElement;
   text: HTMLElement;
   id: number;
+  /** The line as last drawn. */
+  said: string;
   shown: boolean;
   /** Laid-out size of the text as last set (before the distance scale). */
   w: number;
@@ -41,7 +43,7 @@ export class Bubbles {
       const node = el('div', 'dv-bubble', this.root);
       const name = el('b', '', node);
       const text = el('span', '', node);
-      this.pool.push({ node, name, text, id: -1, shown: false, w: 0, h: 0 });
+      this.pool.push({ node, name, text, id: -1, said: '', shown: false, w: 0, h: 0 });
     }
   }
 
@@ -66,8 +68,10 @@ export class Bubbles {
         if (depth > NEAR_DEPTH) {
           if (Number.isFinite(v.x + v.y) && Math.abs(v.x) < 1 && Math.abs(v.y) < 1) {
             show = true;
-            if (slot.id !== b.id) {
+            // A standing bubble can be given a new line (a carter hailed again): redraw on either change.
+            if (slot.id !== b.id || slot.said !== b.text) {
               slot.id = b.id;
+              slot.said = b.text;
               slot.name.textContent = b.name;
               slot.text.textContent = b.text;
               slot.node.className = `dv-bubble is-${b.tone}`;
@@ -221,6 +225,8 @@ export class TalkPanel {
     if (T.open !== this.wasOpen) {
       this.wasOpen = T.open;
       this.root.classList.toggle('is-on', T.open);
+      // The clock is held while you talk: street bubbles would only show through the panel.
+      document.body.classList.toggle('is-talking', T.open);
       if (T.open) {
         this.verb = 'ask_about';
         this.all = false;

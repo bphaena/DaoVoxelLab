@@ -1,20 +1,132 @@
 {
+  "p01_inn_interior": [
+    {
+      "eye": [
+        98.4,
+        13.4,
+        112.4
+      ],
+      "target": [
+        76,
+        10.6,
+        102
+      ]
+    },
+    "27x15 inside, 359 open floor cells, headroom 4..5"
+  ],
+  "p02_pavilion_interior": [
+    {
+      "eye": [
+        118.6,
+        13.4,
+        102.4
+      ],
+      "target": [
+        136,
+        10.6,
+        88
+      ]
+    },
+    "23x19 inside, 402 open floor cells, headroom 4..5"
+  ],
+  "p03_forge_interior": [
+    {
+      "eye": [
+        172.6,
+        13.6,
+        175.6
+      ],
+      "target": [
+        162,
+        10.6,
+        171
+      ]
+    },
+    "15x9 inside, 112 open floor cells, headroom 5..10"
+  ],
+  "p04_bakery_interior": [
+    {
+      "eye": [
+        140.4,
+        13.6,
+        175.6
+      ],
+      "target": [
+        148,
+        10.6,
+        171
+      ]
+    },
+    "13x9 inside, 96 open floor cells, headroom 5..10"
+  ],
+  "p05_watchtower_and_jail": [
+    {
+      "eye": [
+        106.4,
+        13.4,
+        86.4
+      ],
+      "target": [
+        94,
+        10.6,
+        74
+      ]
+    },
+    "17x17 inside, 255 open floor cells, headroom 4..5"
+  ],
+  "p06_farmstead_cottage": [
+    {
+      "eye": [
+        110.4,
+        13.6,
+        219.6
+      ],
+      "target": [
+        114,
+        10.6,
+        215
+      ]
+    },
+    "9x9 inside, 68 open floor cells, headroom 5..10"
+  ],
+  "p07_inn_own_camera": "camera 4.33 behind, 2.59 above the feet",
+  "p08_pavilion_own_camera": "camera 4.33 behind, 2.59 above the feet",
+  "p09_forge_own_camera": "camera 4.33 behind, 2.59 above the feet",
+  "p09b_bakery_own_camera": "camera 4.33 behind, 2.59 above the feet",
   "p10_vow_mentioned_why_offered": [
     "[E] Talk to Forge-Matron Lei Hongyu",
     "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
-    "them: That was me, today. What of it?",
+    "them: That was me, 7 days ago. What of it?",
     "chips: Why?"
   ],
   "p11_why_answered": [
     "clicked true",
     "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
-    "them: That was me, today. What of it?",
+    "them: That was me, 7 days ago. What of it?",
     "you: Why?",
     "them: Simple enough: Emerald Hollow's buyers had beaten the price of Redstone iron down season after season.",
     "chips: "
   ],
   "p12_why_after_a_tariff": [
     "tariff set: true",
-    "talk did not open again"
+    "note: Overheard by Assayer Qian Suan.",
+    "you: Why?",
+    "them: Simple enough: Emerald Hollow's buyers had beaten the price of Redstone iron down season after season. And lately, Emerald Hollow set its gate tariff on Redstone Gorge's carts to 40%.",
+    "note: Overheard by Assayer Qian Suan."
+  ],
+  "p20_hail_prompt_beside_the_ox": [
+    "[E] Hail the carter",
+    "player 3.48 from the driver across the ground, 1.29 below the bench",
+    "Green Banner: outbound at s=66"
+  ],
+  "p21_hailed_route_and_cargo": [
+    "[E] Hail the carter",
+    "Green Banner: Bound for Redstone Gorge on the Trade Road, with 36 grain and 36 bread. The Guard Captain sent a guard to ride with us."
+  ],
+  "p22_hailed_again_the_road": [
+    "Green Banner: Mind the Trade Road: wolves of Wolf Den harried a cart 2 days ago, and cultists from Hollow Moon Shrine robbed a cart 3 days ago."
+  ],
+  "p23_hailed_again_the_word_they_carry": [
+    "Green Banner: I carry no word that Redstone Gorge has not already heard."
   ]
 }

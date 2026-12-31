@@ -15,7 +15,7 @@ const REACH = 3.6;
 const LOG_MAX = 14;
 
 const DOING: Record<string, string> = {
-  idle: 'at ease', walk: 'on the road', carry: 'carrying a load', sow: 'sowing', tend: 'tending the rows', harvest: 'bringing in wheat',
+  idle: 'at ease', walk: 'walking', carry: 'carrying a load', sow: 'sowing', tend: 'tending the rows', harvest: 'bringing in wheat',
   chop: 'felling timber', plant: 'planting saplings', mine: 'at the ore face', bake: 'baking bread', smelt: 'smelting ore', forge: 'at the anvil',
   serve: 'serving the room', write: 'at the ledgers', stocktake: 'counting stock', paywages: 'paying wages', inspect: 'inspecting the village',
   eat: 'eating', rest: 'resting', socialize: 'passing the evening', patrol: 'on patrol', investigate: 'looking into trouble',

@@ -130,7 +130,7 @@ export interface WorldSim {
    * follow, and `relationChanged` is emitted as for every other incident. Returns the new regard,
    * or null when no road joins the two (or `delta` rounds to nothing).
    */
-  adjustRegard(a: SettlementId, b: SettlementId, delta: number, reason: string): number | null;
+  adjustRegard(a: SettlementId, b: SettlementId, delta: number, reason: string, blame?: SettlementId): number | null;
 
   // ---- the Chief Desk: legal only while the player holds the Chief's seat of `s` ----
   /** True while the player is Chief of `s`. */
@@ -384,7 +384,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
       if (c) limpHome(core, c, reason);
     },
     playerIsChief: (s) => playerIsChief(core, s),
-    adjustRegard: (a, b, delta, reason) => adjustRegard(core, a, b, delta, reason),
+    adjustRegard: (a, b, delta, reason, blame) => adjustRegard(core, a, b, delta, reason, blame),
     setTariff: (s, other, pct) => setTariff(core, s, other, pct),
     sendGift: (s, other, amount) => sendGift(core, s, other, amount),
     declareEmbargo: (s, other) => declareEmbargo(core, s, other),

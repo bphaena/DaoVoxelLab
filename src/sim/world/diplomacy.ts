@@ -90,10 +90,12 @@ export function settleRegard(core: WorldCore, r: Relation): number {
   return Math.max(-100, Math.min(100, t));
 }
 
-function announce(core: WorldCore, r: Relation, reason: string): void {
-  core.emit({
+function announce(core: WorldCore, r: Relation, reason: string, blame: SettlementId = -1): void {
+  const e: WorldEvent & { type: 'relationChanged' } = {
     type: 'relationChanged', a: r.a, b: r.b, regard: r.regard, stance: r.stance, tariff: r.tariff, embargoUntil: r.embargoUntil, reason,
-  });
+  };
+  if (blame === r.a || blame === r.b) e.blame = blame;
+  core.emit(e);
 }
 
 /** How many days back an incident still counts as the reason a stance changed. */
@@ -143,8 +145,11 @@ function restance(core: WorldCore, r: Relation, sign = 0, why = ''): boolean {
   return true;
 }
 
-/** An incident: regard moves at once and the Ledger remembers why. */
-export function shiftRegard(core: WorldCore, a: SettlementId, b: SettlementId, delta: number, text: string): void {
+/**
+ * An incident: regard moves at once and the Ledger remembers why. `blame` is the town at fault
+ * when the incident costs regard (the other town's grievance); it rides on `relationChanged`.
+ */
+export function shiftRegard(core: WorldCore, a: SettlementId, b: SettlementId, delta: number, text: string, blame: SettlementId = -1): void {
   const r = relationOf(core.state, a, b);
   if (!r) return;
   const d = core.state.rules.diplomacy;
@@ -153,15 +158,15 @@ export function shiftRegard(core: WorldCore, a: SettlementId, b: SettlementId, d
   r.incidents.push({ day: dayOf(core.state.minute), text, delta: r.regard - before });
   if (r.incidents.length > d.incidentsKept) r.incidents.splice(0, r.incidents.length - d.incidentsKept);
   restance(core, r, r.regard - before, r.regard !== before ? text : '');
-  announce(core, r, text);
+  announce(core, r, text, delta < 0 ? blame : -1);
 }
 
 /** The public door on `shiftRegard` (the bridge: what a town hears of a neighbour's Chief). */
-export function adjustRegard(core: WorldCore, a: SettlementId, b: SettlementId, delta: number, reason: string): number | null {
+export function adjustRegard(core: WorldCore, a: SettlementId, b: SettlementId, delta: number, reason: string, blame: SettlementId = -1): number | null {
   const r = a === b ? null : relationOf(core.state, a, b);
   const n = Number.isFinite(delta) ? Math.round(delta) : 0;
   if (!r || n === 0) return null;
-  shiftRegard(core, a, b, n, asWord(reason) === '' ? 'word from the road' : reason);
+  shiftRegard(core, a, b, n, asWord(reason) === '' ? 'word from the road' : reason, blame);
   return r.regard;
 }
 
@@ -177,7 +182,7 @@ function startEmbargo(core: WorldCore, r: Relation, by: SettlementId, regardCost
   // What the two towns last fell out over, or simply that they are at feud.
   const cause = incidentBehind(core, r, -1) || `${nameOf(core, r.a)} and ${nameOf(core, r.b)} are at feud`;
   urgentNews(core, by, { kind: 'embargo', about: nameOf(core, other), weight: 5, detail: text, cause }, [other]);
-  shiftRegard(core, r.a, r.b, -regardCost, text);
+  shiftRegard(core, r.a, r.b, -regardCost, text, by);
 }
 
 function endEmbargo(core: WorldCore, r: Relation, text: string): void {
@@ -328,7 +333,7 @@ export function diplomacyOnEvent(core: WorldCore, e: WorldEvent): void {
       const atCap = (e.sold.grain > 0 && p.grain >= cap.grain) || (e.sold.bread > 0 && p.bread >= cap.bread);
       if (atCap && !e.relief && r.gougedDay !== day) {
         r.gougedDay = day;
-        shiftRegard(core, r.a, r.b, -d.gougeRegard, `${c.name} sold food at the price cap in ${nameOf(core, e.at)}'s Famine`);
+        shiftRegard(core, r.a, r.b, -d.gougeRegard, `${c.name} sold food at the price cap in ${nameOf(core, e.at)}'s Famine`, c.home);
       } else if ((e.relief || !atCap) && r.reliefDay !== day) {
         r.reliefDay = day;
         shiftRegard(core, r.a, r.b, 1, `${c.name} brought food through ${nameOf(core, e.at)}'s Famine`);
@@ -367,7 +372,7 @@ export function diplomacyOnEvent(core: WorldCore, e: WorldEvent): void {
       const near = neighboursOf(core, e.at);
       for (let i = 0; i < near.length; i++) {
         if (!playerIsChief(core, near[i])) continue;
-        if (crime) shiftRegard(core, e.at, near[i], -5, `${nameOf(core, near[i])}'s Chief is named a cart robber`);
+        if (crime) shiftRegard(core, e.at, near[i], -5, `${nameOf(core, near[i])}'s Chief is named a cart robber`, near[i]);
         else shiftRegard(core, e.at, near[i], 3, `${nameOf(core, near[i])}'s Chief did the road a service`);
       }
       return;
@@ -404,7 +409,7 @@ export function setTariff(core: WorldCore, s: SettlementId, other: SettlementId,
   const text = `${nameOf(core, s)} set its gate tariff on ${nameOf(core, other)}'s carts to ${after}%`;
   postNews(core, s, { kind: 'tariff', about: nameOf(core, other), weight: 3, detail: text });
   const delta = after > before ? -Math.ceil((after - before) / 5) : after < before ? 1 : 0;
-  shiftRegard(core, r.a, r.b, delta, text);
+  shiftRegard(core, r.a, r.b, delta, text, s);
   return ok();
 }
 
