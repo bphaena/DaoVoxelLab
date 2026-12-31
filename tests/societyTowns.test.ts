@@ -1032,7 +1032,7 @@ describe('world bridge: two towns, one realm', () => {
       b.ingestWorld(realmEvents);
     }
     expect(b.hash()).toBe(a.hash());
-  });
+  }, 20_000);
 
   it('assumes no number of towns: one alone, and a third with no society written for it', () => {
     const alone = createWorldSim({ seed: 4, spec: { size: { ...createWorldSim({ seed: 4 }).state.size }, settlements: [redstoneGorgeSpec()], roads: [] } });

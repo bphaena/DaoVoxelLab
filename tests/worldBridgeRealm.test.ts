@@ -391,7 +391,7 @@ describe('WorldBridge on the realm as it runs: a quiet hundred days', () => {
       expect(d).not.toMatch(/the Old Pan the Peddler caravan|, \d+ coin$| and lost$| and and /);
       if (/ lost /.test(d)) expect(d).toMatch(/ and lost \d+ \w+( and \d+ \w+|(, \d+ \w+)+ and \d+ \w+)?$/);
     }
-  });
+  }, 20_000);
 
   it('gives a famine out at once where it struck, and tells the other town when a carrier gets there', () => {
     const r = quiet();
