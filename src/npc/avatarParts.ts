@@ -1,8 +1,8 @@
 /**
  * avatarParts — geometry, palettes and canvas textures for the villager avatars.
  *
- * Villagers are hinged box figures (no skeletal rig). Every limb is ONE BufferGeometry made of
- * merged, vertex-coloured boxes, so a villager is ~9 meshes sharing a single material.
+ * Villagers are hinged box figures. Every limb is ONE BufferGeometry made of merged,
+ * vertex-coloured boxes; `wardrobeParts` stitches the limbs into one body on a single material.
  * Geometries are cached (per role / skin / hair) and live for the lifetime of the app.
  *
  * Authoring space matches PlayerAvatar: feet at y = 0, the figure faces local -Z.
@@ -10,7 +10,8 @@
  * return null when there is no DOM (Vitest / node).
  */
 import {
-  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, LinearFilter, type Material, MeshStandardMaterial, SRGBColorSpace,
+  BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, type Frustum, LinearFilter, type Material, MeshDepthMaterial, MeshStandardMaterial,
+  SRGBColorSpace, Sphere,
 } from 'three';
 import type { Good, Role } from '../sim/types';
 
@@ -171,22 +172,66 @@ function cached(key: string, make: () => BufferGeometry): BufferGeometry {
 // ------------------------------------------------------------------ shared materials
 
 let bodyMaterial: Material | null = null;
+let heldMaterial: Material | null = null;
 let glowMaterial: MeshStandardMaterial | null = null;
+let bodyDepthMaterial: MeshDepthMaterial | null = null;
 
-/** The one material every villager limb uses, clothes included. */
+const standard = (): Material => new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+
+/** The one material every villager's body uses, clothes included. */
 export function villagerMaterial(): Material {
-  if (!bodyMaterial) bodyMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  if (!bodyMaterial) bodyMaterial = standard();
   return bodyMaterial;
+}
+
+/**
+ * The same look for the rigid things a villager holds (tool, carried load). It is a second
+ * instance because the body is skinned and these are not: three keeps one program per material
+ * at a time, and one material drawn in turn by both kinds would be switched, with every uniform
+ * sent again, at each change.
+ */
+export function villagerHeldMaterial(): Material {
+  if (!heldMaterial) heldMaterial = standard();
+  return heldMaterial;
+}
+
+/** The shadow pass's material for the skinned bodies, apart from three's own for the same reason. */
+export function villagerDepthMaterial(): MeshDepthMaterial {
+  if (!bodyDepthMaterial) bodyDepthMaterial = new MeshDepthMaterial();
+  return bodyDepthMaterial;
 }
 
 /**
  * Light villagers built from now on with another vertex-coloured material; null restores the
  * default. Meant for the entity pack's material bound to the chunk uniforms
  * (`createEntityMaterial(uniforms)`), under which villagers pick up the baked lantern light
- * volume and the night tint like the street they stand in.
+ * volume and the night tint like the street they stand in. `held` is the twin for what they
+ * hold (see `villagerHeldMaterial`); left out, `body` draws those too.
  */
-export function setVillagerMaterial(material: Material | null): void {
-  bodyMaterial = material;
+export function setVillagerMaterial(body: Material | null, held: Material | null = body): void {
+  bodyMaterial = body;
+  heldMaterial = held ?? body;
+}
+
+/**
+ * Is a figure inside the sphere worth drawing in the pass that culls by `frustum`?
+ * (`IVoxelSystem.figureInPass`: in view, or in the sun's shadow pass, able to shade the view.)
+ */
+export type FigurePass = (frustum: Frustum, x: number, y: number, z: number, radius: number) => boolean;
+
+let figurePass: FigurePass | null = null;
+const figureSphere = new Sphere();
+
+/** Let the voxel system decide which passes draw a villager; null = three's plain sphere test. */
+export function setFigurePass(pass: FigurePass | null): void {
+  figurePass = pass;
+}
+
+export function figureInPass(frustum: Frustum, x: number, y: number, z: number, radius: number): boolean {
+  if (figurePass) return figurePass(frustum, x, y, z, radius);
+  figureSphere.center.set(x, y, z);
+  figureSphere.radius = radius;
+  return frustum.intersectsSphere(figureSphere);
 }
 
 /** Emissive gold for the builders' hammer head (blooms a little). */

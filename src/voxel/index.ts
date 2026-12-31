@@ -10,7 +10,8 @@ import type { GameContext, IVoxelSystem, ResetArea, TownLandmarks, VoxelRecord }
 import { CHUNK_SIZE } from './VoxelWorld';
 import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
-import { ChunkRenderer } from './ChunkRenderer';
+import { castsVisibleShadow } from './ChunkCulling';
+import { ChunkRenderer, type CullView } from './ChunkRenderer';
 import { VIEW_RADIUS, clampViewRadius, curtainStart } from './ChunkStreamer';
 import { Effects } from './Effects';
 import { Environment } from './Environment';
@@ -120,7 +121,13 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   chunks.onColumnUnload = (column) => env.lanterns.setColumnLoaded(column, false);
   // Behind the fog curtain's opaque edge a halo adds nothing to the frame.
   chunks.onColumnVeil = (column, veiled) => env.lanterns.setColumnVeiled(column, veiled);
-  env.onCull = (view) => chunks.cull(view);
+  /** The frame about to be drawn, as the last `onCull` described it (figures cull by it too). */
+  let cullView: CullView | null = null;
+  env.onCull = (view) => {
+    cullView = view;
+    chunks.cull(view);
+  };
+  const figureSphere = new THREE.Sphere();
   const fx = new Effects(world, ctx.camera, ctx.renderer);
   scene.add(fx.group);
   const ghosts = new GhostVoxels(ctx, prefabs);
@@ -311,6 +318,19 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
     flushMeshes(): void {
       chunks.flush(env.viewPosition);
+    },
+
+    figureInPass(frustum: THREE.Frustum, x: number, y: number, z: number, radius: number): boolean {
+      const v = cullView;
+      if (v && frustum === v.shadowFrustum && chunks.culling) {
+        return castsVisibleShadow(
+          v.light, v.shadowView, v.shadowViewCount, x - radius, y - radius, z - radius, x + radius, y + radius, z + radius,
+          v.lx, v.ly, v.lz, 0,
+        );
+      }
+      figureSphere.center.set(x, y, z);
+      figureSphere.radius = radius;
+      return frustum.intersectsSphere(figureSphere);
     },
 
     debugCamera(pos, target): void {

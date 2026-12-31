@@ -3,7 +3,7 @@
  * signatures without the orchestrator. Type-only three.js imports keep this file
  * free of runtime side effects.
  */
-import type { Vector3, Scene, PerspectiveCamera, WebGLRenderer, Object3D } from 'three';
+import type { Vector3, Scene, PerspectiveCamera, WebGLRenderer, Object3D, Frustum } from 'three';
 import type { VoxelWorld, VoxelRecord } from './voxel/VoxelWorld';
 import type { BlockId } from './voxel/blocks';
 import type { PlayerState } from './player/PlayerState';
@@ -277,6 +277,13 @@ export interface IVoxelSystem {
   explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[];
   /** Force all pending chunk remeshes to finish now (screenshots / tests). */
   flushMeshes(): void;
+  /**
+   * For a figure's `Object3D.intersectsFrustum`: does the pass that culls by `frustum` need what
+   * lies inside this sphere? In the sun's shadow pass only while a shadow thrown from the sphere
+   * can land where the frame about to be drawn can see it (the rule the chunk columns cast by);
+   * in any other pass, when the sphere touches the frustum.
+   */
+  figureInPass(frustum: Frustum, x: number, y: number, z: number, radius: number): boolean;
 }
 
 // ============================================================================

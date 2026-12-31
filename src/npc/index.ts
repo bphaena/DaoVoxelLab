@@ -16,6 +16,7 @@ import type { SocietyHud } from '../societyTypes';
 import { DAY, dayOf, clockString, martialLevel, minuteOfDay, swordMult, xpForNext } from '../sim';
 import type { WorldEvent } from '../sim/world';
 import { SPEEDS } from './VillageRuntime';
+import { setFigurePass } from './avatarParts';
 import { Pickups } from './Pickups';
 import { FILTERS, buildChronicle } from './society/chronicle';
 import { RealmPlayer } from './society/RealmPlayer';
@@ -68,6 +69,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   };
 
   const pickups = new Pickups(ctx);
+  // Before any body is built: villagers are culled as whole figures, by the frame the voxel system draws.
+  setFigurePass((frustum, x, y, z, radius) => voxel.figureInPass(frustum, x, y, z, radius));
 
   // ------------------------------------------------------------------ one view per settlement with streets
   /** Indexed by settlement id; null for a settlement that lives in the sim alone. */

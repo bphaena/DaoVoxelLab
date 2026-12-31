@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { VillagerAvatar } from '../src/npc/VillagerAvatar';
-import { ROLE_TOOL, setVillagerMaterial, villagerMaterial } from '../src/npc/avatarParts';
+import { ROLE_TOOL, setVillagerMaterial, villagerHeldMaterial, villagerMaterial } from '../src/npc/avatarParts';
 import {
   AVATAR_SOCKETS, PLAIN, ROLE_DEFAULTS, WARDROBES, garmentsOf, outfitKey, recut, tintWearable, townKey, wardrobeFor,
   type AvatarPart, type Outfit,
@@ -257,9 +257,12 @@ describe('wearables on the villager avatar', () => {
       const dressed = meshesOf(new VillagerAvatar({ id, name: p.name, role: p.role, town: p.town }).root);
       // A hand weapon from the wardrobe replaces the role tool and its separate glow mesh, if any.
       expect(dressed.length, `${p.town}/${p.name}`).toBeLessThanOrEqual(bare.length);
+      // The body is one skinned mesh on the villager material; what the hands hold is on its rigid twin.
       for (const m of dressed) {
-        if (m.geometry.getAttribute('aCell')) expect(m.material, `${p.town}/${p.name}`).toBe(villagerMaterial());
+        if (!m.geometry.getAttribute('aCell')) continue;
+        expect(m.material, `${p.town}/${p.name}`).toBe((m as THREE.SkinnedMesh).isSkinnedMesh ? villagerMaterial() : villagerHeldMaterial());
       }
+      expect(dressed.filter((m) => (m as THREE.SkinnedMesh).isSkinnedMesh).length, `${p.town}/${p.name}`).toBe(1);
     }
   });
 
@@ -296,7 +299,10 @@ describe('wearables on the villager avatar', () => {
       for (const m of meshesOf(avatar.root)) {
         if (!m.visible || !m.geometry.getAttribute('aCell')) continue;
         const pos = m.geometry.getAttribute('position');
-        for (let i = 0; i < pos.count; i++) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld));
+        // A body vertex stands where the hinge of its limb puts it.
+        const bones = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh).skeleton.bones : null;
+        const hinge = m.geometry.getAttribute('skinIndex');
+        for (let i = 0; i < pos.count; i++) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(bones ? bones[hinge.getX(i)].matrixWorld : m.matrixWorld));
       }
       const where = `${p.town}/${p.name}`;
       // A grounded halberd butt and a cloak hem may brush the paving.
@@ -311,18 +317,25 @@ describe('wearables on the villager avatar', () => {
     const outfit: Outfit = { wear: [{ id: 'iron_guard_helm' }] };
     const a = new VillagerAvatar({ id: 1, name: 'Nobody', role: 'guard', outfit });
     const b = new VillagerAvatar({ id: 1, name: 'Nobody', role: 'guard' });
-    const head = (v: VillagerAvatar): THREE.BufferGeometry => (v.hinges.head.children.find((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh).geometry;
-    expect(head(a)).not.toBe(head(b));
-    expect(head(a).getAttribute('position').count).toBeGreaterThan(head(b).getAttribute('position').count);
+    const body = (v: VillagerAvatar): THREE.Mesh => meshesOf(v.root).find((m) => (m as THREE.SkinnedMesh).isSkinnedMesh)!;
+    expect(body(a).geometry).not.toBe(body(b).geometry);
+    expect(body(a).geometry.getAttribute('position').count).toBeGreaterThan(body(b).geometry.getAttribute('position').count);
 
     const other = new THREE.MeshLambertMaterial({ vertexColors: true });
     try {
       setVillagerMaterial(other);
       const c = new VillagerAvatar({ id: 1, name: 'Nobody', role: 'guard', outfit });
-      expect((c.hinges.head.children[0] as THREE.Mesh).material).toBe(other);
+      for (const m of meshesOf(c.root)) if (m.geometry.getAttribute('color')) expect(m.material).toBe(other);
+      // A twin for what the hands hold can be handed over with it.
+      const twin = new THREE.MeshLambertMaterial({ vertexColors: true });
+      setVillagerMaterial(other, twin);
+      const d = new VillagerAvatar({ id: 1, name: 'Nobody', role: 'guard', outfit });
+      expect(body(d).material).toBe(other);
+      expect(meshesOf(d.root).some((m) => m.material === twin)).toBe(true);
     } finally {
       setVillagerMaterial(null);
     }
     expect(villagerMaterial()).not.toBe(other);
+    expect(villagerHeldMaterial()).not.toBe(villagerMaterial());
   });
 });

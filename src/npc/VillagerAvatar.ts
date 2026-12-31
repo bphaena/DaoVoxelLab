@@ -1,7 +1,12 @@
 /**
  * VillagerAvatar — the visible body of one villager: a hinged box figure (hips, shoulders, neck,
  * waist, lift) with a role outfit + hat, a role tool, a carried load, a name plate and an emote
- * bubble. No skeletal rig, no per-frame allocations, one shared material (see avatarParts.ts).
+ * bubble. No per-frame allocations, one shared material (see avatarParts.ts).
+ *
+ * The seven limbs are ONE mesh: each vertex follows the one hinge its limb hangs on (rigid
+ * skinning, see `LimbSkeleton`), so a villager is a body and a tool: two draw calls a pass, not
+ * eight. Every mesh of the figure is culled as a whole (`inPass`): in view or not, and in the
+ * sun's shadow pass only while its shadow can land somewhere the frame shows.
  *
  * Conventions (identical to PlayerAvatar): `root.position` = feet, the figure faces local -Z,
  * yaw 0 looks down -Z and positive yaw turns left. The owner feeds a physical pose every frame;
@@ -11,13 +16,16 @@
  * once per cycle at the impact frame — also when the avatar is too far away to be animated or
  * drawn, so gameplay driven by strikes never depends on the camera.
  */
-import { type BufferGeometry, type Camera, Group, Mesh, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three';
+import {
+  Bone, type BufferGeometry, type Camera, type Frustum, Group, Matrix4, Mesh, Object3D, Skeleton, SkinnedMesh, Sphere, Sprite,
+  SpriteMaterial, Vector3,
+} from 'three';
 import { LabelSight } from '../combat/gfx';
 import type { Action, Good, Role } from '../sim/types';
 import {
   CARRY_Y, CARRY_Z, HAND_Y, HIP_X, HIP_Y, NECK_Y, PLATE_ASPECT, ROLE_TOOL, SHOULDER_X, SHOULDER_Y, WAIST_Y,
-  carryGeometry, emoteTexture, goldMaterial, plateTexture,
-  toolSpec, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolKind, type ToolSpec,
+  carryGeometry, emoteTexture, figureInPass, goldMaterial, plateTexture,
+  toolSpec, villagerDepthMaterial, villagerHeldMaterial, villagerMaterial, HAIR_TONES, SKIN_TONES, type EmoteKind, type ToolKind, type ToolSpec,
 } from './avatarParts';
 import { PLAIN, wardrobeFor, type Outfit } from './wardrobe';
 import { dressedParts } from './wardrobeParts';
@@ -114,6 +122,59 @@ function hash(n: number): number {
   return (h >>> 0) / 4294967296;
 }
 
+/**
+ * The sphere a whole figure is culled by, around a point `FIGURE_Y` above the feet. It holds the
+ * body in every clip (standing, bent over, flat on a bed) and the longest tool at full reach: a
+ * halberd at the end of a thrust is 2.96 out (a test walks every villager through every clip).
+ */
+export const FIGURE_Y = 1;
+export const FIGURE_RADIUS = 3.2;
+
+const IDENTITY = new Matrix4();
+const boneScratch = new Matrix4();
+
+/**
+ * The hinges as the bones of the merged body, in `BODY_LIMBS` order.
+ *
+ * three would hand the shader each bone's WORLD matrix and take the mesh's own back out in single
+ * precision. The body mesh sits in the avatar's frame instead, and this skeleton hands over each
+ * hinge's matrix relative to that frame: small numbers, and rigid (the frame's build scale stays
+ * in the mesh's own matrix), so positions and normals come out as they did limb by limb.
+ */
+class LimbSkeleton extends Skeleton {
+  constructor(
+    private readonly lift: Bone, private readonly waist: Bone,
+    legL: Bone, legR: Bone, armL: Bone, armR: Bone, head: Bone,
+  ) {
+    super([legL, legR, lift, waist, armL, armR, head]);
+  }
+
+  /** Called by the renderer once per frame the body is drawn in, after the scene's matrices are current. */
+  override update(): void {
+    const out = this.boneMatrices!, bones = this.bones;
+    const lift = this.lift.matrix, torso = boneScratch.multiplyMatrices(lift, this.waist.matrix);
+    for (let i = 0; i < bones.length; i++) {
+      const bone = bones[i];
+      const o = i * 16;
+      if (bone === this.lift) lift.toArray(out, o);
+      else if (bone === this.waist) torso.toArray(out, o);
+      else {
+        const parent = bone.parent === this.waist ? torso : lift;
+        const a = parent.elements, b = bone.matrix.elements;
+        // parent * bone, written straight into the texture's array (both are affine)
+        for (let c = 0; c < 4; c++) {
+          const b0 = b[c * 4], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+          out[o + c * 4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+          out[o + c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+          out[o + c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+          out[o + c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+        }
+      }
+    }
+    if (this.boneTexture) this.boneTexture.needsUpdate = true;
+  }
+}
+
 export class VillagerAvatar {
   /** Owner adds / removes this from the scene. `root.position` = feet. */
   readonly root = new Object3D();
@@ -126,13 +187,14 @@ export class VillagerAvatar {
   private combatFrac = 0;
   private sinceStrike = 9;
 
-  private readonly lift = new Group();
-  private readonly waist = new Group();
-  private readonly head = new Group();
-  private readonly armL = new Group();
-  private readonly armR = new Group();
-  private readonly legL = new Group();
-  private readonly legR = new Group();
+  private readonly lift = new Bone();
+  private readonly waist = new Bone();
+  private readonly head = new Bone();
+  private readonly armL = new Bone();
+  private readonly armR = new Bone();
+  private readonly legL = new Bone();
+  private readonly legR = new Bone();
+  private readonly skeleton: LimbSkeleton;
   private readonly toolPivot = new Group();
   private readonly tip = new Object3D();
   private readonly toolMesh: Mesh;
@@ -185,7 +247,7 @@ export class VillagerAvatar {
     const hair = Math.floor(hash(id * 5 + 2) * HAIR_TONES.length) % HAIR_TONES.length;
     this.heightScale = 0.93 + hash(id * 11 + 5) * 0.13;
     const build = 0.95 + hash(id * 13 + 7) * 0.13;
-    const mat = villagerMaterial();
+    const mat = villagerMaterial(), held = villagerHeldMaterial();
     const worn = look.outfit ?? (look.town === undefined ? PLAIN : wardrobeFor(look.town, role, look.name));
     const parts = dressedParts(role, skin, hair, worn);
 
@@ -195,32 +257,34 @@ export class VillagerAvatar {
     this.root.add(frame);
     frame.add(this.lift);
 
-    const limb = (parent: Object3D, geo: BufferGeometry): Mesh => {
-      const m = new Mesh(geo, mat);
+    const part = <T extends Mesh>(parent: Object3D, m: T): T => {
       m.castShadow = true;
+      m.intersectsFrustum = this.inPass;
       parent.add(m);
       return m;
     };
+    const hold = (parent: Object3D, geo: BufferGeometry): Mesh => part(parent, new Mesh(geo, held));
 
-    // legs + hips stay put when the waist bends
+    // legs + hips stay put when the waist bends; the upper body hangs off the waist hinge
     this.legL.position.set(-HIP_X, HIP_Y, 0);
     this.legR.position.set(HIP_X, HIP_Y, 0);
-    limb(this.legL, parts.legL);
-    limb(this.legR, parts.legR);
     this.lift.add(this.legL, this.legR);
-    limb(this.lift, parts.hips);
-
-    // upper body hangs off the waist hinge
     this.waist.position.set(0, WAIST_Y, 0);
     this.lift.add(this.waist);
-    limb(this.waist, parts.torso);
     this.armL.position.set(-SHOULDER_X, SHOULDER_Y - WAIST_Y, 0);
     this.armR.position.set(SHOULDER_X, SHOULDER_Y - WAIST_Y, 0);
-    limb(this.armL, parts.armL);
-    limb(this.armR, parts.armR);
     this.head.position.set(0, NECK_Y - WAIST_Y, 0);
-    limb(this.head, parts.head);
     this.waist.add(this.armL, this.armR, this.head);
+
+    // the limbs themselves: one mesh in the frame, every vertex on its limb's hinge
+    this.skeleton = new LimbSkeleton(this.lift, this.waist, this.legL, this.legR, this.armL, this.armR, this.head);
+    const body = part(frame, new SkinnedMesh(parts.body, mat));
+    body.name = 'body';
+    body.bindMode = 'detached';
+    body.bind(this.skeleton, IDENTITY);
+    body.customDepthMaterial = villagerDepthMaterial();
+    // three would measure the bind pose once and cull by that; the figure's own sphere is used instead.
+    body.boundingSphere = new Sphere(new Vector3(0, FIGURE_Y, 0), FIGURE_RADIUS);
 
     // tool in the right hand
     const gear = look.tool === undefined ? parts.tool : null;
@@ -229,17 +293,13 @@ export class VillagerAvatar {
     this.tool = this.baseTool;
     this.toolPivot.position.set(0, HAND_Y, 0);
     this.armR.add(this.toolPivot);
-    this.toolMesh = limb(this.toolPivot, this.tool.geometry);
-    if (this.tool.glow) {
-      this.glowMesh = new Mesh(this.tool.glow, goldMaterial());
-      this.glowMesh.castShadow = true;
-      this.toolPivot.add(this.glowMesh);
-    }
+    this.toolMesh = hold(this.toolPivot, this.tool.geometry);
+    if (this.tool.glow) this.glowMesh = part(this.toolPivot, new Mesh(this.tool.glow, goldMaterial()));
     this.tip.position.set(0, 0, -this.tool.tip);
     this.toolPivot.add(this.tip);
 
     // carried load, held in front of the chest
-    this.carryMesh = limb(this.waist, carryGeometry('grain'));
+    this.carryMesh = hold(this.waist, carryGeometry('grain'));
     this.carryMesh.position.set(0, CARRY_Y - WAIST_Y, CARRY_Z);
     this.carryMesh.visible = false;
 
@@ -421,8 +481,18 @@ export class VillagerAvatar {
     }
   }
 
+  /**
+   * Is the figure in the pass that culls by `frustum`? Asked by three for every mesh of it in
+   * place of the per-mesh bounding sphere, so the body and what it holds come and go together.
+   */
+  private readonly inPass = (frustum: Frustum): boolean => {
+    const r = this.root.position;
+    return figureInPass(frustum, r.x, r.y + FIGURE_Y, r.z, FIGURE_RADIUS);
+  };
+
   dispose(): void {
     this.root.removeFromParent();
+    this.skeleton.dispose();
     this.plateMat?.dispose();
     this.emoteMat?.dispose();
     this.onStrike = null;

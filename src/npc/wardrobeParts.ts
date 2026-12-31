@@ -2,9 +2,12 @@
  * wardrobeParts — a villager's limb geometries with their wardrobe merged in.
  *
  * Worn pieces are baked into the limb they ride on (head, torso, hips, arms, the tool in the
- * hand), so a dressed villager is still ~9 meshes on the one villager material: clothes cost
- * triangles, never draw calls, and they follow every clip because they ARE the limb. The price is
- * that the pack's cloth sway is left out.
+ * hand): clothes cost triangles, never draw calls, and they follow every clip because they ARE
+ * the limb. The price is that the pack's cloth sway is left out.
+ *
+ * The seven limbs are then stitched into one `body` geometry in which every vertex names the
+ * hinge it hangs on (`skinIndex`, one bone, full weight), so a whole villager is ONE draw call
+ * per pass and still moves limb by limb (`VillagerAvatar` feeds the hinge matrices).
  *
  * Geometries are cached per (role, skin, hair, outfit) and live for the lifetime of the app.
  */
@@ -18,8 +21,13 @@ import {
 } from './avatarParts';
 import { AVATAR_SOCKETS, garmentsOf, outfitKey, type AvatarPart, type Outfit } from './wardrobe';
 
+/** The limbs of the merged body, in bone order: `skinIndex` is an index into this list. */
+export const BODY_LIMBS = ['legL', 'legR', 'hips', 'torso', 'armL', 'armR', 'head'] as const;
+
 /** Everything `VillagerAvatar` needs to build a dressed figure. */
 export interface DressedParts {
+  /** All of `BODY_LIMBS` in one geometry, each limb still in its own hinge's space. */
+  body: BufferGeometry;
   head: BufferGeometry;
   torso: BufferGeometry;
   hips: BufferGeometry;
@@ -119,6 +127,54 @@ class Merge {
   }
 }
 
+/**
+ * The limbs as one geometry. Each keeps its vertices as they are (in its hinge's space) and
+ * gains the hinge's index, so drawing the result with the hinge matrices as bones gives exactly
+ * the picture the separate limbs gave.
+ */
+function mergeLimbs(limbs: readonly BufferGeometry[]): BufferGeometry {
+  let vertices = 0, indices = 0;
+  for (const g of limbs) {
+    vertices += g.getAttribute('position').count;
+    indices += g.getIndex()!.count;
+  }
+  const pos = new Float32Array(vertices * 3), nor = new Float32Array(vertices * 3), col = new Float32Array(vertices * 3);
+  const emi = new Float32Array(vertices), cell = new Float32Array(vertices * 3);
+  const bone = new Uint8Array(vertices * 4), weight = new Uint8Array(vertices * 4);
+  const idx = vertices <= 65536 ? new Uint16Array(indices) : new Uint32Array(indices);
+  let v = 0, at = 0;
+  limbs.forEach((g, limb) => {
+    const p = g.getAttribute('position').array, n = g.getAttribute('normal').array, c = g.getAttribute('color').array;
+    const e = g.getAttribute('aEmissive')?.array, k = g.getAttribute('aCell')?.array;
+    const count = p.length / 3;
+    pos.set(p, v * 3);
+    nor.set(n, v * 3);
+    col.set(c, v * 3);
+    if (e) emi.set(e, v);
+    // A plain role limb carries no lattice of its own: the pack's cell size, as `Merge.base` gives it.
+    if (k) cell.set(k, v * 3);
+    else for (let i = 0; i < p.length; i++) cell[v * 3 + i] = p[i] / CELL;
+    for (let i = 0; i < count; i++) {
+      bone[(v + i) * 4] = limb;
+      weight[(v + i) * 4] = 255;
+    }
+    const src = g.getIndex()!.array;
+    for (let i = 0; i < src.length; i++) idx[at + i] = src[i] + v;
+    at += src.length;
+    v += count;
+  });
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new BufferAttribute(nor, 3));
+  geo.setAttribute('color', new BufferAttribute(col, 3));
+  geo.setAttribute('aEmissive', new BufferAttribute(emi, 1));
+  geo.setAttribute('aCell', new BufferAttribute(cell, 3));
+  geo.setAttribute('skinIndex', new BufferAttribute(bone, 4));
+  geo.setAttribute('skinWeight', new BufferAttribute(weight, 4, true));
+  geo.setIndex(new BufferAttribute(idx, 1));
+  return geo;
+}
+
 const cache = new Map<string, DressedParts>();
 
 /**
@@ -159,7 +215,7 @@ export function dressedParts(role: Role, skin: number, hair: number, outfit: Out
   }
 
   const hand = bySlot.get('hand');
-  parts = {
+  const limbs = {
     head: merges.head.build(),
     torso: merges.torso.build(),
     hips: merges.hips.build(),
@@ -167,6 +223,10 @@ export function dressedParts(role: Role, skin: number, hair: number, outfit: Out
     armR: merges.armR.build(),
     legL: merges.legL.build(),
     legR: merges.legR.build(),
+  };
+  parts = {
+    body: mergeLimbs(BODY_LIMBS.map((name) => limbs[name])),
+    ...limbs,
     // Held gear lies along -Z like the role tools, so the same aim angles apply.
     tool: hand && !merges.tool.empty
       ? { geometry: merges.tool.build(), glow: null, upright: hand.grip === 'upright', tip: merges.tool.reach(2, -1) }
