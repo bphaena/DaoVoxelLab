@@ -324,8 +324,9 @@ describe('Pathfinder on the chunk-backed world', () => {
    * Every ordered pair of the named points: 156 routes across the region. The counts were
    * recorded on the flat-array world before the chunk store replaced it, so a change in either
    * means the search no longer sees the same world (or the map itself changed: re-record then).
+   * Re-recorded for the spatial standard pass, which grew Emerald Hollow's buildings (was 21363 / 9182).
    */
-  const ROUTE_EXPANSIONS = 21363, ROUTE_CELLS = 9182;
+  const ROUTE_EXPANSIONS = 21690, ROUTE_CELLS = 9179;
 
   it('searches the same cells as on a flat array and is not slower in kind', () => {
     const tw = buildTestWorld();

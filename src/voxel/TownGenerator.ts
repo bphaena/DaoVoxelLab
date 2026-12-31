@@ -23,8 +23,14 @@ import type { VoxelWorld } from './VoxelWorld';
 /** y of the top solid ground layer. Open-ground feet height is GROUND_Y + 1. */
 export const GROUND_Y = 8;
 export const FEET = GROUND_Y + 1;
-/** Storey height (floor block + 4 clear). */
-export const H = 5;
+/**
+ * Storey height: the floor block plus 5 clear, the spacious interior standard (`src/voxel/CLAUDE.md`).
+ * A wall is H - 1 rows; its top row is the beam, so a doorway is H - 2 = 4 tall.
+ */
+export const H = 6;
+
+/** Columns from a pavilion's side wall to the first step of a flight of stairs. */
+const STAIR_LANDING = 3;
 
 export type Side = 'N' | 'S' | 'E' | 'W';
 
@@ -275,7 +281,7 @@ function wallBlock(o: PavilionOpts, s: number, t: number, len: number, h: number
   if (h === H - 2) return B.WoodDark;
   if (h === 0) return s === 0 ? B.WoodDark : o.wall;
   const inBay = dEnd % o.bay;
-  if (h === 1 || h === 2) {
+  if (h >= 1 && h <= H - 3) {
     if (s === 0) {
       if (inBay === (o.bay >> 1)) return B.PaperScreen;
     } else if (inBay >= 1) {
@@ -331,8 +337,8 @@ export function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
             else b.set(wallCoord, by + h, mid + t, id);
           }
           if (frame) {
-            if (alongX) b.set(mid + t, by + 2, wallCoord + out, B.Lantern);
-            else b.set(wallCoord + out, by + 2, mid + t, B.Lantern);
+            if (alongX) b.set(mid + t, by + 3, wallCoord + out, B.Lantern);
+            else b.set(wallCoord + out, by + 3, mid + t, B.Lantern);
           }
         }
         // Gold name plaque above the door.
@@ -361,14 +367,17 @@ export function buildPavilion(b: Builder, o: PavilionOpts): PavilionInfo {
           for (let z = r.z0; z <= r.z1; z++)
             for (let x = r.x0; x <= r.x1; x++) if (!inRect(next, x, z)) b.set(x, ey, z, B.RoofSlate);
         }
-        // ---- interior stairs (solid plank steps, 2 wide, alternating direction per storey)
+        // ---- interior stairs: solid plank steps, 2 wide, with a landing at the foot. Each flight
+        // runs the other way along the opposite wall from the one below, so no flight ever stands
+        // over the stairwell under it; the ground flight is on the wall facing the door.
         const nLenX = next.x1 - next.x0 + 1, nLenZ = next.z1 - next.z0 + 1;
         if (o.stairs && nLenX >= 11 && nLenZ >= 7) {
-          const zRow = o.door === 'N' ? next.z1 - 1 : next.z0 + 1;
-          const zIn = o.door === 'N' ? -1 : 1;
+          const south = (o.door === 'N') === (s % 2 === 0);
+          const zRow = south ? next.z1 - 1 : next.z0 + 1;
+          const zIn = south ? -1 : 1;
           const dir = s % 2 === 0 ? 1 : -1;
-          const xs = dir > 0 ? next.x0 + 2 : next.x1 - 2;
-          for (let i = 0; i < 4; i++) {
+          const xs = dir > 0 ? next.x0 + STAIR_LANDING : next.x1 - STAIR_LANDING;
+          for (let i = 0; i < H - 1; i++) {
             for (let k = 0; k < 2; k++) {
               const sx = xs + dir * i, sz = zRow + zIn * k;
               for (let y = fy + 1; y <= fy + 1 + i; y++) b.set(sx, y, sz, B.WoodPlank);
@@ -677,14 +686,14 @@ export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
   // ---------------------------------------------------------------- pavilions
   const jade = buildPavilion(b, {
     name: 'Jade Cloud Pavilion',
-    rect: { x0: 52, z0: 24, x1: 76, z1: 40 },
+    rect: { x0: 52, z0: 20, x1: 76, z1: 40 },
     storeys: 3, inset: 2, door: 'S', doorHalf: 1,
     wall: B.Plaster, post: B.Vermilion, bay: 4, overhang: 2,
     midEaves: true, maxRoofLayers: 3, lanternStoreys: [0, 1, 2], finial: 'ridge', stairs: true,
   });
   buildPavilion(b, {
     name: 'Crane Watchtower',
-    rect: { x0: 28, z0: 10, x1: 42, z1: 24 },
+    rect: { x0: 26, z0: 6, x1: 44, z1: 24 },
     storeys: 5, inset: 1, door: 'S', doorHalf: 1,
     wall: B.PlasterWarm, post: B.WoodDark, bay: 4, overhang: 2,
     midEaves: true, maxRoofLayers: 3, lanternStoreys: [0, 2, 4], finial: 'spire', stairs: true,
@@ -692,7 +701,7 @@ export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
   });
   const inn = buildPavilion(b, {
     name: 'Drunken Crane Inn',
-    rect: { x0: 12, z0: 34, x1: 36, z1: 50 },
+    rect: { x0: 8, z0: 34, x1: 36, z1: 50 },
     storeys: 2, inset: 0, door: 'E', doorHalf: 1,
     wall: B.PlasterWarm, post: B.WoodDark, bay: 4, overhang: 2,
     midEaves: false, maxRoofLayers: 3, lanternStoreys: [1], finial: 'ridge', stairs: true,
@@ -883,15 +892,15 @@ export function buildTown(b: Builder, opts: TownBuildOptions): TownLandmarks {
 
   const pines: [number, number][] = [
     [8, 10], [18, 16], [112, 10], [120, 22], [110, 34], [6, 28], [8, 70], [6, 88], [10, 120], [34, 118],
-    [50, 108], [78, 104], [92, 108], [108, 110], [120, 100], [118, 118], [120, 76], [76, 120], [50, 12], [70, 10],
-    [122, 38], [46, 118], [84, 118], [22, 26],
+    [50, 108], [78, 104], [116, 110], [108, 110], [120, 100], [118, 118], [120, 76], [76, 120], [50, 12], [70, 10],
+    [122, 38], [46, 118], [84, 118], [16, 24],
   ];
   pines.forEach(([x, z], i) => {
     if (canPlant(x, z)) pine(b, x, z, 60 + i);
   });
 
   const groves: [number, number, number][] = [
-    [30, 104, 12], [52, 118, 10], [74, 110, 9], [8, 100, 10], [100, 118, 9], [116, 88, 8], [8, 40, 8], [20, 8, 9], [60, 16, 8], [112, 28, 8],
+    [30, 104, 12], [52, 118, 10], [74, 110, 9], [8, 100, 10], [100, 118, 9], [116, 88, 8], [2, 40, 8], [20, 8, 9], [60, 12, 8], [112, 28, 8],
   ];
   groves.forEach(([x, z, n], i) => bambooGrove(b, x, z, n, 70 + i, opts.keepClear));
 

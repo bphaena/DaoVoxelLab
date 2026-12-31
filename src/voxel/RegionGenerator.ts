@@ -14,11 +14,13 @@ import { Vector3 } from 'three';
 import {
   BAKERY_RECT,
   BARN_RECT,
+  BARRACKS_RECT,
   BUNKHOUSE_RECT,
   CRAFT_ROW,
   FARMSTEAD_RECT,
   FORGE_RECT,
   GUARDPOST_RECT,
+  INN_RECT,
   LODGE_RECT,
   QUARRY,
   QUARRY_FACE_X,
@@ -140,12 +142,15 @@ export interface RegionManifest extends SettlementManifest {
 
 // ============================================================================ helpers
 
-const WALL_H = 4;
+/** Wall rows of a cottage: the top one is the beam, so its doorway is 4 tall and the eaves start 5 clear of the floor. */
+const WALL_H = 5;
 
 interface CottageOpts {
   rect: Rect;
   door: Side;
   doorHalf: number;
+  /** Where the door's middle sits along its wall (x for N / S, z for E / W). Default: the middle of the wall. */
+  doorAt?: number;
   wall: B;
   post: B;
   roof: B;
@@ -155,8 +160,9 @@ interface CottageOpts {
 }
 
 /**
- * Small gabled building: stone platform, plank floor, four-high walls with paper windows
- * and a stepped thatch / slate gable roof along its long axis. Call inside `b.structure`.
+ * Small gabled building: stone platform, plank floor, five-high walls with paper windows, a
+ * 3 x 4 doorway and a stepped thatch / slate gable roof along its long axis, open to the
+ * rafters inside. Call inside `b.structure`.
  */
 function cottage(b: Builder, o: CottageOpts): void {
   const r = o.rect;
@@ -170,7 +176,7 @@ function cottage(b: Builder, o: CottageOpts): void {
 
   const lenX = r.x1 - r.x0 + 1, lenZ = r.z1 - r.z0 + 1;
   const alongDoor = o.door === 'N' || o.door === 'S';
-  const mid = alongDoor ? (r.x0 + r.x1) >> 1 : (r.z0 + r.z1) >> 1;
+  const mid = o.doorAt ?? (alongDoor ? (r.x0 + r.x1) >> 1 : (r.z0 + r.z1) >> 1);
   const by = FEET + 1;
 
   const wallAt = (t: number, len: number, h: number): B => {
@@ -281,14 +287,14 @@ function buildVillage(b: Builder): void {
   // ---------------------------------------------------------------- Golden Wheat Bakery
   b.structure('Golden Wheat Bakery', () => {
     const r = BAKERY_RECT;
-    cottage(b, { rect: r, door: 'S', doorHalf: 1, wall: B.Plaster, post: B.Vermilion, roof: B.Thatch });
+    cottage(b, { rect: r, door: 'S', doorHalf: 1, doorAt: 144, wall: B.Plaster, post: B.Vermilion, roof: B.Thatch });
     // Brick oven in the north-east corner, mouth glowing to the south.
     const ox = r.x1 - 3;
     for (let y = FEET + 1; y <= FEET + 3; y++)
       for (let z = r.z0 + 1; z <= r.z0 + 2; z++) for (let x = ox; x <= ox + 2; x++) b.set(x, y, z, B.Brick);
     b.set(ox + 1, FEET + 2, r.z0 + 2, B.OvenGlow);
-    chimney(b, ox + 1, r.z0 + 1, FEET + 4, FEET + 12);
-    // Counter with bread baskets, flour sacks by the west wall.
+    chimney(b, ox + 1, r.z0 + 1, FEET + 4, FEET + 15);
+    // Counter with bread baskets across the west half of the shop, flour sacks by the west wall.
     for (let x = r.x0 + 2; x <= r.x0 + 5; x++) b.set(x, FEET + 1, r.z0 + 4, B.WoodPlank);
     b.set(r.x0 + 3, FEET + 2, r.z0 + 4, B.Thatch);
     b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
@@ -306,7 +312,7 @@ function buildVillage(b: Builder): void {
       for (let z = r.z0 + 1; z <= r.z0 + 3; z++) for (let x = fx; x <= fx + 2; x++) b.set(x, y, z, B.Brick);
     b.set(fx, FEET + 2, r.z0 + 2, B.OvenGlow);
     b.set(fx, FEET + 1, r.z0 + 2, B.OvenGlow);
-    chimney(b, fx + 1, r.z0 + 2, FEET + 4, FEET + 12);
+    chimney(b, fx + 1, r.z0 + 2, FEET + 4, FEET + 15);
     // Quench trough, ore crates and stacked ingots. (The anvil is a micro-prop: see Furnish.)
     b.set(r.x0 + 2, FEET + 1, r.z0 + 1, B.Crate);
     b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
@@ -320,11 +326,11 @@ function buildVillage(b: Builder): void {
   b.structure('South Gate Guard Post', () => {
     const r = GUARDPOST_RECT;
     for (let z = r.z0; z <= r.z1; z++) for (let x = r.x0; x <= r.x1; x++) b.set(x, FEET, z, hash(x, z, 3) < 0.25 ? B.Cobble : B.Stone);
-    for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]] as const) b.fill(x, FEET + 1, z, x, FEET + 4, z, B.Vermilion);
-    roofTier(b, grow(r, 1), null, FEET + 5, true);
-    b.fill(r.x0 + 1, FEET + 6, r.z0 + 1, r.x1 - 1, FEET + 6, r.z1 - 1, B.RoofSlate);
-    b.fill(r.x0 + 2, FEET + 7, r.z0 + 2, r.x1 - 2, FEET + 7, r.z1 - 2, B.RoofRidge);
-    b.set((r.x0 + r.x1) >> 1, FEET + 8, (r.z0 + r.z1) >> 1, B.GoldTrim);
+    for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]] as const) b.fill(x, FEET + 1, z, x, FEET + 5, z, B.Vermilion);
+    roofTier(b, grow(r, 1), null, FEET + 6, true);
+    b.fill(r.x0 + 1, FEET + 7, r.z0 + 1, r.x1 - 1, FEET + 7, r.z1 - 1, B.RoofSlate);
+    b.fill(r.x0 + 2, FEET + 8, r.z0 + 2, r.x1 - 2, FEET + 8, r.z1 - 2, B.RoofRidge);
+    b.set((r.x0 + r.x1) >> 1, FEET + 9, (r.z0 + r.z1) >> 1, B.GoldTrim);
     // Weapon rack along the south side, a brazier in the corner.
     for (let x = r.x0 + 2; x <= r.x1 - 2; x++) b.set(x, FEET + 1, r.z1, x % 2 === 0 ? B.WoodDark : B.IronBlock);
     b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Stone);
@@ -334,14 +340,14 @@ function buildVillage(b: Builder): void {
   // ---------------------------------------------------------------- homes
   b.structure('Farmstead', () => {
     const r = FARMSTEAD_RECT;
-    cottage(b, { rect: r, door: 'E', doorHalf: 1, wall: B.PlasterWarm, post: B.WoodDark, roof: B.Thatch });
+    cottage(b, { rect: r, door: 'E', doorHalf: 1, doorAt: 217, wall: B.PlasterWarm, post: B.WoodDark, roof: B.Thatch });
     b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
     b.set(r.x0 + 1, FEET + 1, r.z1 - 1, B.Thatch);
     b.set(r.x0 + 2, FEET + 1, r.z1 - 1, B.Thatch);
   });
   b.structure("Woodcutters' Lodge", () => {
     const r = LODGE_RECT;
-    cottage(b, { rect: r, door: 'S', doorHalf: 1, wall: B.WoodPlank, post: B.PineTrunk, roof: B.Thatch });
+    cottage(b, { rect: r, door: 'S', doorHalf: 1, doorAt: 50, wall: B.WoodPlank, post: B.PineTrunk, roof: B.Thatch });
     b.set(r.x0 + 1, FEET + 1, r.z0 + 1, B.Crate);
     // Log pile beside the lodge.
     for (let z = r.z0 + 1; z <= r.z0 + 4; z++) {
@@ -510,6 +516,9 @@ export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): {
     grow(BAKERY_RECT, 3),
     grow(FORGE_RECT, 3),
     grow(GUARDPOST_RECT, 3),
+    // The grown pavilions keep their eaves clear of pine and bamboo.
+    grow(INN_RECT, 4),
+    grow(BARRACKS_RECT, 4),
     { x0: 130, z0: 104, x1: 138, z1: 108 },
     // Open battleground meadows: no pines, bamboo or boulders (with a margin for the crowns).
     ...MEADOWS.map((m) => grow(m, 2)),
@@ -592,8 +601,8 @@ export function emeraldManifest(
   // Hand-placed work spots where the props are.
   places.bakery.work = [at(BAKERY_RECT.x1 - 2, BAKERY_RECT.z0 + 3, FEET + 1), at(BAKERY_RECT.x0 + 4, BAKERY_RECT.z0 + 5, FEET + 1)];
   places.bakery.look = { x: BAKERY_RECT.x1 - 2, y: FEET + 2, z: BAKERY_RECT.z0 + 2 };
-  places.forge.work = [at(FORGE_RECT.x0 + 5, FORGE_RECT.z0 + 5, FEET + 1), at(FORGE_RECT.x1 - 5, FORGE_RECT.z0 + 2, FEET + 1)];
-  places.forge.look = { x: FORGE_RECT.x0 + 5, y: FEET + 1, z: FORGE_RECT.z0 + 4 };
+  places.forge.work = [at(FORGE_RECT.x0 + 7, FORGE_RECT.z0 + 5, FEET + 1), at(FORGE_RECT.x1 - 5, FORGE_RECT.z0 + 2, FEET + 1)];
+  places.forge.look = { x: FORGE_RECT.x0 + 7, y: FEET + 1, z: FORGE_RECT.z0 + 4 };
   // The smith hammers at the anvil and feeds the furnace mouth on the east wall.
   places.forge.stations = {
     forge: { stand: places.forge.work[0], look: places.forge.look },

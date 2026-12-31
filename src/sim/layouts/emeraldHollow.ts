@@ -34,25 +34,40 @@ export const QUARRY_FACE_X = 214;
 
 export const WOODS: RectXZ = { x0: 8, z0: 92, x1: 58, z1: 186 };
 
-const hall: RectXZ = { x0: 116, z0: 88, x1: 140, z1: 104 };
-const inn: RectXZ = { x0: 76, z0: 98, x1: 100, z1: 114 };
-const barracks: RectXZ = { x0: 92, z0: 74, x1: 106, z1: 88 };
+/**
+ * Footprints (walls). The pavilions are the legacy town's, at (TOWN_OX, TOWN_OZ); every room keeps
+ * the spacious interior standard: a ceiling 5 clear, a doorway 3 wide and 4 tall. A building grows
+ * away from its door, so the arrival point in front of it (and every travel time) stays put.
+ */
+/** 25 x 21: the court at the north end, the floor of the hall open in front of it. */
+export const HALL_RECT: RectXZ = { x0: 116, z0: 84, x1: 140, z1: 104 };
+/** 29 x 17: the common room, with a west wing behind the stairs. */
+export const INN_RECT: RectXZ = { x0: 72, z0: 98, x1: 100, z1: 114 };
+/** 19 x 19: the guards' hall, with the jail cell in its north-east corner. */
+export const BARRACKS_RECT: RectXZ = { x0: 90, z0: 70, x1: 108, z1: 88 };
 const teahouse: RectXZ = { x0: 80, z0: 126, x1: 100, z1: 142 };
 const scripture: RectXZ = { x0: 148, z0: 78, x1: 168, z1: 94 };
 
 export const BARN_RECT: RectXZ = { x0: 109, z0: 167, x1: 121, z1: 175 };
-export const BAKERY_RECT: RectXZ = { x0: 138, z0: 167, x1: 150, z1: 175 };
-export const FORGE_RECT: RectXZ = { x0: 160, z0: 167, x1: 172, z1: 175 };
+/** 15 x 11; its door stays at x 144, in front of the arrival point. */
+export const BAKERY_RECT: RectXZ = { x0: 138, z0: 167, x1: 152, z1: 177 };
+/** 17 x 11, open to Craft Row along its whole south side. */
+export const FORGE_RECT: RectXZ = { x0: 158, z0: 167, x1: 174, z1: 177 };
 export const GUARDPOST_RECT: RectXZ = { x0: 115, z0: 185, x1: 121, z1: 191 };
-export const FARMSTEAD_RECT: RectXZ = { x0: 110, z0: 213, x1: 118, z1: 220 };
-export const LODGE_RECT: RectXZ = { x0: 46, z0: 108, x1: 54, z1: 115 };
-export const BUNKHOUSE_RECT: RectXZ = { x0: 197, z0: 186, x1: 205, z1: 193 };
+/** 11 x 11; door east at z 217, on the Farm Lane. */
+export const FARMSTEAD_RECT: RectXZ = { x0: 108, z0: 211, x1: 118, z1: 221 };
+/** 13 x 11; door south at x 50. */
+export const LODGE_RECT: RectXZ = { x0: 45, z0: 105, x1: 57, z1: 115 };
+/** No tree is planted here: the lodge, its eaves, its log pile and the yard in front of it. */
+const LODGE_CLEARING: RectXZ = { x0: 41, z0: 103, x1: 59, z1: 120 };
+/** 13 x 11, on the quarry's west edge. */
+export const BUNKHOUSE_RECT: RectXZ = { x0: 195, z0: 186, x1: 207, z1: 196 };
 
 const PLACES: PlaceLayout[] = [
-  { id: 'hall', name: 'Jade Cloud Pavilion', x: 128, z: 107, rect: hall, door: 'S' },
+  { id: 'hall', name: 'Jade Cloud Pavilion', x: 128, z: 107, rect: HALL_RECT, door: 'S' },
   { id: 'board', name: 'Needs Board', x: 134, z: 109 },
-  { id: 'inn', name: 'Drunken Crane Inn', x: 103, z: 106, rect: inn, door: 'E' },
-  { id: 'barracks', name: 'Crane Watchtower', x: 99, z: 91, rect: barracks, door: 'S' },
+  { id: 'inn', name: 'Drunken Crane Inn', x: 103, z: 106, rect: INN_RECT, door: 'E' },
+  { id: 'barracks', name: 'Crane Watchtower', x: 99, z: 91, rect: BARRACKS_RECT, door: 'S' },
   { id: 'scripture', name: 'Moonlit Scripture Hall', x: 158, z: 97, rect: scripture, door: 'S' },
   { id: 'teahouse', name: 'Plum Blossom Teahouse', x: 103, z: 134, rect: teahouse, door: 'E' },
   { id: 'barn', name: 'Harvest Barn', x: 115, z: 178, rect: BARN_RECT, door: 'S' },
@@ -94,7 +109,7 @@ function makePlots(): PlotLayout[] {
 function makeTrees(): TreeLayout[] {
   const trees: TreeLayout[] = [];
   const blocked = (x: number, z: number): boolean =>
-    inRect(WOOD_LANE, x, z, 3) || inRect(LODGE_RECT, x, z, 5) || (z >= 153 && z <= 171);
+    inRect(WOOD_LANE, x, z, 3) || inRect(LODGE_CLEARING, x, z) || (z >= 153 && z <= 171);
   const far = (x: number, z: number, min: number): boolean => {
     for (const t of trees) if (Math.abs(t.x - x) < min && Math.abs(t.z - z) < min && Math.hypot(t.x - x, t.z - z) < min) return false;
     return true;

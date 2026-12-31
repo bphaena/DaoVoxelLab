@@ -5,6 +5,10 @@
  * replaced it, and must never change as a side effect of a storage or generator refactor:
  * the same seed has to give the same voxels. A deliberate change to what the region looks like
  * re-records them in the same commit and says so.
+ *
+ * Re-recorded for the spatial standard pass (Emerald Hollow's own buildings grown to five-clear
+ * ceilings and 3 x 4 doorways: taller storeys, a larger court, inn, watchtower and craft row).
+ * Before that pass: 852728404 / 1836577666 / 3683398453.
  */
 import { describe, expect, it } from 'vitest';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
@@ -14,11 +18,11 @@ import { buildRealm } from './helpers/realmWorld';
 import { hashBox, hashBytes, hashWorld } from './helpers/worldHash';
 
 /** FNV-1a of every voxel of the 256 x 64 x 256 region, in y, z, x order. */
-const GOLDEN_WORLD = 852728404;
+const GOLDEN_WORLD = 994952505;
 /** The Emerald Hollow core: the box x 0..236, y 0..63, z 0..240. */
-const GOLDEN_EMERALD_CORE = 1836577666;
+const GOLDEN_EMERALD_CORE = 1510529681;
 /** The same box before resource nodes (ore, crystal, crops) and furniture were written. */
-const GOLDEN_EMERALD_CORE_PRE_NODES = 3683398453;
+const GOLDEN_EMERALD_CORE_PRE_NODES = 3985222958;
 
 describe('generated world goldens', () => {
   const world = new VoxelWorld(256, 64, 256);

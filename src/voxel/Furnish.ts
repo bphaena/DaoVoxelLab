@@ -12,6 +12,7 @@
  * Heights: the street is feet y 9; inside a building the plank floor is one step up, so indoor
  * props stand at y 10. The dojo yard and the Needs Board are outdoors (y 9).
  */
+import { BAKERY_RECT, BARRACKS_RECT, BUNKHOUSE_RECT, FARMSTEAD_RECT, FORGE_RECT, HALL_RECT, INN_RECT, LODGE_RECT } from '../sim/layouts/emeraldHollow';
 import type { IPrefabRegistry, Vec3i } from '../types';
 import { BlockId as B, WALKABLE } from './blocks';
 import { getProp } from './props/catalog';
@@ -53,33 +54,38 @@ export interface FurnishExtra {
 const IN = 10;
 /** Feet y on the street / the dojo yard. */
 const OUT = 9;
-/** Underside of the first-storey ceiling of the big pavilions. */
-const CEILING = 14;
+/** Underside of the first-storey ceiling of the big pavilions: five clear above the floor. */
+const CEILING = 15;
 
 // ---------------------------------------------------------------------------- jail + court sites
 
 /**
  * The cell in the north-east corner of the Crane Watchtower's ground floor (sim place
- * 'barracks', x 92..106, z 74..88, door south). The tower's own walls close it to the north and
- * east; `buildJailCell` adds the stone wall to the west and the lintel over the barred front.
+ * 'barracks', `BARRACKS_RECT`, door south): three wide, four deep. The tower's own walls close it
+ * to the north and east; `buildJailCell` adds the stone wall to the west and the lintel over the
+ * barred front.
  */
+const TOWER = BARRACKS_RECT;
 export const JAIL = {
   /** Feet cells inside. */
-  x0: 103, z0: 75, x1: 105, z1: 77,
+  x0: TOWER.x1 - 3, z0: TOWER.z0 + 1, x1: TOWER.x1 - 1, z1: TOWER.z0 + 4,
   y: IN,
   /** The partition wall (x) and the barred front (z). */
-  wallX: 102,
-  barsZ: 78,
+  wallX: TOWER.x1 - 4,
+  barsZ: TOWER.z0 + 5,
+  /** Top of the three-high bars: the lintel fills the rows from here up to `topY`. */
+  barsTopY: IN + 2,
   /** Top row of the walls, just under the ceiling. */
-  topY: 13,
-  cell: { x: 104, y: IN, z: 76 } as Vec3i,
-  front: { x: 104, y: IN, z: 79 } as Vec3i,
+  topY: CEILING - 1,
+  cell: { x: TOWER.x1 - 2, y: IN, z: TOWER.z0 + 2 } as Vec3i,
+  front: { x: TOWER.x1 - 2, y: IN, z: TOWER.z0 + 6 } as Vec3i,
 } as const;
 
-/** The magistrate's court in the Jade Cloud Pavilion: throne, bench, desk, dock, on the door's axis. */
+/** The magistrate's court at the north end of the Jade Cloud Pavilion: throne, bench, desk, dock, on the door's axis. */
+const HALL_X = (HALL_RECT.x0 + HALL_RECT.x1) >> 1;
 export const COURT = {
-  bench: { x: 128, y: IN, z: 92 } as Vec3i,
-  dock: { x: 128, y: IN, z: 95 } as Vec3i,
+  bench: { x: HALL_X, y: IN, z: HALL_RECT.z0 + 4 } as Vec3i,
+  dock: { x: HALL_X, y: IN, z: HALL_RECT.z0 + 7 } as Vec3i,
 } as const;
 
 /** True for the feet cells inside the jail (kept out of the barracks' idle spots). */
@@ -93,8 +99,8 @@ export function buildJailCell(set: (x: number, y: number, z: number, id: B) => v
   const stone = (x: number, y: number, z: number): B => ((x * 7 + y * 13 + z * 5) % 4 === 0 ? B.Cobble : B.Stone);
   // West wall, with the corner post of the barred front.
   for (let z = JAIL.z0; z <= JAIL.barsZ; z++) for (let y = JAIL.y; y <= JAIL.topY; y++) set(JAIL.wallX, y, z, stone(JAIL.wallX, y, z));
-  // Lintel over the bars.
-  for (let x = JAIL.x0; x <= JAIL.x1; x++) set(x, JAIL.topY, JAIL.barsZ, stone(x, JAIL.topY, JAIL.barsZ));
+  // Lintel over the bars, up to the ceiling.
+  for (let x = JAIL.x0; x <= JAIL.x1; x++) for (let y = JAIL.barsTopY + 1; y <= JAIL.topY; y++) set(x, y, JAIL.barsZ, stone(x, y, JAIL.barsZ));
   // No paper and plaster in a cell: the tower's own north and east walls are stone here (the
   // corner post stays). Only where the tower already has a wall: nothing is added outside it.
   for (let y = JAIL.y; y <= JAIL.topY; y++) {
@@ -130,74 +136,83 @@ interface Room {
 
 const lantern = (x: number, z: number): Item => ({ prop: 'hanging_paper_lantern', x, z, hang: CEILING });
 
+// Room corners the furniture is measured from (the wall's own column; the floor starts one in).
+const HALL = HALL_RECT, INN = INN_RECT, BAKERY = BAKERY_RECT, FORGE = FORGE_RECT;
+const FARMSTEAD = FARMSTEAD_RECT, LODGE = LODGE_RECT, BUNKHOUSE = BUNKHOUSE_RECT;
+
 const ROOMS: Room[] = [
   {
-    // Jade Cloud Pavilion: the magistrate's court. Door south at x 127..129, stairs in the NW.
+    // Jade Cloud Pavilion: the magistrate's court against the north wall, the hall floor open
+    // between it and the south door. Stairs along the north wall, west of the throne.
     place: 'hall', prefab: 'Jade Cloud Pavilion', y: IN,
     items: [
-      { prop: 'imperial_throne', x: 126.875, z: 89, tag: 'imperial_throne' },
-      { prop: 'magistrate_desk', x: 126.625, z: 93.25, tag: 'magistrate_desk' },
-      { prop: 'treasury_chest', x: 133, z: 89, tag: 'treasury_chest' },
-      { prop: 'scroll_bookshelf', x: 135.25, z: 89 },
-      { prop: 'scroll_bookshelf', x: 139.25, z: 93, rot: 1 },
-      { prop: 'bonsai_stand', x: 117, z: 97, rot: 3 },
-      lantern(124.375, 89.875),
-      lantern(131.375, 89.875),
+      { prop: 'imperial_throne', x: HALL_X - 1.125, z: HALL.z0 + 1, tag: 'imperial_throne' },
+      { prop: 'magistrate_desk', x: HALL_X - 1.375, z: HALL.z0 + 5.25, tag: 'magistrate_desk' },
+      { prop: 'treasury_chest', x: HALL_X + 5, z: HALL.z0 + 1, tag: 'treasury_chest' },
+      { prop: 'scroll_bookshelf', x: HALL_X + 7.25, z: HALL.z0 + 1 },
+      { prop: 'scroll_bookshelf', x: HALL.x1 - 0.75, z: HALL.z0 + 6, rot: 1 },
+      { prop: 'bonsai_stand', x: HALL.x0 + 1, z: HALL.z0 + 13, rot: 3 },
+      lantern(HALL_X - 5.625, HALL.z0 + 9.375),
+      lantern(HALL_X + 4.375, HALL.z0 + 9.375),
     ],
   },
   {
-    // Drunken Crane Inn: door east, stairs in the NW corner.
+    // Drunken Crane Inn: door east, stairs along the north wall of the west wing. The banquet
+    // table stands in the middle of the common room, a tea table to either side of the door's aisle.
     place: 'inn', prefab: 'Drunken Crane Inn', y: IN,
     items: [
-      { prop: 'tavern_banquet_table', x: 86.25, z: 104.75 },
-      { prop: 'tea_table_set', x: 83, z: 101 },
-      { prop: 'tea_table_set', x: 83, z: 109 },
-      { prop: 'wine_jar_rack', x: 77, z: 104.375, rot: 3 },
-      { prop: 'crate_and_barrel_stack', x: 77, z: 112 },
-      lantern(83.875, 101.375),
-      lantern(83.875, 109.375),
-      lantern(92.375, 101.375),
-      lantern(92.375, 109.375),
+      { prop: 'tavern_banquet_table', x: INN.x0 + 10.25, z: INN.z0 + 6.75 },
+      { prop: 'tea_table_set', x: INN.x0 + 18, z: INN.z0 + 2 },
+      { prop: 'tea_table_set', x: INN.x0 + 18, z: INN.z0 + 13 },
+      { prop: 'tea_table_set', x: INN.x0 + 7, z: INN.z0 + 12 },
+      { prop: 'wine_jar_rack', x: INN.x0 + 1, z: INN.z0 + 6.375, rot: 3 },
+      { prop: 'crate_and_barrel_stack', x: INN.x0 + 1, z: INN.z0 + 14 },
+      lantern(INN.x0 + 18.875, INN.z0 + 2.375),
+      lantern(INN.x0 + 18.875, INN.z0 + 13.375),
+      lantern(INN.x0 + 11.375, INN.z0 + 7.375),
+      lantern(INN.x0 + 4.375, INN.z0 + 7.375),
     ],
   },
   {
     place: 'bakery', prefab: 'Golden Wheat Bakery', y: IN,
     items: [
-      { prop: 'bakery_bread_rack', x: 141, z: 168 },
-      { prop: 'steaming_hearth_pot', x: 144.25, z: 168 },
+      { prop: 'bakery_bread_rack', x: BAKERY.x0 + 3, z: BAKERY.z0 + 1 },
+      { prop: 'steaming_hearth_pot', x: BAKERY.x0 + 6.25, z: BAKERY.z0 + 1 },
     ],
   },
   {
-    // The anvil stands where the smith's station looks (165, 171); the rack hangs on the back wall.
+    // The anvil stands where the smith's station looks; the rack hangs on the back wall.
     place: 'forge', prefab: 'Iron Crane Forge', y: IN,
     items: [
-      { prop: 'blacksmith_anvil', x: 164.25, z: 170.5 },
-      { prop: 'weapon_rack', x: 163.25, z: 168 },
+      { prop: 'blacksmith_anvil', x: FORGE.x0 + 6.25, z: FORGE.z0 + 3.5 },
+      { prop: 'weapon_rack', x: FORGE.x0 + 5.25, z: FORGE.z0 + 1 },
     ],
   },
   {
     place: 'farmstead', prefab: 'Farmstead', y: IN,
     items: [
-      { prop: 'carved_bed', x: 112, z: 214 },
-      { prop: 'wooden_wardrobe', x: 113, z: 218.75, rot: 2 },
+      { prop: 'carved_bed', x: FARMSTEAD.x0 + 3, z: FARMSTEAD.z0 + 1 },
+      { prop: 'wooden_wardrobe', x: FARMSTEAD.x0 + 5, z: FARMSTEAD.z1 - 1.25, rot: 2 },
+      { prop: 'tea_table_set', x: FARMSTEAD.x0 + 2, z: FARMSTEAD.z0 + 4, rot: 1 },
     ],
   },
   {
     place: 'lodge', prefab: "Woodcutters' Lodge", y: IN,
     items: [
-      { prop: 'carved_bed', x: 48, z: 109 },
-      { prop: 'wooden_wardrobe', x: 52.75, z: 111, rot: 1 },
+      { prop: 'carved_bed', x: LODGE.x0 + 3, z: LODGE.z0 + 1 },
+      { prop: 'wooden_wardrobe', x: LODGE.x1 - 1.25, z: LODGE.z0 + 3, rot: 1 },
+      { prop: 'tea_table_set', x: LODGE.x0 + 6, z: LODGE.z0 + 2 },
     ],
   },
   {
     place: 'bunkhouse', prefab: "Miners' Bunkhouse", y: IN,
     items: [
-      { prop: 'carved_bed', x: 199, z: 191.75, rot: 2 },
-      { prop: 'carved_bed', x: 202, z: 191.75, rot: 2 },
+      { prop: 'carved_bed', x: BUNKHOUSE.x0 + 3, z: BUNKHOUSE.z1 - 1.25, rot: 2 },
+      { prop: 'carved_bed', x: BUNKHOUSE.x1 - 5, z: BUNKHOUSE.z1 - 1.25, rot: 2 },
     ],
   },
   {
-    // Plum Blossom Teahouse: door east, stairs in the NW corner.
+    // Plum Blossom Teahouse: door east, stairs along the north wall.
     place: 'teahouse', prefab: 'Plum Blossom Teahouse', y: IN,
     items: [
       { prop: 'tea_table_set', x: 88, z: 131 },
@@ -211,12 +226,12 @@ const ROOMS: Room[] = [
     ],
   },
   {
-    // Moonlit Scripture Hall: door south, stairs in the NW corner.
+    // Moonlit Scripture Hall: door south, stairs along the north wall, the shelves east of them.
     place: 'scripture', prefab: 'Moonlit Scripture Hall', y: IN,
     items: [
-      { prop: 'scroll_bookshelf', x: 155.5, z: 79 },
-      { prop: 'scroll_bookshelf', x: 158.5, z: 79 },
-      { prop: 'scroll_bookshelf', x: 161.5, z: 79 },
+      { prop: 'scroll_bookshelf', x: 157, z: 79 },
+      { prop: 'scroll_bookshelf', x: 160, z: 79 },
+      { prop: 'scroll_bookshelf', x: 163, z: 79 },
       { prop: 'scroll_bookshelf', x: 167.25, z: 83, rot: 1 },
       { prop: 'tea_table_set', x: 157, z: 85 },
       { prop: 'meditation_mat', x: 153, z: 85.125 },
@@ -228,7 +243,10 @@ const ROOMS: Room[] = [
     // Crane Watchtower: the guards' rack, and the jail's barred front (padlocked door in the middle).
     place: 'barracks', prefab: 'Crane Watchtower', y: IN,
     items: [
-      { prop: 'weapon_rack', x: 93, z: 79.25, rot: 3 },
+      { prop: 'weapon_rack', x: TOWER.x0 + 1, z: TOWER.z0 + 9.25, rot: 3 },
+      // The watch's mess table and stores, clear of the aisle from the door to the stairs.
+      { prop: 'tea_table_set', x: TOWER.x1 - 6, z: TOWER.z0 + 10 },
+      { prop: 'crate_and_barrel_stack', x: TOWER.x0 + 1, z: TOWER.z1 - 3 },
       { prop: 'iron_jail_bars_panel', x: JAIL.x0, z: JAIL.barsZ + 0.375, variant: 'plain', tag: 'jail_bars' },
       { prop: 'iron_jail_bars_panel', x: JAIL.x0 + 1, z: JAIL.barsZ + 0.375, tag: 'jail_bars' },
       { prop: 'iron_jail_bars_panel', x: JAIL.x0 + 2, z: JAIL.barsZ + 0.375, variant: 'plain', tag: 'jail_bars' },
