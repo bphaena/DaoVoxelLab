@@ -1067,6 +1067,28 @@ it can fire, and it aims at its own pit-level `y`.
 
 ---
 
+### 10.3 As built (the realm UI)
+
+- **Notice Board** has three pages: Needs, **Contracts** (each notice with its ask, reward in
+  coin and Standing, time left and state; accept, hand over, abandon with `X` twice) and
+  **Sell**, which appears while the pack holds goods that belong to no delivery and shows the
+  town's refusal where it has heard of the robbery. A notice nobody took reads LAPSED.
+- **HUD:** up to three held contracts sit in a plate under the village plate, each with a
+  compass marker (the camp, the destination town, or the escorted cart).
+- **Chief's Desk** has a second page, The Realm: per neighbour, the tariff, a gift and an
+  embargo, each row stating its cost before Enter and the sim's answer after. Anyone else reads
+  the same page read-only, with the name of the Chief who decides.
+- **Ledger, Caravans & Region:** a contracts table, tariffs as each gate charges them, and the
+  Famine or Feast line with days left.
+- **Compass:** both towns are always marked; markers on one bearing stack by priority (alarm,
+  escort, contract, town).
+- **Labels:** only the town the player is in or near shows labels, and overlapping labels
+  declutter in screen space with the nearer one kept and held.
+- Emerald Hollow's board tops out at three notices under the sim's posting rules (cave,
+  delivery, escort); Redstone Gorge reaches four.
+- Text lives in `src/npc/society/realmText.ts` (pure); the board pages hook into
+  `src/npc/PlayerJobs.ts`, where the Notice Board lives.
+
 ## 11. Changes to locked files
 
 `src/types.ts` and `VoxelWorld.ts` are marked as locked shared interfaces. Proposed changes:
