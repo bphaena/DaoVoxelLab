@@ -20,6 +20,9 @@
  *   road     a travelling cart looks a few cells ahead (`probeTrack`) and tells the sim when
  *            the road is broken (`caravanBlocked`); when the sim's patience runs out the crew
  *            lay planks: the road segment's prefab is repaired and the cart drives on.
+ *   hail     "[E] Hail the carter" (peddler, courier) from the ground beside any part of a rig
+ *            (`hailDistance`); the crew answer with one line from the caravan's real state
+ *            (`crewLine`) in a bubble over the driver.
  *
  * Streaming: a caravan gets a body within `CARAVAN_HYDRATE` voxels of the player (or of the
  * lens) and loses it beyond `CARAVAN_DEHYDRATE`; at most `MAX_CARTS` carts and `MAX_BODIES`
@@ -42,8 +45,8 @@ import { MINUTES_PER_SECOND } from '../VillageRuntime';
 import { VillagerAvatar, type AvatarLook, type AvatarPose } from '../VillagerAvatar';
 import { wardrobeFor } from '../wardrobe';
 import {
-  RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, phaseFraction, probeTrack, sameLoad,
-  type CaravanStance, type CartPose, type CrewFacts, type RoadProbe, type SolidFn, type TrackPoint, type TrackSlot,
+  HAIL_REACH, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, hailDistance, phaseFraction, probeTrack, rigFootprint, sameLoad,
+  type CaravanStance, type CartPose, type CrewFacts, type RigFootprint, type RoadProbe, type SolidFn, type TrackPoint, type TrackSlot,
 } from './caravanMath';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
@@ -61,7 +64,6 @@ const SNAP = 40;
 const TURN_RATE = 1.5;
 /** Rigs further than this from the lens are placed but not re-posed. */
 const POSE_DIST = 130;
-const HAIL_REACH = 3.4;
 const BUBBLE_ID = 1_000_000_000;
 /** The driver's hips above the cart's `driver` socket. */
 const SEAT_UP = 0.02;
@@ -72,6 +74,8 @@ const ANIMAL: Record<Caravan['kind'], { entity: string; gear?: readonly string[]
   courier: { entity: 'courier_horse', gear: ['courier_saddlebags'], centreY: 1.05, radius: 0.9 },
 };
 const CREW_TITLE: Record<Caravan['kind'], string> = { cart: 'Driver', peddler: 'Peddler', courier: 'Courier' };
+/** Who the "[E] Hail the ..." prompt names. */
+const HAIL_AS: Record<Caravan['kind'], string> = { cart: 'carter', peddler: 'peddler', courier: 'courier' };
 
 export type CaravanPart = 'cart' | 'animal' | 'driver' | 'escort';
 
@@ -124,11 +128,12 @@ export class CaravanView {
   /** The road guard, while the sim has one riding along. */
   escort: CrewMember | null = null;
   track!: RoadTrack;
-  /** Where the cart's origin stands, and which way it faces. */
+  /** Where the cart's origin stands, which way it faces, and how far its nose is up. */
   x = 0;
   y = 0;
   z = 0;
   yaw = 0;
+  pitch = 0;
   /** Track distance shown, and the way it faces along the track (+1 toward the road's end `b`). */
   u = 0;
   dir: 1 | -1 = 1;
@@ -233,6 +238,7 @@ export class CaravanViews {
   private readonly shown: CargoKind[] = [];
   private readonly seat = new Vector3();
   private readonly facts: CrewFacts = { home: '', dest: '', town: '', yard: '', road: '', when: '' };
+  private readonly footprint: RigFootprint = { ahead: 0, behind: 0, half: 0 };
 
   constructor(deps: CaravanViewsDeps) {
     this.ctx = deps.ctx;
@@ -317,16 +323,20 @@ export class CaravanViews {
   }
 
   /**
-   * The "[E] Hail ..." prompt for a driver in reach, and the line they give. Call after the
-   * town the player is in has had its say: a prompt already showing is left alone.
+   * The "[E] Hail the carter" prompt (peddler, courier) for a rig in reach, and the line its crew
+   * give. Reach is `hailDistance`: from the player's feet to the whole rig's footprint on the
+   * ground, so beside the ox, along the bed or behind the tailgate all count, moving or stopped.
+   * The same test shows the prompt and takes the key. Call after the town the player is in has
+   * had its say: a prompt already showing is left alone.
    */
   interact(): void {
-    const hud = this.hud, p = this.ctx.player.state.position;
+    const hud = this.hud, p = this.ctx.player.state.position, fp = this.footprint;
     let best: CaravanView | null = null, bestD = HAIL_REACH;
     for (let i = 0; i < this.views.length; i++) {
-      const v = this.views[i], q = v.driver.pose;
-      const d = Math.hypot(q.x - p.x, q.z - p.z);
-      if (d < bestD && Math.abs(q.y - p.y) < 2.5) {
+      const v = this.views[i];
+      if (!v.placed) continue;
+      const d = hailDistance(p.x, p.y, p.z, v, rigFootprint(v.kind === 'cart', v.lead, fp));
+      if (d < bestD) {
         bestD = d;
         best = v;
       }
@@ -335,7 +345,7 @@ export class CaravanViews {
     if (best !== this.hail) {
       if (this.hail && hud.prompt === this.prompt) hud.prompt = null;
       this.hail = best;
-      this.prompt = best ? { key: 'E', text: `Hail the ${CREW_TITLE[best.kind].toLowerCase()}`, detail: this.nameOf(best) } : null;
+      this.prompt = best ? { key: 'E', text: `Hail the ${HAIL_AS[best.kind]}`, detail: this.nameOf(best) } : null;
     }
     if (!best || !this.prompt) return;
     if (hud.prompt && hud.prompt !== this.prompt) return;
@@ -650,6 +660,7 @@ export class CaravanViews {
     v.y = P.y;
     v.z = P.z;
     v.yaw = yaw;
+    v.pitch = P.pitch;
     v.placed = true;
 
     const lens = this.ctx.voxel.viewPosition;
