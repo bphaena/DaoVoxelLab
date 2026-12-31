@@ -11,6 +11,7 @@ import type { BuildingSite, RectXZ } from '../sim/layoutTypes';
 import type { IPrefabRegistry, PrefabInfo, PrefabKind, Vec3i } from '../types';
 import { BlockId as B, SOLID } from './blocks';
 import { getAnyPrefab } from './prefabs';
+import type { PaletteSource } from './prefabs/palette';
 import { OUTWARD, localToWorld, registerStamp, stampBlueprint, worldSocket, type PrefabStamp } from './prefabs/place';
 import { rotateSide, rotatedDims, type Rotation, type SocketSide } from './prefabs/schema';
 import type { VoxelWorld } from './VoxelWorld';
@@ -142,9 +143,11 @@ export function stampCell(stamp: PrefabStamp, x: number, y: number, z: number): 
  * says, with its floor layer at `floorY` (so feet inside stand at `floorY + 1`, level with the
  * street), registered under the layout's name. Throws when the blueprint does not fill the rect
  * or has no door on the side the layout names: a layout that cannot be built must be fixed.
- * `remap` repaints the blueprint's blocks in the town's own materials.
+ * `remap` (a `PALETTE_THEMES` id or a function) repaints the blueprint in the town's own materials
+ * as it is stamped, so the registry snapshots, and the hammer puts back, what stands here and not
+ * what the catalog drew.
  */
-export function stampSite(world: VoxelWorld, prefabs: IPrefabRegistry, site: BuildingSite, floorY: number, remap?: (id: B, x: number, y: number, z: number) => B): StampedSite {
+export function stampSite(world: VoxelWorld, prefabs: IPrefabRegistry, site: BuildingSite, floorY: number, remap?: PaletteSource): StampedSite {
   const bp = getAnyPrefab(site.prefab.id);
   const rot = site.prefab.rot as Rotation;
   const dims = rotatedDims(bp.dims, rot);
@@ -153,20 +156,7 @@ export function stampSite(world: VoxelWorld, prefabs: IPrefabRegistry, site: Bui
     throw new Error(`${site.name}: ${bp.id} turned ${rot} is ${dims.x} x ${dims.z}, the layout's rect is ${r.x1 - r.x0 + 1} x ${r.z1 - r.z0 + 1}`);
   }
   const mode = bp.placement === 'underground' ? 'underground' : 'surface';
-  const stamp = stampBlueprint(world, bp, { x: r.x0, y: floorY, z: r.z0 }, rot, { mode });
-  if (remap) {
-    // The town's own materials: swapped before the registry snapshots the building, so the
-    // hammer puts back what stands here, not what the catalog drew.
-    const layer = world.sizeX * world.sizeZ;
-    for (const [i, id] of stamp.voxels) {
-      const c = i % layer;
-      const x = c % world.sizeX, y = Math.floor(i / layer), z = Math.floor(c / world.sizeX);
-      const to = remap(id, x, y, z);
-      if (to === id) continue;
-      world.setBlock(x, y, z, to);
-      stamp.voxels.set(i, to);
-    }
-  }
+  const stamp = stampBlueprint(world, bp, { x: r.x0, y: floorY, z: r.z0 }, rot, { mode, remap });
   const info = registerStamp(prefabs, world, stamp, site.name, 'structure');
   const socket = bp.sockets.find((s) => rotateSide(s.side, rot) === (site.door as SocketSide));
   if (!socket) throw new Error(`${site.name}: ${bp.id} turned ${rot} has no door on its ${site.door} side`);

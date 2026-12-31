@@ -26,6 +26,7 @@ import type { IPrefabRegistry, Vec3i } from '../types';
 import { BlockId as B, SOLID, WALKABLE } from './blocks';
 import { propProblem, type FurnishExtra, type FurnishRequest } from './Furnish';
 import { getAnyPrefab } from './prefabs';
+import type { PaletteThemeId } from './prefabs/palette';
 import { getProp } from './props';
 import { barrierCells, type PropField, type PropSeed } from './props/field';
 import { propBounds, rotatedFootprint, type Bounds, type PropRotation } from './props/placement';
@@ -58,16 +59,7 @@ export interface RedstoneBuild {
 const inRect = (r: RectXZ, x: number, z: number, pad = 0): boolean => x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
 
 /** The town's own materials for a catalog building: slate for thatch, iron for gilt, scree for lawn. */
-function forgeTown(id: B): B {
-  switch (id) {
-    case B.Thatch: return B.RoofSlate;
-    case B.GoldTrim: return B.IronBlock;
-    case B.Grass: return B.RedSand;
-    case B.CobbleMossy: return B.Cobble;
-    case B.Plaster: return B.PlasterWarm;
-    default: return id;
-  }
-}
+const FORGE_TOWN: PaletteThemeId = 'redstone_slate';
 
 /** Street paving: darker than Emerald Hollow's cobble. */
 const pave = (x: number, z: number): B => {
@@ -88,13 +80,13 @@ export function buildRedstoneSite(world: VoxelWorld, prefabs: IPrefabRegistry, l
   for (const p of layout.places) {
     if (!p.prefab || !p.rect || !p.door) continue;
     const site: BuildingSite = { name: p.name, prefab: p.prefab, rect: p.rect, door: p.door, x: p.x, z: p.z, place: p.id };
-    const s = stampSite(world, prefabs, site, GROUND_Y, forgeTown);
+    const s = stampSite(world, prefabs, site, GROUND_Y, FORGE_TOWN);
     stamped.set(p.name, s);
     byPlace.set(p.id, s);
     rects.push(p.rect);
   }
   for (const site of layout.extras ?? []) {
-    const s = stampSite(world, prefabs, site, GROUND_Y, forgeTown);
+    const s = stampSite(world, prefabs, site, GROUND_Y, FORGE_TOWN);
     stamped.set(site.name, s);
     extras.push(s);
     rects.push(site.rect);

@@ -13,7 +13,7 @@ import { BLOCK_COUNT, BlockId } from '../blocks';
 
 // ============================================================================ footprints
 
-export type FootprintId = 'S_SQ' | 'S_RECT' | 'M_SQ' | 'M_RECT' | 'L_SQ' | 'L_RECT';
+export type FootprintId = 'S_SQ' | 'S_RECT' | 'M_SQ' | 'M_RECT' | 'L_SQ' | 'L_RECT' | 'XL_SQ' | 'XL_RECT';
 
 export interface Footprint {
   id: FootprintId;
@@ -29,6 +29,9 @@ export const FOOTPRINTS: Readonly<Record<FootprintId, Footprint>> = {
   M_RECT: { id: 'M_RECT', w: 19, d: 13 },
   L_SQ: { id: 'L_SQ', w: 23, d: 23 },
   L_RECT: { id: 'L_RECT', w: 27, d: 17 },
+  // Great halls: room for a 6-high ceiling over a floor wider than any L plot.
+  XL_SQ: { id: 'XL_SQ', w: 31, d: 31 },
+  XL_RECT: { id: 'XL_RECT', w: 35, d: 23 },
 };
 
 // ============================================================================ sockets

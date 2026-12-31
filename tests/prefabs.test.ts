@@ -6,8 +6,8 @@ import { VoxelWorld } from '../src/voxel/VoxelWorld';
 import {
   BlueprintGrid, CarveAir, DEFAULT_ACCESS, FOOTPRINTS, OUTWARD, PLAYER_ACTOR_ID, PREFAB_LIST, ROTATIONS, SIDES, Unchanged,
   allowGuest, canEnter, createOwnership, defineBlueprint, getPrefab, localToWorld, onOwnerDeath, placementProblem, registerStamp,
-  removeStamp, revokeGuest, rotateSocket, rotateXZ, rotatedDims, setHeir, snapPlacement, socketCells, stampBlueprint, surfaceOriginY,
-  swapBlueprint, transferOwnership, worldSocket, type PlacedPrefab, type PrefabBlueprint, type PrefabStamp, type Rotation,
+  removeStamp, revokeGuest, rotateSocket, rotateXZ, rotatedDims, setHeir, snapPlacement, socket, socketCells, stampBlueprint, surfaceOriginY,
+  swapBlueprint, transferOwnership, worldSocket, type FootprintId, type PlacedPrefab, type PrefabBlueprint, type PrefabStamp, type Rotation,
 } from '../src/voxel/prefabs';
 
 const GROUND = 8;
@@ -183,6 +183,78 @@ describe('prefab catalog', () => {
         build: (b) => b.fill(0, 0, 0, 8, 5, 8, BlockId.Stone),
       }),
     ).toThrow(/blocked/);
+  });
+});
+
+describe('footprints', () => {
+  it('lists the eight plot sizes, small to extra large, every extent odd so each side has a middle voxel', () => {
+    expect(Object.fromEntries(Object.entries(FOOTPRINTS).map(([id, f]) => [id, [f.w, f.d]]))).toEqual({
+      S_SQ: [9, 9], S_RECT: [11, 7], M_SQ: [15, 15], M_RECT: [19, 13], L_SQ: [23, 23], L_RECT: [27, 17], XL_SQ: [31, 31], XL_RECT: [35, 23],
+    });
+    for (const [id, f] of Object.entries(FOOTPRINTS)) {
+      expect(f.id).toBe(id);
+      expect([f.w % 2, f.d % 2], id).toEqual([1, 1]);
+      // A 3-wide socket on the middle voxel leaves the same wall on both sides of it.
+      for (const side of [f.w, f.d]) expect(side - 1 - ((side - 1) / 2 + 1)).toBe((side - 1) / 2 - 1);
+    }
+    // Each size class is a bigger plot than the one before it, in both shapes.
+    for (const shape of ['SQ', 'RECT']) {
+      const sizes = ['S', 'M', 'L', 'XL'].map((c) => FOOTPRINTS[`${c}_${shape}` as FootprintId]);
+      for (let i = 1; i < sizes.length; i++) {
+        expect(sizes[i].w).toBeGreaterThan(sizes[i - 1].w);
+        expect(sizes[i].d).toBeGreaterThan(sizes[i - 1].d);
+      }
+    }
+  });
+
+  /** A bare great hall: one room, six clear voxels under the ceiling, a standard door in the middle of each long side. */
+  const greatHall = (footprint: FootprintId): PrefabBlueprint => {
+    const { w, d } = FOOTPRINTS[footprint];
+    const mid = (w - 1) / 2;
+    const draft = defineBlueprint({
+      id: `test_hall_${footprint}`, name: 'Test Hall', footprint, height: 8, placement: 'surface', category: 'civic',
+      sockets: [socket('S', mid), socket('N', mid)],
+      build: (b) => {
+        b.fill(0, 0, 0, w - 1, 7, d - 1, BlockId.Stone);
+        b.fill(1, 1, 1, w - 2, 6, d - 2, BlockId.Air);
+        for (const z of [0, d - 1]) b.fill(mid - 1, 1, z, mid + 1, 4, z, BlockId.Air);
+        b.spot('middle', mid, 1, (d - 1) / 2);
+        b.spot('corner', 1, 1, 1);
+      },
+    });
+    return { ...draft, swappableWith: [] };
+  };
+
+  for (const footprint of ['XL_SQ', 'XL_RECT'] as const) {
+    it(`${footprint}: a blueprint can be defined on it and stamped at every rotation`, () => {
+      const bp = greatHall(footprint);
+      const f = FOOTPRINTS[footprint];
+      expect([bp.dims.x, bp.dims.z]).toEqual([f.w, f.d]);
+      expect(bp.sockets.map((s) => [s.offset, s.width, s.height])).toEqual([[(f.w - 1) / 2, 3, 4], [(f.w - 1) / 2, 3, 4]]);
+      for (const r of ROTATIONS) {
+        const world = meadow(96);
+        const stamp = stampBlueprint(world, bp, { x: 20, y: FLOOR, z: 20 }, r);
+        const dims = rotatedDims(bp.dims, r);
+        expect([stamp.max.x - stamp.min.x + 1, stamp.max.z - stamp.min.z + 1]).toEqual([dims.x, dims.z]);
+        const mid = spotAt(stamp, 'middle');
+        // Six clear voxels from the floor to the ceiling.
+        for (let h = 0; h < 6; h++) expect(world.getBlock(mid.x, mid.y + h, mid.z)).toBe(BlockId.Air);
+        expect(solidAt(world, { x: mid.x, y: mid.y + 6, z: mid.z })).toBe(true);
+        for (const s of bp.sockets) {
+          const cells = socketCells(stamp, s);
+          expect(cells).toHaveLength(12);
+          for (const c of cells) expect(world.getBlock(c.x, c.y, c.z)).toBe(BlockId.Air);
+          for (const spot of bp.spots) expect(reaches(world, worldSocket(stamp, s).center, spotAt(stamp, spot.name)), `${s.id} -> ${spot.name}`).toBe(true);
+        }
+      }
+    });
+  }
+
+  it('keeps an XL plot for XL blueprints: an L hall does not fit it', () => {
+    const world = meadow(96);
+    const hall = stampBlueprint(world, greatHall('XL_SQ'), { x: 20, y: FLOOR, z: 20 });
+    expect(() => swapBlueprint(world, hall, getPrefab('palace_hall_wing'))).toThrow(/does not fit the plot/);
+    expect(swapBlueprint(world, hall, greatHall('XL_SQ')).blueprint.footprint).toBe('XL_SQ');
   });
 });
 

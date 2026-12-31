@@ -5,10 +5,14 @@
  *   const hall = { blueprint: getPrefab('palace_hall_wing'), origin, rotation: 0 };
  *   const next = snapPlacement(hall, 'S11', teahouse, 'N7');
  *   registerStamp(registry, world, stampBlueprint(world, teahouse, next.origin, next.rotation));
+ *
+ * A stamp can be repainted in a region's materials as it is written: `{ remap: 'redstone_slate' }`
+ * (see `palette.ts`).
  */
 import type { IPrefabRegistry, PrefabInfo, PrefabKind, Vec3i } from '../../types';
-import { BlockId, SOLID } from '../blocks';
+import { BLOCKS, BlockId, SOLID } from '../blocks';
 import type { VoxelWorld } from '../VoxelWorld';
+import { resolveRemap, type PaletteSource } from './palette';
 import {
   CarveAir,
   SIDES,
@@ -165,6 +169,11 @@ export interface StampOptions {
   mode?: StampMode;
   /** Surface mode: how far the foundation reaches down to find ground. Default 12. */
   skirtDepth?: number;
+  /**
+   * Repaint every block the stamp writes (foundation skirt included): a `PALETTE_THEMES` id, a
+   * theme table, or a function of the block and its world voxel. Carved cells are never repainted.
+   */
+  remap?: PaletteSource;
 }
 
 /** Everything one stamp did. Keys are `world.index(x, y, z)`. */
@@ -179,6 +188,8 @@ export interface PrefabStamp extends PlacedPrefab {
   carved: number[];
   /** What the world held before, for every cell that changed. */
   previous: Map<number, BlockId>;
+  /** The repaint the stamp was written with, as given: `swapBlueprint` keeps the plot in it. */
+  remap?: PaletteSource;
 }
 
 function skirtBlock(x: number, y: number, z: number): BlockId {
@@ -194,6 +205,11 @@ function skirtBlock(x: number, y: number, z: number): BlockId {
  *  - underground: rooms are hollowed out of the rock and lined with the blueprint's own walls,
  *    floor and ceiling.
  * `Unchanged` cells are never touched. Throws when the prefab does not fit.
+ *
+ * With `opts.remap` each block is repainted before it is written, so the world, `voxels` and a
+ * registry snapshot taken afterwards all hold the repainted block. A repaint may not change what
+ * is solid: rooms, sockets and the foundation's reach are the same under every palette. A remap
+ * that tries is refused with an error and the world is put back as it was.
  */
 export function stampBlueprint(
   world: VoxelWorld,
@@ -211,7 +227,16 @@ export function stampBlueprint(
   const carved: number[] = [];
   const previous = new Map<number, BlockId>();
   const min = { x: Infinity, y: Infinity, z: Infinity }, max = { x: -Infinity, y: -Infinity, z: -Infinity };
-  const write = (x: number, y: number, z: number, id: BlockId): void => {
+  const remap = resolveRemap(opts.remap);
+  const write = (x: number, y: number, z: number, block: BlockId): void => {
+    let id = block;
+    if (remap && block !== BlockId.Air) {
+      id = remap(block, x, y, z);
+      if (id === BlockId.Air || SOLID[id] !== SOLID[block]) {
+        removeStamp(world, { ...placed, mode, min, max, voxels, carved, previous });
+        throw new Error(`cannot place ${blueprint.id}: its palette turns ${BLOCKS[block].name} into ${BLOCKS[id]?.name ?? id} at ${x},${y},${z}, which changes collision`);
+      }
+    }
     const i = world.index(x, y, z);
     const old = world.getBlock(x, y, z);
     if (world.setBlock(x, y, z, id)) previous.set(i, old);
@@ -234,7 +259,9 @@ export function stampBlueprint(
       write(p.x, y, p.z, skirtBlock(p.x, y, p.z));
     }
   });
-  return { ...placed, mode, min, max, voxels, carved, previous };
+  const stamp: PrefabStamp = { ...placed, mode, min, max, voxels, carved, previous };
+  if (opts.remap !== undefined) stamp.remap = opts.remap;
+  return stamp;
 }
 
 /**
@@ -288,7 +315,10 @@ export function removeStamp(world: VoxelWorld, stamp: PrefabStamp, registry?: IP
   }
 }
 
-/** Replace a standing building with another of the same footprint, on the same plot and facing. */
+/**
+ * Replace a standing building with another of the same footprint, on the same plot and facing,
+ * in the same palette the old one was stamped with.
+ */
 export function swapBlueprint(world: VoxelWorld, stamp: PrefabStamp, next: PrefabBlueprint, registry?: IPrefabRegistry): PrefabStamp {
   if (next.footprint !== stamp.blueprint.footprint) {
     throw new Error(`${next.id} (${next.footprint}) does not fit the plot of ${stamp.blueprint.id} (${stamp.blueprint.footprint})`);
@@ -296,5 +326,5 @@ export function swapBlueprint(world: VoxelWorld, stamp: PrefabStamp, next: Prefa
   const problem = placementProblem(world, { ...stamp, blueprint: next }, stamp.mode);
   if (problem) throw new RangeError(`cannot place ${next.id}: ${problem}`);
   removeStamp(world, stamp, registry);
-  return stampBlueprint(world, next, stamp.origin, stamp.rotation, { mode: stamp.mode });
+  return stampBlueprint(world, next, stamp.origin, stamp.rotation, { mode: stamp.mode, remap: stamp.remap });
 }
