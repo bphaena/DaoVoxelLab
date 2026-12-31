@@ -60,6 +60,14 @@ Engineering plan and as-built notes: [`PHASE2_STEP1_PLAN.md`](./PHASE2_STEP1_PLA
 - Notice Board contracts, building labels, the alarm bell with compass and edge arrow, and the
   Stone Guardian's leap out of a crater.
 
+### World Polish & Spatial Standard (between Step 1 and Step 2)
+- Emerald Hollow's original interiors rebuilt to the spacious standard: doorways ≥ 3 × 4, ceilings ≥ 5 clear
+  (6 in halls), open floor around furniture. The standard is in `src/voxel/CLAUDE.md` and binds every later building.
+- Smooth indoor camera; the notice board, wardrobe and weapon rack trimmed to the cultivator's scale.
+- `PALETTE_THEMES` and `stampBlueprint(..., { remap })`; `XL_SQ` 31×31 and `XL_RECT` 35×23 footprints.
+- A **Why?** follow-up that gives the recorded cause of a vow, feud, punishment, repair, stance, tariff or robbery.
+- `[E] Hail` from the ground beside any part of a caravan: route and cargo, the road, the word they carry.
+
 ### Step 2 — `Founding & Growth`
 - Founding a new settlement from 1 Town Hall where everyone lives and works until Builders construct homes and workshops.
 - Villages organically growing into towns and cities.

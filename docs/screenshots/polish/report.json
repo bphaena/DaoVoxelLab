@@ -1,32 +1,20 @@
 {
-  "p20_hail_prompt_beside_the_ox": [
-    "[E] Hail the carter",
-    "player 3.47 from the driver across the ground, 1.29 below the bench",
-    "Green Banner: outbound at s=70"
+  "p10_vow_mentioned_why_offered": [
+    "[E] Talk to Forge-Matron Lei Hongyu",
+    "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
+    "them: That was me, today. What of it?",
+    "chips: Why?"
   ],
-  "p21_hailed_route_and_cargo": [
-    "[E] Hail the carter",
-    "Kuang Liang: Tell me something I shouldn't know.",
-    "Lin Fu: Oi! What's new with you?",
-    "Lin Song: Peace on you. Are you well?",
-    "Auntie Mai Xiang: Peace on you. Are you well?",
-    "Mu Jiang: And how fares your day?",
-    "Green Banner: Bound for Redstone Gorge on the Trade Road, the bed empty."
+  "p11_why_answered": [
+    "clicked true",
+    "you: What do you know of this: \"You swore in Anvil Square that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap\"?",
+    "them: That was me, today. What of it?",
+    "you: Why?",
+    "them: Simple enough: Emerald Hollow's buyers had beaten the price of Redstone iron down season after season.",
+    "chips: "
   ],
-  "p22_hailed_again_the_road": [
-    "Kuang Liang: Tell me something I shouldn't know.",
-    "Lin Fu: Oi! What's new with you?",
-    "Lin Song: Peace on you. Are you well?",
-    "Auntie Mai Xiang: Peace on you. Are you well?",
-    "Mu Jiang: And how fares your day?",
-    "Green Banner: The Trade Road has been quiet. No camp has shown itself along it."
-  ],
-  "p23_hailed_again_the_word_they_carry": [
-    "Kuang Liang: Tell me something I shouldn't know.",
-    "Lin Fu: Oi! What's new with you?",
-    "Lin Song: Peace on you. Are you well?",
-    "Auntie Mai Xiang: Peace on you. Are you well?",
-    "Mu Jiang: And how fares your day?",
-    "Green Banner: I carry word from Emerald Hollow: Shi Tou bested Lin Fu in a duel, over in Emerald Hollow."
+  "p12_why_after_a_tariff": [
+    "tariff set: true",
+    "talk did not open again"
   ]
 }

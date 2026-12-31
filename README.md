@@ -161,8 +161,11 @@ while you are within about 200 voxels of them. A cart loads in its town's carava
 morning, the bed filling a piece at a time with what the town is sending (grain and bread in sacks,
 wood in barrels, ore, iron and tools in crates), keeps to the right of the road, stands in the
 other town's yard while it trades and comes home to unload (in Redstone Gorge's street the carts
-line up down the middle and pack animals stand along the side). `E` beside a driver asks where they
-are bound and what they carry. A crater or a wall in the road ahead stops a cart: mend the road and
+line up down the middle and pack animals stand along the side). Walk up beside any part of a rig
+(the ox, the cart, the tailgate, a peddler's mule) and the prompt reads `[E] Hail the carter`
+(or `peddler`, `courier`): the first hail asks where they are bound and what they carry, a second
+asks about the road (which camps have shown themselves along it and what they last did), a third
+asks for the word they carry from the town they last left, and then round again. A crater or a wall in the road ahead stops a cart: mend the road and
 it rolls on, or after two game hours the crew lay planks over the break themselves (the road is
 repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
 take them for enemies; for three days after a camp robs a cart a Road Guard walks beside it.
@@ -244,6 +247,29 @@ day against a known camp on its side of the border (one sitting on stolen goods 
 weakest; never the boar) and cut down one or two if they win, with better odds while the two towns
 are allied; a camp they clear before you do closes its notice.
 
+## World polish and the spatial standard (before Phase 2 · Step 2)
+
+- **Roomy interiors.** Emerald Hollow's original buildings (the Drunken Crane Inn, the Jade Cloud Pavilion, the
+  Golden Wheat Bakery, the Iron Crane Forge, the Watchtower and its jail, the farmstead, lodge and bunkhouse) were
+  rebuilt larger on the same lots: doorways are at least 3 wide × 4 tall, ceilings leave at least 5 clear voxels
+  (lanterns may hang one voxel into that), and there is open floor around the furniture. Every sim place, work spot
+  and route is still standable and reachable. The standard is written down in `src/voxel/CLAUDE.md`.
+- **Indoor camera.** Under a roof the third-person camera eases in and settles below the ceiling and off the walls
+  instead of snapping against them.
+- **Three props to scale.** The notice board, the wooden wardrobe and the weapon rack are two micro-voxels (half a
+  voxel) shorter.
+- **Regional palettes.** `PALETTE_THEMES` in `src/voxel/prefabs/palette.ts` names six looks (`emerald_jade`,
+  `redstone_slate`, `imperial_gold`, `crimson_sect`, `frost_stone`, `ancient_ruin`); `stampBlueprint(..., { remap })`
+  stamps any blueprint in one of them. A swap changes colour only: collision stays and no glow is added. Redstone
+  Gorge is painted through the same table.
+- **XL footprints.** `FOOTPRINTS` gains `XL_SQ` (31 × 31) and `XL_RECT` (35 × 23) for halls to come.
+- **Why?** and **hailing a caravan** are described under *Words to me* and *A tale of two cities*.
+
+| | |
+|---|---|
+| ![The Drunken Crane Inn, rebuilt roomy](docs/screenshots/polish/p01-inn-interior.png) | ![Asking a Chief why](docs/screenshots/polish/p11-why-answered.png) |
+| ![Hailing a carter from beside the ox](docs/screenshots/polish/p21-hailed-route-and-cargo.png) | ![The Iron Crane Forge](docs/screenshots/polish/p03-forge-interior.png) |
+
 ## Words to me (Phase 1 · Step 3)
 
 One loop, closed end to end: **act → be seen → be talked about → court → cell → the seat → build.**
@@ -251,7 +277,11 @@ One loop, closed end to end: **act → be seen → be talked about → court →
 - **Talk to anyone.** Walk up to any villager and press `E`. The clock pauses, they turn to you, and the panel shows
   who is **within earshot** (with a **Pull aside (private)** toggle), three or four contextual **quick replies**
   (`1`–`4`), the full sentence builder — **Ask about / Tell about / Flatter / Escalate / Mock / Request / Offer /
-  Report** — and clickable **follow-ups** on every name, place and fact they mention. What you say is heard by whoever
+  Report** — and clickable **follow-ups** on every name, place and fact they mention. When what they mention has a
+  cause they know of (a vow, a feud, a punishment, a repair that is wanted, a change of stance or tariff between the
+  towns, a robbery on the road), a gold **Why?** follow-up asks for it, and the answer is the cause the sim recorded:
+  a secret behind it is guarded like any other secret, and someone who never learned the cause is not offered the
+  chip. What you say is heard by whoever
   is standing there, remembered, believed or doubted, and repeated. Lies can be caught. Village business lives in the
   same panel: the Elder's **Village jobs** board, the blacksmith's **Temper sword** / **Donate your pouch** (the `T` /
   `Y` quick keys still work), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /

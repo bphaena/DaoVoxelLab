@@ -188,10 +188,22 @@ const SCENES = {
     // The player, Chief of Emerald Hollow for the picture, sets a gate tariff: the old vow now cites it.
     const w = H.dbg.realm.world, emerald = H.town('Emerald Hollow').id, gorge = H.town('Redstone Gorge').id;
     if (!H.hud.talk.open) return null;
+    H.dbg.society.talk.close();
+    __dao.advance(0.3);
     w.settlement(emerald).sim.state.office.holder = -1; // PLAYER
-    const res = w.setTariff(emerald, gorge, 30);
-    __dao.advance(0.5);
-    H.hud.dispatch({ type: 'say', block: { verb: 'ask_about', topic: { t: 'why', id: window.__vow } } });
+    const res = w.setTariff(emerald, gorge, 40);
+    // The talk paused the clock: let the realm's word of it reach the Gorge before asking again.
+    H.run(2, 1);
+    const who = H.dbg.society.bridge.social.people.find((q) => q.name === 'Forge-Matron Lei Hongyu');
+    let met = false;
+    for (let i = 0; i < 40 && !met; i++) { met = H.face(who.id - 1, who.name); if (!met) H.run(2, 2); }
+    if (!met) return [`tariff set: ${res.ok}`, 'could not get the Forge-Matron alone again'];
+    H.key('KeyE');
+    __dao.advance(0.3);
+    if (!H.hud.talk.open) return [`tariff set: ${res.ok}`, 'talk did not open again'];
+    H.hud.dispatch({ type: 'say', block: { verb: 'ask_about', topic: { t: 'fact', id: window.__vow } } });
+    __dao.advance(0.3);
+    H.click('Why?');
     __dao.advance(0.3);
     return [`tariff set: ${res.ok}`, ...H.log()];
   },
