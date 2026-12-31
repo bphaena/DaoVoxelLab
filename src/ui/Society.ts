@@ -264,7 +264,11 @@ export class TalkPanel {
     this.chips.textContent = '';
     if (T.followUps.length) {
       el('span', 'dv-talk-fcap', this.chips, 'Follow up:');
-      for (const s of T.followUps.slice(0, 6)) this.chip(this.chips, s.label, () => this.send(s.block), { cls: 'is-follow', title: s.hint });
+      for (const s of T.followUps.slice(0, 6)) {
+        // "Why?" asks for the reason on record behind what was just said: it stands out from the other follow-ups.
+        const why = s.block.verb === 'ask_about' && s.block.topic.t === 'why';
+        this.chip(this.chips, s.label, () => this.send(s.block), { cls: why ? 'is-follow is-why' : 'is-follow', title: s.hint });
+      }
     }
 
     // ---- quick replies

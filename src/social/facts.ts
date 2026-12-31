@@ -78,6 +78,10 @@ export interface FactSpec {
   communal?: boolean;
   /** Brought in by a carrier from another town (see `Fact.afar`). */
   afar?: boolean;
+  /** Why it happened (see `Fact.cause`, `Fact.causeId`, `Fact.against`). */
+  cause?: string;
+  causeId?: FactId;
+  against?: string;
 }
 
 export function addFact(state: SocialState, spec: FactSpec): Fact {
@@ -104,6 +108,9 @@ export function addFact(state: SocialState, spec: FactSpec): Fact {
     resolved: false,
   };
   if (spec.afar) f.afar = true;
+  if (spec.cause !== undefined && spec.cause !== '') f.cause = spec.cause;
+  if (spec.causeId !== undefined) f.causeId = spec.causeId;
+  if (spec.against !== undefined) f.against = spec.against;
   state.facts.push(f);
   const knowers = spec.knowers ?? [];
   for (let i = 0; i < knowers.length; i++) learnFact(state, knowers[i], f.id, spec.firsthand === false ? knowers[0] : -1);
@@ -192,6 +199,26 @@ export function impersonal(f: Fact): boolean {
 
 export function involves(f: Fact, pid: PersonId): boolean {
   return !impersonal(f) && (f.subject === pid || f.object === pid);
+}
+
+// ---------------------------------------------------------------- causes
+
+/** The reason on record behind a fact: another fact of this town, or a clause that reads after "because". */
+export type Cause = { factId: FactId; text?: undefined } | { text: string; factId?: undefined };
+
+/**
+ * Why a fact came about, as far as the record goes (not as far as any one person knows: see
+ * `speak` for who may say it). In order: the fact it names as its cause, the charge a punishment
+ * or an exposure was for, the reason it was minted with (or, for a grievance against another
+ * town with none, that town's latest offence), and the proof a rumour was told with.
+ */
+export function causeOf(state: SocialState, f: Fact): Cause | null {
+  if (f.causeId !== undefined && findFact(state, f.causeId)) return { factId: f.causeId };
+  if ((f.verb === 'punished' || f.verb === 'exposed') && f.aboutId !== null && findFact(state, f.aboutId)) return { factId: f.aboutId };
+  if (f.cause !== undefined && f.cause !== '') return { text: f.cause };
+  if (f.since !== undefined && f.since !== '') return { text: f.since };
+  if (f.kind === 'rumor' && f.supportId !== null && findFact(state, f.supportId)) return { factId: f.supportId };
+  return null;
 }
 
 // ---------------------------------------------------------------- rendering
@@ -442,6 +469,7 @@ export function pruneFacts(state: SocialState): number {
     const f = state.facts[i];
     if (f.supportId !== null) referenced.add(f.supportId);
     if (f.aboutId !== null) referenced.add(f.aboutId);
+    if (f.causeId !== undefined) referenced.add(f.causeId);
   }
   const candidates: Fact[] = [];
   for (let i = 0; i < state.facts.length; i++) {

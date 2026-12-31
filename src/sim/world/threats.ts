@@ -183,7 +183,11 @@ export function clearCamp(core: WorldCore, camp: Camp, by: 'player' | 'wardens',
       // "You slew ...": the object of the verb, nothing more.
       urgentNews(core, heir, { kind: 'slew', about: 'player', weight: 4, detail: `${camp.kind === 'boar' ? '' : 'the '}${FOES[camp.kind]} of ${camp.name}` });
     } else {
-      postNews(core, heir, { kind: 'sweep', about: nameOf(core, heir), weight: 3, detail: `${nameOf(core, heir)}'s wardens cleared ${camp.name}${loot}` });
+      postNews(core, heir, {
+        kind: 'sweep', about: nameOf(core, heir), weight: 3, detail: `${nameOf(core, heir)}'s wardens cleared ${camp.name}${loot}`,
+        cause: camp.robberies > 0 ? `${camp.name} had robbed ${camp.robberies === 1 ? 'a cart' : `${camp.robberies} carts`} on the road`
+          : camp.ambushes > 0 ? `${camp.name} had been harrying carts on the road` : `${camp.name} had shown itself by the road`,
+      });
     }
   }
   if (by === 'wardens' && core.sims[heir]) {
@@ -314,6 +318,7 @@ function endAmbush(core: WorldCore, a: Ambush, repelled: boolean, robNow: boolea
       urgentNews(core, j, {
         kind: 'ambush', about: c.name, weight: 4,
         detail: `${carrierTitle(c)} was robbed on the ${roadName(core, c)} by ${FOES[camp.kind]} from ${camp.name}${loot === '' ? '' : ` and lost ${loot}`}`,
+        cause: `${camp.name} has not been cleared off ${nameOf(core, j)}'s stretch of road`,
       }, j === c.home ? undefined : [c.home]);
       // A cart robbed on the neighbour's side of the border: their wardens are blamed.
       if (j !== c.home && relationOf(S, j, c.home)) {

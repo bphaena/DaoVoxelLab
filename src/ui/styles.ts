@@ -404,6 +404,7 @@ const CSS = /* css */ `
 .dv-chip.is-lie{border-color:rgba(216,67,46,.6);color:#ffc9bd}
 .dv-chip.is-warm{border-color:rgba(255,160,190,.55);color:#ffd9e4}
 .dv-chip.is-follow{border-color:rgba(111,242,224,.6);background:rgba(111,242,224,.1)}
+.dv-chip.is-why{border-color:var(--gold);background:rgba(255,211,107,.16);color:#fff3d0;font-weight:800}
 .dv-chip.is-verb{border-radius:3px;font-weight:800;font-size:11px;letter-spacing:.04em;padding:4px 10px}
 .dv-chip.is-toggle{border-radius:3px;font-size:10.5px;padding:3px 7px}
 .dv-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:2px;font-size:9px;font-weight:800;font-style:normal;letter-spacing:.06em;text-transform:uppercase;background:rgba(255,255,255,.12);color:var(--dim);white-space:nowrap}

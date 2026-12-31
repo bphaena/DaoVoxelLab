@@ -386,6 +386,9 @@ export interface ActionResult {
  *   that ..." ("famine has struck Redstone Gorge"): no capital unless it opens with a name, no
  *   full stop.
  * - A kind the listener does not know is plain tidings.
+ * - `cause`, when the realm knows one, is the incident, decree or standing condition that brought
+ *   the item about, as a clause that reads after "because" ("the Green Banner was robbed on
+ *   Emerald Hollow's stretch of road"). It is carried with the item and answers "Why?".
  */
 export interface NewsItem {
   id: number;
@@ -398,6 +401,8 @@ export interface NewsItem {
   /** 1 mild .. 5 the talk of the town. */
   weight: number;
   detail: string;
+  /** Why it happened, where the realm knows (see the contract above). Absent otherwise. */
+  cause?: string;
   /** Settlements where it has been heard (the origin first). */
   known: SettlementId[];
 }

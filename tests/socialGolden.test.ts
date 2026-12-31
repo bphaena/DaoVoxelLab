@@ -9,6 +9,11 @@
  * "Redstone Quarry" to "Hollow Quarry" when Redstone Gorge was founded. Only the state hashes
  * and the serialised length (two characters shorter) moved; the chronicle, the fact and
  * chronicle counts and the sim hashes stayed exactly as first recorded.
+ *
+ * And once more for the "Why?" follow-up: a sworn feud now records the wrong behind it
+ * (`Fact.causeId`), so the hundred-day STATE hashes moved (seed 1 was 2090426699, seed 7 was
+ * 3244806474). The chronicle hashes, the fact and chronicle counts, the fresh bytes and the
+ * thirty days under the bridge stayed exactly as recorded: nobody acts differently.
  */
 import { describe, expect, it } from 'vitest';
 import { SocialBridge } from '../src/bridge';
@@ -29,8 +34,8 @@ const FRESH: Record<number, [number, number, number]> = {
   42: [4188388704, 1475703567, 18970],
 };
 const SOAK: Record<number, [number, number, number, number]> = {
-  1: [2090426699, 3875696848, 57, 2810],
-  7: [3244806474, 3469341237, 67, 2821],
+  1: [1767478469, 3875696848, 57, 2810],
+  7: [2416129971, 3469341237, 67, 2821],
 };
 const BRIDGE: Record<number, [string, number, string]> = {
   1: ['38584678ae6fd1d9:cabb10aa:157', 549151658, '38584678ae6fd1d9'],

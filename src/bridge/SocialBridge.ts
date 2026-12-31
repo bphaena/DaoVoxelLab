@@ -114,6 +114,8 @@ export interface Tidings {
   weight?: number;
   /** Who brought it, as the chronicle should name them ("The Green Banner caravan"). */
   carrier: string;
+  /** Why it happened, as the realm has it (`NewsItem.cause`): told with the story, and the answer to "Why?". */
+  cause?: string;
   /**
    * It happened in this town, or to it (its own famine, a gift to its own treasury): it is the
    * town's own knowledge, not word a carrier brought in. Default: carried (`Fact.afar`).
@@ -910,6 +912,23 @@ export class SocialBridge {
    * `again`: the carrier is known to be repeating a story this town was already told. It can only
    * strengthen the fact the town has; a town that has forgotten the story is not told it afresh.
    */
+  /**
+   * `town` has given this town fresh cause for an old grievance (the realm's newest incident that
+   * cost the two regard): every standing grievance against it (`Fact.against`) now cites it.
+   * An empty `since` means the realm remembers no such incident any more: the citation is dropped.
+   * Returns how many facts changed.
+   */
+  noteGrievance(town: string, since: string): number {
+    let n = 0;
+    const F = this.social.facts;
+    for (let i = 0; i < F.length; i++) {
+      if (F[i].against !== town || (F[i].since ?? '') === since) continue;
+      if (since === '') delete F[i].since; else F[i].since = since;
+      n++;
+    }
+    return n;
+  }
+
   hearTidings(t: Tidings, again = false): TidingsResult {
     return this.run(() => {
       const soc = this.social, me = soc.playerId;
@@ -928,6 +947,7 @@ export class SocialBridge {
         f = addFact(soc, {
           verb: t.verb, subject: t.aboutPlayer ? me : teller, detail: t.detail, tpl: t.tpl, valence: t.valence, weight: t.weight,
           communal: t.aboutPlayer ? false : undefined, afar: !t.local, knowers: t.aboutPlayer ? [teller, me] : [teller],
+          cause: t.cause,
         });
         heard[t.key] = f.id;
         if (t.heatPaid) {

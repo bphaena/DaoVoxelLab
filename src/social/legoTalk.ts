@@ -9,7 +9,7 @@
  */
 
 import {
-  addFact, believes, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
+  addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
   learnFact, livingKnowers, materializeClaim, partsText,
 } from './facts';
 import { actOnCrime, canReopen, debunk, makeLovers, makePeace, makeRivals, onLearn, tellFact, wed } from './react';
@@ -450,6 +450,67 @@ function answerNews(T: Turn): void {
   r.lead = 'quiet';
 }
 
+/**
+ * "Why?" after a fact the listener spoke of: the reason on record (`causeOf`), and only as far
+ * as the listener knows it. A cause that is itself a fact is told like any other fact: they must
+ * believe it, be willing to share it with this asker, and nobody it would hurt may be listening.
+ */
+function answerWhy(T: Turn, id: FactId): void {
+  const { state, toId, fromId, to, r } = T;
+  const f = findFact(state, id);
+  if (!f || !to.knownFacts.has(f.id)) {
+    r.parts.push(voiced(T, 'dontKnow'));
+    r.outcome = 'nothing';
+    return;
+  }
+  r.summary = `${T.from.name} asked ${to.name} why: "${factText(state, f)}"`;
+  const cause = to.disbelieved.has(f.id) ? null : causeOf(state, f);
+  if (cause === null) {
+    r.parts.push(voiced(T, 'why_unknown'));
+    r.outcome = 'nothing';
+    return;
+  }
+  if (cause.factId === undefined) {
+    for (const p of voicedParts(T, 'why_because', () => [tx(cause.text)])) r.parts.push(p);
+    if (f.since !== undefined && f.since !== '' && f.since !== cause.text) {
+      const since = f.since;
+      r.parts.push(tx(' '));
+      for (const p of voicedParts(T, 'why_since', () => [tx(since)])) r.parts.push(p);
+    }
+    r.outcome = 'answered';
+    return;
+  }
+  const behind = factOf(state, cause.factId);
+  if (!believes(state, toId, behind.id)) {
+    // They know what happened, not what lay behind it.
+    r.parts.push(voiced(T, 'why_unknown'));
+    r.outcome = 'nothing';
+    return;
+  }
+  const who = blockerOf(state, behind, T.witnesses, true);
+  if (who >= 0) {
+    for (const p of voicedParts(T, 'withheld', () => [pLink(T, who, true)])) r.parts.push(p);
+    r.badges.push({ label: `Holding back: ${nameOf(state, who)} is within earshot`, deltas: [], tone: 'neutral' });
+    r.outcome = 'guarded';
+    return;
+  }
+  if (!airFact(T, behind)) {
+    r.parts.push(voiced(T, 'guarded'));
+    guardBadge(T, shareGate(state, toId, fromId, behind));
+    r.outcome = 'guarded';
+    return;
+  }
+  for (const p of voicedParts(T, 'why_because', (mid) => factParts(T, behind, mid))) r.parts.push(p);
+  r.outcome = r.newFactIds.length > 0 ? 'shared' : 'answered';
+}
+
+/** Does `pid` have a reason to give for `f`? (A reason that is itself a fact must be one they believe.) */
+function hasWhy(state: SocialState, pid: PersonId, f: Fact): boolean {
+  if (!believes(state, pid, f.id)) return false;
+  const cause = causeOf(state, f);
+  return cause !== null && (cause.factId === undefined || believes(state, pid, cause.factId));
+}
+
 function doAsk(T: Turn, topic: Topic): void {
   const { state, toId, fromId, to, r } = T;
   const t = peekTie(state, toId, fromId);
@@ -522,6 +583,9 @@ function doAsk(T: Turn, topic: Topic): void {
     }
     case 'rumor':
       answerNews(T);
+      break;
+    case 'why':
+      answerWhy(T, topic.id);
       break;
     case 'fact': {
       const f = findFact(state, topic.id);
@@ -1351,6 +1415,16 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
   if (from.recent.length > 48) from.recent.shift();
   adjustTie(state, toId, fromId, {});
   r.followUps = collectFollowUps(state, fromId, toId, r.parts);
+  // Asked what they know of a story with a reason on record, the next question is "Why?".
+  if (block.verb === 'ask_about' && block.topic.t === 'fact' && r.outcome === 'answered') {
+    const asked = findFact(state, block.topic.id);
+    const whyId = block.topic.id;
+    if (asked && hasWhy(state, toId, asked) && !r.followUps.some((x) => x.block.verb === 'ask_about' && x.block.topic.t === 'why' && x.block.topic.id === whyId)) {
+      const taken = r.followUps.some((x) => x.label === 'Why?');
+      r.followUps.unshift({ label: taken ? 'Why did that happen?' : 'Why?', block: { verb: 'ask_about', topic: { t: 'why', id: whyId } }, hint: 'Ask what lay behind it' });
+      if (r.followUps.length > 6) r.followUps.length = 6;
+    }
+  }
   if (to.isPlayer && !from.isPlayer) emit(state, { type: 'bark', speakerId: fromId, toId, text: partsText(r.said) });
   if (!ctx.silent) {
     const quote = r.parts.length > 0 && block.verb !== 'ask_about' ? ` ${to.short}: "${partsText(r.parts)}"` : '';
@@ -1378,6 +1452,7 @@ function askLabel(state: SocialState, askerId: PersonId, targetId: PersonId, top
     case 'self': return 'How are you?';
     case 'need': return 'What do you need?';
     case 'rumor': return 'Any news?';
+    case 'why': return 'Why?';
     case 'place': return `Tell me about the ${placeOf(state, topic.id).name}.`;
     case 'fact': {
       const f = findFact(state, topic.id);
@@ -1405,13 +1480,31 @@ export function followUps(state: SocialState, askerId: PersonId, targetId: Perso
     return out;
   }
   if (part.t === 'place') return [mk({ t: 'place', id: part.id })];
-  if (part.t === 'fact') return [mk({ t: 'fact', id: part.id })];
+  if (part.t === 'fact') {
+    // A fact the speaker has a reason for can be asked after: "Why?" comes first.
+    const f = findFact(state, part.id);
+    const out = [mk({ t: 'fact', id: part.id })];
+    if (f && hasWhy(state, targetId, f)) out.unshift({ ...mk({ t: 'why', id: part.id }), hint: 'Ask what lay behind it' });
+    return out;
+  }
   return [];
 }
 
 function collectFollowUps(state: SocialState, askerId: PersonId, targetId: PersonId, parts: Part[]): Suggestion[] {
   const out: Suggestion[] = [];
   const seen: string[] = [];
+  // "Why?" leads, so a line full of names cannot crowd it out; a second one says which story it means.
+  for (let i = 0; i < parts.length && out.length < 2; i++) {
+    const p = parts[i];
+    if (p.t !== 'fact') continue;
+    const why = followUps(state, askerId, targetId, p)[0];
+    if (why.block.verb !== 'ask_about' || why.block.topic.t !== 'why') continue;
+    const label = out.length === 0 ? why.label : `Why "${p.text}"?`;
+    if (seen.indexOf(label) >= 0 || out.some((s) => s.block.verb === 'ask_about' && s.block.topic.t === 'why' && s.block.topic.id === p.id)) continue;
+    seen.push(label);
+    out.push({ ...why, label });
+  }
+  seen.push('Why?');
   for (let i = 0; i < parts.length && out.length < 6; i++) {
     const p = parts[i];
     if (p.t === 'text' || (p.t === 'person' && (p.id === askerId || p.id === targetId))) continue;

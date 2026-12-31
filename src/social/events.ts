@@ -73,7 +73,7 @@ export function applyWorldEvent(state: SocialState, ev: WorldEvent): Fact | null
         const n = state.facts[i];
         if (n.verb === 'needs_repair' && n.place === ev.place && !n.resolved) { open = true; for (const a of affected) learnFact(state, a, n.id, -1); }
       }
-      if (!open) addFact(state, { verb: 'needs_repair', subject: owner ?? ev.actorId, place: ev.place, knowers: affected });
+      if (!open) addFact(state, { verb: 'needs_repair', subject: owner ?? ev.actorId, place: ev.place, knowers: affected, causeId: f.id });
       for (const a of affected) shiftMood(state, a, -15);
       witnessed(state, f, seen, 'World', ['world', 'crime']);
       return f;

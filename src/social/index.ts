@@ -26,10 +26,10 @@ export {
   log, nameOf, overhearers, peekTie, person, placeOf, presentAt, recalls, remember, shiftMood, spouseOf, stanceOf, tieOf,
 } from './ties';
 export {
-  VERBS, addFact, believes, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
+  VERBS, addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
   learnFact, livingKnowers, materializeClaim, partsText, pruneFacts, verifyClaim,
 } from './facts';
-export type { FactSpec, Pov } from './facts';
+export type { Cause, FactSpec, Pov } from './facts';
 export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, roomForRival, tellFact, wed } from './react';
 export type { TellResult } from './react';
 export {

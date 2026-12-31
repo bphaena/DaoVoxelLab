@@ -108,6 +108,8 @@ export const REDSTONE_GORGE_SOCIETY: SocietySpec = {
     {
       verb: 'memory', subject: 'Forge-Matron Lei Hongyu', kind: 'deed', secret: false, valence: 0, weight: 35,
       tpl: '{S} [swore in Anvil Square] that Elder Bai Songhe of Emerald Hollow would never again buy Redstone iron cheap',
+      cause: "Emerald Hollow's buyers had beaten the price of Redstone iron down season after season",
+      against: 'Emerald Hollow',
       knowers: 'everyone',
     },
   ],

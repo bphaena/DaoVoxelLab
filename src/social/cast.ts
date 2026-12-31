@@ -229,6 +229,10 @@ export interface FactSeed {
   secret?: boolean;
   valence?: number;
   weight?: number;
+  /** Why it happened: a clause that reads after "because" (`Fact.cause`). */
+  cause?: string;
+  /** The other town it is a grievance against, by name (`Fact.against`). */
+  against?: string;
   /** Names, or 'everyone' for the whole cast. */
   knowers: string[] | 'everyone';
 }
@@ -301,6 +305,8 @@ export function createSociety(spec: SocietySpec, seed = 1): SocialState {
     if (s.secret !== undefined) f.secret = s.secret;
     if (s.valence !== undefined) f.valence = s.valence;
     if (s.weight !== undefined) f.weight = s.weight;
+    if (s.cause !== undefined) f.cause = s.cause;
+    if (s.against !== undefined) f.against = s.against;
     addFact(state, f);
   }
   state.day = 1;

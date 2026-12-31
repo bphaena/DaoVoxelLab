@@ -492,6 +492,8 @@ export class WorldBridge {
     if (item.about === 'player' && deed) {
       return { key, verb: deed.verb, aboutPlayer: true, detail: said !== '' ? said : deed.else(origin), tpl: deed.tpl, valence: VERBS[deed.verb].valence, weight, carrier };
     }
+    // The realm's own reason travels with the item: whoever is told the news is told why.
+    const cause = item.cause !== undefined ? lowerFirst(spoken(item.cause)) : '';
     const named = item.about !== '' && item.about !== 'player';
     // The town the item is about, when it names one; else the town it came from.
     const town = named && this.isTown(item.about) ? item.about : origin;
@@ -535,7 +537,29 @@ export class WorldBridge {
       const stock = (VERBS as Record<string, { valence: number } | undefined>)[kind];
       if (stock) valence = div(stock.valence, 3);
     }
-    return { key, verb: 'tidings', aboutPlayer: false, detail, valence, weight, carrier };
+    const t: Tidings = { key, verb: 'tidings', aboutPlayer: false, detail, valence, weight, carrier };
+    if (cause !== '') t.cause = cause;
+    return t;
+  }
+
+  /**
+   * The newest incident that cost two towns regard is fresh cause for whatever either holds
+   * against the other (`Fact.against`): the answer to "Why?" names it.
+   */
+  private grievance(a: SettlementId, b: SettlementId): void {
+    const R = this.world.state.relations;
+    for (let i = 0; i < R.length; i++) {
+      const r = R[i];
+      if (!((r.a === a && r.b === b) || (r.a === b && r.b === a))) continue;
+      let since = '';
+      for (let k = r.incidents.length - 1; k >= 0 && since === ''; k--) {
+        if (r.incidents[k].delta < 0) since = lowerFirst(spoken(r.incidents[k].text));
+      }
+      const ta = this.towns[a], tb = this.towns[b];
+      if (ta) ta.noteGrievance(this.townName(b), since);
+      if (tb) tb.noteGrievance(this.townName(a), since);
+      return;
+    }
   }
 
   private isTown(name: string): boolean {
@@ -873,6 +897,7 @@ export class WorldBridge {
         const key = `${e.a}:${e.b}`;
         const before = this.st.relations[key];
         this.st.relations[key] = now;
+        this.grievance(e.a, e.b);
         // Regard drifts with every trade; only a change of standing, toll or embargo is worth a line, and the
         // towns are told of it by the realm's own news (`tariff`, `embargo`, `embargo_lifted`).
         if (before === now) break;

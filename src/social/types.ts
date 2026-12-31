@@ -189,6 +189,21 @@ export interface Fact {
    * holds it "first-hand" has it from the carrier's mouth. Absent on everything local.
    */
   afar?: boolean;
+  /**
+   * WHY it happened, when that is on record: a clause that reads after "because" (the incident,
+   * decree or grievance behind it). Whoever knows the fact was told the reason with it. Absent
+   * when nothing is on record. See `causeOf`.
+   */
+  cause?: string;
+  /** Why it happened, as another fact of this town (the wrong behind a feud, the damage behind a need). */
+  causeId?: FactId;
+  /**
+   * A standing grievance against another town (its name, as the cast spec supplies it). The bridge
+   * keeps `since` at the newest thing that town has done to earn it.
+   */
+  against?: string;
+  /** What has kept an `against` grievance alive of late: a clause that reads after "since then,". */
+  since?: string;
 }
 
 export interface ClaimSpec {
@@ -226,6 +241,8 @@ export type Topic =
   | { t: 'person'; id: PersonId; aspect?: AskAspect }
   | { t: 'place'; id: PlaceId }
   | { t: 'fact'; id: FactId }
+  /** "Why?": the reason behind a fact the listener has just spoken of. */
+  | { t: 'why'; id: FactId }
   | { t: 'need' }
   | { t: 'rumor' };
 

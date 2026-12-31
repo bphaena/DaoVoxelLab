@@ -8,7 +8,7 @@
  * identical rules, and every action lands in the chronicle.
  */
 
-import { addFact, believes, factText, focusOf, impersonal, involves, isCrime, knownFactsOf, pruneFacts } from './facts';
+import { addFact, believes, factText, focusOf, impersonal, involves, isCrime, knownFactsOf, pruneFacts, type FactSpec } from './facts';
 import { duelReady, speak } from './legoTalk';
 import { actOnCrime, canReopen, makeFriends, makePeace, makeRivals, onLearn, roomForRival, settleTrust } from './react';
 import { clamp, div, hash32, rngInt, rngShuffle } from './rng';
@@ -16,7 +16,7 @@ import {
   attractionOk, chemistry, committedElsewhere, countMemories, emit, hasKin, isBloodKin, kinKinds, kinSince, log, nameOf,
   peekTie, person, placeOf, recalls, remember, removeKin, spouseOf,
 } from './ties';
-import type { Block, Fact, FlatterTone, MockTarget, Person, PersonId, PlaceId, Reason, Reply, SocialState, SpeakCtx } from './types';
+import type { Block, Fact, FlatterTone, MemoryEntry, MockTarget, Person, PersonId, PlaceId, Reason, Reply, SocialState, SpeakCtx } from './types';
 
 export type CardId =
   | 'Chat' | 'AskNews' | 'GossipFact' | 'Flirt' | 'Court' | 'Confess' | 'Kiss' | 'Propose'
@@ -412,7 +412,16 @@ export function actNpc(state: SocialState, pid: PersonId): { option: CardOption;
   if (best.card === 'ExposeSecret' && best.factId !== null && me.handled.indexOf(best.factId) < 0) me.handled.push(best.factId);
   if (best.card === 'StartFeud') {
     makeRivals(state, pid, best.targetId, `${me.name} swore a feud`);
-    addFact(state, { verb: 'feud', subject: pid, object: best.targetId, knowers: [pid, best.targetId, ...reply.witnesses] });
+    // The wrong that rankles most is why: the worst thing they remember of the other, when it is a fact on record.
+    let worst: MemoryEntry | null = null;
+    for (let i = 0; i < me.memories.length; i++) {
+      const m = me.memories[i];
+      if (m.aboutId !== best.targetId || m.factId === null || m.feeling >= 0) continue;
+      if (worst === null || m.feeling <= worst.feeling) worst = m;
+    }
+    const feud: FactSpec = { verb: 'feud', subject: pid, object: best.targetId, knowers: [pid, best.targetId, ...reply.witnesses] };
+    if (worst !== null && worst.factId !== null) feud.causeId = worst.factId;
+    addFact(state, feud);
   }
   if (best.card === 'Confess' && (reply.outcome === 'weirded_out' || reply.outcome === 'let_down' || reply.outcome === 'refused_taken')) {
     remember(state, pid, { aboutId: best.targetId, tag: 'rejected', text: `${nameOf(state, best.targetId)} turned me down`, feeling: -40, factId: null });

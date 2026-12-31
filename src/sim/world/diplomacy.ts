@@ -96,8 +96,38 @@ function announce(core: WorldCore, r: Relation, reason: string): void {
   });
 }
 
-/** Re-read the stance from the regard. Returns true when it changed (the customary tariff with it). */
-function restance(core: WorldCore, r: Relation): boolean {
+/** How many days back an incident still counts as the reason a stance changed. */
+const CAUSE_DAYS = 3;
+
+/** The newest incident that moved regard the given way (`sign` < 0: for the worse), within `days` (0: however old). */
+function incidentBehind(core: WorldCore, r: Relation, sign: number, days = 0): string {
+  const day = dayOf(core.state.minute);
+  for (let i = r.incidents.length - 1; i >= 0; i--) {
+    const inc = r.incidents[i];
+    if (days > 0 && day - inc.day > days) break;
+    if (inc.delta !== 0 && (inc.delta < 0) === (sign < 0)) return inc.text;
+  }
+  return '';
+}
+
+/** Why regard is drifting the way it is: the heaviest term of `settleRegard` on that side. */
+function driftCause(core: WorldCore, r: Relation, sign: number): string {
+  const S = core.state, d = S.rules.diplomacy, day = dayOf(S.minute);
+  const a = nameOf(core, r.a), b = nameOf(core, r.b);
+  if (sign >= 0) return r.tradedDay >= day - 1 ? `carts are trading between ${a} and ${b} again` : `the quarrel between ${a} and ${b} has had time to cool`;
+  if (r.embargoUntil > S.minute) return `a gate is still closed between ${a} and ${b}`;
+  const customary = d.tariff.cordial;
+  if (gateTariff(S, r.b, r.a) > customary) return `${a}'s gate takes ${gateTariff(S, r.b, r.a)}% from ${b}'s carts, above the customary ${customary}%`;
+  if (gateTariff(S, r.a, r.b) > customary) return `${b}'s gate takes ${gateTariff(S, r.a, r.b)}% from ${a}'s carts, above the customary ${customary}%`;
+  if (r.tradedDay < day - 1) return `no cart has traded between ${a} and ${b} of late`;
+  return `the Chiefs of ${a} and ${b} do not get on`;
+}
+
+/**
+ * Re-read the stance from the regard. Returns true when it changed (the customary tariff with it).
+ * `sign`: which way regard has just moved; `why`: the incident that moved it, when one did.
+ */
+function restance(core: WorldCore, r: Relation, sign = 0, why = ''): boolean {
   const rules = core.state.rules;
   const stance = stanceOf(rules, r.regard), slack = rules.diplomacy.stanceSlack;
   if (stance === r.stance) return false;
@@ -108,6 +138,7 @@ function restance(core: WorldCore, r: Relation): boolean {
   postNews(core, r.a, {
     kind: 'tariff', about: nameOf(core, r.b), weight: 3,
     detail: `${nameOf(core, r.a)} and ${nameOf(core, r.b)} are ${stance === 'feud' ? 'at feud' : stance}: the gates take ${r.tariff}% of a cart's sales`,
+    cause: why !== '' ? why : incidentBehind(core, r, sign, CAUSE_DAYS) || driftCause(core, r, sign),
   });
   return true;
 }
@@ -121,7 +152,7 @@ export function shiftRegard(core: WorldCore, a: SettlementId, b: SettlementId, d
   r.regard = Math.max(-100, Math.min(100, Math.round(r.regard + delta)));
   r.incidents.push({ day: dayOf(core.state.minute), text, delta: r.regard - before });
   if (r.incidents.length > d.incidentsKept) r.incidents.splice(0, r.incidents.length - d.incidentsKept);
-  restance(core, r);
+  restance(core, r, r.regard - before, r.regard !== before ? text : '');
   announce(core, r, text);
 }
 
@@ -143,7 +174,9 @@ function startEmbargo(core: WorldCore, r: Relation, by: SettlementId, regardCost
   r.embargoBy = by;
   S.stats.embargoes++;
   const text = `${nameOf(core, by)} closed its gate to ${nameOf(core, other)}'s carts for ${d.embargoDays} days`;
-  urgentNews(core, by, { kind: 'embargo', about: nameOf(core, other), weight: 5, detail: text }, [other]);
+  // What the two towns last fell out over, or simply that they are at feud.
+  const cause = incidentBehind(core, r, -1) || `${nameOf(core, r.a)} and ${nameOf(core, r.b)} are at feud`;
+  urgentNews(core, by, { kind: 'embargo', about: nameOf(core, other), weight: 5, detail: text, cause }, [other]);
   shiftRegard(core, r.a, r.b, -regardCost, text);
 }
 
@@ -233,7 +266,10 @@ function daily(core: WorldCore, r: Relation): void {
       : `${nameOf(core, me)} let its tariff fall back to custom`;
     r.incidents.push({ day, text, delta: 0 });
     if (r.incidents.length > d.incidentsKept) r.incidents.splice(0, r.incidents.length - d.incidentsKept);
-    postNews(core, me, { kind: 'tariff', about: nameOf(core, them), weight: 3, detail: text });
+    const cause = want >= 0
+      ? `${nameOf(core, them)}'s gate takes ${want}% from ${nameOf(core, me)}'s carts`
+      : `${nameOf(core, them)} no longer takes more than custom from ${nameOf(core, me)}'s carts`;
+    postNews(core, me, { kind: 'tariff', about: nameOf(core, them), weight: 3, detail: text, cause });
     announce(core, r, text);
   }
 
@@ -243,7 +279,7 @@ function daily(core: WorldCore, r: Relation): void {
   if (gap !== 0) {
     const step = Math.min(Math.abs(gap), Math.abs(gap) > 20 ? 2 * d.drift : d.drift);
     r.regard += gap > 0 ? step : -step;
-    if (restance(core, r)) announce(core, r, `${nameOf(core, r.a)} and ${nameOf(core, r.b)} are now ${r.stance === 'feud' ? 'at feud' : r.stance}`);
+    if (restance(core, r, gap)) announce(core, r, `${nameOf(core, r.a)} and ${nameOf(core, r.b)} are now ${r.stance === 'feud' ? 'at feud' : r.stance}`);
   }
 
   // The angrier Chief (never the player: they decide for themselves).
@@ -309,7 +345,10 @@ export function diplomacyOnEvent(core: WorldCore, e: WorldEvent): void {
     }
     case 'giftDelivered': {
       const text = `${nameOf(core, e.from)} sent ${nameOf(core, e.to)} a gift of ${e.amount} coin`;
-      postNews(core, e.to, { kind: 'gift', about: nameOf(core, e.from), weight: 3, detail: text });
+      const rel = relationOf(S, e.from, e.to);
+      // A gift between towns at feud is a peace offering: a feud is bad for business.
+      const cause = rel && rel.stance === 'feud' ? `${nameOf(core, e.from)} and ${nameOf(core, e.to)} are at feud, and a feud is bad for trade` : undefined;
+      postNews(core, e.to, { kind: 'gift', about: nameOf(core, e.from), weight: 3, detail: text, cause });
       shiftRegard(core, e.from, e.to, e.regard, text);
       return;
     }

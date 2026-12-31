@@ -17,6 +17,8 @@ export interface NewsSpec {
   about: string;
   weight?: number;
   detail?: string;
+  /** Why it happened: a clause that reads after "because" (`NewsItem.cause`). */
+  cause?: string;
 }
 
 export function postNews(core: WorldCore, origin: SettlementId, spec: NewsSpec): NewsItem {
@@ -31,6 +33,8 @@ export function postNews(core: WorldCore, origin: SettlementId, spec: NewsSpec):
     detail: spec.detail ?? '',
     known: [origin],
   };
+  const cause = spec.cause === undefined ? '' : asWord(spec.cause);
+  if (cause !== '') item.cause = cause;
   S.news.push(item);
   if (S.news.length > NEWS_CAP) S.news.splice(0, S.news.length - NEWS_CAP);
   return item;

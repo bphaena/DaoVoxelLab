@@ -393,6 +393,32 @@ export const LINES = {
     'Ask me again in private.',
     'M-maybe ask me when we are alone?',
   ),
+  // "Why?" after a fact: {x} is the reason on record (a clause that reads after "because", or the fact behind it).
+  why_because: L(
+    ['Because {x}.', 'Simple enough: {x}.'],
+    ['The reason, as I understand it, is that {x}.', 'If you would have the cause of it: {x}.'],
+    ['Why? Because {x}, that is why!', "I'll tell you why: {x}!"],
+    ['Follow the thread back and you find that {x}.', 'Nothing happens for nothing: {x}.'],
+    ['Nothing comes unsown. It was because {x}.', 'Heaven keeps the whole account. The part I know is that {x}.'],
+    ['I, um, I think it was because {x}.', "It's because {x}... or so I understand."],
+  ),
+  // What has kept an old grievance alive: {x} reads after "since then,".
+  why_since: L(
+    'And lately, {x}.',
+    'Nor has it been helped of late, for {x}.',
+    'And now {x}, on top of it!',
+    'And it has had fresh fuel: {x}.',
+    'And the wound was opened again when {x}.',
+    'And, um, more lately {x}.',
+  ),
+  why_unknown: L(
+    'Nobody told me why.',
+    'The reason, I regret, was never given to me.',
+    'How should I know why? It happened!',
+    "The why of it I haven't managed to learn. Yet.",
+    'The cause of it is hidden from me.',
+    "I don't know why. Nobody said.",
+  ),
   withheld: L(
     'I have something. Not with {x} listening.',
     'There is a thing worth telling, though not while {x} can hear.',
