@@ -88,6 +88,22 @@ describe('prop catalog', () => {
     expect(getProp('iron_jail_bars_panel').dims).toEqual({ x: 4, y: 12, z: 1 });
   });
 
+  it('keeps the tall furniture in proportion to a 1.8-voxel cultivator', () => {
+    // Footprints are what the furnishing places by; only the heights were trimmed (12, 12 and 13 before).
+    expect(getProp('notice_board_prop').dims).toEqual({ x: 13, y: 10, z: 5 });
+    expect(getProp('wooden_wardrobe').dims).toEqual({ x: 9, y: 10, z: 5 });
+    expect(getProp('weapon_rack').dims).toEqual({ x: 14, y: 11, z: 3 });
+    // The board's paper sits where a standing reader looks; the rack's posts stop at the chest.
+    const board = buildGrid(getProp('notice_board_prop')), sheets: number[] = [];
+    for (const key of board.facePaint.keys()) if (key % 6 === 4) sheets.push(Math.floor(Math.floor(key / 6) / (board.dims.x * board.dims.z)));
+    expect(Math.min(...sheets) * MICRO).toBe(0.5);
+    expect((Math.max(...sheets) + 1) * MICRO).toBe(1.75);
+    const rack = buildGrid(getProp('weapon_rack'));
+    let post = 0;
+    while (rack.has(0, post, 1)) post++;
+    expect(post * MICRO).toBe(1.5);
+  });
+
   it.each(STATES)('$label has no floating solid pieces', ({ def, variant }) => {
     const grid = buildGrid(def, variant), seen = new Set<number>(), stack: [number, number, number][] = [];
     const { x: dx, y: dy, z: dz } = grid.dims;

@@ -13,6 +13,8 @@
  *   cargoKinds    what is on the bed: one model per lot of the real cargo.
  *   bedLoad       how much of it is on the bed right now (filling, emptying, swapping over).
  *   probeTrack    is the road ahead broken (a hole deeper than a step, or something built on it).
+ *   hailDistance  how far someone on the ground stands from a rig's footprint (cart, shafts and
+ *                 ox, or a pack animal and its handler): what "[E] Hail" reaches by.
  */
 import type { Stock } from '../../sim';
 import { TRADE_GOODS, type Caravan, type CaravanPhase, type Road, type SettlementId, type TradeGood } from '../../sim/world';
@@ -483,6 +485,65 @@ export function probeTrack(solid: SolidFn, track: RoadTrack, u: number, dir: num
     }
   }
   return out;
+}
+
+// ============================================================================ hailing
+
+/** A hail carries this far from the edge of a rig's footprint, measured on the ground. */
+export const HAIL_REACH = 2.75;
+/** ...from someone whose feet are no further than this above or below the road under the rig. */
+export const HAIL_BAND = 2.5;
+
+/** A rig's footprint on the ground: how far it reaches ahead of and behind its origin, and to either side of its heading. */
+export interface RigFootprint {
+  ahead: number;
+  behind: number;
+  half: number;
+}
+
+/** Where a rig stands: its origin on the ground, its heading (`CartPose.yaw`) and its nose-up pitch. */
+export interface RigPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+/** The `merchant_cart` from its origin: tailgate behind, wheel hubs to the side; the `draft_ox`'s nose ahead of its own root. */
+const CART_TAIL = 1.5, CART_HALF = 1, OX_NOSE = 2.2;
+/** A pack mule or a courier's horse from its root, with its handler on foot at its shoulder. */
+const PACK_FOOTPRINT: Readonly<RigFootprint> = { ahead: 2, behind: 1.1, half: 1.1 };
+
+/**
+ * The footprint of a cart whose ox stands `lead` ahead of the cart's origin (tailgate to the ox's
+ * nose, bench and driver inside it), or of a pack animal and its handler.
+ */
+export function rigFootprint(cart: boolean, lead: number, out: RigFootprint): RigFootprint {
+  out.ahead = cart ? lead + OX_NOSE : PACK_FOOTPRINT.ahead;
+  out.behind = cart ? CART_TAIL : PACK_FOOTPRINT.behind;
+  out.half = cart ? CART_HALF : PACK_FOOTPRINT.half;
+  return out;
+}
+
+/**
+ * How far feet at (px, py, pz) stand from a rig's footprint, on the ground: 0 inside it, and
+ * Infinity when they are more than `HAIL_BAND` above or below the road under the nearest part of
+ * the rig (a roof, a bridge deck, a cellar). The driver's bench height plays no part.
+ */
+export function hailDistance(px: number, py: number, pz: number, rig: Readonly<RigPose>, fp: Readonly<RigFootprint>): number {
+  const sin = Math.sin(rig.yaw), cos = Math.cos(rig.yaw);
+  const dx = px - rig.x, dz = pz - rig.z;
+  // Forward is (-sin, -cos), right is (cos, -sin): the frame `RoadTrack.pose` and the views stand a rig in.
+  const along = -dx * sin - dz * cos, lat = Math.abs(dx * cos - dz * sin);
+  const near = Math.max(-fp.behind, Math.min(fp.ahead, along));
+  if (Math.abs(py - (rig.y + near * Math.tan(rig.pitch))) > HAIL_BAND) return Infinity;
+  return Math.hypot(along - near, Math.max(0, lat - fp.half));
+}
+
+/** Can someone standing at (px, py, pz) hail this rig's crew? */
+export function inHailReach(px: number, py: number, pz: number, rig: Readonly<RigPose>, fp: Readonly<RigFootprint>): boolean {
+  return hailDistance(px, py, pz, rig, fp) < HAIL_REACH;
 }
 
 // ============================================================================ words

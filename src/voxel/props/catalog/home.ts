@@ -71,20 +71,20 @@ export const woodenWardrobe = defineProp({
   id: 'wooden_wardrobe',
   name: 'Lacquered Wardrobe',
   category: 'home',
-  dims: { x: 9, y: 12, z: 5 },
+  dims: { x: 9, y: 10, z: 5 },
   build(g) {
-    // Tall dark case on four feet, framing the doors.
+    // Dark case on four feet, framing the doors: 2.5 tall, a head above a 1.8-voxel cultivator.
     for (const x of [0, 8]) for (const z of [0, 3]) g.set(x, 0, z, C.EBONY);
-    g.box(0, 1, 0, 8, 11, 3, C.TIMBER);
-    for (const x of [1, 2, 3, 5, 6, 7]) for (let y = 2; y <= 10; y++) g.face(x, y, 0, '-z', C.WALNUT);
-    // Two tall red door leaves with a dark gap between them, each with a sunken panel.
+    g.box(0, 1, 0, 8, 9, 3, C.TIMBER);
+    for (const x of [1, 2, 3, 5, 6, 7]) for (let y = 2; y <= 8; y++) g.face(x, y, 0, '-z', C.WALNUT);
+    // Two red door leaves with a dark gap between them, each with sunken panels above and below the handle.
     for (const x of [1, 5]) {
-      g.box(x, 3, 3, x + 2, 10, 3, C.LACQUER);
-      for (const y of [4, 5, 8, 9]) g.face(x + 1, y, 3, '+z', C.LACQUER_DEEP);
+      g.box(x, 3, 3, x + 2, 8, 3, C.LACQUER);
+      for (const y of [4, 7]) g.face(x + 1, y, 3, '+z', C.LACQUER_DEEP);
     }
-    g.box(4, 3, 3, 4, 10, 3, C.INK);
+    g.box(4, 3, 3, 4, 8, 3, C.INK);
     // Long brass handles either side of the gap.
-    for (const x of [3, 5]) g.box(x, 6, 4, x, 7, 4, C.GOLD);
+    for (const x of [3, 5]) g.box(x, 5, 4, x, 6, 4, C.GOLD);
     // Drawer below with brass pulls.
     for (let x = 1; x <= 7; x++) g.face(x, 1, 3, '+z', C.WALNUT);
     for (const x of [2, 6]) g.face(x, 1, 3, '+z', C.GOLD);

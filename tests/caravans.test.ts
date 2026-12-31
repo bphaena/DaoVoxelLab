@@ -9,8 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { emptyStock } from '../src/sim';
 import { TRADE_GOODS, createWorldSim, defaultWorldSpec, endS, makeRoad, type Caravan, type CaravanPhase } from '../src/sim/world';
 import {
-  AXLE_FRONT, AXLE_REAR, LANE, PACK_SIDE, PROBE_TO, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, phaseFraction, probeTrack,
-  type CaravanStance, type CartPose, type CrewFacts, type RoadProbe,
+  AXLE_FRONT, AXLE_REAR, HAIL_BAND, HAIL_REACH, LANE, PACK_SIDE, PROBE_TO, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, hailDistance,
+  inHailReach, phaseFraction, probeTrack, rigFootprint,
+  type CaravanStance, type CartPose, type CrewFacts, type RigFootprint, type RigPose, type RoadProbe,
 } from '../src/npc/realm/caravanMath';
 import { CARAVAN_DEHYDRATE, CARAVAN_HYDRATE, CaravanViews, MAX_CARTS } from '../src/npc/realm/CaravanViews';
 import { Realm } from '../src/npc/realm/Realm';
@@ -382,6 +383,92 @@ describe('what a caravan\'s phase means for its view', () => {
   });
 });
 
+// ============================================================================ hailing
+
+describe('hailing a caravan', () => {
+  const LEAD = 2.6;
+  const cart = rigFootprint(true, LEAD, { ahead: 0, behind: 0, half: 0 });
+  const pack = rigFootprint(false, LEAD, { ahead: 0, behind: 0, half: 0 });
+  /** A point `along` ahead of and `lat` to the right of a rig, `up` above the road under that part of it. */
+  const at = (rig: RigPose, along: number, lat: number, up = 0): [number, number, number] => {
+    const fx = -Math.sin(rig.yaw), fz = -Math.cos(rig.yaw), rx = Math.cos(rig.yaw), rz = -Math.sin(rig.yaw);
+    return [rig.x + fx * along + rx * lat, rig.y + along * Math.tan(rig.pitch) + up, rig.z + fz * along + rz * lat];
+  };
+  const HEADINGS = [0, Math.PI / 4, Math.PI / 2, Math.PI, -Math.PI / 2, 2.2, -0.7];
+  const rigs: RigPose[] = HEADINGS.flatMap((yaw) => [0, 0.2, -0.2].map((pitch) => ({ x: 140.3, y: 9, z: 88.7, yaw, pitch })));
+
+  it('covers the whole rig: tailgate to the ox\'s nose, the bench and the driver inside it', () => {
+    expect(cart).toEqual({ ahead: LEAD + 2.2, behind: 1.5, half: 1 });
+    expect(pack).toEqual({ ahead: 2, behind: 1.1, half: 1.1 });
+    for (const rig of rigs) {
+      // The bench (1.13 ahead of the origin), the ox's root, its nose, the tailgate, a wheel hub.
+      for (const [along, lat] of [[1.13, 0], [LEAD, 0], [LEAD + 2.1, 0], [-1.4, 0], [-0.6, 0.9], [0.95, -0.9]]) {
+        expect(hailDistance(...at(rig, along, lat), rig, cart), `${along},${lat}`).toBe(0);
+      }
+      // A pack animal's nose and rump, and its handler at its shoulder.
+      for (const [along, lat] of [[1.9, 0], [-1, 0], [0.75, -0.8]]) expect(hailDistance(...at(rig, along, lat), rig, pack)).toBe(0);
+    }
+  });
+
+  it('reaches from the ground all round it, at any heading and on a slope', () => {
+    const around: [string, number, number][] = [
+      ['beside the ox, right', LEAD, 2.6], ['beside the ox, left', LEAD, -2.6], ['at the ox\'s head', LEAD + 1.8, 3],
+      ['in front of the ox', LEAD + 2.2 + 2.5, 0], ['beside the bed, right', -0.4, 3.5], ['beside the bed, left', -0.4, -3.5],
+      ['beside the bench', 1.13, 3.4], ['behind the tailgate', -1.5 - 2.5, 0], ['off a rear corner', -1.5 - 1.8, 1 + 1.8], ['off a front corner', LEAD + 2.2 + 1.8, -1 - 1.8],
+    ];
+    for (const rig of rigs) {
+      for (const [where, along, lat] of around) {
+        // On the road, a step down off a town's platform, a step up a bank.
+        for (const up of [0, -1, 1, 1.5]) expect(inHailReach(...at(rig, along, lat, up), rig, cart), `${where} yaw ${rig.yaw} pitch ${rig.pitch} up ${up}`).toBe(true);
+      }
+      // What it is measured from is the footprint's edge: the same distance out, wherever along the rig.
+      expect(hailDistance(...at(rig, LEAD, 1 + 2), rig, cart)).toBeCloseTo(2, 9);
+      expect(hailDistance(...at(rig, -0.4, -1 - 2), rig, cart)).toBeCloseTo(2, 9);
+      expect(hailDistance(...at(rig, -1.5 - 2, 0.3), rig, cart)).toBeCloseTo(2, 9);
+      expect(hailDistance(...at(rig, LEAD + 2.2 + 3, 1 + 4), rig, cart)).toBeCloseTo(5, 9);
+    }
+    // Where the old rule gave up: 3.4 from the bench, so not at the ox's head and not behind the tailgate.
+    const rig = rigs[0], [bx, , bz] = at(rig, 1.13, 0);
+    for (const [along, lat] of [[LEAD + 1.8, 3], [-1.5 - 2.5, 0], [LEAD + 2.2 + 2.5, 0]]) {
+      const [x, y, z] = at(rig, along, lat);
+      expect(Math.hypot(x - bx, z - bz)).toBeGreaterThan(3.4);
+      expect(inHailReach(x, y, z, rig, cart)).toBe(true);
+    }
+  });
+
+  it('does not reach across the road and beyond, nor to a roof or a cellar', () => {
+    for (const rig of rigs) {
+      for (const [along, lat] of [[LEAD, 1 + 6], [0, -1 - 6], [-1.5 - 6, 0], [LEAD + 2.2 + 6, 0], [-1.5 - 5, 1 + 5], [LEAD, 1 + HAIL_REACH + 0.05], [-1.5 - HAIL_REACH - 0.05, 0]]) {
+        const d = hailDistance(...at(rig, along, lat), rig, cart);
+        expect(d).toBeGreaterThan(HAIL_REACH);
+        expect(Number.isFinite(d)).toBe(true);
+        expect(inHailReach(...at(rig, along, lat), rig, cart)).toBe(false);
+      }
+      // Right over it or under it, but not on its road.
+      for (const up of [HAIL_BAND + 0.1, 4, 6, -HAIL_BAND - 0.1, -5]) {
+        expect(hailDistance(...at(rig, LEAD, 1.5, up), rig, cart)).toBe(Infinity);
+        expect(inHailReach(...at(rig, 0, 0, up), rig, cart)).toBe(false);
+      }
+      expect(inHailReach(...at(rig, LEAD, 1.5, HAIL_BAND - 0.1), rig, cart)).toBe(true);
+    }
+    // The height that counts is the road under the nearest part of the rig, not under its origin:
+    // on a climb the ox stands higher than the cart, and so does whoever stands beside it.
+    const climb: RigPose = { x: 0, y: 9, z: 0, yaw: 0, pitch: 0.5 };
+    const rise = (LEAD + 2.2) * Math.tan(0.5);
+    expect(rise).toBeGreaterThan(HAIL_BAND);
+    expect(inHailReach(0, 9 + rise, -(LEAD + 2.2) - 1, climb, cart)).toBe(true);
+    expect(inHailReach(0, 9, -(LEAD + 2.2) - 1, climb, cart)).toBe(false);
+  });
+
+  it('a pack animal and its handler are hailed the same way', () => {
+    const fp: RigFootprint = pack;
+    for (const rig of rigs) {
+      for (const [along, lat] of [[0, 3.5], [0, -3.5], [2 + 2.5, 0], [-1.1 - 2.5, 0], [0.75, -0.8 - 2.9]]) expect(inHailReach(...at(rig, along, lat), rig, fp)).toBe(true);
+      for (const [along, lat] of [[0, 1.1 + 6], [2 + 6, 0], [-1.1 - 6, 0]]) expect(inHailReach(...at(rig, along, lat), rig, fp)).toBe(false);
+    }
+  });
+});
+
 // ============================================================================ the views, headless
 
 function stage() {
@@ -429,6 +516,7 @@ describe('caravans embodied', () => {
     const W = realm.world.state;
     const cart = W.caravans.find((c) => c.kind === 'cart' && c.home === EMERALD)!;
     const track = () => views.view(cart.id)!.track;
+    const prompt = (): string | undefined => (g.hud as VillageHudState).prompt?.text;
 
     // ---- standing in the yard, a body within reach: cart, ox and driver are there to be hit
     g.frame();
@@ -453,10 +541,43 @@ describe('caravans embodied', () => {
 
     // ---- hailed in the yard: a line about the yard, in a bubble over the driver
     expect(g.hud.prompt, 'no prompt from across the yard').toBeNull();
-    player.set(v.driver.pose.x + 1.5, 9, v.driver.pose.z);
-    g.frame();
-    expect(g.hud.prompt?.text).toBe('Hail the driver');
-    expect(g.hud.prompt?.detail).toBe(cart.name);
+    // From the ground anywhere round the rig, though the driver sits on the bench above it: beside
+    // the ox, at its nose, along the bed either side, behind the tailgate.
+    expect(v.driver.pose.y - v.y).toBeGreaterThan(1);
+    const beside = (along: number, lat: number, up = 0): void => {
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+      player.set(v.x + fx * along + fz * -lat, v.y + up, v.z + fz * along + fx * lat);
+      g.frame();
+    };
+    const ox = Math.hypot(v.animal.root.position.x - v.x, v.animal.root.position.z - v.z);
+    expect(ox).toBeCloseTo(v.lead, 5);
+    for (const [along, lat] of [[ox, 2.8], [ox, -2.8], [ox + 2.2, 2.4], [0, 3.4], [0, -3.4], [-1.5 - 2.4, 0], [1.13, 1.5]]) {
+      beside(along, lat);
+      expect(g.hud.prompt?.text, `${along},${lat}`).toBe('Hail the carter');
+      expect(g.hud.prompt?.key).toBe('E');
+      expect(g.hud.prompt?.detail).toBe(cart.name);
+    }
+    // In front of the ox's nose too (the peddler's mule stands next in the line: whoever is nearer answers).
+    beside(ox + 2.2 + 2.4, 0);
+    expect(g.hud.prompt?.text).toMatch(/^Hail the (carter|peddler)$/);
+    // Not from across the yard, and not from a roof over it.
+    for (const [along, lat, up] of [[ox, 7.5, 0], [0, -7.5, 0], [-9, 0, 0], [ox, 2, 5]]) {
+      beside(along, lat, up);
+      expect(g.hud.prompt, `${along},${lat},${up}`).toBeNull();
+    }
+    // Whatever the town has up already keeps the key: the hail does not take it, or its place.
+    const talk = { key: 'E', text: 'Talk to someone' };
+    g.hud.prompt = talk;
+    g.press('KeyE');
+    beside(ox, 2.8);
+    g.press('');
+    expect(g.hud.prompt).toBe(talk);
+    expect(g.society.bubbles).toHaveLength(0);
+    expect(views.stats.hails).toBe(0);
+    g.hud.prompt = null;
+    // E from beside the ox's head is the same hail as E from under the bench.
+    beside(ox + 1, -2.8);
+    expect(prompt()).toBe('Hail the carter');
     g.press('KeyE');
     g.frame();
     g.press('');
@@ -497,7 +618,18 @@ describe('caravans embodied', () => {
       worstYaw = Math.max(worstYaw, Math.abs(wrap(v.yaw - pyaw)));
       px = v.x; pz = v.z; pyaw = v.yaw;
     };
-    g.until(() => (follow(), cart.s > 150));
+    let rolling = 0, hailable = 0;
+    g.until(() => {
+      follow();
+      if (Math.abs(v.speed) > 0.05) {
+        rolling++;
+        if (prompt() === 'Hail the carter') hailable++;
+      }
+      return cart.s > 150;
+    });
+    // Walking beside a rolling cart, the prompt is up all the way (the player is set 3 off its origin each frame).
+    expect(rolling).toBeGreaterThan(50);
+    expect(hailable).toBe(rolling);
     // At x8 the sim moves it 32 voxels a second; the view never outruns one and a half times that.
     expect(worst).toBeLessThanOrEqual(32 * 1.5 * DT + 0.05);
     expect(worstYaw).toBeLessThan(0.5);
@@ -521,8 +653,11 @@ describe('caravans embodied', () => {
     expect(Math.abs(v.speed)).toBe(0);
     // The ox's nose is short of the hole.
     expect(Math.hypot(v.x - (at.x + 0.5), v.z - (at.z + 0.5))).toBeGreaterThan(4 + 4.5);
+    // Halted on the open road, hailed from the verge behind the tailgate.
+    player.set(v.x + Math.sin(v.yaw) * 3.6, v.y, v.z + Math.cos(v.yaw) * 3.6);
+    g.frame();
+    expect(prompt()).toBe('Hail the carter');
     g.press('KeyE');
-    player.set(v.driver.pose.x + 1.2, v.y, v.driver.pose.z);
     g.frame();
     g.press('');
     g.frame();
