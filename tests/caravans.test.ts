@@ -6,11 +6,11 @@
  */
 import { Scene, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { emptyStock } from '../src/sim';
-import { TRADE_GOODS, createWorldSim, defaultWorldSpec, endS, makeRoad, type Caravan, type CaravanPhase } from '../src/sim/world';
+import { dayOf, emptyStock } from '../src/sim';
+import { TRADE_GOODS, createWorldSim, defaultWorldSpec, endS, makeRoad, type Camp, type Caravan, type CaravanPhase, type NewsItem } from '../src/sim/world';
 import {
   AXLE_FRONT, AXLE_REAR, HAIL_BAND, HAIL_REACH, LANE, PACK_SIDE, PROBE_TO, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, hailDistance,
-  inHailReach, phaseFraction, probeTrack, rigFootprint,
+  inHailReach, phaseFraction, probeTrack, rigFootprint, roadLine, wordLine,
   type CaravanStance, type CartPose, type CrewFacts, type RigFootprint, type RigPose, type RoadProbe,
 } from '../src/npc/realm/caravanMath';
 import { CARAVAN_DEHYDRATE, CARAVAN_HYDRATE, CaravanViews, MAX_CARTS } from '../src/npc/realm/CaravanViews';
@@ -469,6 +469,45 @@ describe('hailing a caravan', () => {
   });
 });
 
+describe('what a hailed crew speak of after the route', () => {
+  const camp = (over: Partial<Camp>): Camp => ({
+    id: 0, kind: 'bandits', name: 'Broken Axle Camp', site: { x: 0, z: 0 }, road: 0, roadS: 100, strength: 3, cap: 4,
+    stash: { coin: 0, goods: emptyStock() }, regrowDay: 0, elder: false, reach: 10, known: true, robbedDay: 0, sightedDay: 0, clearedDay: 0,
+    assaultUntil: 0, recovered: null, ambushes: 0, robberies: 0, ...over,
+  } as Camp);
+
+  it('the road: only camps that have shown themselves and still stand, with what they last did', () => {
+    expect(roadLine([], 0, 'Trade Road', 9)).toBe('The Trade Road has been quiet. No camp has shown itself along it.');
+    // A camp nobody has seen, a camp that was cleared, a camp on another road: the crew know of none of them.
+    const hidden = [camp({ known: false, robbedDay: 8 }), camp({ id: 1, strength: 0, robbedDay: 8 }), camp({ id: 2, road: 1, robbedDay: 8 })];
+    expect(roadLine(hidden, 0, 'Trade Road', 9)).toBe('The Trade Road has been quiet. No camp has shown itself along it.');
+    expect(roadLine([camp({ robbedDay: 8, sightedDay: 6 })], 0, 'Trade Road', 9)).toBe('Mind the Trade Road: bandits from Broken Axle Camp robbed a cart yesterday.');
+    expect(roadLine([camp({ robbedDay: 2, sightedDay: 9 })], 0, 'Trade Road', 9)).toBe('Mind the Trade Road: bandits from Broken Axle Camp harried a cart today.');
+    expect(roadLine([camp({ kind: 'wolves', name: 'Wolf Den', sightedDay: 4 })], 0, 'Trade Road', 9)).toBe('Mind the Trade Road: wolves of Wolf Den harried a cart 5 days ago.');
+    expect(roadLine([camp({ kind: 'cultists', name: 'Hollow Moon Shrine' })], 0, 'Trade Road', 9)).toBe('Mind the Trade Road: cultists from Hollow Moon Shrine keep to their camp by it.');
+    // Two or more: the two that struck most lately, newest first.
+    const three = [camp({ sightedDay: 3 }), camp({ id: 1, kind: 'boar', name: 'Boar Thicket', sightedDay: 7 }), camp({ id: 2, kind: 'cultists', name: 'Hollow Moon Shrine', robbedDay: 9 })];
+    expect(roadLine(three, 0, 'Trade Road', 9)).toBe('Mind the Trade Road: cultists from Hollow Moon Shrine robbed a cart today, and the spirit boar of Boar Thicket harried a cart 2 days ago.');
+  });
+
+  it('the word: the weightiest, newest item in the caravan\'s own satchel, and nothing it does not carry', () => {
+    const item = (id: number, over: Partial<NewsItem>): NewsItem => ({ id, kind: 'tariff', about: 'Redstone Gorge', origin: EMERALD, day: 3, weight: 2, detail: `item ${id}`, known: [EMERALD], ...over });
+    const news = [
+      item(1, { detail: 'Emerald Hollow set its gate tariff on Redstone Gorge\'s carts to 30%', weight: 3 }),
+      item(2, { detail: 'a thing the cart never picked up', weight: 5 }),
+      item(3, { about: 'player', detail: 'the Red Anvil caravan on the Trade Road', weight: 5 }),
+      item(4, { origin: REDSTONE, detail: 'Redstone Gorge answered with a 30% tariff of its own', weight: 3 }),
+      item(5, { detail: '', weight: 5 }),
+    ];
+    const cart = { news: [1, 3, 4, 5] } as unknown as Caravan;
+    expect(wordLine(cart, news, 'Redstone Gorge')).toBe('I carry word that Redstone Gorge answered with a 30% tariff of its own.');
+    expect(wordLine({ news: [1, 3] } as unknown as Caravan, news, 'Redstone Gorge')).toBe("I carry word that Emerald Hollow set its gate tariff on Redstone Gorge's carts to 30%.");
+    // Word of the player's own deeds is for the towns to tell; an empty satchel says so.
+    expect(wordLine({ news: [3] } as unknown as Caravan, news, 'Redstone Gorge')).toBe('I carry no word that Redstone Gorge has not already heard.');
+    expect(wordLine({ news: [] } as unknown as Caravan, news, '')).toBe('I carry no word the road has not already had.');
+  });
+});
+
 // ============================================================================ the views, headless
 
 function stage() {
@@ -555,7 +594,7 @@ describe('caravans embodied', () => {
       beside(along, lat);
       expect(g.hud.prompt?.text, `${along},${lat}`).toBe('Hail the carter');
       expect(g.hud.prompt?.key).toBe('E');
-      expect(g.hud.prompt?.detail).toBe(cart.name);
+      expect(g.hud.prompt?.detail).toBe(`${cart.name} · route · road · word they carry`);
     }
     // In front of the ox's nose too (the peddler's mule stands next in the line: whoever is nearer answers).
     beside(ox + 2.2 + 2.4, 0);
@@ -585,6 +624,14 @@ describe('caravans embodied', () => {
     expect(g.society.bubbles).toHaveLength(1);
     expect(g.society.bubbles[0].name).toBe(cart.name);
     expect(g.society.bubbles[0].text).toMatch(/Nothing to haul yet|Loading at the Green Banner Caravan Yard|Making ready at the Green Banner Caravan Yard/);
+    // Hailed again, the carter moves on: the road's dangers, then the word in the satchel, then round again.
+    const hailAgain = (): string => { g.press('KeyE'); g.frame(); g.press(''); g.frame(); return g.society.bubbles[0].text; };
+    const W0 = realm.world.state;
+    expect(hailAgain()).toBe(roadLine(W0.camps, v.track.road.id, 'Trade Road', dayOf(W0.minute)));
+    expect(hailAgain()).toBe(wordLine(cart, W0.news, cart.phase === 'loading' ? 'Redstone Gorge' : ''));
+    expect(hailAgain()).toMatch(/Nothing to haul yet|Loading at the Green Banner Caravan Yard|Making ready at the Green Banner Caravan Yard/);
+    expect(views.stats.hails).toBe(4);
+    expect(g.society.bubbles).toHaveLength(1);
     player.set(150.5, 9, 218.5);
     g.frame();
     expect(g.hud.prompt).toBeNull();

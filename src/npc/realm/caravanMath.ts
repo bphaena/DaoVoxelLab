@@ -17,7 +17,7 @@
  *                 ox, or a pack animal and its handler): what "[E] Hail" reaches by.
  */
 import type { Stock } from '../../sim';
-import { TRADE_GOODS, type Caravan, type CaravanPhase, type Road, type SettlementId, type TradeGood } from '../../sim/world';
+import { TRADE_GOODS, type Camp, type Caravan, type CaravanPhase, type NewsItem, type Road, type SettlementId, type TradeGood } from '../../sim/world';
 import { endS, pointAt, projectOnto } from '../../sim/world/road';
 import { CARGO_CAPACITY, type CargoKind } from '../../voxel/entities/catalog/cargo';
 
@@ -614,4 +614,58 @@ export function crewLine(c: Caravan, now: number, f: CrewFacts): string {
     case 'unloading': return load ? `Unloading ${at}: ${load} from ${f.dest}.` : `Back from ${f.dest}. Putting the cart away ${at}.`;
     default: return f.when ? `Nothing to haul yet. The yard loads at ${f.when}.` : 'Nothing to haul yet.';
   }
+}
+
+/** What a hailed crew will speak of, in the order repeated hails bring it up. */
+export const HAIL_TOPICS = ['route', 'road', 'word'] as const;
+export type HailTopic = (typeof HAIL_TOPICS)[number];
+
+function daysAgo(today: number, day: number): string {
+  const n = today - day;
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
+}
+
+/** A camp as the road speaks of it: "bandits from Broken Axle Camp", "wolves of Wolf Den". */
+function campFolk(camp: Readonly<Camp>): string {
+  switch (camp.kind) {
+    case 'boar': return `the spirit boar of ${camp.name}`;
+    case 'wolves': return `wolves of ${camp.name}`;
+    default: return `${camp.kind} from ${camp.name}`;
+  }
+}
+
+/**
+ * What a crew say of the road's dangers: the camps on `road` that have shown themselves and still
+ * stand (`Camp.known`, strength above nothing), worst first, with what each last did and when.
+ * A camp nobody has seen is not spoken of: the crew do not know it either.
+ */
+export function roadLine(camps: readonly Readonly<Camp>[], road: number, roadName: string, today: number): string {
+  const seen: Readonly<Camp>[] = [];
+  for (let i = 0; i < camps.length; i++) if (camps[i].road === road && camps[i].known && camps[i].strength > 0) seen.push(camps[i]);
+  if (seen.length === 0) return `The ${roadName} has been quiet. No camp has shown itself along it.`;
+  seen.sort((a, b) => Math.max(b.robbedDay, b.sightedDay) - Math.max(a.robbedDay, a.sightedDay) || a.id - b.id);
+  const tell = (c: Readonly<Camp>): string => {
+    if (c.robbedDay > 0 && c.robbedDay >= c.sightedDay) return `${campFolk(c)} robbed a cart ${daysAgo(today, c.robbedDay)}`;
+    if (c.sightedDay > 0) return `${campFolk(c)} harried a cart ${daysAgo(today, c.sightedDay)}`;
+    return `${campFolk(c)} keep to their camp by it`;
+  };
+  const first = tell(seen[0]);
+  return seen.length === 1 ? `Mind the ${roadName}: ${first}.` : `Mind the ${roadName}: ${first}, and ${tell(seen[1])}.`;
+}
+
+/**
+ * The word a crew carry: the weightiest, newest item in the caravan's own satchel (`Caravan.news`,
+ * picked up where it last set out from), told as the realm worded it (a `NewsItem.detail` reads
+ * after "word that" and names its own town). With nothing aboard, they say so. An item about the
+ * player is left to the towns to tell.
+ */
+export function wordLine(c: Readonly<Caravan>, news: readonly Readonly<NewsItem>[], bound: string): string {
+  let best: Readonly<NewsItem> | null = null;
+  for (let i = 0; i < news.length; i++) {
+    const n = news[i];
+    if (c.news.indexOf(n.id) < 0 || n.about === 'player' || n.detail === '') continue;
+    if (!best || n.weight > best.weight || (n.weight === best.weight && n.id > best.id)) best = n;
+  }
+  if (!best) return bound === '' ? 'I carry no word the road has not already had.' : `I carry no word that ${bound} has not already heard.`;
+  return `I carry word that ${best.detail}.`;
 }

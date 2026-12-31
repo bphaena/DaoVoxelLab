@@ -21,8 +21,10 @@
  *            the road is broken (`caravanBlocked`); when the sim's patience runs out the crew
  *            lay planks: the road segment's prefab is repaired and the cart drives on.
  *   hail     "[E] Hail the carter" (peddler, courier) from the ground beside any part of a rig
- *            (`hailDistance`); the crew answer with one line from the caravan's real state
- *            (`crewLine`) in a bubble over the driver.
+ *            (`hailDistance`); the crew answer in a bubble over the driver, from the realm's real
+ *            state. Hailing the same rig again moves on: where they are bound and what they carry
+ *            (`crewLine`), the camps that have shown themselves on that road (`roadLine`), and the
+ *            word in the caravan's own satchel (`wordLine`).
  *
  * Streaming: a caravan gets a body within `CARAVAN_HYDRATE` voxels of the player (or of the
  * lens) and loses it beyond `CARAVAN_DEHYDRATE`; at most `MAX_CARTS` carts and `MAX_BODIES`
@@ -34,7 +36,7 @@
  * sets `crewHeld` and stands the driver and the road guard itself.
  */
 import { Vector3, type Mesh, type Object3D } from 'three';
-import { clockString } from '../../sim';
+import { clockString, dayOf } from '../../sim';
 import { type Caravan, type SettlementId, type WorldEvent } from '../../sim/world';
 import { log } from '../../social';
 import type { Bubble, SocietyHud } from '../../societyTypes';
@@ -45,7 +47,7 @@ import { MINUTES_PER_SECOND } from '../VillageRuntime';
 import { VillagerAvatar, type AvatarLook, type AvatarPose } from '../VillagerAvatar';
 import { wardrobeFor } from '../wardrobe';
 import {
-  HAIL_REACH, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, hailDistance, phaseFraction, probeTrack, rigFootprint, sameLoad,
+  HAIL_REACH, HAIL_TOPICS, RoadTrack, bedLoad, cargoKinds, cargoText, caravanStance, crewLine, hailDistance, phaseFraction, probeTrack, rigFootprint, roadLine, sameLoad, wordLine,
   type CaravanStance, type CartPose, type CrewFacts, type RigFootprint, type RoadProbe, type SolidFn, type TrackPoint, type TrackSlot,
 } from './caravanMath';
 import { EntityActor } from './EntityActor';
@@ -345,7 +347,8 @@ export class CaravanViews {
     if (best !== this.hail) {
       if (this.hail && hud.prompt === this.prompt) hud.prompt = null;
       this.hail = best;
-      this.prompt = best ? { key: 'E', text: `Hail the ${HAIL_AS[best.kind]}`, detail: this.nameOf(best) } : null;
+      this.prompt = best ? { key: 'E', text: `Hail the ${HAIL_AS[best.kind]}`, detail: `${this.nameOf(best)} · route · road · word they carry` } : null;
+      this.topic = 0;
     }
     if (!best || !this.prompt) return;
     if (hud.prompt && hud.prompt !== this.prompt) return;
@@ -355,6 +358,8 @@ export class CaravanViews {
   }
 
   private prompt: { key: string; text: string; detail?: string } | null = null;
+  /** How many times the rig in reach has been hailed: which of `HAIL_TOPICS` comes next. */
+  private topic = 0;
 
   /** Is `p` this layer's own hail prompt? (A layer above may put its own in its place.) */
   ownsPrompt(p: unknown): boolean {
@@ -835,7 +840,12 @@ export class CaravanViews {
     f.when = Number.isFinite(c.phaseDeadline) && c.phaseDeadline < W.minute + 100000 ? clockString(c.phaseDeadline) : '';
     const b = this.bubble;
     b.name = c.name;
-    b.text = crewLine(c, W.minute, f);
+    // Each hail of the same rig moves on to the next thing a crew can speak of.
+    const topic = HAIL_TOPICS[this.topic % HAIL_TOPICS.length];
+    this.topic++;
+    b.text = topic === 'route' ? crewLine(c, W.minute, f)
+      : topic === 'road' ? roadLine(W.camps, v.track.road.id, f.road, dayOf(W.minute))
+        : wordLine(c, W.news, c.phase === 'outbound' || c.phase === 'loading' ? f.dest : c.phase === 'inbound' ? f.home : '');
     b.life = b.left = Math.max(3.6, Math.min(7, 1.6 + b.text.length * 0.055));
     b.hidden = false;
     this.bubbleOf = v;

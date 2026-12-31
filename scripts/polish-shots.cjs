@@ -9,7 +9,7 @@
  *  - p01-p08: Emerald Hollow's rebuilt interiors, each once from a free eye in a far corner and
  *    once through the player's own over-the-shoulder camera, standing in the room.
  *  - p10-p12: the "Why?" follow-up in Redstone Gorge (walk up to the Forge-Matron, press E).
- *  - p20-p21: hailing a carter from the ground beside the cart.
+ *  - p20-p23: hailing a carter from the ground beside the ox: route and cargo, the road, the word they carry.
  */
 const { chromium } = require('playwright');
 const path = require('path');
@@ -211,20 +211,20 @@ const SCENES = {
     const v = H.body(c);
     if (!v) return ['the cart has no body here'];
     // Beside the ox at the front of the rig, on the ground: well away from the driver's bench.
-    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
-    const at = { x: v.x + fx * 3.2 + fz * 2.1, z: v.z + fz * 3.2 - fx * 2.1 };
-    __dao.ctx.player.teleport(H.V(at.x, v.y + 0.05, at.z), Math.atan2(-(v.x - at.x), -(v.z - at.z)), -0.12);
+    // (A rig's forward is (-sin yaw, -cos yaw), its right (cos yaw, -sin yaw).)
+    const sin = Math.sin(v.yaw), cos = Math.cos(v.yaw), along = v.lead + 0.8, lat = 2.6;
+    const at = { x: v.x - sin * along + cos * lat, z: v.z - cos * along - sin * lat };
+    const look = { x: v.x - sin * (v.lead - 1.5), z: v.z - cos * (v.lead - 1.5) };
+    __dao.ctx.player.teleport(H.V(at.x, v.y + 0.05, at.z), Math.atan2(-(look.x - at.x), -(look.z - at.z)), -0.1);
     __dao.ctx.input.releaseAll();
+    H.dbg.setSpeed(0);
     __dao.advance(0.5);
     const p = v.driver.pose, me = __dao.ctx.player.state.position;
     return [H.prompt(), `player ${Math.hypot(me.x - p.x, me.z - p.z).toFixed(2)} from the driver across the ground, ${(p.y - me.y).toFixed(2)} below the bench`, `${c.name}: ${c.phase} at s=${c.s.toFixed(0)}`];
   },
-  p21_hailed: () => {
-    const before = H.prompt();
-    H.key('KeyE');
-    __dao.advance(0.4);
-    return [before, `talk open: ${H.hud.talk.open} with ${H.hud.talk.name}`, ...H.log(), ...__dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`)];
-  },
+  p21_hailed_route_and_cargo: () => { H.key('KeyE'); __dao.advance(0.3); return [H.prompt(), ...__dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`)]; },
+  p22_hailed_again_the_road: () => { H.key('KeyE'); __dao.advance(0.3); return __dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`); },
+  p23_hailed_again_the_word_they_carry: () => { H.key('KeyE'); __dao.advance(0.3); const r = __dao.ctx.village.society.bubbles.map((b) => `${b.name}: ${b.text}`); H.dbg.setSpeed(1); return r; },
 };
 
 (async () => {
