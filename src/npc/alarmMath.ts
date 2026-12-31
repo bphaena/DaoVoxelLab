@@ -61,3 +61,37 @@ export function raidSettledLine(place: string, slain: number, bread: number, gra
 export function raidSettledToast(slain: number, bread: number, grain: number): string {
   return `RAID SETTLED WITHOUT YOU · ${raidOutcome(slain, bread, grain)}`;
 }
+
+/** One alarm that wants the HUD: a raid on a town, or a live ambush on a road. */
+export interface AlertChoice {
+  kind: 'raid' | 'ambush';
+  /** A raid on the town the player is standing in. */
+  here: boolean;
+  /** The player's distance from it, in voxels. */
+  distance: number;
+  /** When it began (any clock, as long as later is larger). */
+  since: number;
+}
+
+/**
+ * The HUD shows one alarm at a time: a raid on the town you stand in before anything else,
+ * otherwise the nearest, and of two as near as each other the one that began last.
+ * Returns the index of the winner in `list`, or -1 for an empty list.
+ */
+export function pickAlert(list: readonly AlertChoice[]): number {
+  let best = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (best < 0) {
+      best = i;
+      continue;
+    }
+    const a = list[i], b = list[best];
+    const ah = a.kind === 'raid' && a.here, bh = b.kind === 'raid' && b.here;
+    if (ah !== bh) {
+      if (ah) best = i;
+      continue;
+    }
+    if (a.distance < b.distance || (a.distance === b.distance && a.since > b.since)) best = i;
+  }
+  return best;
+}

@@ -451,6 +451,19 @@ export class ProjectileSystem {
               }
             }
           }
+          // A monster's shot also lands on whoever else stands in its way: townsfolk, a cart, its crew.
+          if (p.source && p.source.faction === 'monster' && !p.reflected) {
+            for (let k = 0; k < this.targets.length; k++) {
+              const m = this.targets[k];
+              if (!m.alive || (m.faction !== 'villager' && m.faction !== 'caravan')) continue;
+              const t = segmentSphere(this.p0, this.p1, m.position, m.hitRadius + p.radius);
+              if (t >= 0 && t < bestT) {
+                bestT = t;
+                what = 3;
+                master = m;
+              }
+            }
+          }
         } else {
           for (let k = 0; k < this.targets.length; k++) {
             const m = this.targets[k];
@@ -494,7 +507,8 @@ export class ProjectileSystem {
           if (p.kind === 'rocket') {
             this.detonate(p, p.position, false);
           } else {
-            master.takeDamage(p.damage, { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: p.team === 'ally' ? 'guard' : 'player' });
+            const by = p.team === 'ally' ? 'guard' : p.team === 'enemy' ? 'monster' : 'player';
+            master.takeDamage(p.damage, { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: by });
             if (p.pierce) {
               // A piercing crescent cuts through and keeps flying.
               p.pierced.push(master);
@@ -503,8 +517,8 @@ export class ProjectileSystem {
               this.emitBurst(p.position, p.color, 10, 7, 0.35, 0.18, 0.2, null, 1);
               continue;
             }
-            if (p.team !== 'ally') this.ctx.game.crosshair.hitMarker = 0.15;
-            this.ctx.audio.play('hit', 1, p.reflected ? 0.8 : 1.1);
+            if (p.team === 'player') this.ctx.game.crosshair.hitMarker = 0.15;
+            this.ctx.audio.play('hit', p.team === 'enemy' ? 0.5 : 1, p.reflected ? 0.8 : 1.1);
             this.ctx.voxel.fx.flash(p.position, p.color, p.reflected ? 3 : 1.6, 0.2);
             this.emitBurst(p.position, p.color, p.reflected ? 26 : 12, 8, 0.45, 0.2, 0.2, null, 1);
             if (p.reflected) {

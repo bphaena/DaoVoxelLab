@@ -390,7 +390,10 @@ export type ProjectileKindName = 'rocket' | 'wave' | 'fireball' | 'skyOrb' | 'or
 /** What other modules need to fire a projectile (see combat/Projectiles.ts for the full system). */
 export interface ProjectileSpec {
   kind: ProjectileKindName;
-  /** 'enemy' hits the player (shield / parry apply); 'player' hits every target; 'ally' (guards) hits monsters only. */
+  /**
+   * 'enemy' hits the player (shield / parry apply) and, when a monster threw it, any villager or
+   * caravan in its way; 'player' hits every target; 'ally' (guards) hits monsters only.
+   */
   team: 'player' | 'enemy' | 'ally';
   source?: CombatTarget | null;
   position: Vector3;

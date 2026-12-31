@@ -27,7 +27,8 @@
  *
  * For the layer above (road foes, live ambushes): `view(id)` is a caravan's body while it has
  * one (`cart`, `animal`, `driver`, `escort`, `x/y/z`, `held`), and `onEmbodied`, `onReleased`
- * and `onStruck` say when one appears, goes, or is hit.
+ * and `onStruck` say when one appears, goes, or is hit. While that layer fights around a cart it
+ * sets `crewHeld` and stands the driver and the road guard itself.
  */
 import { Vector3, type Mesh, type Object3D } from 'three';
 import { clockString } from '../../sim';
@@ -137,6 +138,11 @@ export class CaravanView {
   blocked = false;
   /** Signed speed along its facing, voxels a second. */
   speed = 0;
+  /**
+   * Someone else is standing the crew this frame (a live ambush: the driver is down behind the
+   * cart, the road guard is fighting). The view still updates their avatars; it does not pose them.
+   */
+  crewHeld = false;
 
   // -- everything below is the view's own bookkeeping
   placed = false;
@@ -339,6 +345,11 @@ export class CaravanViews {
   }
 
   private prompt: { key: string; text: string; detail?: string } | null = null;
+
+  /** Is `p` this layer's own hail prompt? (A layer above may put its own in its place.) */
+  ownsPrompt(p: unknown): boolean {
+    return p !== null && p === this.prompt;
+  }
 
   private nameOf(v: CaravanView): string {
     return this.realm.world.state.caravans[v.index]?.name ?? '';
@@ -657,36 +668,42 @@ export class CaravanViews {
       // The driver sits on the bench, wherever the cart is.
       const seat = cart.rig.sockets.get('driver');
       const dp = v.driver.pose;
-      if (seat) {
-        seat.getWorldPosition(this.seat);
-        dp.x = this.seat.x;
-        dp.y = this.seat.y + SEAT_UP;
-        dp.z = this.seat.z;
+      if (!v.crewHeld) {
+        if (seat) {
+          seat.getWorldPosition(this.seat);
+          dp.x = this.seat.x;
+          dp.y = this.seat.y + SEAT_UP;
+          dp.z = this.seat.z;
+        }
+        dp.yaw = yaw;
+        dp.walkSpeed = 0;
       }
-      dp.yaw = yaw;
-      dp.walkSpeed = 0;
       if (v.escort) {
-        // Beside the bed, on the crown of the road.
-        const ep = v.escort.pose;
-        ep.x = P.x - rx * 1.45 - fx * 0.3;
-        ep.z = P.z - rz * 1.45 - fz * 0.3;
-        ep.y = P.y;
-        ep.yaw = yaw;
-        ep.walkSpeed = Math.min(4.5, Math.abs(v.speed));
-        v.escort.avatar.setAction(moving ? 'walk' : 'idle');
+        if (!v.crewHeld) {
+          // Beside the bed, on the crown of the road.
+          const ep = v.escort.pose;
+          ep.x = P.x - rx * 1.45 - fx * 0.3;
+          ep.z = P.z - rz * 1.45 - fz * 0.3;
+          ep.y = P.y;
+          ep.yaw = yaw;
+          ep.walkSpeed = Math.min(4.5, Math.abs(v.speed));
+          v.escort.avatar.setAction(moving ? 'walk' : 'idle');
+        }
         v.escort.update(dt, this.ctx);
       }
     } else {
       animal.place(P.x, P.y, P.z, yaw, P.pitch * 0.6);
       if (!far || dt === 0) animal.pose(this.time, as);
-      // On foot at the animal's head, lead rope in hand.
-      const dp = v.driver.pose;
-      dp.x = P.x - rx * 0.8 + fx * 0.75;
-      dp.z = P.z - rz * 0.8 + fz * 0.75;
-      dp.y = P.y;
-      dp.yaw = yaw;
-      dp.walkSpeed = Math.min(4.5, Math.abs(v.speed));
-      v.driver.avatar.setAction(moving ? 'walk' : 'idle');
+      if (!v.crewHeld) {
+        // On foot at the animal's head, lead rope in hand.
+        const dp = v.driver.pose;
+        dp.x = P.x - rx * 0.8 + fx * 0.75;
+        dp.z = P.z - rz * 0.8 + fz * 0.75;
+        dp.y = P.y;
+        dp.yaw = yaw;
+        dp.walkSpeed = Math.min(4.5, Math.abs(v.speed));
+        v.driver.avatar.setAction(moving ? 'walk' : 'idle');
+      }
     }
     animal.update(dt);
     v.driver.update(dt, this.ctx);

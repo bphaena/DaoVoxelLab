@@ -11,6 +11,9 @@
  * (r50 on) follow one cart from its yard to the other town's, so they run in order. The scenes from
  * r60 on (the Chief's Desk, the Notice Boards, the labels) are taken through the player's own eyes
  * and keys, and also run in order: `node scripts/realm-shots.cjs <url> <outDir> r6,r7,r8`.
+ * The road foes (r90 on) start from a new realm and run in order too: `… <outDir> r9,r10,r11`
+ * (r10 and r11 of the road come along; they change nothing these scenes use). r90–r101 are played,
+ * not staged; from r102 on a camp is made to come down on a cart, and the scenes say what was arranged.
  */
 const { chromium } = require('playwright');
 const path = require('path');
@@ -26,6 +29,7 @@ const HELPERS = () => {
   const dbg = ctx.village.debug;
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const realm = ctx.voxel.realm;
+  const seed0 = dbg.realm.seed;
   const H = {
     V,
     realm,
@@ -177,6 +181,150 @@ const HELPERS = () => {
       H.stand({ x: px, y: ctx.world.surfaceY(px, pz), z: pz }, Math.atan2(ox, oz));
       H.settle();
       return [`${off} voxels from ${name}`, ...H.labels()];
+    },
+    // ---- road foes (r90 on): camp garrisons, live ambushes, the outlaw raid
+    get S() { return dbg.realm.world.state; },
+    foes: dbg.foes,
+    /** The realm as a fresh page has it (Shift+G makes the next one; this asks for the first again). */
+    newRealm() { H.eyes(); if (ctx.village.hud.board.open) H.key('Escape'); dbg.newRealm(seed0); __dao.advance(0.5); },
+    camp(kind) { return H.S.camps.find((c) => c.kind === kind); },
+    /** +1 when a caravan is rolling toward the road's far end, -1 toward its near end. */
+    dirOf(c) { return (c.phase === 'outbound') === (c.dest === realm.road.road.b) ? 1 : -1; },
+    roadCell(s) { return realm.road.centre[Math.max(0, Math.min(realm.road.centre.length - 1, Math.round(s)))]; },
+    /** Lots on a caravan's bed, as the bed shows them. */
+    nlots(c) { const lot = H.S.trade.lot; let n = 0; for (const g of Object.keys(lot)) n += Math.ceil(c.cargo[g] / lot[g]); return n; },
+    coin() { return ctx.village.hud.coin; },
+    pack() { return Object.entries(H.S.player.pack).filter(([, n]) => n > 0).map(([g, n]) => `${n} ${g}`); },
+    /** A key held for one frame only (a prompt answered once). */
+    tap(code) {
+      for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+      __dao.advance(0.05);
+      for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+    },
+    /** On the open Contracts page: put the marker on the first row whose title matches and press Enter. */
+    takeRow(re) {
+      const i = ctx.village.hud.board.options.findIndex((o) => re.test(o.title));
+      if (i < 0) return false;
+      H.keys(`Digit${i + 1}`, 'Enter'); __dao.advance(0.3);
+      return true;
+    },
+    /** Turn the player's body to face a point, the camera in their head. */
+    face(x, z, pitch = -0.05) {
+      const p = ctx.player.state.position;
+      ctx.player.teleport(V(p.x, p.y, p.z), Math.atan2(-(x - p.x), -(z - p.z)), pitch);
+      ctx.input.releaseAll(); __dao.advance(0.05);
+    },
+    /** One click of the left mouse button: whatever is in the player's hand, swung once. */
+    swing() { ctx.input.setMouseButton(0, true); __dao.advance(0.05); ctx.input.setMouseButton(0, false); __dao.advance(0.3); },
+    /** The player `back` behind and `side` right of a cart's centre, facing it. */
+    beside(v, back, side = 0, pitch = -0.2) {
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = -fz, rz = fx;
+      const x = v.x - fx * back + rx * side, z = v.z - fz * back + rz * side;
+      ctx.player.teleport(V(x, v.y + 0.05, z), Math.atan2(-(v.x - x), -(v.z - z)), pitch); ctx.input.releaseAll(); __dao.advance(0.05);
+    },
+    /** A free camera `dist` from a body on bearing `ang` off its heading, `up` above it. */
+    lookAt(v, dist, up, ang = 0.6) {
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = -fz, rz = fx;
+      return H.cam(V(v.x + (fx * Math.cos(ang) + rx * Math.sin(ang)) * dist, v.y + up, v.z + (fz * Math.cos(ang) + rz * Math.sin(ang)) * dist), V(v.x, v.y + 1, v.z));
+    },
+    /** A free camera `dist` from a point, `up` above it, on the bearing with the clearest sight of `pts`. */
+    fview(c, pts, dist, up, prefer = 0) {
+      let best = prefer, bestScore = -1e9;
+      for (let k = 0; k < 16; k++) {
+        const a = prefer + (k % 2 ? -1 : 1) * Math.ceil(k / 2) * (Math.PI / 8);
+        const ex = c.x + Math.sin(a) * dist, ez = c.z + Math.cos(a) * dist, ey = c.y + up;
+        let score = ctx.world.isSolidAt(Math.floor(ex), Math.floor(ey), Math.floor(ez)) ? -5 : 0;
+        for (const p of pts) if (ctx.world.lineOfSight(ex, ey, ez, p.x, p.y + 1.2, p.z)) score++;
+        if (score > bestScore) { bestScore = score; best = a; }
+      }
+      return H.cam(V(c.x + Math.sin(best) * dist, c.y + up, c.z + Math.cos(best) * dist), V(c.x, c.y + 1, c.z));
+    },
+    /** Where the foe bodies are (and a cart's body, when given): what a camera should be able to see. */
+    fpts(v) { const out = H.foes.foes.map((x) => x.body.position); if (v) out.push({ x: v.x, y: v.y, z: v.z }); return out; },
+    /** Every foe body as a line, then the fights and the layer's own counts. */
+    foeLines() {
+      const f = H.foes, m = f.measure();
+      return [
+        ...f.foes.map((x) => `${x.kind}${x.runner ? ' (runner)' : ''} hp ${Math.round(x.actor.hp)}: ${x.garrison ? `at its camp${x.garrison.engaged ? ', roused' : ''}` : `${x.choice.errand} > ${x.choice.target}`}${x.carry ? `, carrying ${x.carry}` : ''}${x.shadow ? '' : ' (no shadow)'}`),
+        ...f.fights.map((x) => `fight ${x.id}: ${x.age.toFixed(0)} s, ${x.tally.present} on the field, ${x.tally.beaten} beaten, ${x.tally.lootGone} away with loot`),
+        `${m.foes} foes, ${m.meshes} meshes, ${m.triangles} triangles; ${f.stats.ms.toFixed(3)} ms a frame`,
+        ctx.village.hud.alert ? `alert: ${ctx.village.hud.alert.kind} · ${ctx.village.hud.alert.label}` : 'no alert',
+      ];
+    },
+    /** One beat of the player's own fight: close on the nearest foe matching `pred` and swing. False when there is none. */
+    fightStep(pred = () => true) {
+      const p = ctx.player.state.position; let best = null, bd = 1e9;
+      for (const f of H.foes.foes) { if (f.gone || !pred(f)) continue; const d = Math.hypot(f.body.position.x - p.x, f.body.position.z - p.z); if (d < bd) { bd = d; best = f; } }
+      if (!best || ctx.player.state.hp <= 0) return false;
+      const q = best.body.position;
+      if (bd > 2.2) { const k = (bd - 1.6) / bd; ctx.player.teleport(V(p.x + (q.x - p.x) * k, q.y + 0.05, p.z + (q.z - p.z) * k), 0, 0); }
+      H.face(q.x, q.z); H.swing();
+      return true;
+    },
+    /** Walk behind a cart as its escort, fighting whatever comes down on it, until `done(c)`. Returns the swings it took. */
+    escort(c, done, each, max = 6000) {
+      let fought = 0;
+      for (let i = 0; i < max && !done(c); i++) {
+        if (H.foes.fights.length) { dbg.setSpeed(1); if (H.fightStep((f) => !!f.fight)) fought++; else __dao.advance(0.2); continue; }
+        const cell = H.behind(c, 6);
+        ctx.player.teleport(V(cell.x + 0.5, cell.y + 0.05, cell.z + 0.5), 0, 0);
+        dbg.setSpeed(c.ambush ? 1 : 3);
+        for (let k = 0; k < 6 && !done(c); k++) __dao.advance(1 / 30);
+        if (each) each(i);
+      }
+      dbg.setSpeed(1); __dao.advance(0.05);
+      return fought;
+    },
+    /** Staging: only this kind of camp comes down on carts, and always ('none': nothing does). */
+    threats(kind) {
+      const t = H.S.rules.threats;
+      for (const k of Object.keys(t.ambushPct)) t.ambushPct[k] = k === kind ? 100 : 0;
+      t.quietDays = 0; t.cultDayPct = 100; t.cultDuskPct = 100;
+    },
+    /** Let whatever fight is on the road run out (a party's time is a minute at most). */
+    quiet() { H.eyes(); for (let i = 0; i < 700 && (H.foes.fights.length || H.S.ambushes.length); i++) __dao.advance(0.1); },
+    /** Skip the clock until the Emerald cart is on the road in daylight with a lot on its bed and nobody on it. */
+    ladenCart(days = 10) {
+      const c = H.cartOf(H.town('Emerald Hollow')), t = H.S.rules.threats, keep = { ...t.ambushPct };
+      const ok = () => { const mod = H.S.minute % 1440; return (c.phase === 'outbound' || c.phase === 'inbound') && H.nlots(c) >= 1 && c.ambush === 0 && mod > 420 && mod < 960; };
+      for (const k of Object.keys(t.ambushPct)) t.ambushPct[k] = 0;
+      for (let d = 0; d < days * 72 && !ok(); d++) dbg.skipTo(((H.S.minute % 1440) + 20) % 1440);
+      Object.assign(t.ambushPct, keep);
+      __dao.advance(0.05); ctx.voxel.finishDayNightTransition();
+      return ok() ? c : null;
+    },
+    /** Staging: the Emerald cart sent out late, so that it is on the road at dusk with a lot on its bed. */
+    duskCart() {
+      const S = H.S, c = H.cartOf(H.town('Emerald Hollow')), keep = S.trade.loadAt;
+      S.trade.loadAt = 1110;
+      let ok = false;
+      for (let d = 0; d < 6 && !ok; d++) {
+        const day = Math.floor(S.minute / 1440) * 1440;
+        if (c.phase === 'idle') c.phaseDeadline = S.minute < day + 1110 ? day + 1110 : day + 1440 + 1110;
+        dbg.skipTo(1146);
+        ok = c.phase === 'outbound' && H.lots(c) > 0;
+        if (!ok) dbg.skipTo(300);
+      }
+      S.trade.loadAt = keep;
+      __dao.advance(0.05); ctx.voxel.finishDayNightTransition();
+      return ok ? c : null;
+    },
+    /** Staging: the laden Emerald cart put just short of a camp of `kind`, the player behind it, until the camp comes down. */
+    ambush(kind, { gap = 5, back = 12, escort = false, dusk = false } = {}) {
+      H.eyes(); H.threats('none');
+      const c = dusk ? H.duskCart() : H.ladenCart(), camp = H.camp(kind);
+      if (!c || !camp) return null;
+      c.delayMin = 0; c.heldUntil = 0;
+      H.threats(kind);
+      const d = H.dirOf(c);
+      c.s = camp.roadS - d * gap; c.watchS = c.s;
+      c.escort = escort ? 1 : 0;
+      H.stand(H.roadCell(c.s - d * back), 0);
+      dbg.caravans.snap();
+      for (let i = 0; i < 240 && !H.S.ambushes.some((a) => a.caravan === c.id); i++) __dao.advance(0.05);
+      if (!H.S.ambushes.some((a) => a.caravan === c.id)) return null;
+      __dao.advance(0.2);
+      return c;
     },
   };
   window.H = H;
@@ -434,7 +582,274 @@ const SCENES = {
     H.keys('KeyE', 'ArrowRight');
     return H.board();
   },
-  r87_contracts_emerald_same_morning: () => { H.key('Escape'); H.atBoard('Emerald Hollow'); H.keys('KeyE', 'ArrowRight'); return H.board(); },
+  r87_contracts_emerald_same_morning: () => { H.key('Escape'); H.atBoard('Emerald Hollow'); H.keys('KeyE', 'ArrowRight'); return H.board(); },  // ---------------------------------------------------------------- road foes (r90 on)
+  // r90–r101 are one play-through on a new realm, by the player's own hand: the player is stood
+  // where a player would walk and the clock is skipped as N skips it, but nothing is reported to
+  // the realm from here and no rule is touched. Run them together (`r9,r10`): each leans on the last.
+  r90_camp_assault_makes_it_known: () => {
+    H.newRealm();
+    const camp = H.camp('bandits'), site = H.wild('Broken Axle Camp');
+    if (!camp || !site) return null;
+    const before = camp.known, c = site.center;
+    H.eyes(); H.stand({ x: c.x + 2, y: c.y, z: c.z - 3 }, 0);
+    for (let i = 0; i < 160 && !camp.known; i++) __dao.advance(0.05);
+    for (let i = 0; i < 80 && H.foes.foes.filter((x) => x.garrison).length < camp.strength; i++) __dao.advance(0.05);
+    for (let i = 0; i < 60 && !H.foes.foes.some((x) => x.garrison && x.telegraph > 0.3); i++) __dao.advance(0.05);
+    const p = __dao.ctx.player.state.position; H.holdToasts();
+    H.fview({ x: p.x, y: p.y, z: p.z }, H.fpts(null), 9, 4.5, -2.3);
+    return [`known before ${before}, after ${camp.known}`, `strength ${camp.strength}`, ...H.foeLines()];
+  },
+  r91_clear_notice_next_morning: () => {
+    H.atBoard('Redstone Gorge'); H.time(5 * 60 + 20); H.run(1);
+    H.keys('KeyE', 'ArrowRight'); __dao.advance(0.3);
+    return H.board();
+  },
+  r92_clear_contract_taken: () => { const ok = H.takeRow(/Clear Roadside Bandits/); H.holdToasts(); return [`taken ${ok}`, ...H.board(), ...H.toasts()]; },
+  r93_escort_contract_taken: () => {
+    let k = null;
+    for (let d = 0; d < 5 && !k; d++) {
+      k = H.S.contracts.find((x) => x.kind === 'escort' && x.state === 'open');
+      if (!k) { H.key('Escape'); H.atBoard('Redstone Gorge'); H.time(5 * 60 + 20); H.run(1); }
+    }
+    if (!k) return null;
+    H.key('Escape'); __dao.advance(0.2);
+    H.atBoard(H.realm.settlements[k.poster].name); H.keys('KeyE', 'ArrowRight'); __dao.advance(0.3);
+    const ok = H.takeRow(/Escort Caravan/); H.holdToasts();
+    window.__escort = k.id;
+    return [`taken ${ok}`, ...H.board(), ...H.toasts()];
+  },
+  r94_escort_marker_follows_the_cart: () => {
+    const { ctx } = __dao, k = H.S.contracts.find((x) => x.id === window.__escort);
+    if (!k) return null;
+    const c = H.S.caravans.find((x) => x.id === k.caravan), s0 = c.s;
+    H.key('Escape'); __dao.advance(0.2); H.eyes();
+    let worst = 0, n = 0;
+    const mark = () => ctx.village.hud.compass.find((m) => m.kind === 'escort');
+    const each = () => { const m = mark(); if (m) { worst = Math.max(worst, Math.hypot(m.x - c.x, m.z - c.z)); n++; } };
+    const yard = H.realm.settlements[c.home].caravanYard.arrive;
+    H.stand({ x: yard.x + 5, y: yard.y, z: yard.z + 3 }, 0);
+    for (let i = 0; i < 4000 && c.phase !== 'outbound' && k.state === 'accepted'; i++) { H.dbg.setSpeed(3); __dao.advance(0.1); each(); }
+    H.dbg.setSpeed(1);
+    window.__fought = H.escort(c, (x) => Math.abs(x.s - s0) > 150 || x.phase !== 'outbound' || k.state !== 'accepted', each);
+    const v = H.body(c); if (v) H.beside(v, 6, -2.6, -0.1);
+    const m = mark();
+    return [`contract ${k.state}`, H.brief(c), m ? `marker "${m.label}" at ${m.x.toFixed(1)}, ${m.z.toFixed(1)}; cart at ${c.x.toFixed(1)}, ${c.z.toFixed(1)}` : 'no escort marker', `widest gap in ${n} looks: ${worst.toFixed(2)}`, ...[...document.querySelectorAll('.dv-compass-mk')].filter((e) => e.style.visibility === 'visible').map((e) => e.textContent || e.className)];
+  },
+  r95_escort_paid_at_the_gate: () => {
+    const k = H.S.contracts.find((x) => x.id === window.__escort);
+    if (!k) return null;
+    const c = H.S.caravans.find((x) => x.id === k.caravan), coin = H.coin();
+    const fought = H.escort(c, (x) => x.phase !== 'outbound' || k.state !== 'accepted') + (window.__fought || 0);
+    __dao.advance(0.4); H.holdToasts();
+    const v = H.body(c); if (v) H.beside(v, 7, 2.5, -0.05);
+    return [`contract ${k.state}`, H.brief(c), `coin ${coin} > ${H.coin()}`, `swings on the way ${fought}`, ...H.toasts()];
+  },
+  r96_camp_cleared_contract_paid: () => {
+    const camp = H.camp('bandits'), site = H.wild('Broken Axle Camp'), coin = H.coin();
+    const k = H.S.contracts.find((x) => x.kind === 'clear' && x.camp === camp.id);
+    const c = site.center;
+    H.eyes(); H.stand({ x: c.x + 2, y: c.y, z: c.z - 3 }, 0); __dao.advance(1);
+    let swings = 0;
+    for (; swings < 120 && camp.strength > 0; swings++) if (!H.fightStep((f) => !!f.garrison)) __dao.advance(0.25);
+    __dao.advance(0.3); H.holdToasts();
+    // The empty camp, through the player's own eyes.
+    H.stand({ x: c.x + 2, y: c.y, z: c.z - 3 }, 0); H.face(c.x + 0.5, c.z + 4.5); H.holdToasts();
+    return [`strength ${camp.strength} after ${swings} swings`, `contract ${k ? k.state : 'none'}`, `coin ${coin} > ${H.coin()}`, ...H.toasts()];
+  },
+  r97_outlaw_raid_lot_leaves_the_bed: () => {
+    const { ctx } = __dao; H.eyes();
+    // A laden cart on its way out, still on its own town's side of the border: the far town has not heard, and has coin.
+    const border = H.S.roads[0].borderS;
+    let c = null;
+    for (let i = 0; i < 500 && !c; i++) {
+      c = H.S.caravans.find((x) => x.kind === 'cart' && x.phase === 'outbound' && H.lots(x) > 0 && x.ambush === 0 && (H.dirOf(x) > 0 ? x.s > 30 && x.s < border - 60 : x.s < 440 && x.s > border + 60)) || null;
+      if (!c) H.dbg.skipTo(((H.S.minute % 1440) + 10) % 1440);
+    }
+    if (!c) return null;
+    H.stand(H.roadCell(c.s - H.dirOf(c) * 2.6), 0); H.dbg.caravans.snap(); __dao.advance(0.3);
+    const v = H.body(c); if (!v) return null;
+    const was = `${H.brief(c)}; pack ${H.pack().join(', ') || 'empty'}; heat ${H.dbg.realm.hereSim.state.crime.heat} in ${H.dbg.realm.hereSim.name}`;
+    for (let i = 0; i < 5 && !H.foes.heldUp.size; i++) { H.beside(v, 2.5); H.swing(); }
+    // every lot but the last, then the last one in mid-air for the picture
+    for (let i = 0; i < 8 && H.nlots(c) > 1; i++) { H.beside(v, 2.6, 0.9, -0.3); __dao.advance(0.05); H.tap('KeyE'); __dao.advance(0.7); }
+    H.beside(v, 2.6, 0.9, -0.3); __dao.advance(0.05);
+    const prompt = ctx.village.hud.prompt ? ctx.village.hud.prompt.text : 'no prompt';
+    H.tap('KeyE'); __dao.advance(0.18); H.holdToasts();
+    H.lookAt(v, 5.2, 2.3, 2.5);
+    window.__robbed = H.dbg.realm.hereSim.name;
+    return [was, `[E] ${prompt}`, `${H.brief(c)}; pack ${H.pack().join(', ')}; heat ${H.dbg.realm.hereSim.state.crime.heat}, guards ${ctx.village.hud.alarm}`, `lots in the air ${H.foes.flying.length}`, ...H.toasts()];
+  },
+  r98_sell_refused_where_robbed: () => {
+    if (!window.__robbed) return null;
+    H.eyes(); H.atBoard(window.__robbed); H.keys('KeyE', 'ArrowLeft'); __dao.advance(0.3);
+    return H.board();
+  },
+  r99_sell_in_the_other_town: () => {
+    if (!window.__robbed) return null;
+    window.__other = H.realm.settlements.find((s) => s.name !== window.__robbed).name;
+    H.key('Escape'); __dao.advance(0.2); H.atBoard(window.__other); H.keys('KeyE', 'ArrowLeft'); __dao.advance(0.3);
+    return H.board();
+  },
+  r100_sold_before_the_news: () => {
+    if (!window.__robbed) return null;
+    const coin = H.coin(); H.key('Enter'); __dao.advance(0.3); H.holdToasts();
+    const a = H.world().snapshot().audit;
+    return [`coin ${coin} > ${H.coin()}`, ...H.board(), ...H.toasts(), `coin ${a.coinOk ? 'balances' : 'OFF'}, goods ${a.goodsOk ? 'balance' : 'OFF'}`];
+  },
+  r101_refused_once_the_news_arrives: () => {
+    if (!window.__robbed) return null;
+    // Asking to sell none moves nothing and says whether this town would buy (the Sell page asks the same each frame).
+    const probe = () => H.world().sellPack('grain', 0).reason;
+    const first = probe(), m0 = H.S.minute; let heard = '';
+    H.key('Escape'); __dao.advance(0.2);
+    for (let i = 0; i < 300 && heard === ''; i++) { H.dbg.skipTo(((H.S.minute % 1440) + 30) % 1440); H.atBoard(window.__other); const r = probe(); if (/heard/.test(r)) heard = r; }
+    H.keys('KeyE', 'ArrowLeft'); __dao.advance(0.3);
+    const a = H.world().snapshot().audit;
+    return [`before: ${first}`, `after ${H.S.minute - m0} minutes: ${heard}`, ...H.board(), `coin ${a.coinOk ? 'balances' : 'OFF'}, goods ${a.goodsOk ? 'balance' : 'OFF'}`];
+  },
+  // Staged from here on: one kind of camp is made to come down, always, on a cart put just short of it.
+  r102_bandit_ambush_on_the_trade_road: () => {
+    H.newRealm();
+    const c = H.ambush('bandits', { escort: true, back: 12 });
+    if (!c) return null;
+    __dao.advance(2.6); H.holdToasts();
+    const v = H.body(c);
+    H.fview(v, H.fpts(v), 10, 3.6, 2.2);
+    return [H.brief(c), ...H.foeLines()];
+  },
+  r103_ambush_alarm_and_edge_arrow: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), v = H.body(c);
+    if (!v || !H.foes.fights.length) return null;
+    H.eyes(); __dao.advance(0.3);
+    // The fight a quarter-turn off to one side: the plate, the compass marker and the arrow at the screen's edge.
+    const p = __dao.ctx.player.state.position, a = Math.atan2(v.x - p.x, v.z - p.z) + 1.25;
+    H.face(p.x + Math.sin(a) * 10, p.z + Math.cos(a) * 10);
+    const alert = __dao.ctx.village.hud.alert;
+    return [alert ? `${alert.kind}: ${alert.label}` : 'no alert', ...H.foeLines()];
+  },
+  r104_bandit_runs_with_a_lot: () => {
+    if (!H.foes.fights.length) return null;
+    H.eyes();
+    for (let i = 0; i < 200 && !H.foes.foes.some((x) => x.carry); i++) __dao.advance(0.1);
+    __dao.advance(0.5); H.holdToasts();
+    const f = H.foes.foes.find((x) => x.carry);
+    if (!f) return ['nobody got a hand on a lot', ...H.foeLines()];
+    // From behind it, up the trail it is running.
+    const p = f.body.position, hx = f.home.x + 0.5 - p.x, hz = f.home.z + 0.5 - p.z, hl = Math.hypot(hx, hz) || 1;
+    H.cam(H.V(p.x - (hx / hl) * 4.2 + (hz / hl) * 1.6, p.y + 1.9, p.z - (hz / hl) * 4.2 - (hx / hl) * 1.6), H.V(p.x, p.y + 1.1, p.z));
+    return H.foeLines();
+  },
+  r105_wolves_harry_the_ox: () => {
+    H.quiet();
+    const c = H.ambush('wolves', { back: 14 });
+    if (!c) return null;
+    for (let i = 0; i < 80 && !H.foes.foes.some((x) => x.fight && x.telegraph > 0.2 && x.choice.target === 'animal'); i++) __dao.advance(0.1);
+    H.holdToasts();
+    const v = H.body(c);
+    H.fview(v, H.fpts(v), 9, 3, 1.6);
+    return [H.brief(c), ...H.foeLines()];
+  },
+  r106_wolves_at_30_voxels: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), v = H.body(c);
+    if (!v || !H.foes.fights.length) return null;
+    __dao.advance(0.4);
+    H.fview(v, H.fpts(v), 30, 5, 1.6);
+    return H.foeLines();
+  },
+  r107_boar_charges_the_cart: () => {
+    H.quiet();
+    const c = H.ambush('boar', { back: 14 });
+    if (!c) return null;
+    for (let i = 0; i < 200 && !H.foes.foes.some((x) => x.fight && x.charging); i++) __dao.advance(0.05);
+    H.holdToasts();
+    const v = H.body(c);
+    H.fview(v, H.fpts(v), 9, 2.6, 1.6);
+    return [H.brief(c), ...H.foeLines()];
+  },
+  r108_boar_at_30_voxels: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), v = H.body(c);
+    if (!v || !H.foes.fights.length) return null;
+    H.fview(v, H.fpts(v), 30, 5, 1.6);
+    return H.foeLines();
+  },
+  r109_ambush_walked_away: () => {
+    H.quiet();
+    const { ctx } = __dao, c = H.ambush('wolves', { back: 14 });
+    if (!c) return null;
+    __dao.advance(2.5);
+    const was = `${H.foes.fights.length} fight, ${H.foes.foes.filter((x) => x.fight).length} foes on the cart, alert ${ctx.village.hud.alert ? ctx.village.hud.alert.label : 'none'}`;
+    // Back down the road until the cart is out of earshot: the fight is handed back to the dice.
+    const d = H.dirOf(c), far = 158;
+    let cell = null;
+    for (let back = 150; back < 420 && !cell; back += 10) { const q = H.roadCell(c.s - d * back); if (Math.hypot(q.x - c.x, q.z - c.z) > far) cell = q; }
+    if (!cell) return [was, 'the road is not long enough to walk away on'];
+    H.eyes(); H.stand(cell, 0); __dao.advance(1); H.face(c.x, c.z); H.holdToasts();
+    const a = H.S.ambushes.find((x) => x.caravan === c.id), p = ctx.player.state.position;
+    return [was, `${Math.hypot(c.x - p.x, c.z - p.z).toFixed(0)} voxels off: ${H.foes.fights.length} fights, ${H.foes.foes.filter((x) => x.fight).length} foes on the cart, alert ${ctx.village.hud.alert ? ctx.village.hud.alert.label : 'none'}, abandoned ${H.foes.stats.abandoned}`, a ? `ambush ${a.id} live ${a.live}, the dice fall in ${a.resolveAt - H.S.minute} min` : 'the dice have settled it', H.brief(c), ...H.toasts()];
+  },
+  r110_cultist_ambush_at_dusk: () => {
+    H.quiet();
+    const c = H.ambush('cultists', { back: 12, dusk: true });
+    if (!c) return null;
+    // Until the Elder has just loosed its volley (or, failing that, an acolyte its orb).
+    const loosed = (kind) => H.foes.foes.find((x) => x.fight && x.kind === kind && x.age > 1 && x.sinceStrike < 0.25);
+    let who = null;
+    for (let i = 0; i < 240 && !(who = loosed('elder')); i++) __dao.advance(0.05);
+    for (let i = 0; i < 160 && !who && !(who = loosed('acolyte')); i++) __dao.advance(0.05);
+    __dao.advance(0.1); H.holdToasts();
+    const v = H.body(c);
+    H.fview(v, H.fpts(v), 16, 6, 0);
+    return [H.brief(c), who ? `the ${who.kind} has just loosed` : 'nobody has thrown yet', ...H.foeLines()];
+  },
+  r111_cultists_through_the_players_eyes: () => {
+    const c = H.cartOf(H.town('Emerald Hollow')), v = H.body(c);
+    if (!v || !H.foes.fights.length) return null;
+    H.eyes();
+    const elder = H.foes.foes.find((x) => x.fight && x.kind === 'elder') || H.foes.foes.find((x) => x.fight);
+    if (!elder) return null;
+    for (let i = 0; i < 200 && elder.telegraph < 0.5 && !elder.gone; i++) __dao.advance(0.05);
+    H.face(elder.body.position.x, elder.body.position.z); H.holdToasts();
+    return [`${elder.kind} winding up: ${elder.telegraph.toFixed(2)} s`, ...H.foeLines()];
+  },
+  r112_outlaw_wanted_after_a_second_cart: () => {
+    const { ctx } = __dao;
+    H.quiet(); H.threats('none');
+    // Two caravans on the road in one daylight; staging: the second is put just behind the first, so both are struck in one town's law.
+    const onRoad = (x) => x.phase === 'outbound' || x.phase === 'inbound';
+    let c = null, c2 = null;
+    for (let i = 0; i < 600 && !c2; i++) {
+      const mod = H.S.minute % 1440, on = H.S.caravans.filter(onRoad);
+      if (on.length >= 2 && mod > 420 && mod < 960) { c = on.find((x) => x.kind === 'cart') || on[0]; c2 = on.find((x) => x !== c); }
+      else H.dbg.skipTo((mod + 20) % 1440);
+    }
+    if (!c2) return null;
+    __dao.advance(0.05); ctx.voxel.finishDayNightTransition();
+    const strike = (x) => {
+      H.eyes(); H.stand(H.roadCell(x.s - H.dirOf(x) * 2.6), 0); H.dbg.caravans.snap(); __dao.advance(0.4);
+      const v = H.body(x); if (!v) return false;
+      for (let i = 0; i < 5 && !H.foes.heldUp.has(x.id); i++) { H.beside(v, 2.5); H.swing(); }
+      return H.foes.heldUp.has(x.id);
+    };
+    const one = strike(c);
+    c2.s = Math.max(20, Math.min(H.realm.road.centre.length - 20, c.s - 14 * H.dirOf(c))); c2.watchS = c2.s;
+    const two = strike(c2);
+    __dao.advance(0.4); const v = H.body(c2); if (v) H.beside(v, 3.4, 1.2, -0.15); H.holdToasts();
+    const crime = H.dbg.realm.hereSim.state.crime;
+    return [`struck ${c.name}: ${one}`, `struck ${c2.name}: ${two}`, `heat ${crime.heat} in ${H.dbg.realm.hereSim.name}: ${crime.level}; the HUD says ${ctx.village.hud.alarm}`, ...H.toasts()];
+  },
+  r113_guards_come_for_the_outlaw: () => {
+    const { ctx } = __dao, t = H.realm.settlements[H.dbg.realm.here];
+    if (ctx.village.hud.alarm !== 'hostile') return null;
+    const p = t.places.plaza.arrive;
+    H.eyes(); H.stand({ x: p.x, y: p.y, z: p.z }, 0); __dao.advance(1.5);
+    const rigs = H.dbg.view(t.id).guards.rigs;
+    const dist = (r) => Math.hypot(r.actor.body.position.x - ctx.player.state.position.x, r.actor.body.position.z - ctx.player.state.position.z);
+    const hp = ctx.player.state.hp;
+    for (let i = 0; i < 48 && !rigs.some((r) => r.fighting && dist(r) < 9); i++) __dao.advance(0.25);
+    let g = rigs[0]; for (const r of rigs) if (r.fighting && (!g.fighting || dist(r) < dist(g))) g = r;
+    H.face(g.actor.body.position.x, g.actor.body.position.z); H.holdToasts();
+    return [`${t.name}: ${ctx.village.hud.alarm}`, `hp ${hp} > ${ctx.player.state.hp}`, ...rigs.map((r) => `guard ${r.fighting ? 'after you' : 'at ease'} (${r.brain.state}), ${dist(r).toFixed(0)} voxels off`)];
+  },
 };
 
 (async () => {

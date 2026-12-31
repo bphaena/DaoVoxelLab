@@ -23,6 +23,7 @@ import { FILTERS, buildChronicle } from './society/chronicle';
 import { RealmPlayer } from './society/RealmPlayer';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
 import { CaravanViews } from './realm/CaravanViews';
+import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
 
 const DAWN = 5 * 60 + 30;
@@ -98,6 +99,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
 
   // ------------------------------------------------------------------ the caravans on the roads between them
   const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
+  // ...and the camps beside them: garrisons, live ambushes, the player's own hand on a cart.
+  const foes = new RoadFoes({ ctx, realm, caravans, hud, society: shud });
 
   function hereView(): SettlementView | null {
     return views[realm.here] ?? null;
@@ -144,6 +147,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       } else if (e.type === 'settlementFounded') listSettlements();
     }
     caravans.hear(events, headless);
+    foes.hear(events, headless);
     realmPlayer.hear(events);
   };
 
@@ -193,6 +197,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   function skip(): void {
     const m = minuteOfDay(realm.world.state.minute);
     const toDusk = m >= DAWN && m < DUSK;
+    foes.abandonAll();
     realm.skipTo(toDusk ? DUSK : 6 * 60);
     caravans.snap();
     applyClock();
@@ -201,11 +206,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   }
 
   /** Shift+G: the generated world back as it was, and a new realm living in it. */
-  function newRealm(): void {
+  function newRealm(seed?: number): void {
     rerolling = true;
     voxel.resetTown();
     rerolling = false;
-    realm.reroll();
+    realm.reroll(seed);
+    foes.reset();
     caravans.reset();
     realmPlayer.reset();
     for (let i = views.length - 1; i >= 0; i--) {
@@ -303,7 +309,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     // The alarm the HUD points at: this town's, else any other town's that is being raided.
     let alert = hereView()?.alarm.alert ?? null;
     for (let i = 0; i < views.length && !alert; i++) alert = views[i]?.alarm.alert ?? null;
-    hud.alert = alert;
+    hud.alert = foes.alert(alert, alert !== null && alert === (hereView()?.alarm.alert ?? null));
     const P = S.player, cfg = sim.config, g = hud.gear;
     g.ore = P.loot.ore;
     g.shards = P.loot.shards;
@@ -367,6 +373,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       realm,
       views,
       caravans,
+      foes,
       view: (id: number) => views[id] ?? null,
       // The town the player is in, under the names the single-village game used.
       get runtime() {
@@ -397,6 +404,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       summonRaid,
       skip,
       skipTo(mod: number) {
+        foes.abandonAll();
         realm.skipTo(((mod % DAY) + DAY) % DAY);
         caravans.snap();
         applyClock();
@@ -445,10 +453,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
 
       for (let i = 0; i < views.length; i++) views[i]?.update(dt);
       caravans.update(dt);
+      foes.update(dt);
       pickups.update(dt);
       applyClock();
       if (here && here.active) here.interact(dt);
       else if (!hud.board.open) hud.prompt = null;
+      foes.interact();
       caravans.interact();
       realmPlayer.frame(dt);
       ledgerKeys(dt);
