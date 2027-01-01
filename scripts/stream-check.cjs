@@ -104,6 +104,11 @@ function layPath() {
 /**
  * Runs in the page: crack the ground and whatever stands on it round the spawn, more blocks
  * than the overlay has instances, and return what it draws from the home camera.
+ *
+ * The damage arrives a strip at a time with the overlay rebuilt in between, as it does in play
+ * (a blast at a time). Handing a fresh page thousands of cracks at once makes the first few
+ * rebuilds of lap 1 run in code the engine has not compiled yet (6 to 11 ms each instead of 1),
+ * which is a property of this script, not of any game the player can get into.
  */
 function seedCracks() {
   const { ctx } = window.__dao;
@@ -111,13 +116,15 @@ function seedCracks() {
   if (!durability || typeof voxel.streamStats().crackCap !== 'number') return null;
   const cap = voxel.streamStats().crackCap, R = Math.ceil(Math.sqrt((cap * 1.6) / Math.PI));
   const cx = Math.floor(spawn.x), cz = Math.floor(spawn.z);
-  for (let dz = -R; dz <= R; dz++)
+  for (let dz = -R; dz <= R; dz++) {
     for (let dx = -R; dx <= R; dx++) {
       if (dx * dx + dz * dz > R * R) continue;
       const x = cx + dx, z = cz + dz, y = world.surfaceY(x, z) - 1;
       // A light touch: every tier it lands on stays standing (earth has the fewest hit points).
       if (y >= 1 && world.isSolid(x, y, z)) durability.damage(x, y, z, 4 + ((dx * 7 + dz * 13) & 7));
     }
+    if ((dz & 1) === 0) voxel.update(0.2);
+  }
   return { seeded: durability.size, cap };
 }
 
