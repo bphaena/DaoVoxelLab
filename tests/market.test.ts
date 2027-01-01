@@ -10,10 +10,10 @@ import { describe, expect, it } from 'vitest';
 import { DAY, PLAYER, TREASURY, inRect, rectsOverlap, reserveOf } from '../src/sim';
 import type { Good, RectXZ } from '../src/sim';
 import {
-  ASK_MARKUP, COUNTERS, LOOKS, LOOK_IDS, MARKET_HOURS, MARKET_PREFAB, STARTER_KIT, TRADE_GOODS, askOf, createWorldSim, defaultTradeConfig,
-  defaultWorldSpec, freePack, knownRobber, vendorOpen,
+  ASK_MARKUP, COUNTERS, ITEM_KEYS, LOOKS, LOOK_IDS, MARKET_HOURS, MARKET_PREFAB, PRIMARY, RECIPES, SECONDARY, STARTER_KIT, TOWN_INPUTS, TRADE_GOODS, askOf,
+  bagSlot, createWorldSim, defaultTradeConfig, defaultWorldSpec, freePack, isMelee, knownRobber, tierIndex, vendorOpen,
 } from '../src/sim/world';
-import type { Contract, CounterKind, GoodsQuote, TradeGood, WorldCore, WorldEvent, WorldSim, WorldSpec } from '../src/sim/world';
+import type { Contract, CounterKind, GoodsQuote, ItemKey, SlotRef, TradeGood, WorldCore, WorldEvent, WorldSim, WorldSpec } from '../src/sim/world';
 import {
   CRAFT_ROW, EMERALD_CARAVAN_YARD, EMERALD_MARKET, FARM_LANE, FIELD_TRACK, QUARRY, SOUTH_ROAD, WOODS, WOOD_LANE, emeraldHollowLayout,
 } from '../src/sim/layouts/emeraldHollow';
@@ -29,6 +29,8 @@ const EMERALD = 0, REDSTONE = 1;
 const TOWNS = ['Emerald Hollow', 'Redstone Gorge'];
 const QUIET: WorldSpec['rules'] = { macro: { auto: false }, threats: { ambushPct: { bandits: 0, cultists: 0, wolves: 0, boar: 0 } } };
 const COUNTER_KINDS: CounterKind[] = ['inn', 'forge', 'market'];
+/** Every piece a forge makes from raw stock. */
+const MADE: ItemKey[] = ITEM_KEYS.filter((k) => !!RECIPES[k]);
 
 function realm(seed: number, rules?: WorldSpec['rules']): WorldSim {
   const spec = defaultWorldSpec();
@@ -765,15 +767,20 @@ function dice(seed: number): (n: number) => number {
 interface BotTally {
   bought: number; sold: number; spoils: number; looks: number; crossings: number; refusedFloor: number; refusedReserve: number;
   spent: number; earned: number;
+  forged: number; reforged: number; shelved: number; unshelved: number; refusedWork: number;
 }
+
+/** Coin the trader holds back from a day's buying. */
+const KEEP = 20;
 
 interface TownTally { starving: number; unpaidDays: number; hungryDays: number }
 
 /**
  * One trader-day. Mornings at the counters of the town they woke in: sell what the pack holds,
  * sell cave ore, buy whatever the other town pays more for (and now and then something it does
- * not), buy a look when flush. Every second day they carry the pack across the border. Each
- * action is checked against the three promises: reserve, carry cap and treasury floor.
+ * not), buy a look when flush. At the forge they commission a piece, reforge one, sell one to
+ * the shelf or buy one back. Every second day they carry the pack across the border. Each action
+ * is checked against the three promises: reserve, carry cap and treasury floor.
  */
 function traderDay(w: WorldSim, d: number, roll: (n: number) => number, t: BotTally): void {
   const core = coreOf(w);
@@ -837,7 +844,7 @@ function traderDay(w: WorldSim, d: number, roll: (n: number) => number, t: BotTa
     }
   }
   // A look, now and then, when the purse runs to it.
-  if (roll(4) === 0) {
+  for (let tries = roll(3) === 0 ? 4 : 0; tries > 0; tries--) {
     const id = LOOK_IDS[roll(LOOK_IDS.length)];
     const q = w.quoteLook(id);
     if (q.ok) {
@@ -846,13 +853,80 @@ function traderDay(w: WorldSim, d: number, roll: (n: number) => number, t: BotTa
       expect(coin(w)).toBe(purse - q.fee);
       expect(w.setLook(q.slot!, id).ok).toBe(true);
       t.looks++;
+      break;
     }
   }
+  // At the forge (the smith is at his anvil at ten).
+  const L = S.player.loadout;
+  const stores = (): number[] => TOWN_INPUTS.map((g) => barn(w, g));
+  const reservesHeld = (was: number[], what: string): void => {
+    TOWN_INPUTS.forEach((g, i) => expect(barn(w, g), `day ${d}: ${TOWN_INPUTS[i]} above its reserve after ${what}`).toBeGreaterThanOrEqual(Math.min(was[i], reserve(w, g))));
+  };
+  // A reforge of whatever melee piece they hold, when the pouch runs to it.
+  const melee: SlotRef[] = [];
+  if (L.primary) melee.push(PRIMARY);
+  if (L.secondary) melee.push(SECONDARY);
+  L.bag.forEach((k, i) => { if (k && isMelee(k)) melee.push(bagSlot(i)); });
+  if (melee.length > 0) {
+    const q = w.quoteReforge(melee[roll(melee.length)]);
+    if (q.ok) {
+      const was = stores(), loot = { ...sim.state.player.loot }, cost = sim.config.temper[tierIndex(q.to!) - 1];
+      expect(w.reforgeItem(q), `day ${d}: reforge ${q.from}`).toMatchObject({ ok: true, key: q.to, coin: q.labour });
+      expect(sim.state.player.loot).toEqual({ ore: loot.ore, shards: loot.shards - cost.shards, cores: loot.cores - cost.cores });
+      reservesHeld(was, `reforging ${q.from}`);
+      t.reforged++;
+      t.spent += q.labour;
+    } else if (/at its reserve|can spare/.test(q.reason)) t.refusedWork++;
+  }
+  // A commission: the first of three pieces the forge will take on.
+  for (let tries = 0; tries < 3; tries++) {
+    const key = MADE[roll(MADE.length)];
+    const q = w.quoteForge(key);
+    if (q.ok) {
+      const purse = coin(w), made = S.items.minted[key], was = stores();
+      const r = w.forgeItem(q);
+      expect(r, `day ${d}: forge ${key}`).toMatchObject({ ok: true, key, coin: q.total });
+      expect(coin(w)).toBe(purse - q.total);
+      expect(S.items.minted[key]).toBe(made + 1);
+      expect(L.bag[r.bag]).toBe(key);
+      reservesHeld(was, `forging ${key}`);
+      t.forged++;
+      t.spent += r.coin;
+      break;
+    } else if (/at its reserve|can spare/.test(q.reason)) t.refusedWork++;
+  }
+  // With three pieces in the bag, one goes to the shelf; now and then one comes back off it.
+  const spare = L.bag.map((k, i) => (k ? i : -1)).filter((i) => i >= 0);
+  if (spare.length >= 3) {
+    const q = w.quoteSellItem(bagSlot(spare[roll(spare.length)]));
+    if (q.ok) {
+      const floor = w.treasuryFloor(at), chest = treasury(w), shelf = S.settlements[at].shelf.length;
+      expect(w.sellItem(q)).toMatchObject({ ok: true, key: q.key, coin: q.price });
+      expect(treasury(w), `day ${d}: ${TOWNS[at]} treasury above its floor after buying ${q.key}`).toBeGreaterThanOrEqual(floor);
+      expect(treasury(w)).toBe(chest - q.price);
+      expect(S.settlements[at].shelf.length).toBe(shelf + 1);
+      t.shelved++;
+      t.earned += q.price;
+    } else if (/at its floor/.test(q.reason)) t.refusedFloor++;
+  }
+  if (S.settlements[at].shelf.length > 0 && roll(3) === 0) {
+    const q = w.quoteShelf(roll(S.settlements[at].shelf.length));
+    if (q.ok) {
+      expect(w.buyShelf(q)).toMatchObject({ ok: true, key: q.key, coin: q.price });
+      t.unshelved++;
+      t.spent += q.price;
+    }
+  }
+  const thrifty = roll(2) === 0;
   // Buy low: whatever the other town bids more for than this one asks; one time in four, anything.
   for (const counter of COUNTER_KINDS) {
     for (const g of COUNTERS[counter].sells) {
       const spread = bid(core, other, g) - ask(core, at, g);
-      if (spread > 0 || roll(4) === 0) buy(counter, g, 1 + roll(60));
+      if (spread <= 0 && roll(4) !== 0) continue;
+      // One day in two they keep the smith's fee for tomorrow in the purse.
+      const want = 1 + roll(60), within = Math.floor((coin(w) - KEEP) / ask(core, at, g));
+      if (!thrifty) buy(counter, g, want);
+      else if (within > 0) buy(counter, g, Math.min(want, within));
     }
   }
   expect(coin(w), `day ${d}: the purse`).toBeGreaterThanOrEqual(0);
@@ -893,7 +967,10 @@ describe('market soak: a trader works both towns for 100 days', () => {
       const w = realm(seed);
       w.tick(DAY - (w.state.minute % DAY));
       const roll = dice(seed);
-      const t: BotTally = { bought: 0, sold: 0, spoils: 0, looks: 0, crossings: 0, refusedFloor: 0, refusedReserve: 0, spent: 0, earned: 0 };
+      const t: BotTally = {
+        bought: 0, sold: 0, spoils: 0, looks: 0, crossings: 0, refusedFloor: 0, refusedReserve: 0, spent: 0, earned: 0,
+        forged: 0, reforged: 0, shelved: 0, unshelved: 0, refusedWork: 0,
+      };
       const towns: TownTally[] = [];
       for (let d = 1; d <= DAYS; d++) {
         const dawn = w.state.minute;
@@ -919,16 +996,24 @@ describe('market soak: a trader works both towns for 100 days', () => {
       }
       // The trader really traded, in both directions and at both ends.
       expect(t.crossings).toBe(DAYS / 2);
-      expect(t.bought).toBeGreaterThan(120);
-      expect(t.sold).toBeGreaterThan(120);
+      expect(t.bought).toBeGreaterThan(40);
+      expect(t.sold).toBeGreaterThan(40);
       expect(t.spoils).toBeGreaterThan(60);
       expect(t.looks).toBeGreaterThanOrEqual(3);
+      // The forge worked too: pieces commissioned, reforged, sold to the shelf and bought back off it.
+      expect(t.forged).toBeGreaterThanOrEqual(8);
+      expect(t.reforged).toBeGreaterThanOrEqual(2);
+      expect(t.shelved).toBeGreaterThanOrEqual(8);
+      expect(t.unshelved).toBeGreaterThanOrEqual(2);
+      expect(t.refusedWork).toBeGreaterThan(20);
       // Both limits really bound it: stores at their reserve and a chest at its floor turned it away.
       expect(t.refusedReserve).toBeGreaterThan(10);
       expect(t.refusedFloor).toBeGreaterThan(10);
       expect(w.state.stats.playerCrossings).toBe(t.crossings);
-      // The starter kit is all the gear there is: the market makes no items.
-      expect(Object.values(w.state.items.minted).reduce((a, b) => a + b, 0)).toBe(2);
+      // Every piece in the realm is the starter kit or something the trader had made.
+      expect(Object.values(w.state.items.minted).reduce((a, b) => a + b, 0)).toBe(2 + t.forged);
+      const shelves = w.state.settlements.reduce((n, rec) => n + rec.shelf.length, 0);
+      expect(shelves).toBe(t.shelved - t.unshelved);
       // No town is worse off for it than the same seed with nobody trading, beyond a fixed margin.
       for (const s of w.settlements) {
         const name = s.spec.name;

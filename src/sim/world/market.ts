@@ -177,7 +177,8 @@ export function spareCoin(core: WorldCore, s: SettlementId): number {
   return sim ? Math.max(0, sim.state.treasury - treasuryFloor(core, s)) : 0;
 }
 
-const STORE_WORD: Readonly<Record<TradeGood, string>> = {
+/** What a refusal calls the store a good is kept in. */
+export const STORE_WORD: Readonly<Record<TradeGood, string>> = {
   grain: 'granary', bread: 'granary', wood: 'woodpile', ore: 'ore store', iron: 'iron store', tools: 'tool store',
 };
 
@@ -208,7 +209,8 @@ export interface TradeResult extends ActionResult {
 }
 
 const wholeQty = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);
-const STALE = 'That offer has changed: ask again';
+/** What an act says to a quote that no longer holds. */
+export const STALE_QUOTE = 'That offer has changed: ask again';
 
 function goodsQuote(
   core: WorldCore, side: GoodsQuote['side'], counter: CounterKind, good: Good, asked: number, price: number, qty: number, why: string,
@@ -272,7 +274,7 @@ export function quoteBuy(core: WorldCore, counter: CounterKind, good: Good, qty:
 export function buyGoods(core: WorldCore, q: GoodsQuote): TradeResult {
   const now = quoteBuy(core, q.counter, q.good, q.asked);
   if (!now.ok) return { ok: false, reason: now.reason, qty: 0, coin: 0 };
-  if (q.side !== 'buy' || !sameQuote(q, now)) return { ok: false, reason: STALE, qty: 0, coin: 0 };
+  if (q.side !== 'buy' || !sameQuote(q, now)) return { ok: false, reason: STALE_QUOTE, qty: 0, coin: 0 };
   const s = now.settlement, sim = core.sims[s];
   const got = moveGoods(core, townOf(s), PACK, now.good, now.qty, 'sold at the counter');
   const paid = sim.transfer(PLAYER, TREASURY, got * now.price, 'trade');
@@ -315,7 +317,7 @@ function payOut(
 export function sellGoods(core: WorldCore, q: GoodsQuote): TradeResult {
   const now = quoteSell(core, q.counter, q.good, q.asked);
   if (!now.ok) return { ok: false, reason: now.reason, qty: 0, coin: 0 };
-  if (q.side !== 'sell' || !sameQuote(q, now)) return { ok: false, reason: STALE, qty: 0, coin: 0 };
+  if (q.side !== 'sell' || !sameQuote(q, now)) return { ok: false, reason: STALE_QUOTE, qty: 0, coin: 0 };
   const r = sellPack(core, now.good, now.qty);
   return { ok: r.ok, reason: r.reason, qty: r.sold, coin: r.paid };
 }
@@ -342,7 +344,7 @@ export function quoteSpoils(core: WorldCore, qty: number): GoodsQuote {
 export function sellSpoils(core: WorldCore, q: GoodsQuote): TradeResult {
   const now = quoteSpoils(core, q.asked);
   if (!now.ok) return { ok: false, reason: now.reason, qty: 0, coin: 0 };
-  if (q.side !== 'spoils' || !sameQuote(q, now)) return { ok: false, reason: STALE, qty: 0, coin: 0 };
+  if (q.side !== 'spoils' || !sameQuote(q, now)) return { ok: false, reason: STALE_QUOTE, qty: 0, coin: 0 };
   const s = now.settlement, sim = core.sims[s];
   const got = sim.importLoot('ore', now.qty, 'barn');
   const paid = sim.transfer(TREASURY, PLAYER, got * now.price, 'trade');
@@ -378,7 +380,7 @@ export function quoteLook(core: WorldCore, id: string): LookQuote {
 export function unlockLook(core: WorldCore, q: LookQuote): ActionResult & { coin: number } {
   const now = quoteLook(core, q.id);
   if (!now.ok) return { ok: false, reason: now.reason, coin: 0 };
-  if (now.fee !== q.fee || now.settlement !== q.settlement) return { ok: false, reason: STALE, coin: 0 };
+  if (now.fee !== q.fee || now.settlement !== q.settlement) return { ok: false, reason: STALE_QUOTE, coin: 0 };
   const paid = core.sims[now.settlement].transfer(PLAYER, TREASURY, now.fee, 'look');
   unlock(core, now.id);
   return { ok: true, reason: '', coin: paid };

@@ -34,10 +34,13 @@ import { adjustRegard, declareEmbargo, diplomacyOnEvent, liftEmbargo, sendGift, 
 import { planFirstMacros, planMacroFor, tickMacro, triggerMacro } from './macro';
 import { defaultRealmRules } from './rules';
 import { addCamp, relinkCamps, sellPack, threatsOnReport, tickThreats } from './threats';
+import { buyShelf, forgeItem, quoteForge, quoteReforge, quoteSellItem, quoteShelf, reforgeItem, sellItem } from './forge';
+import type { ForgeQuote, ItemQuote, ItemResult, ReforgeQuote } from './forge';
 import { buyGoods, quoteBuy, quoteLook, quoteSell, quoteSpoils, sellGoods, sellSpoils, unlockLook, vendors } from './market';
 import type { CounterKind, GoodsQuote, LookQuote, TradeResult, Vendor } from './market';
 import { moveGoods, movePlayer, worldAudit, worldTransfer } from './ledger';
 import { cycleHand, emptyItems, mintStarter, moveItem, setLook } from './loadout';
+import type { ItemKey } from '../items';
 import type { Hand, LookSlot, SlotRef } from './loadout';
 import { newsKnownAt, postNews } from './news';
 import type { NewsSpec } from './news';
@@ -60,6 +63,7 @@ export { activeMacro, famineAt, foodReserve, foodStock, hungry, playerIsChief } 
 export { DIPLOMACY_AT, neighboursOf, settleRegard, temperOf } from './diplomacy';
 export { campJurisdiction, freePack, harasses, knownRobber } from './threats';
 export * from './market';
+export * from './forge';
 export { liveOnBoard } from './contracts';
 export {
   BORDER_HYSTERESIS, TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS, endS, jurisdictionAt, makeRoad, otherEnd, pointAt, polylineLength,
@@ -194,6 +198,20 @@ export interface WorldSim {
   /** A look, unlocked once at the Market for its fee. */
   quoteLook(id: string): LookQuote;
   unlockLook(quote: LookQuote): ActionResult & { coin: number };
+
+  // ---- the forge's own work (`world/forge.ts`): the smith must be at his anvil ----
+  /** What having an item made would take: each input from the player as far as it goes, the rest from the town at its ask. */
+  quoteForge(key: ItemKey): ForgeQuote;
+  forgeItem(quote: ForgeQuote): ItemResult;
+  /** What reforging the item in a loadout slot one material step would take (the temper table, plus labour). */
+  quoteReforge(slot: SlotRef): ReforgeQuote;
+  reforgeItem(quote: ReforgeQuote): ItemResult;
+  /** What the forge would pay for the item in a loadout slot: half its reference value; it goes onto the shelf. */
+  quoteSellItem(slot: SlotRef): ItemQuote;
+  sellItem(quote: ItemQuote): ItemResult;
+  /** What piece `index` on the forge's shelf costs: its reference value. */
+  quoteShelf(index: number): ItemQuote;
+  buyShelf(quote: ItemQuote): ItemResult;
 }
 
 function emptyTally(): TradeTally {
@@ -445,6 +463,14 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     sellSpoils: (q) => sellSpoils(core, q),
     quoteLook: (id) => quoteLook(core, id),
     unlockLook: (q) => unlockLook(core, q),
+    quoteForge: (key) => quoteForge(core, key),
+    forgeItem: (q) => forgeItem(core, q),
+    quoteReforge: (slot) => quoteReforge(core, slot),
+    reforgeItem: (q) => reforgeItem(core, q),
+    quoteSellItem: (slot) => quoteSellItem(core, slot),
+    sellItem: (q) => sellItem(core, q),
+    quoteShelf: (index) => quoteShelf(core, index),
+    buyShelf: (q) => buyShelf(core, q),
   };
   return { world, core, addSettlement };
 }

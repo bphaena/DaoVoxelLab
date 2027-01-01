@@ -27,7 +27,8 @@ import type { SlainInfo } from './cave';
 import { refreshWants } from './needs';
 import {
   createPlayer, jobOffers, playerBuyBread, playerCollectPay, playerDonate, playerLearnSkills, playerLoot, playerPatrolReached,
-  playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote, importLoot,
+  playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote, importLoot, forgeSpare, forgeUse,
+  payTemper, smithAtWork, spendCores, stockForge,
 } from './player';
 import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 import { checkSave, hashState, parseSave, saveFile, serializeSim } from './serialize';
@@ -163,6 +164,25 @@ export interface VillageSim {
    * forge bin) and are booked as imported. Returns what came in.
    */
   importLoot(good: 'ore' | 'shards', qty: number, place?: 'barn' | 'forge'): number;
+  /**
+   * Pay what temper `tier` (1..3) costs, unchecked: shards and cores from the pouch, iron from the
+   * forge bin and then the barn, consumed. `playerTemper` is this for the sword's next tier; the
+   * realm's `reforgeItem` is this for an item's next material.
+   */
+  payTemper(tier: number): boolean;
+  /** The town's smith, and whether he is at his anvil right now (null: the town has no smith). */
+  smithAtWork(): { id: number; name: string; working: boolean } | null;
+  /** What the town can put into work at its forge: the forge bin plus `tradeAvailable`. */
+  forgeSpare(good: Good): number;
+  /**
+   * Goods go up to the forge bin for a commission (no book changes). `own`: what the customer just
+   * handed in at the barn; otherwise the town's own stock, never below its reserve.
+   */
+  stockForge(good: Good, qty: number, own?: boolean): number;
+  /** A recipe uses up goods from the forge bin (`consume`). Returns what was used. */
+  forgeUse(good: Good, qty: number): number;
+  /** Guardian Cores leave the pouch for a piece of work (cores are outside the books). */
+  spendCores(qty: number): number;
 
   // ---- justice (Step 3)
   /** Move coin between purses (villager id, PLAYER, TREASURY). Closed loop: returns what actually moved. */
@@ -512,6 +532,16 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     playerTemper: () => playerTemper(core),
     playerDonate: () => playerDonate(core),
     importLoot: (good, qty, place) => importLoot(core, good, qty, place),
+    payTemper: (tier) => {
+      const paid = payTemper(core, tier);
+      if (paid) core.emit({ type: 'stockChanged' });
+      return paid;
+    },
+    smithAtWork: () => smithAtWork(core),
+    forgeSpare: (good) => forgeSpare(core, good),
+    stockForge: (good, qty, own) => stockForge(core, good, qty, own),
+    forgeUse: (good, qty) => forgeUse(core, good, qty),
+    spendCores: (qty) => spendCores(core, qty),
     transfer: (from, to, amount, reason) => transfer(core, from, to, amount, reason),
     addHeat: (amount) => addHeat(core, amount),
     fileCase: (spec) => fileCase(core, spec),
