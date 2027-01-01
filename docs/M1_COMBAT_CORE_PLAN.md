@@ -1503,3 +1503,41 @@ midpoint, the Guardian's cave), 20 s each, against the same script on `main`:
 - Merging or rebasing `mahjong-inn`, `wilderness-setpieces` or any other feature branch, and
   `weapon-door-pack` itself unless the owner says yes to decision 11.
 - Pushing to `main`.
+
+---
+
+## 19. As built: where the code differs from this plan
+
+Written when Gate C closed. The plan above is kept as approved; this section is the errata.
+
+**Save file (§12).**
+- The file is `{ format, version, app, generator, realm, player, voxel }`. `generator` is
+  `{ size, pristine, prefabs, props, doors }`: the world's dimensions, the hash of the sealed
+  world and the counts generation left. `realm` is `{ world, bridge: { state, towns }, host:
+  { seed, acc } }`; each town's society is nested in `bridge.towns` rather than listed beside it.
+- `voxel` is `{ chunks, durability, stamps, props: { shattered, loose }, doors }`. Chunks are
+  stored only where they differ from the sealed world. A commissioned building is stored as its
+  stamp (blueprint, origin, rotation, name) and replayed before the chunk diff goes on.
+- There is **no "load the realm only" offer**. A file whose `generator` does not match the
+  running world is refused whole, with the reason, and nothing is changed.
+- Crop, tree and vein voxels are not saved as voxels: `Realm.resyncNodes()` redraws them from
+  the sim after a load.
+- The player's loadout, bag and looks live in `world.state.player.loadout` (sim state), so they
+  ride the realm half of the file; `player` in the file is pose, HP, Qi, Strain and active slot.
+- Saving and loading are refused during a spar, a duel, an arrest or a live raid.
+- The buttons are in the Inventory's footer; there is no separate save menu and no autosave.
+
+**Loose props (§9.2).** Four props are loose (stool, small table, crate, barrel), 34 in the realm.
+A second renderer, `props/DynamicProps.ts`, draws the ones away from home. `PropField.breakLoose`
+is a second way to break a prop, called only from `props/loose.ts`; `explode()` remains the only
+thing that shatters fixed furniture and doors.
+
+**NPC weapons (§7.5, optional).** Done for the Emerald Hollow watch (iron Red-Tassel Spears),
+bandits (Wood & Bronze Ring-Guard Daos) and Master Shen (Bo Staff). Redstone's guards keep
+their own kit.
+
+**Forge.** The old `T` temper is retired; `T` opens the smith's book. `Y` still donates.
+
+**Pointer lock.** A lock requested as one mouse panel closes can be granted after the next has
+opened; `Input` now lets the last request win (`lockWanted`).
+

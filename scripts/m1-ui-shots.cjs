@@ -22,7 +22,7 @@ const { HELPERS } = require('./combat-shots.cjs');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
-const URL = opt('--url', 'http://localhost:5183/?shot=1');
+const URL = opt('--url', 'http://localhost:5173/?shot=1');
 const ONLY = args[0] ? args[0].split(',') : null;
 const OUT = path.resolve(__dirname, '..', 'docs', 'screenshots', 'm1');
 
@@ -418,6 +418,26 @@ const SCENES = {
     return { prompt, opened, grain, tools, back, none, ...H.tradeReport(coin0),
       fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the market' : !opened ? 'E did not open the counter' : H.counterHud().town !== 'Redstone Gorge' ? 'not the Gorge counter'
         : !(grain.ok || tools.ok) ? 'the market sold nothing' : none.ok || !/iron/.test(none.note) ? 'no reason for the refused sale' : H.tradeFail(coin0) };
+  })()`,
+  'c27-ledger-after-trading': `(() => {
+    const { ctx } = __dao;
+    H.counter('market', 1, 13 * 60, 3);
+    H.pay(60);
+    const coin0 = H.coin();
+    H.tap('KeyE');
+    const grain = H.lot('[data-good="grain"] .dv-trade-btn.is-buy:nth-child(2)');      // +5 grain
+    const tools = H.lot('[data-good="tools"] .dv-trade-btn.is-buy');                   // +1 tools
+    const back = H.lot('[data-good="tools"] .dv-trade-btn.is-sell');                   // and sold back at the bid
+    const report = H.tradeReport(coin0);
+    H.tap('Escape');
+    H.run(0.3);
+    const shut = !H.counterHud().open;
+    H.tap('KeyL');
+    H.run(1.5);
+    const text = document.body.innerText, open = ctx.village.hud.ledgerOpen;
+    return { grain, tools, back, ...report, shut, open, balance: (text.match(/books balance[^\\n]*/) || [''])[0],
+      fail: !(grain.ok || tools.ok) ? 'the market sold nothing' : !shut ? 'Esc did not shut the counter' : !open ? 'L did not open the Ledger'
+        : !/books balance \u2713/.test(text) ? 'the Ledger does not read books balance' : H.tradeFail(coin0) };
   })()`,
   'c14-market-shut-at-night': `(() => {
     const { ctx } = __dao;

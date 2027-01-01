@@ -68,6 +68,23 @@ Engineering plan and as-built notes: [`PHASE2_STEP1_PLAN.md`](./PHASE2_STEP1_PLA
 - A **Why?** follow-up that gives the recorded cause of a vow, feud, punishment, repair, stance, tariff or robbery.
 - `[E] Hail` from the ground beside any part of a caravan: route and cargo, the road, the word they carry.
 
+### Milestone M1 — Combat Core, Gear, Voxel Durability, Market & Save/Load (between Step 1 and Step 2)
+Plan and as-built notes: `docs/M1_COMBAT_CORE_PLAN.md`. Screenshots: `docs/screenshots/m1/`.
+- **Combat.** Six weapon classes and fists on one combo driver, each with a Heavy (hold `LMB`) and a Dash art;
+  four materials; the Kick; lock-on (`MMB` / `` ` ``); one defensive gauge, **Strain**, for the player and every
+  armed fighter, with Perfect Parry and Guard Break. Guards block and strafe, cultists cast ground runes, the
+  Stone Guardian sweeps, throws boulders and stomps.
+- **Destruction is power against hardness.** Every block has a hardness tier and durability, cracks in three
+  stages (one instanced overlay) and breaks at zero; three launcher tiers; Fortress Stone and Warded Wall; a Siege
+  Yard beside each dojo. The hammer and the builders mend cracks.
+- **Doors and loose props.** Doors open for `E` and for villagers, burst under a kick from the front and shatter
+  only under a blast. Stools, small tables, crates and barrels fly, break and are put back.
+- **Gear and counters.** The Inventory (`I`): three weapon slots, three look slots, a 24-slot bag. Inn, Forge and
+  Market counters in both towns trade at the posted bid and ask out of real stock and treasury; the Market sells
+  looks; the smith's book (`T`) commissions, reforges and keeps a shelf. Coin and goods stay closed-loop.
+- **Save and load.** One JSON file holds the realm, the player and the world's difference from generation;
+  `Export save` / `Import save…` in the Inventory. A file from another world is refused whole.
+
 ### Step 2 — `Founding & Growth`
 - Founding a new settlement from 1 Town Hall where everyone lives and works until Builders construct homes and workshops.
 - Villages organically growing into towns and cities.

@@ -158,6 +158,26 @@ The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 
 | **Stamina** | pips above the hotbar | One pip per dash. Refills by itself. |
 | **Strain** | amber bar under Qi, hidden while empty | The one defensive gauge, yours and every armed fighter's (a thin amber line under their health). Hits fill it, absorbed hits fill it faster, and it drains after 1.2 s without being hit. Full is a **Guard Break**: you stagger for 0.9 s (no attack, no shield, slowed) and the shield stays down for 1.5 s; a foe staggers for 1.4 s and takes ×1.5 damage meanwhile. |
 
+### How foes fight
+
+The colour of a wind-up says what is coming.
+
+- **White-gold** is a normal blow: the Qi Shield absorbs it as Strain and a Perfect Parry turns it.
+- **Crimson** is a **heavy**: it goes through the shield and cannot be parried. Dash out, leave the circle or jump
+  the ring.
+- **Guards and bandits** circle you between blows, 3 to 4.5 voxels out, and raise a **block** when you start a swing
+  in reach. From the front (a 120° arc) it stops all but a fifth of the blow; it holds for 1.2 s at most and takes
+  2.5 s to come back. The Kick goes straight through it. After two normal attacks, or at once against a held
+  shield, they throw a heavy (0.8 s wind-up); the 0.9 s it takes them to recover is your opening. A bandit under
+  30 % health backs off once.
+- **Cultists** mark a **Ground Rune** under you: a crimson circle of radius 2.6 that goes off 1.1 s later for 14
+  damage and a toss into the air. It carves nothing, and three burn at once at most. A cultist with a blade within
+  3 voxels of it blinks 6 voxels back, once every 8 s.
+- **The Stone Guardian** has three more attacks. The **arm sweep** is a normal blow (a 270° arc, 5 reach, 18
+  damage): a Perfect Parry staggers the Guardian for a second. Below half health it also **throws a boulder** (a
+  crimson circle of radius 3 shows where it lands; 20 damage, and it breaks blocks like the ground slam) and
+  **stomps**: three rings run outward along the floor for 12 damage each; jump them.
+
 ### Breaking things: power against hardness
 
 Every block has a **hardness tier** and every source of block damage a **power**. A block loses durability, shows
