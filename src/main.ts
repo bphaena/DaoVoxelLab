@@ -52,6 +52,7 @@ function boot(): void {
     handWeapon: 'Jian',
     handLauncher: 'Qi Launcher',
     lockTarget: null,
+    swingAge: 99,
   };
 
   const input = new Input();

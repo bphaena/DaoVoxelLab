@@ -137,6 +137,7 @@ export function createCombat(ctx: GameContext): ICombat {
     const game = ctx.game;
     if (!game.tunerOpen) handleInput();
 
+    ctx.game.swingAge = Math.min(99, ctx.game.swingAge + dt);
     shield.update(dt, ctx.input.mouseDown(2));
     slash.update(dt);
     rocket.update(dt);

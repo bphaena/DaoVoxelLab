@@ -99,6 +99,8 @@ export interface GameState {
   handWeapon: string;
   /** The launcher on the fourth slot, or '' with none equipped. (combat) */
   handLauncher: string;
+  /** Seconds since the player last started a melee swing (99 when idle): foes read it to raise a block. (combat) */
+  swingAge: number;
   /** The target the camera is locked on, or null. (combat) */
   lockTarget: CombatTarget | null;
 }

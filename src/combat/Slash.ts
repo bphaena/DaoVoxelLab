@@ -132,6 +132,7 @@ export class Slash {
     this.combo = (this.combo + 1) % 3;
     this.sinceSlash = 0;
     this.cooldown = CADENCE;
+    ctx.game.swingAge = 0;
 
     lookDirection(state.yaw, state.pitch, this.dir);
     this.chest.set(state.position.x, state.position.y + 1.15, state.position.z);
