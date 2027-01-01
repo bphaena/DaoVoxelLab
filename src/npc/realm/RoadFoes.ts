@@ -30,15 +30,21 @@
  * At most `ROAD_FOES.maxFoes` foes have bodies at once; per-frame work is over those bodies only.
  */
 import { Mesh, Vector3, type Object3D, type Sprite } from 'three';
-import { makeGlowSprite, NamePlate } from '../../combat/gfx';
+import { makeGlowSprite, NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
+import { IMPACT, Stance } from '../../combat/impact';
 import { dayOf, type Good } from '../../sim';
 import { TRADE_GOODS, type Ambush, type Camp, type Caravan, type TradeGood, type WorldEvent } from '../../sim/world';
 import type { SocietyHud } from '../../societyTypes';
 import type { CompassMarker, DamageInfo, GameContext, VillageAlert, VillageHudState } from '../../types';
 import { CARGO_BONES, boneGeometry, createEntityMaterial, type PoseState } from '../../voxel/entities';
+import { getGear, wieldGear } from '../../voxel/gear';
 import type { WildSite } from '../../voxel/WildSites';
 import { BellSchedule, bellVolume, pickAlert, type AlertChoice } from '../alarmMath';
+import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
+import { showOutcome, showParried } from '../foeFx';
+import { GroundMarks } from '../GroundMarks';
 import { GUARD } from '../GuardBrain';
+import { strafeCell } from '../guardPursuit';
 import { NpcBody } from '../NpcBody';
 import { isStandable, nearestStandable, type Cell } from '../Pathfinder';
 import { CARGO_OF, cargoText } from './caravanMath';
@@ -46,9 +52,9 @@ import type { CaravanPart, CaravanView, CaravanViews } from './CaravanViews';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
 import {
-  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
-  type FightTally, type FoeIntent, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
+  type FightTally, type FoeIntent, type RuneHazard, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
 } from './roadFoeMath';
 
 const STREAM_EVERY = 0.25;
@@ -75,6 +81,8 @@ export class RoadFoe {
   readonly body: NpcBody;
   readonly plate: NamePlate;
   readonly brain: FoeBrain;
+  /** A humanoid's guard (block, Strain, Guard Break); a beast has none. */
+  readonly stance: Stance | null;
   /** The qi gathering at a caster's staff. */
   readonly glow: Sprite | null;
   readonly armR: Object3D | null;
@@ -111,6 +119,17 @@ export class RoadFoe {
   grab = 0;
   telegraph = 0;
   wasTelegraph = false;
+  /** The wind-up showing is a heavy (crimson); the block is up; the last blow thrown was the heavy. */
+  heavyTell = false;
+  blockUp = false;
+  struckHeavy = false;
+  /** Eyes on this point whatever the feet do (circling, backing off). */
+  facing = false;
+  faceX = 0;
+  faceZ = 0;
+  strafeFail = false;
+  /** The rune circle under a caster while it winds up (a `GroundMarks` id). */
+  castMark = 0;
   sinceStrike = 9;
   charging = false;
   chargeX = 0;
@@ -128,7 +147,10 @@ export class RoadFoe {
     this.body = body;
     this.post = cell;
     this.home = cell;
-    this.brain = new FoeBrain(this.stats, (id * 0.37) % 1);
+    this.brain = new FoeBrain(this.stats, (id * 0.37) % 1, id);
+    this.stance = (this.stats.maxStrain ?? 0) > 0 ? new Stance(this.stats.maxStrain ?? 0, CRAFT.blockFrac, BLOCK_ARC_COS) : null;
+    actor.stance = this.stance;
+    actor.label = this.stats.label;
     this.plate = new NamePlate(this.stats.label, kind === 'elder' ? '#ff8a3a' : '#e05a4a');
     this.plate.sprite.position.y = this.stats.plateY;
     actor.root.add(this.plate.sprite);
@@ -223,6 +245,12 @@ export class RoadFoes {
   private readonly heldUp = new Map<number, number>();
   private readonly struckDay = new Map<number, number>();
   private readonly flying: FlyingLot[] = [];
+  /** Ground Runes burning right now (`RUNE.max` at most), and the circles drawn for them and for casts. */
+  private readonly runes: RuneHazard[] = [];
+  private readonly blown: RuneHazard[] = [];
+  private readonly marks: GroundMarks;
+  private readonly spots: { x: number; z: number }[] = [];
+  private readonly spot = { x: 0, z: 0 };
 
   // the alarm
   private readonly bell = new BellSchedule();
@@ -258,6 +286,7 @@ export class RoadFoes {
     this.caravans = deps.caravans;
     this.hud = deps.hud;
     this.society = deps.society;
+    this.marks = new GroundMarks(deps.ctx.scene, 10);
     deps.caravans.onReleased = (view) => this.released(view);
     deps.caravans.onStruck = (view, part, _amount, info) => this.struck(view, part, info);
   }
@@ -383,13 +412,19 @@ export class RoadFoes {
   prewarm(): void {
     for (const kind of Object.keys(FOES) as FoeKind[]) {
       const st = FOES[kind];
-      new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });
+      this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     }
+  }
+
+  /** A bandit carries a Wood & Bronze Ring-Guard Dao from the gear pack. A look: the blows are the brain's. */
+  private arm(kind: FoeKind, actor: EntityActor): EntityActor {
+    if (kind === 'bandit') wieldGear(actor.rig, getGear('dao'));
+    return actor;
   }
 
   private spawn(kind: FoeKind, camp: number, site: WildSite | null, cell: Cell): RoadFoe {
     const st = FOES[kind], ctx = this.ctx;
-    const actor = new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });
+    const actor = this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     const body = new NpcBody(ctx.world, this.realm.paths, { speed: st.speed });
     body.agile = true;
     const foe = new RoadFoe(this.nextId++, kind, camp, site, actor, body, cell);
@@ -432,13 +467,18 @@ export class RoadFoes {
     if (foe.byPlayer) foe.aggro = 8;
     if (by !== 'monster' && by !== 'world') foe.hurt = true;
     foe.grab = 0;
-    foe.plate.set(foe.actor.hp / foe.actor.maxHp);
     const p = this.v3.copy(foe.actor.position);
     p.y += foe.stats.hitRadius * 0.7 + 0.3;
     this.ctx.hud?.spawnDamageNumber(p, Math.max(1, Math.round(amount)), { crit: !!info?.crit });
-    const imp = info?.impulse;
-    if (imp && foe.kind !== 'boar') foe.body.impulse(imp.x, Math.min(8, imp.y), imp.z);
-    if (amount >= 25) foe.brain.stagger(0.3);
+    // How the blow was resolved (`EntityActor.takeDamage`): blocked or not, and the reaction its
+    // weight earns. A humanoid's Strain may break its guard; a beast has no gauge and just reels.
+    const out = foe.actor.outcome;
+    if (!out) return;
+    const k = out.knock;
+    if ((k.x !== 0 || k.y !== 0 || k.z !== 0) && foe.kind !== 'boar') foe.body.impulse(k.x, Math.min(8, k.y), k.z);
+    if (out.react === 'guardBreak' || out.react === 'stagger') foe.brain.stagger(out.reactTime);
+    else if (out.react !== 'none') foe.brain.reel(out.reactTime);
+    if (this.ctx.hud) showOutcome(this.ctx, foe.actor.position, out, foe.stats.label);
   }
 
   /** A foe is dead: the lot it carried goes back, and the realm counts one fewer at its camp. */
@@ -685,10 +725,13 @@ export class RoadFoes {
     this.silence();
     for (let i = 0; i < this.flying.length; i++) this.flying[i].mesh.removeFromParent();
     this.flying.length = 0;
+    this.runes.length = 0;
+    this.marks.clear();
   }
 
   dispose(): void {
     this.reset();
+    this.marks.dispose();
     this.material.dispose();
     if (this.caravans.onReleased) this.caravans.onReleased = null;
     if (this.caravans.onStruck) this.caravans.onStruck = null;
@@ -712,6 +755,8 @@ export class RoadFoes {
       if (foe.gone) this.remove(foe);
     }
     if (this.foes.length > 1) this.separate();
+    if (this.runes.length > 0) this.burn();
+    this.marks.update(dt);
     if (this.flying.length > 0) this.fly(dt);
     this.alarm(dt);
     this.stats.ms += (performance.now() - t0 - this.stats.ms) * 0.05;
@@ -1042,6 +1087,15 @@ export class RoadFoes {
     foe.sinceStrike += dt;
     foe.sightTimer -= dt;
     foe.drain -= dt;
+    // Until `engage` says otherwise this frame: no block, no heavy, free to look where it walks.
+    const stance = foe.stance;
+    if (stance) {
+      stance.step(dt);
+      stance.blocking = stance.committed = false;
+    }
+    foe.blockUp = foe.heavyTell = foe.facing = false;
+    foe.actor.hostile = false;
+    foe.actor.committed = false;
   }
 
   /** Where a target stands (feet). */
@@ -1084,12 +1138,43 @@ export class RoadFoes {
       }
       s.visible = foe.sight;
     }
+    // What the player's blade and shield are doing, its own health, and how many runes burn.
+    const onPlayer = target === 'player';
+    s.swingAge = onPlayer ? ctx.game.swingAge : 99;
+    s.shielding = onPlayer && ctx.player.state.shieldActive;
+    s.strafeBlocked = foe.strafeFail;
+    foe.strafeFail = false;
+    s.hpFrac = foe.actor.hp / foe.actor.maxHp;
+    s.runesLive = onPlayer ? this.runes.length : RUNE.max;
     const it = foe.brain.step(s);
     foe.telegraph = it.telegraph;
+    foe.heavyTell = it.heavyTell;
+    foe.blockUp = it.block;
+    foe.actor.hostile = onPlayer;
+    foe.actor.committed = foe.brain.committed || foe.charging;
+    if (foe.stance) {
+      foe.stance.blocking = it.block;
+      foe.stance.committed = foe.brain.committed;
+      foe.stance.facing = body.yaw;
+    }
     if (it.telegraph > 0 && !foe.wasTelegraph) {
-      ctx.audio.play('telegraph', st.brain === 'caster' ? 0.3 : 0.35, foe.kind === 'elder' ? 0.9 : st.brain === 'caster' ? 1.8 : 1.5);
-      if (foe.kind === 'elder') ctx.voxel.fx.shockwave(this.v1.set(bp.x, bp.y + 0.15, bp.z), ELDER_ORB, 3.2, st.telegraph * 0.8);
-      if (foe.kind === 'boar') ctx.voxel.fx.burst({ position: this.v1.set(bp.x, bp.y + 0.2, bp.z), color: 0xb8b0a4, count: 10, speed: 3, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
+      // One language for every wind-up: white-gold for what can be parried, crimson for a heavy.
+      const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      if (st.brain === 'caster') {
+        // A rune circle grows under the caster for the whole wind-up.
+        const r = foe.kind === 'elder' ? 2.4 : 1.5;
+        const color = it.heavyTell ? TELL_HEAVY : TELL_NORMAL;
+        foe.castMark = this.marks.add({ x: bp.x, y: bp.y, z: bp.z, radius: r, seconds: st.telegraph, color, mode: 'grow', glyph: true });
+        telegraph(ctx, this.v1.set(bp.x - fx * 0.4, bp.y + st.plateY - 0.2, bp.z - fz * 0.4), it.heavyTell ? 'heavy' : 'normal', { radius: r, duration: st.telegraph });
+        if (foe.glow) foe.glow.material.color.setHex(it.heavyTell ? TELL_HEAVY : foe.kind === 'elder' ? ELDER_ORB : CULT_ORB);
+      } else if (it.heavyTell) {
+        telegraph(ctx, this.v1.set(bp.x, bp.y + 0.15, bp.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+        this.marks.cancel(foe.castMark);
+        foe.castMark = this.marks.add({ x: bp.x, y: bp.y, z: bp.z, radius: st.reach + 0.9, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
+      } else {
+        telegraph(ctx, this.v1.set(bp.x - fx * 0.7, bp.y + st.centreY + 0.25, bp.z - fz * 0.7), 'normal');
+        if (foe.kind === 'boar') ctx.voxel.fx.burst({ position: this.v1.set(bp.x, bp.y + 0.2, bp.z), color: 0xb8b0a4, count: 10, speed: 3, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
+      }
     }
     foe.wasTelegraph = it.telegraph > 0;
     this.watch(foe, s.dist > (st.brain === 'melee' ? st.reach + 4 : st.brain === 'caster' ? st.range : st.chargeFrom + 4), dt);
@@ -1115,16 +1200,108 @@ export class RoadFoes {
         const c = this.ground(bp.x - (dx / d) * 5, bp.y, bp.z - (dz / d) * 5);
         if (c && Math.abs(c.y - bp.y) < 3) body.setGoal(c, { arriveRadius: 1 });
       }
+      // A swordsman backs off with his eyes on the blade; a caster turns and runs.
+      if (st.brain === 'melee') this.look(foe, t.x, t.z);
+    } else if (it.move === 'strafe') {
+      // Circling between blows, guard toward the target.
+      body.speedScale = FOE_STRAFE.speed;
+      if (foe.repath <= 0 || !body.goal) {
+        foe.repath = 0.3;
+        const c = strafeCell(ctx.world, bp, t, it.strafeSide, it.radial);
+        if (c) body.setGoal(c, { arriveRadius: 0.45 });
+        else {
+          foe.strafeFail = true;
+          if (body.goal) body.setGoal(null);
+        }
+      }
+      this.look(foe, t.x, t.z);
     } else {
       body.setGoal(null);
       this.face(foe, t.x, t.z);
     }
     if (it.strike) {
       foe.sinceStrike = 0;
+      foe.struckHeavy = false;
       ctx.audio.play('slash', 0.4, foe.kind === 'wolf' ? 1.3 : 0.75);
       if (s.dist <= st.reach + 0.5 && Math.abs(s.dy) < 2.2) this.land(foe, target, f, st.damage, st.knock);
     }
+    if (it.heavy) {
+      // The heavy comes down where the target stood: no shield stops it, a step back does.
+      foe.sinceStrike = 0;
+      foe.struckHeavy = true;
+      ctx.audio.play('slash', 0.6, 0.55);
+      const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      const at = this.v1.set(bp.x - fx * 1.3, bp.y + 0.15, bp.z - fz * 1.3);
+      ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
+      ctx.voxel.fx.shockwave(at, TELL_HEAVY, 1.6, 0.18);
+      if (s.dist <= st.reach + 0.9 && Math.abs(s.dy) < 2.2) this.land(foe, target, f, st.heavy ?? st.damage, CRAFT.heavyKnock, true);
+    }
     if (it.shot) this.loose(foe, target, t, it.shotIndex, f);
+    if (it.rune) this.mark(foe, t);
+    if (it.blink) this.blink(foe, t);
+  }
+
+  /** Keep the eyes (and the block) on a point while the feet go elsewhere. */
+  private look(foe: RoadFoe, x: number, z: number): void {
+    foe.facing = true;
+    foe.faceX = x;
+    foe.faceZ = z;
+    this.face(foe, x, z);
+  }
+
+  /** A Ground Rune is marked under the target: a crimson circle that burns down its fuse. */
+  private mark(foe: RoadFoe, t: Vector3): void {
+    const ctx = this.ctx;
+    foe.sinceStrike = 0;
+    if (this.runes.length >= RUNE.max) return;
+    // At the target's feet, or beside a rune that burns there already; on whatever ground is there.
+    const bp = foe.body.position;
+    const at = runeSpot(this.runes, t.x, t.z, bp.x, bp.z, this.spot);
+    const cell = this.ground(at.x, t.y, at.z);
+    const r = placeRune(this.runes, at.x, cell ? cell.y : t.y, at.z, this.time);
+    if (!r) return;
+    this.marks.add({ x: r.x, y: r.y, z: r.z, radius: r.r, seconds: r.fuse, color: TELL_HEAVY, mode: 'fuse', glyph: true });
+    telegraph(ctx, this.v1.set(r.x, r.y + 0.15, r.z), 'heavy', { radius: r.r, duration: r.fuse });
+  }
+
+  /** Runes whose fuse has burned go off: whoever still stands in the circle is thrown up. Nothing is carved. */
+  private burn(): void {
+    const ctx = this.ctx, state = ctx.player.state, p = state.position;
+    const due = dueRunes(this.runes, this.time, this.blown);
+    for (let i = 0; i < due.length; i++) {
+      const r = due[i];
+      const at = this.v1.set(r.x, r.y + 0.3, r.z);
+      ctx.voxel.fx.flash(at, TELL_HEAVY, r.r * 1.3, 0.2);
+      ctx.voxel.fx.shockwave(at, TELL_HEAVY, r.r, 0.3);
+      ctx.voxel.fx.burst({ position: at, color: TELL_HEAVY, count: 22, speed: 8, life: 0.55, size: 0.2, gravity: 0.9 });
+      ctx.audio.play('explosion', 0.45, 1.5);
+      const d = Math.hypot(p.x - r.x, p.z - r.z);
+      if (d < 14) ctx.player.addShake(0.3 * (1 - d / 14));
+      if (state.hp > 0 && inRune(r, p.x, p.y, p.z)) {
+        ctx.combat.strikePlayer(RUNE.damage, this.v2.set(r.x, r.y, r.z), { unblockable: true, knock: 2, lift: RUNE.lift, weight: 'heavy' });
+      }
+    }
+  }
+
+  /** The caster steps out of reach: a short blink back along the first free line. */
+  private blink(foe: RoadFoe, t: Vector3): void {
+    const ctx = this.ctx, body = foe.body, bp = body.position;
+    const spots = blinkSpots(bp.x, bp.z, t.x, t.z, foe.id % 2 === 0 ? 1 : -1, this.spots);
+    for (let i = 0; i < spots.length; i++) {
+      const c = this.ground(spots[i].x, bp.y, spots[i].z);
+      if (!c || Math.abs(c.y - bp.y) > 2.5) continue;
+      if (Math.hypot(c.x + 0.5 - bp.x, c.z + 0.5 - bp.z) < BLINK.back * 0.6) continue;
+      if (!ctx.world.lineOfSight(bp.x, bp.y + 1.2, bp.z, c.x + 0.5, c.y + 1.2, c.z + 0.5)) continue;
+      const color = foe.kind === 'elder' ? ELDER_ORB : CULT_ORB;
+      ctx.voxel.fx.flash(this.v1.set(bp.x, bp.y + 1, bp.z), color, 1.6, 0.15);
+      ctx.voxel.fx.burst({ position: this.v1, color, count: 12, speed: 3, life: 0.45, size: 0.16, gravity: 0 });
+      body.setGoal(null);
+      body.hopTo(c, BLINK.seconds);
+      ctx.voxel.fx.shockwave(this.v1.set(c.x + 0.5, c.y + 0.2, c.z + 0.5), color, 1.6, 0.25);
+      ctx.audio.play('dash', 0.4, 1.6);
+      return;
+    }
+    foe.brain.blinkFailed();
   }
 
   /** The boar: paw, then a straight run that stops at the first thing it hits. No voxel is carved. */
@@ -1187,16 +1364,19 @@ export class RoadFoes {
   }
 
   /** A blow lands on whatever the foe was after. */
-  private land(foe: RoadFoe, target: FoeTarget, f: Fight | null, damage: number, knock: number): void {
+  private land(foe: RoadFoe, target: FoeTarget, f: Fight | null, damage: number, knock: number, heavy = false): void {
     const ctx = this.ctx, from = foe.actor.position, body = foe.body;
     if (target === 'player') {
-      const r = ctx.combat.strikePlayer(damage, from, { knock });
+      const r = ctx.combat.strikePlayer(damage, from, heavy ? { unblockable: true, knock, weight: 'heavy' } : { knock, weight: 'medium' });
       if (r === 'parry') {
+        // A Perfect Parry: staggered, and (a humanoid) loaded with Strain that may break its guard.
         const p = ctx.player.state.position;
         const dx = body.position.x - p.x, dz = body.position.z - p.z, d = Math.hypot(dx, dz) || 1;
-        foe.brain.stagger(1.6);
+        const broke = foe.stance?.parried() === 'guardBreak';
+        foe.brain.stagger(Math.max(IMPACT.parryStagger, foe.stance?.staggered ?? 0));
         foe.charging = false;
         body.impulse((dx / d) * 7, 3, (dz / d) * 7);
+        showParried(ctx, foe.actor.position, broke, foe.stats.label);
       }
       return;
     }
@@ -1265,6 +1445,13 @@ export class RoadFoes {
         foe.quit = true;
         return;
       }
+      if (foe.facing && !body.hopping) this.face(foe, foe.faceX, foe.faceZ);
+    }
+    if (foe.castMark && foe.heavyTell && foe.stats.brain !== 'caster') this.marks.place(foe.castMark, body.position.x, body.position.y, body.position.z);
+    if (foe.telegraph <= 0 && foe.castMark) {
+      // The cast is over, or was broken: its circle goes with it.
+      this.marks.cancel(foe.castMark);
+      foe.castMark = 0;
     }
     const rp = body.renderPosition;
     const speed = body.walkSpeed;
@@ -1272,6 +1459,8 @@ export class RoadFoes {
     // The tell is in the whole body: a beast sinks back on its haunches, then lunges.
     let pitch = 0;
     if (st.brain !== 'caster' && foe.kind !== 'bandit') pitch = tg > 0 ? 0.22 * tg : since < 0.2 ? -0.3 * (1 - since / 0.2) : 0;
+    // The heavy: a swordsman leans back under the raised blade, then throws himself into it.
+    else if (foe.kind === 'bandit') pitch = foe.heavyTell ? 0.16 * tg : foe.struckHeavy && since < 0.28 ? -0.34 * (1 - since / 0.28) : 0;
     actor.place(rp.x, rp.y, rp.z, body.yaw, pitch);
     const pose = foe.pose;
     foe.gait += speed * dt;
@@ -1282,7 +1471,11 @@ export class RoadFoes {
     const arm = foe.armR;
     if (arm) {
       if (foe.grab > 0) arm.rotation.x += 1.1 * Math.min(1, foe.grab / GRAB.seconds);
-      else if (tg > 0) arm.rotation.x += (st.brain === 'caster' ? 1.5 : 2.3) * tg;
+      else if (foe.blockUp) {
+        // The block: the blade held up across the body.
+        arm.rotation.x += 1.35;
+        arm.rotation.z += 0.7;
+      } else if (tg > 0) arm.rotation.x += (st.brain === 'caster' ? 1.5 : foe.heavyTell ? 3.0 : 2.3) * tg;
       else if (since < 0.22) arm.rotation.x += -0.9 * (1 - since / 0.22);
     }
     if (foe.neck && tg > 0) foe.neck.rotation.x += 0.35 * tg;
@@ -1298,6 +1491,7 @@ export class RoadFoes {
       }
     }
     const d = this.ctx.camera.position.distanceTo(actor.position);
+    foe.plate.set(actor.hp / actor.maxHp, foe.stance ? foe.stance.strain / foe.stance.maxStrain : -1);
     foe.plate.view(d);
     // An unhurt fighter at ease in a far camp needs no label; one on the road always wears it.
     if (!foe.fight && actor.hp >= actor.maxHp && d > 26) foe.plate.sprite.visible = false;

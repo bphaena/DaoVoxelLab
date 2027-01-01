@@ -7,13 +7,16 @@
  * border), hydrates and dehydrates towns by distance, runs the clock keys, and fills the HUD from
  * the town the player is in: clock, coin, wants, prompts, the job board, the law, the Ledger.
  *
- * Keys: E interact / work · T temper / Y donate at a forge · L Ledger (← → tabs) · [ ] sim speed ·
- *       N skip to dusk / dawn (the whole realm) · G restore the town you are in (combat owns the
- *       key) · Shift+G a new realm
+ * Keys: E interact / work · I inventory · T the smith's book / Y donate at a forge · L Ledger (← → tabs) ·
+ *       [ ] sim speed · N skip to dusk / dawn (the whole realm) · G restore the town you are in
+ *       (combat owns the key) · Shift+G a new realm
  */
-import type { CompassMarker, GameContext, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
+import type { CompassMarker, GameContext, ISaveHost, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
+import { compose, saveFileName, validate, type SaveFile } from '../save/SaveGame';
+import { download, pickFile } from '../save/saveIO';
+import pkg from '../../package.json';
 import type { SocietyHud } from '../societyTypes';
-import { DAY, dayOf, clockString, martialLevel, minuteOfDay, swordMult, xpForNext } from '../sim';
+import { DAY, dayOf, clockString, martialLevel, minuteOfDay, xpForNext } from '../sim';
 import type { WorldEvent } from '../sim/world';
 import { SPEEDS } from './VillageRuntime';
 import { lanternLit } from '../voxel/entities/material';
@@ -23,8 +26,11 @@ import { FILTERS, buildChronicle } from './society/chronicle';
 import { RealmPlayer } from './society/RealmPlayer';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
 import { CaravanViews } from './realm/CaravanViews';
+import { DoorHands } from './DoorHands';
+import { NPC_HEIGHT, NPC_RADIUS } from './NpcBody';
 import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
+import { GearHost } from './gear/GearHost';
 
 const DAWN = 5 * 60 + 30;
 const DUSK = 19 * 60 + 15;
@@ -38,6 +44,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const playerBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const realm = new Realm(ctx.world, voxel.prefabs, voxel.realm.settlements, voxel.props, {
     seed: Number(params.get('seed')) || 1,
+    durability: voxel.durability,
     avoid: () => {
       const p = player.state.position;
       playerBox.minX = p.x - 0.45;
@@ -70,6 +77,9 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     dispatch: (cmd) => activeView()?.society.dispatch(cmd),
   };
 
+  /** The player's gear: the Inventory panel, the sim loadout pushed into combat, the worn looks. */
+  const gear = new GearHost(ctx, realm);
+
   const pickups = new Pickups(ctx);
   // Before any body is built: villagers are culled as whole figures, by the frame the voxel system draws.
   setFigurePass((frustum, x, y, z, radius) => voxel.figureInPass(frustum, x, y, z, radius));
@@ -91,6 +101,9 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     });
     views[town.id]!.jobs.pages = realmPlayer;
     views[town.id]!.society.realm = realm;
+    const view = views[town.id]!;
+    view.counters = () => gear.counter.prompt(view, hud);
+    view.forgeBook = () => gear.counter.openForge(view);
   }
   for (const t of realm.towns) if (t) adopt(t);
   realm.onAdopt = adopt;
@@ -101,6 +114,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
   // ...and the camps beside them: garrisons, live ambushes, the player's own hand on a cart.
   const foes = new RoadFoes({ ctx, realm, caravans, hud, society: shud });
+  const doorHands = new DoorHands(ctx, hud);
   // Every body the realm can show is built once now, so none of them is a slow frame on the road.
   for (const v of views) v?.prewarm();
   caravans.prewarm();
@@ -215,6 +229,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     voxel.resetTown();
     rerolling = false;
     realm.reroll(seed);
+    afterRealm();
+    ctx.hud?.toast('A NEW REALM', '#6ff2e0');
+  }
+
+  /** The realm's sims were replaced (a new realm, a loaded save): everything that showed the old ones starts over. */
+  function afterRealm(): void {
     foes.reset();
     caravans.reset();
     realmPlayer.reset();
@@ -235,8 +255,91 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     listSettlements();
     applyClock();
     lastDay = dayOf(realm.world.state.minute);
-    ctx.hud?.toast('A NEW REALM', '#6ff2e0');
   }
+
+  // ------------------------------------------------------------------ save and load
+  /** Why the game cannot be saved or loaded this moment, or null. A fight in the air is not in a save file. */
+  function saveBlocked(): string | null {
+    for (const v of views) {
+      if (!v || !v.hydrated) continue;
+      if (v.dojo?.sparring) return 'Finish the spar with Master Shen first';
+      if (v.society.duels.inBout) return 'Finish the duel first';
+      if (v.guards.engaged > 0) return 'Not while the watch has its blades out for you';
+      const raid = v.runtime.sim.state.cave.raid;
+      if (raid && raid.live) return 'Not while raiders from the cave are on the road';
+    }
+    return null;
+  }
+
+  function composeSave(): SaveFile {
+    const P = player.state;
+    return compose({
+      app: pkg.version,
+      generator: voxel.fingerprint(),
+      realm: realm.save(),
+      player: { pos: [P.position.x, P.position.y, P.position.z], yaw: P.yaw, pitch: P.pitch, hp: P.hp, qi: P.qi, strain: P.strain, activeSlot: game.activeSlot },
+      voxel: voxel.exportSave(),
+    });
+  }
+
+  const savePos = player.state.position.clone();
+  /** Become what the file says. Throws if any part of it will not go in; `loadSave` puts the session back then. */
+  function applySave(file: SaveFile): void {
+    pickups.clear();
+    realm.load(file.realm); // restores the sims in full before it lets go of the running ones
+    voxel.importSave(file.voxel);
+    realm.resyncNodes();
+    afterRealm();
+    const P = file.player, S = player.state;
+    player.teleport(savePos.set(P.pos[0], P.pos[1], P.pos[2]), P.yaw, P.pitch);
+    player.unstuck();
+    S.hp = Math.max(1, Math.min(S.maxHp, P.hp));
+    S.qi = Math.max(0, Math.min(S.maxQi, P.qi));
+    S.strain = Math.max(0, Math.min(S.maxStrain - 1, P.strain));
+    game.activeSlot = Math.max(0, Math.min(game.slotCooldown.length - 1, Math.floor(P.activeSlot)));
+  }
+
+  /** Read a save file's text and load it. A refused or failed file leaves the session as it was. */
+  function loadSave(text: string): { ok: boolean; reason: string } {
+    const blocked = saveBlocked();
+    if (blocked) return { ok: false, reason: blocked };
+    const v = validate(text, voxel.fingerprint(), voxel.checkSave);
+    if (!v.ok) return v;
+    const before = composeSave();
+    try {
+      applySave(v.file);
+    } catch (err) {
+      const why = err instanceof Error ? err.message : 'unknown error';
+      try {
+        applySave(before);
+      } catch {
+        return { ok: false, reason: `Load failed (${why}) and the session could not be put back: press Shift+G for a new realm` };
+      }
+      return { ok: false, reason: `Load failed: ${why}. Nothing was changed` };
+    }
+    const day = dayOf(realm.world.state.minute);
+    return { ok: true, reason: `Loaded day ${day}` };
+  }
+
+  const save: ISaveHost = {
+    blocked: saveBlocked,
+    compose: composeSave,
+    load: loadSave,
+    exportFile(): { ok: boolean; reason: string } {
+      const blocked = saveBlocked();
+      if (blocked) return { ok: false, reason: blocked };
+      const name = saveFileName(dayOf(realm.world.state.minute));
+      download(JSON.stringify(composeSave()), name);
+      return { ok: true, reason: `Saved ${name}` };
+    },
+    async importFile(): Promise<{ ok: boolean; reason: string }> {
+      const blocked = saveBlocked();
+      if (blocked) return { ok: false, reason: blocked };
+      const text = await pickFile();
+      if (text === null) return { ok: false, reason: '' };
+      return loadSave(text);
+    },
+  };
 
   applyClock(true);
 
@@ -323,9 +426,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     g.level = martialLevel(cfg, P.xp);
     g.xp = P.xp;
     g.xpNext = xpForNext(cfg, P.xp);
-    // The sim is the source of truth for what has been taught and how the blade is tempered.
+    // The sim is the source of truth for what has been taught (and, through `gear`, for what is carried).
     for (let i = 0; i < 3; i++) game.skills.unlocked[i] = !!P.skills[i];
-    ctx.combat.swordMult = swordMult(cfg, P.swordTier);
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.5;
@@ -372,9 +474,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   return {
     hud,
     society: shud,
+    gear: gear.hud,
     resetBounds,
+    save,
     debug: {
       realm,
+      gear,
       views,
       caravans,
       foes,
@@ -464,7 +569,21 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       else if (!hud.board.open) hud.prompt = null;
       foes.interact();
       caravans.interact();
+      // Doors: every villager body holds the ones it walks up to; the player's E comes last.
+      for (let i = 0; i < views.length; i++) {
+        const v = views[i];
+        if (!v || !v.hydrated) continue;
+        for (const a of v.runtime.actors) {
+          doorHands.hold(a.body.position.x, a.body.position.y, a.body.position.z, a.body.moving);
+          // A loose prop lying in a villager's way gets a small shove (bodies and paths know nothing of props).
+          if (a.body.moving) voxel.loose.nudge(a.body.position.x, a.body.position.y, a.body.position.z, NPC_RADIUS, NPC_HEIGHT);
+        }
+      }
+      doorHands.interact(dt, hud.board.open || shud.mouse);
       realmPlayer.frame(dt);
+      // The Inventory opens anywhere, unless another panel has the keys.
+      gear.update(dt, hud.board.open || gear.panels.isOpen('talk') || gear.panels.isOpen('desk') || !!here?.dojo?.panelOpen);
+      shud.mouse = gear.panels.any;
       ledgerKeys(dt);
       refreshHud(dt);
       game.modal = hud.board.open || shud.mouse;

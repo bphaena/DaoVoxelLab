@@ -262,7 +262,9 @@ describe('Redstone Gorge, built', () => {
     expect(Object.keys(town.places.bakery.stations ?? {})).toContain('bake');
     expect(Object.keys(town.places.forge.stations ?? {})).toEqual(expect.arrayContaining(['forge', 'smelt']));
     expect(town.patrol.length).toBeGreaterThanOrEqual(4);
-    expect(town.sites.length).toBe((layout.extras ?? []).length);
+    // Every extra building, and the Siege Yard's four target walls.
+    expect(town.sites.length).toBe((layout.extras ?? []).length + 4);
+    expect(town.sites.filter((s) => s.name.startsWith('Gorge Siege Yard: ')).length).toBe(4);
     expect(town.caravanYard?.name).toBe(layout.caravanYard!.name);
     expect(town.sites).toContain(town.caravanYard);
     // The tagged furniture the court, the jail and the board are read through.

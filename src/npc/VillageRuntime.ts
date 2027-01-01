@@ -16,6 +16,7 @@ import type { VoxelWorld } from '../voxel/VoxelWorld';
 import { PROP_REPAIR_COST, type AABB, type FieldProp, type PropField } from '../voxel/props/field';
 import type { RegionManifest, RegionPlace, SettlementManifest } from '../voxel/RegionGenerator';
 import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
+import { isSiegeWall } from '../voxel/SiegeYard';
 import {
   createVillageSim, plotStage, repairRate, treeStage, villagerPosition, DAY,
   type Action, type BuildJob, type DeepPartial, type NodeRef, type PlaceId, type SimConfig, type SimEvent,
@@ -89,6 +90,8 @@ export interface RuntimeOptions {
   clock?: RuntimeClock;
   /** Start without bodies: `hydrate()` puts the town on its feet. */
   dormant?: boolean;
+  /** Block durability: a finished repair also makes the prefab's cracked blocks whole (no repair credit). */
+  durability?: { healBox(min: Vec3i, max: Vec3i): number };
   /**
    * Realm mode: every batch of this town's sim events, as the runtime drains them, for whoever
    * keeps its society (`WorldBridge.ingestTown`). Also handed the events found queued when the
@@ -111,6 +114,8 @@ const SWING_SECONDS = 0.9;
 const JAIL_SLOTS = [{ x: 0, z: 0 }, { x: -1, z: -1 }, { x: 1, z: -1 }, { x: -1, z: 1 }, { x: 1, z: 1 }];
 /** Voxels of repair work a shattered prop adds to its building's job. */
 const PROP_COST = PROP_REPAIR_COST;
+/** Ground this near a Siege Yard wall is part of the range: the largest launcher's crater fits inside it. */
+const RANGE_MARGIN = 8;
 const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
   'bake', 'smelt', 'forge', 'serve', 'write', 'stocktake', 'paywages', 'inspect',
 ]);
@@ -182,6 +187,7 @@ export class VillageRuntime {
   private seed: number;
   /** Seconds left in which fresh damage is the PLAYER's doing (a crime if witnessed). */
   private blameTimer = 0;
+  private ranges: PrefabInfo[] | null = null;
   raidHost: RaidHost | null = null;
 
   constructor(
@@ -263,7 +269,8 @@ export class VillageRuntime {
       this.watch.add(prop.prefabId);
       for (const c of prop.cells) {
         const k = world.index(c.x, c.y, c.z);
-        if (shattered) this.propGaps.add(k);
+        // (A loose prop knocked off its spot leaves the same gap as one in pieces.)
+        if (shattered || prop.away) this.propGaps.add(k);
         else this.propGaps.delete(k);
       }
     });
@@ -330,6 +337,25 @@ export class VillageRuntime {
     this.sim = sim;
   }
 
+  /**
+   * Draw every crop, tree and vein as the sim has it, whatever was drawn before (a loaded save:
+   * the sim is new and the voxels were laid without telling anyone). Works without bodies.
+   */
+  resyncNodes(): void {
+    this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
+    const S = this.sim.state;
+    for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
+    for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
+    for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
+    this.manifest.nodes.drainDamage();
+    // The registry may hold other commissions now: look at every prefab again, and take the
+    // damage that stands as known (the loaded sim has its jobs for it already).
+    this.mine.length = 0;
+    this.mineOf = -1;
+    const list = this.watchList();
+    for (let i = 0; i < list.length; i++) this.lastMissing[list[i].id] = this.missingOf(list[i]);
+  }
+
   /** Bring every build job that was open when the bodies left to where the sim has it now. */
   private catchUpBuilds(): void {
     if (this.awayJobs.size === 0) return;
@@ -346,6 +372,7 @@ export class VillageRuntime {
       this.stats.voxelsPlaced += placed;
       const owed = have - want - placed;
       if (want === 0) this.field.restoreForPrefab(p.id, Infinity, avoid);
+      if (want === 0) this.opts.durability?.healBox(p.min, p.max);
       else if (owed >= PROP_COST && p.missingVoxels === 0) this.field.restoreForPrefab(p.id, Math.floor(owed / PROP_COST), avoid);
     }
     this.awayJobs.clear();
@@ -612,6 +639,7 @@ export class VillageRuntime {
           // their own bodies; a prop the player stands in stays down and is reported again.)
           if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined);
           if (p) {
+            this.opts.durability?.healBox(p.min, p.max); // the cracks go with the last of the holes
             this.lastMissing[p.id] = p.missingVoxels;
             this.watch.add(p.id); // shattered furniture left standing is reported again
           }
@@ -718,7 +746,8 @@ export class VillageRuntime {
         const p =
           this.prefabs.nearestDamaged(e.at.x + 0.5, e.at.y + 0.5, e.at.z + 0.5, 20) ??
           this.prefabs.nearestDamaged(e.goal.x + 0.5, e.goal.y + 0.5, e.goal.z + 0.5, 20);
-        if (p && p.kind !== 'wild' && !e.trapped) {
+        // (A prefab that is only cracked blocks nobody: it needs no job.)
+        if (p && p.kind !== 'wild' && !e.trapped && p.missingVoxels > 0) {
           const m = this.prefabs.nearestMissing(p.id, e.at.x, e.at.y, e.at.z);
           this.sim.report({ type: 'pathBlocked', vid: a.vid, prefabId: p.id, name: p.name, x: m?.x ?? e.at.x, z: m?.z ?? e.at.z });
         } else {
@@ -1090,6 +1119,18 @@ export class VillageRuntime {
     if (reported) this.handleEvents(this.sim.drainEvents());
   }
 
+  /**
+   * The Siege Yard is there to be shot at: damage to its target walls, and to the ground a blast
+   * digs around them, is nobody's crime (the builders still mend it).
+   */
+  private onRange(p: PrefabInfo, x: number, z: number): boolean {
+    if (isSiegeWall(p.name)) return true;
+    if (p.kind !== 'ground') return false;
+    this.ranges ??= this.prefabs.prefabs.filter((q) => isSiegeWall(q.name) && this.owns(q));
+    for (const q of this.ranges) if (x >= q.min.x - RANGE_MARGIN && x <= q.max.x + RANGE_MARGIN && z >= q.min.z - RANGE_MARGIN && z <= q.max.z + RANGE_MARGIN) return true;
+    return false;
+  }
+
   /** Report a prefab whose repair work changed since it was last looked at. True when it had. */
   private checkDamage(p: PrefabInfo): boolean {
     if (p.kind === 'wild' || !this.owns(p)) return false;
@@ -1112,7 +1153,7 @@ export class VillageRuntime {
       x: m.x, z: m.z, missing: is, place: this.placeByPrefab.get(p.id),
     });
     this.reportIntegrity(p);
-    if (is > was + 3 && this.blameTimer > 0) {
+    if (is > was + 3 && this.blameTimer > 0 && !this.onRange(p, m.x, m.z)) {
       this.witness(m.x, m.z);
       this.onBlamedDamage?.(this.placeByPrefab.get(p.id), is - was, m.x, m.y, m.z);
     }

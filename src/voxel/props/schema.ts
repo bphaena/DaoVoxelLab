@@ -12,7 +12,7 @@ export const MICRO = 0.25;
 /** Sub-voxels per world voxel along one axis. */
 export const MICRO_PER_VOXEL = 4;
 
-export type PropCategory = 'home' | 'tavern' | 'craft' | 'civic' | 'lighting';
+export type PropCategory = 'home' | 'tavern' | 'craft' | 'civic' | 'lighting' | 'door' | 'loose';
 export interface Dims {
   x: number;
   y: number;
@@ -169,6 +169,23 @@ export interface PropVariant {
   build(grid: MicroGrid): void;
 }
 
+/** A prop that is not fixed to the floor: a blow sends it flying and enough of one breaks it. */
+export interface Movable {
+  /** A blow's impulse is shared out by it: the heavier the prop, the less far it flies. */
+  mass: number;
+  breaks: {
+    /**
+     * Share of a blast's radius within which the prop breaks: 1 = any blast that reaches it,
+     * less = only one that has it that deep inside (the rest of the blast throws it).
+     */
+    blast: number;
+    /** A blade's Heavy breaks it (otherwise the Heavy only throws it). */
+    heavy: boolean;
+    /** Light blade hits that break it; 0 = they never do. */
+    bladeHits: number;
+  };
+}
+
 export interface MicroPropDef {
   id: string;
   name: string;
@@ -183,6 +200,8 @@ export interface MicroPropDef {
   solid?: boolean;
   /** What it is fixed to; 'ceiling' props hang from their top. Defaults to 'floor'. */
   mount?: 'floor' | 'ceiling';
+  /** Set on loose props (stools, crates): they can be kicked and blown about. Fixed furniture has none. */
+  movable?: Movable;
   build(grid: MicroGrid): void;
   variants?: Readonly<Record<string, PropVariant>>;
 }

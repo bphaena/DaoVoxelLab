@@ -325,8 +325,10 @@ describe('Pathfinder on the chunk-backed world', () => {
    * recorded on the flat-array world before the chunk store replaced it, so a change in either
    * means the search no longer sees the same world (or the map itself changed: re-record then).
    * Re-recorded for the spatial standard pass, which grew Emerald Hollow's buildings (was 21363 / 9182).
+   * Re-recorded for loose props: six of them (a table, crates, barrels) stand as Barrier voxels in the
+   * inn, forge and barn, so a few searches skip those cells; the routes are as long as before (was 21690 / 9179).
    */
-  const ROUTE_EXPANSIONS = 21690, ROUTE_CELLS = 9179;
+  const ROUTE_EXPANSIONS = 21665, ROUTE_CELLS = 9179;
 
   it('searches the same cells as on a flat array and is not slower in kind', () => {
     const tw = buildTestWorld();

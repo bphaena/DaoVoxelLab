@@ -40,6 +40,7 @@ import { generateCave, type CaveManifest } from './CaveGenerator';
 import { buildJailCell, courtSite, furnish, inJail, jailSite } from './Furnish';
 import type { PropField } from './props/field';
 import { ResourceNodes } from './ResourceNodes';
+import { buildSiegeYard, siegeYardRect, type SiegeYardSpec } from './SiegeYard';
 import { MEADOWS, generateTerrain } from './Terrain';
 import { Builder, FEET, GROUND_Y, buildTown, grow, hash, inRect, lanternPost, paifang, roofTier, type Rect, type Side } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
@@ -71,11 +72,11 @@ export interface RegionPlace {
 /** The landmarks every settlement has (Emerald Hollow's `TownLandmarks` is a superset). */
 export type SettlementLandmarks = Pick<TownLandmarks, 'spawn' | 'spawnYaw' | 'plazaCenter' | 'overviewEye' | 'mainPavilionCenter'>;
 
-/** A stamped building that is not one of the sim's places: a caravan yard, a market, a bathhouse ... */
+/** A building that is not one of the sim's places: a caravan yard, a market, a bathhouse, a Siege Yard wall ... */
 export interface SettlementSite {
   /** Display name, and the name of its prefab. */
   name: string;
-  /** Catalog blueprint it was stamped from. */
+  /** Catalog blueprint it was stamped from ('' for one built in place: a Siege Yard wall). */
   blueprint: string;
   rect: RectXZ;
   /** Outdoor feet cell in front of the door. */
@@ -121,7 +122,7 @@ export interface SettlementManifest {
    * player using the desk) at `dock` in front of it. `deskId` is the desk prop.
    */
   court: { bench: Vec3i; dock: Vec3i; deskId: number };
-  /** Buildings beyond the sim's places (empty in the standalone region). */
+  /** Buildings beyond the sim's places (in the standalone region: only the Siege Yard's walls). */
   sites: SettlementSite[];
   /** The town's caravan yard, when it has one (it is also in `sites`). */
   caravanYard: SettlementSite | null;
@@ -501,10 +502,23 @@ export const TILE = 32;
 export const EMERALD_TILES = 8;
 
 /**
+ * Emerald Hollow's Siege Yard: south-east of the Dojo, on the strip between the East Meadow
+ * and the foot of the ridge. It is shot at from the meadow; the hill behind stops what misses.
+ * Two clear of the meadow's south edge, so the meadow stays open ground and keeps every plot.
+ */
+export const EMERALD_SIEGE_YARD: SiegeYardSpec = {
+  name: 'Siege Yard',
+  x0: 183,
+  z: 146,
+  light: { block: B.Plaster, material: 'Plaster' },
+  medium: { block: B.Cobble, material: 'Cobble' },
+};
+
+/**
  * Site stage of Emerald Hollow: the cave, the town and the village buildings, at their fixed
  * coordinates. Needs the terrain; registers every structure it builds.
  */
-export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): { landmarks: TownLandmarks; cave: CaveManifest } {
+export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): { landmarks: TownLandmarks; cave: CaveManifest; siegeYard: SettlementSite[] } {
   const cave = generateCave(world);
   const vb = new Builder(world, prefabs, 0, 0);
   const tb = new Builder(world, prefabs, TOWN_OX, TOWN_OZ);
@@ -522,6 +536,7 @@ export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): {
     { x0: 130, z0: 104, x1: 138, z1: 108 },
     // Open battleground meadows: no pines, bamboo or boulders (with a margin for the crowns).
     ...MEADOWS.map((m) => grow(m, 2)),
+    grow(siegeYardRect(EMERALD_SIEGE_YARD), 2),
   ];
   const landmarks = buildTown(tb, {
     streamFromX: 1 - TOWN_OX,
@@ -530,7 +545,7 @@ export function buildEmeraldSite(world: VoxelWorld, prefabs: IPrefabRegistry): {
     watchtowerInterior: (b) => buildJailCell((x, y, z, id) => b.set(x - TOWN_OX, y, z - TOWN_OZ, id), (x, y, z) => b.get(x - TOWN_OX, y, z - TOWN_OZ)),
     keepClear: (x, z) => clearRects.some((r) => inRect(r, x + TOWN_OX, z + TOWN_OZ)),
   });
-  return { landmarks, cave };
+  return { landmarks, cave, siegeYard: buildSiegeYard(world, prefabs, EMERALD_SIEGE_YARD) };
 }
 
 /** Names the tiles of one world: "Town Tile Ground" for a town's own, "Name #n" for the rest. */
@@ -662,7 +677,7 @@ export function generateRegion(world: VoxelWorld, prefabs: IPrefabRegistry, hook
   const props = furnish(world, prefabs, base);
   // Generation is over: this is the pristine world a reset puts back.
   world.seal();
-  return finishEmerald(world, base, props);
+  return finishEmerald(world, base, props, { sites: site.siegeYard, caravanYard: null });
 }
 
 /** World-space centre of a feet cell. */

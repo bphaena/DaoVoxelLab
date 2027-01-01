@@ -53,9 +53,12 @@ export enum BlockId {
   RedRock = 41,
   RedRockDark = 42,
   RedSand = 43,
+  // ---- Milestone M1: siege targets (heavy and warded hardness tiers, see `hardness.ts`)
+  FortressStone = 44,
+  WardedWall = 45,
 }
 
-export const BLOCK_COUNT = 44;
+export const BLOCK_COUNT = 46;
 
 export interface BlockDef {
   id: BlockId;
@@ -150,6 +153,10 @@ export const BLOCKS: readonly BlockDef[] = [
   def(BlockId.RedRock, 'red rock', 0xb4633f, { variance: 0.11 }),
   def(BlockId.RedRockDark, 'dark red rock', 0x74382b, { variance: 0.1 }),
   def(BlockId.RedSand, 'red scree', 0xc48a58, { topColor: 0xcd9562, variance: 0.09 }),
+  // Dressed grey ashlar for keeps and siege walls, and pale stone veined with jade that a ward
+  // has been worked into. Neither glows: the ward shows only as a ripple when it turns a blow.
+  def(BlockId.FortressStone, 'fortress stone', 0x6e737b, { variance: 0.07 }),
+  def(BlockId.WardedWall, 'warded stone', 0xb9cfc0, { variance: 0.1 }),
 ];
 
 /** Fast solid lookup table indexed by BlockId. */

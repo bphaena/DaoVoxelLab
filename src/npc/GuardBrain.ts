@@ -12,8 +12,15 @@
  *                             cooldown, 19 voxels of reach; further than that he leaps as far
  *                             toward the target as he can and chains the next one)
  *              blitz          a short sprint burst that closes a few open metres into a thrust
- *   raid     the same weapons, turned on the monsters at the granary
+ *              strafe         between blows he circles at 3.0 to 4.5 units (side by id parity,
+ *                             flipped every 1.8 s or when the step meets a wall)
+ *              block          raised when the target starts a swing inside reach (2.5 s re-arm,
+ *                             held 1.2 s at most, frontal 120 degrees)
+ *              overhead       the HEAVY: crimson, 0.80 s wind-up, cannot be blocked or parried,
+ *                             0.9 s recovery. After two thrusts, or at once against a held shield
+ *   raid     the same weapons, turned on the monsters at the granary (no strafe, block or heavy)
  */
+import { BlockTimer, CRAFT, StrafeSide, strafeRadial, wantsHeavy } from './fightCraft';
 
 export const GUARD = {
   hp: 120,
@@ -32,6 +39,12 @@ export const GUARD = {
   blitzMin: 4.5, blitzMax: 18, blitzMult: 1.9, blitzSeconds: 0.6, blitzCooldown: 2.6,
   graceSeconds: 3, haltRange: 12, parryStagger: 1.6,
   sprint: 1.9,
+  /** The overhead (heavy): damage and reach. Wind-up, recovery and knock are `CRAFT`'s. */
+  heavyDamage: 18, heavyReach: 2.6,
+  /** One spell of circling between attacks, and how far the target may run before he gives chase. */
+  strafeSeconds: 1.4, strafeLeash: 8, strafeSpeed: 1.0,
+  /** The Strain a guard's block can take before a Guard Break. */
+  maxStrain: 100,
 } as const;
 
 export type GuardMode = 'calm' | 'warned' | 'hostile' | 'raid';
@@ -54,15 +67,27 @@ export interface GuardSense {
   blocked?: boolean;
   /** The guard is in the middle of a leap (its arc is still playing). */
   midLeap?: boolean;
+  /** Seconds since the target began its latest swing (0 on the frame it starts; omit = none). */
+  swingAge?: number;
+  /** The target is holding a shield up. */
+  shielding?: boolean;
+  /** The last strafe step had nowhere to go (a wall, a drop). */
+  strafeBlocked?: boolean;
 }
 
 export interface GuardIntent {
-  move: 'none' | 'approach';
-  telegraph: 'none' | 'thrust' | 'bolt';
+  move: 'none' | 'approach' | 'strafe';
+  /** While strafing: which way round (+1 / -1), and +1 back off / -1 close in / 0 hold the range. */
+  strafeSide: 1 | -1;
+  radial: -1 | 0 | 1;
+  /** The block is up this frame. */
+  block: boolean;
+  telegraph: 'none' | 'thrust' | 'bolt' | 'heavy';
   telegraphFrac: number;
   /** Lands / leaves the hand this frame. */
   thrust: boolean;
   bolt: boolean;
+  heavy: boolean;
   /** Leap now: onto the target's perch if it is in reach, else as far toward it as he can. */
   leap: boolean;
   /** Speed multiplier on top of the sprint (1, or `GUARD.blitzMult` during a blitz). */
@@ -76,7 +101,7 @@ export interface GuardIntent {
 }
 
 export class GuardBrain {
-  state: 'idle' | 'approach' | 'halt' | 'thrust' | 'bolt' | 'recover' | 'stagger' = 'idle';
+  state: 'idle' | 'approach' | 'halt' | 'thrust' | 'bolt' | 'heavy' | 'recover' | 'strafe' | 'block' | 'stagger' = 'idle';
   private timer = 0;
   private total = 1;
   private leapCd = 0;
@@ -86,14 +111,46 @@ export class GuardBrain {
   private boltOnFoot = false;
   private grace = 0;
   private halted = false;
+  /** A flinch or a reel (he may still get his block up), as opposed to a parry or a Guard Break. */
+  private soft = false;
+  /** Normal attacks thrown since the last heavy. */
+  private normals = 0;
+  private strafeT = 0;
+  /** The attack he is recovering from was a blow (not a bolt): he circles next. */
+  private melee = false;
+  /** Seconds after his own attack in which he cannot block: the punish window. */
+  private open = 0;
+  private readonly guard = new BlockTimer();
+  private readonly circle: StrafeSide;
   private readonly out: GuardIntent = {
-    move: 'none', telegraph: 'none', telegraphFrac: 0, thrust: false, bolt: false, leap: false, sprint: 1, blitz: false, halt: false, graceOver: false,
+    move: 'none', strafeSide: 1, radial: 0, block: false, telegraph: 'none', telegraphFrac: 0, thrust: false, bolt: false, heavy: false,
+    leap: false, sprint: 1, blitz: false, halt: false, graceOver: false,
   };
 
-  /** A GOLD-parried spear leaves the guard wide open. */
+  /** `id` picks the side he circles on (parity), so two guards do not mirror each other by chance. */
+  constructor(id = 0) {
+    this.circle = new StrafeSide(id);
+  }
+
+  /** Mid wind-up of the heavy: a light hit does not stop it. */
+  get committed(): boolean {
+    return this.state === 'heavy';
+  }
+
+  /** A GOLD-parried spear or a Guard Break leaves the guard wide open. */
   stagger(seconds: number): void {
     this.state = 'stagger';
+    this.soft = false;
     this.timer = Math.max(this.timer, seconds);
+    this.guard.drop();
+  }
+
+  /** A blow that got through: the attack he was winding up is lost and he reels for `seconds`. */
+  reel(seconds: number): void {
+    if (this.state === 'stagger' && !this.soft) return;
+    this.timer = this.state === 'stagger' ? Math.max(this.timer, seconds) : seconds;
+    this.state = 'stagger';
+    this.soft = true;
   }
 
   /** The leap he just decided on had nowhere to land: try again in a moment, not a full cooldown. */
@@ -107,6 +164,12 @@ export class GuardBrain {
     this.grace = 0;
     this.halted = false;
     this.blitzT = 0;
+    this.normals = 0;
+    this.strafeT = 0;
+    this.melee = false;
+    this.open = 0;
+    this.soft = false;
+    this.guard.reset();
   }
 
   step(s: GuardSense): GuardIntent {
@@ -114,12 +177,28 @@ export class GuardBrain {
     o.move = 'none';
     o.telegraph = 'none';
     o.telegraphFrac = 0;
-    o.thrust = o.bolt = o.leap = o.blitz = o.halt = o.graceOver = false;
+    o.thrust = o.bolt = o.heavy = o.leap = o.blitz = o.halt = o.graceOver = o.block = false;
     o.sprint = 1;
+    o.radial = 0;
+    o.strafeSide = this.circle.side;
     this.leapCd = Math.max(0, this.leapCd - s.dt);
     this.boltCd = Math.max(0, this.boltCd - s.dt);
     this.blitzCd = Math.max(0, this.blitzCd - s.dt);
     this.blitzT = Math.max(0, this.blitzT - s.dt);
+    this.open = Math.max(0, this.open - s.dt);
+
+    // ---- block: only against the culprit, only on his feet, never mid attack or wide open
+    const duel = s.mode === 'hostile';
+    const st = this.state;
+    const free = duel && this.open <= 0 && !s.midLeap && Math.abs(s.dy) <= 1.6
+      && (st === 'approach' || st === 'strafe' || st === 'block' || st === 'idle' || (st === 'stagger' && this.soft));
+    if (this.guard.step(s.dt, free, s.swingAge ?? 99, s.dist <= CRAFT.blockReach)) {
+      this.state = 'block';
+      this.blitzT = 0;
+      o.block = true;
+      return o;
+    }
+    if (this.state === 'block') this.state = 'approach';
 
     if (this.state === 'stagger') {
       this.timer -= s.dt;
@@ -132,7 +211,7 @@ export class GuardBrain {
     }
     if (s.mode === 'warned') {
       // Run over, shout, give them a moment. No blows while it is only a warning.
-      if (this.state === 'thrust' || this.state === 'bolt' || this.state === 'recover') this.state = 'approach';
+      if (this.state === 'thrust' || this.state === 'bolt' || this.state === 'heavy' || this.state === 'recover' || this.state === 'strafe') this.state = 'approach';
       if (s.dist > 4.5) o.move = 'approach';
       if (!this.halted && s.dist <= GUARD.haltRange && s.visible) {
         this.halted = true;
@@ -157,7 +236,22 @@ export class GuardBrain {
           o.thrust = true;
           o.telegraph = 'none';
           this.state = 'recover';
-          this.timer = GUARD.thrustRecover;
+          this.timer = this.open = GUARD.thrustRecover;
+          this.normals++;
+          this.melee = true;
+        }
+        return o;
+      case 'heavy':
+        this.timer -= s.dt;
+        o.telegraph = 'heavy';
+        o.telegraphFrac = Math.min(1, 1 - this.timer / this.total);
+        if (this.timer <= 0) {
+          o.heavy = true;
+          o.telegraph = 'none';
+          this.state = 'recover';
+          this.timer = this.open = CRAFT.heavyRecover;
+          this.normals = 0;
+          this.melee = true;
         }
         return o;
       case 'bolt':
@@ -175,8 +269,29 @@ export class GuardBrain {
       case 'recover':
         this.timer -= s.dt;
         if (this.timer > 0) return o;
+        // Between blows he circles (the culprit only: a raider is simply speared again).
+        if (duel && this.melee && s.visible && !s.airborne && !s.blocked && Math.abs(s.dy) <= 1.6 && s.dist <= GUARD.strafeLeash) {
+          this.melee = false;
+          this.state = 'strafe';
+          this.strafeT = GUARD.strafeSeconds;
+          o.move = 'strafe';
+          o.radial = strafeRadial(s.dist);
+          return o;
+        }
+        this.melee = false;
         this.state = 'approach';
         break;
+      case 'strafe':
+        this.strafeT -= s.dt;
+        if (!duel || this.strafeT <= 0 || !s.visible || s.airborne || s.blocked || Math.abs(s.dy) > 1.6 || s.dist > GUARD.strafeLeash) {
+          this.strafeT = 0;
+          this.state = 'approach';
+          break;
+        }
+        o.move = 'strafe';
+        o.strafeSide = this.circle.step(s.dt, !!s.strafeBlocked);
+        o.radial = strafeRadial(s.dist);
+        return o;
       default:
         this.state = 'approach';
         break;
@@ -189,6 +304,12 @@ export class GuardBrain {
     const level = Math.abs(s.dy) <= 1.6;
     if (s.dist <= GUARD.thrustReach && level) {
       this.blitzT = 0;
+      if (duel && wantsHeavy(this.normals, !!s.shielding)) {
+        this.state = 'heavy';
+        this.timer = this.total = CRAFT.heavyTelegraph;
+        o.telegraph = 'heavy';
+        return o;
+      }
       this.state = 'thrust';
       this.timer = this.total = GUARD.thrustTelegraph;
       o.telegraph = 'thrust';

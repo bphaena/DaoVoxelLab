@@ -8,6 +8,10 @@
  *  - the realm's news carries its real cause (the decree a tariff answers, the camp behind a
  *    robbery), the bridge hands it to the town that hears the news, and a standing grievance
  *    against another town cites that town's newest offence
+ *  - the town's drama (`WHY_KINDS`: an insult, a duel, a feud, a slander, a confidence, a fine) is
+ *    held to more: whoever believes such a fact always has the chip, and when the reason is not
+ *    theirs to give the answer is who to ask (`why_ask_actor`), never a shrug. Everything else is
+ *    as it was: no reason on record, no chip. `tests/whyChains.test.ts` has the rest of that.
  */
 import { describe, expect, it } from 'vitest';
 import * as S from '../src/social/index';
@@ -69,11 +73,12 @@ describe('why: a fact carries its reason', () => {
     }
   });
 
-  it('a fact with no reason on record has no chip, and nobody invents one', () => {
+  it('an everyday fact with no reason on record has no chip, and nobody invents one', () => {
     for (const voice of VOICES) {
       const st = village(3), me = st.playerId, mai = id(st, 'Auntie Mai Xiang');
       st.people[mai].voice = voice;
       const f = oath(st, [mai]);
+      expect(S.isWhyKind(f)).toBe(false);
       expect(S.causeOf(st, f)).toBeNull();
       const told = S.speak(st, me, mai, about(f.id));
       expect(told.followUps.some((s) => isWhy(s))).toBe(false);
@@ -81,6 +86,27 @@ describe('why: a fact carries its reason', () => {
       expect(r.outcome, voice).toBe('nothing');
       expect(said(r), voice).toBe(S.say(voice, 'why_unknown', 0).replace(/\{x\}/g, ''));
       expect(said(r), voice).not.toMatch(HOLE);
+    }
+  });
+
+  it('the town\'s drama always has the chip: with no reason to give, the answer is who to ask', () => {
+    for (const voice of VOICES) {
+      const st = village(3), me = st.playerId, mai = id(st, 'Auntie Mai Xiang'), hu = id(st, 'Madam Hu'), fu = id(st, 'Lin Fu');
+      st.people[mai].voice = voice;
+      // Madam Hu shamed Lin Fu in front of the baker; what lay behind it is on nobody's record.
+      const f = S.addFact(st, { verb: 'humiliated', subject: hu, object: fu, knowers: [mai, hu, fu], instigator: hu });
+      expect(S.isWhyKind(f)).toBe(true);
+      expect(S.causeOf(st, f)).toBeNull();
+      const told = S.speak(st, me, mai, about(f.id));
+      expect(told.followUps[0].label, voice).toBe('Why?');
+      expect(isWhy(told.followUps[0], f.id), voice).toBe(true);
+      const r = S.speak(st, me, mai, told.followUps[0].block);
+      expect(r.outcome, voice).toBe('pointed');
+      expect(said(r), voice).toBe(S.say(voice, 'why_ask_actor', 0, 'Madam Hu'));
+      expect(said(r), voice).not.toMatch(HOLE);
+      // Still nobody invents a reason: the line says where one might be had, and no more.
+      for (let salt = 0; salt < 6; salt++) expect(said(r), voice).not.toBe(S.say(voice, 'why_because', salt, ''));
+      expect(r.newFactIds).toEqual([]);
     }
   });
 
@@ -106,6 +132,32 @@ describe('why: a fact carries its reason', () => {
     const r = S.speak(st, me, mai, why(f.id));
     expect(r.outcome).toBe('nothing');
     expect(said(r)).not.toContain(CAUSE);
+    // The same holds for the town's drama: the chip is for those who believe it happened.
+    const hu = id(st, 'Madam Hu'), fu = id(st, 'Lin Fu');
+    const jibe = S.addFact(st, { verb: 'humiliated', subject: hu, object: fu, knowers: [mai, hu, fu], cause: CAUSE, instigator: hu });
+    expect(S.hasWhy(st, mai, jibe, me)).toBe(true);
+    st.people[mai].disbelieved.add(jibe.id);
+    expect(S.hasWhy(st, mai, jibe, me)).toBe(false);
+    expect(S.speak(st, me, mai, about(jibe.id)).followUps.some((s) => isWhy(s))).toBe(false);
+    const shrug = S.speak(st, me, mai, why(jibe.id));
+    expect(shrug.outcome).toBe('nothing');
+    expect(said(shrug)).not.toContain(CAUSE);
+  });
+
+  it('a believer who does not believe the wrong behind a quarrel sends the asker to whoever started it', () => {
+    const st = village(3), me = st.playerId, mai = id(st, 'Auntie Mai Xiang'), hu = id(st, 'Madam Hu'), fu = id(st, 'Lin Fu');
+    const wrong = S.addFact(st, { verb: 'stole_from', subject: fu, object: hu, knowers: [mai, hu, fu] });
+    const jibe = S.addFact(st, { verb: 'humiliated', subject: hu, object: fu, knowers: [mai, hu, fu], causeId: wrong.id, cause: 'Madam Hu has never been able to stand Lin Fu', instigator: hu });
+    st.people[mai].disbelieved.add(wrong.id);
+    const told = S.speak(st, me, mai, about(jibe.id));
+    expect(told.followUps.some((s) => isWhy(s, jibe.id))).toBe(true);
+    const r = S.speak(st, me, mai, why(jibe.id), { private: true });
+    expect(r.outcome).toBe('pointed');
+    expect(said(r)).toBe(S.say(st.people[mai].voice, 'why_ask_actor', 0, 'Madam Hu'));
+    // Neither the wrong they think a lie nor a motive that is not theirs to give.
+    expect(said(r)).not.toContain('stole');
+    expect(said(r)).not.toContain('stand');
+    expect(S.knows(st, me, wrong.id)).toBe(false);
   });
 
   it('the reason survives a save', () => {
@@ -158,6 +210,29 @@ describe('why: a reason that is another fact', () => {
       expect(S.knows(st, me, crime.id)).toBe(true);
       expect(said(r)).not.toMatch(HOLE);
     }
+  });
+
+  it('the quarrel that comes of a wreck always has the chip, and a bystander still does not name the culprit', () => {
+    const st = village(1), me = st.playerId, mai = id(st, 'Auntie Mai Xiang'), fu = id(st, 'Lin Fu'), tie = id(st, 'Tie Dachui');
+    const crime = S.applyWorldEvent(st, { type: 'place_damaged', actorId: fu, place: 'bakery', witnesses: [mai] })!;
+    // The baker saw who did it and rounded on them in the street; the smith saw that, and not the wreck.
+    const row = S.addFact(st, {
+      verb: 'humiliated', subject: mai, object: fu, knowers: [mai, fu, tie],
+      causeId: crime.id, cause: 'Auntie Mai Xiang would not let a slight from Lin Fu stand', instigator: mai,
+    });
+    expect(S.knows(st, tie, crime.id)).toBe(false);
+    const told = S.speak(st, me, tie, about(row.id));
+    expect(told.followUps.some((s) => isWhy(s, row.id))).toBe(true);
+    const r = S.speak(st, me, tie, why(row.id));
+    expect(r.outcome).toBe('pointed');
+    expect(said(r)).toBe(S.say(st.people[tie].voice, 'why_ask_actor', 0, 'Auntie Mai Xiang'));
+    expect(said(r)).not.toMatch(/wreck|bakery|damage|slight/i);
+    expect(S.knows(st, me, crime.id)).toBe(false);
+    // The baker, who set it going, has the wrong itself to give (or keeps it, as she would any charge).
+    const own = S.speak(st, me, mai, why(row.id), { private: true });
+    expect(['shared', 'answered']).toContain(own.outcome);
+    expect(said(own)).not.toBe(S.say(st.people[mai].voice, 'why_unknown', 0));
+    expect(said(own)).not.toMatch(HOLE);
   });
 
   it('a secret reason is kept like any other secret', () => {

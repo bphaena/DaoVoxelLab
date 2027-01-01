@@ -16,6 +16,7 @@ import { injectStyles } from './styles';
 import { Crosshair } from './Crosshair';
 import { StaminaPips } from './StaminaPips';
 import { Vitals } from './Vitals';
+import { LockReticle } from './LockReticle';
 import { Hotbar } from './Hotbar';
 import { ControlsHint, RepairPlate, Speedometer } from './Readouts';
 import { Toasts } from './Toasts';
@@ -24,6 +25,8 @@ import { ScreenFx } from './ScreenFx';
 import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
 import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
+import { InventoryPanel } from './Inventory';
+import { TradePanel } from './Trade';
 import { ContractTracker, JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 import { BuildingLabels } from './BuildingLabels';
 import { AlarmPointer, Compass } from './Compass';
@@ -50,9 +53,12 @@ export class Hud implements IHud {
   private readonly vilLedger: Ledger;
   private readonly perf: PerfPlate;
   private readonly bubbles: Bubbles;
+  private readonly lock: LockReticle;
   private readonly law: LawPlateView;
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
+  private readonly inventory: InventoryPanel;
+  private readonly trade: TradePanel;
   private readonly compass: Compass;
   private readonly pointer: AlarmPointer;
   /** Public extra: the floating building names (B toggles them; `setLabels` takes any list). */
@@ -71,6 +77,7 @@ export class Hud implements IHud {
     this.fx = new ScreenFx(root, ctx);
     this.numbers = new DamageNumbers(root, ctx);
     this.bubbles = new Bubbles(root, ctx);
+    this.lock = new LockReticle(root, ctx);
     this.pointer = new AlarmPointer(root, ctx);
     // Names over the buildings, from the region's own data (a second town is more list entries).
     this.labels = new BuildingLabels(ctx);
@@ -114,6 +121,8 @@ export class Hud implements IHud {
     this.law = new LawPlateView(hud);
     this.talk = new TalkPanel(hud);
     this.desk = new DeskPanel(hud);
+    this.inventory = new InventoryPanel(hud);
+    this.trade = new TradePanel(hud);
 
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
@@ -141,6 +150,7 @@ export class Hud implements IHud {
     this.root.style.setProperty('--dv-k', String(k));
     this.numbers.setViewport(w, h, k);
     this.bubbles.setViewport(w, h, k);
+    this.lock.setViewport(w, h, k);
     this.pointer.setViewport(w, h, k);
   }
 
@@ -161,6 +171,7 @@ export class Hud implements IHud {
       this.hint.update(step, game);
       this.fx.update(state, this.vitals.isLow);
       this.numbers.update(step);
+      this.lock.update();
       this.overlay.update();
       this.tuner.update(step);
       const vil = ctx.village?.hud;
@@ -179,6 +190,12 @@ export class Hud implements IHud {
           this.law.update(soc, vil.ledgerOpen || soc.mouse || vil.board.open);
           this.talk.update(soc);
           this.desk.update(soc);
+        }
+        const gear = ctx.village?.gear;
+        if (gear) {
+          this.root.classList.toggle('is-gear', gear.inventory.open || gear.counter.open);
+          this.inventory.update(gear);
+          this.trade.update(gear);
         }
         this.perf.update(step, vil.perf, game.perfMode);
         const modal = vil.board.open || !!soc?.mouse;

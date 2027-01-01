@@ -200,7 +200,8 @@ const RECULL_STEP = 4;
 
 export class PropRenderer {
   readonly group = new THREE.Group();
-  private readonly material: THREE.MeshLambertMaterial;
+  /** The one prop material (day / night, seams, lantern light). `DynamicProps` draws loose props in flight with it. */
+  readonly material: THREE.MeshLambertMaterial;
   private readonly uniforms: PropUniforms;
   private readonly time = { value: 0 };
   private readonly batches = new Map<string, Batch>();

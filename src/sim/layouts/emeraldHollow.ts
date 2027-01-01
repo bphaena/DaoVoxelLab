@@ -159,6 +159,24 @@ export const EMERALD_CARAVAN_YARD: BuildingSite = {
   z: 218,
 };
 
+/**
+ * Where Emerald Hollow's market stands: a `market_stall_row` (7 x 11, turned so its counters face
+ * east, as Redstone Gorge's face west) on the open grass beside the Central Plaza's south-west
+ * corner, between the Plum Blossom Teahouse and the Spirit Stream, fronting the West Plaza Road.
+ * Clear of every layout rect, plot, lane and tree; `tests/market.test.ts` checks the generated
+ * ground (level grass, nothing standing on it, the teahouse wall 3 cells north, the stream 2 south).
+ * It is in the layout's `extras` so the sim has a Market counter there; the voxel layer does not
+ * stamp Emerald Hollow's extras yet.
+ */
+export const EMERALD_MARKET: BuildingSite = {
+  name: 'Hollow Market Stalls',
+  prefab: { id: 'market_stall_row', rot: 3 },
+  rect: { x0: 93, z0: 146, x1: 99, z1: 156 },
+  door: 'E',
+  x: 102,
+  z: 151,
+};
+
 let cached: VillageLayout | null = null;
 
 /** Emerald Hollow. Deterministic; safe to share (treat as read-only). */
@@ -175,7 +193,7 @@ export function emeraldHollowLayout(): VillageLayout {
       caveMouth: EMERALD_CAVE_MOUTH,
       raidTargets: EMERALD_RAID_TARGETS.slice(),
       caravanYard: EMERALD_CARAVAN_YARD,
-      extras: [],
+      extras: [EMERALD_MARKET],
     };
   }
   return cached;

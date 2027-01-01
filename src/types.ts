@@ -14,8 +14,15 @@ import type { EventBus } from './core/Events';
 import type { RegionManifest } from './voxel/RegionGenerator';
 import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
+import type { GearHud } from './gearTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
+import type { Weight } from './combat/impact';
+import type { Durability } from './voxel/Durability';
+import type { DoorField } from './voxel/doors/field';
+import type { StampLog, VoxelSaveData, WorldFingerprint } from './voxel/VoxelSave';
+import type { LooseProps } from './voxel/props/loose';
+import type { ChipResult } from './voxel/blast';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -47,10 +54,10 @@ export function flatRight(yaw: number, out: Vector3): Vector3 {
 // ============================================================================
 
 export const HOTBAR_SLOTS = [
-  { key: '1', name: 'Sword & Qi Shield', short: 'Sword', hint: 'LMB slash · RMB shield' },
+  { key: '1', name: 'Weapon & Qi Shield', short: 'Weapon', hint: 'LMB strike · hold for a Heavy · 1 again to change weapon · X kick · RMB shield' },
   { key: '2', name: 'Qi Grappling Hook', short: 'Grapple', hint: 'LMB / E fire · Space cancel' },
   { key: '3', name: 'Flying Sword', short: 'Fly', hint: 'LMB / F toggle · Shift boost' },
-  { key: '4', name: 'Qi Rocket', short: 'Rocket', hint: 'LMB fire · aim down to rocket-jump' },
+  { key: '4', name: 'Qi Launcher', short: 'Launcher', hint: 'LMB fire · aim down to rocket-jump' },
   { key: '5', name: 'Repair Hammer', short: 'Hammer', hint: 'LMB / R repair ghost voxels' },
 ] as const;
 
@@ -94,6 +101,14 @@ export interface GameState {
   skills: { unlocked: boolean[]; cooldown: number[] };
   /** Seconds of hit-stop left: the main loop crawls while this is > 0. (combat) */
   hitStop: number;
+  /** What the fighter has in hand, for the hotbar's first slot ("Fists", a weapon's name). (combat) */
+  handWeapon: string;
+  /** The launcher on the fourth slot, or '' with none equipped. (combat) */
+  handLauncher: string;
+  /** Seconds since the player last started a melee swing (99 when idle): foes read it to raise a block. (combat) */
+  swingAge: number;
+  /** The target the camera is locked on, or null. (combat) */
+  lockTarget: CombatTarget | null;
 }
 
 // ============================================================================
@@ -272,10 +287,38 @@ export interface IVoxelSystem {
   setNight(night: boolean): void;
   toggleDayNight(): void;
   /**
-   * Explosion helper used by rockets/fireballs: carve a crater, record prefab damage,
-   * spawn debris + dust/embers + flash. Returns the removed voxels.
+   * Explosion helper used by rockets/fireballs: damage the blocks in a sphere, carve those
+   * that break, record prefab damage, spawn debris + dust/embers + flash. Returns the removed
+   * voxels. `opts.power` is the source's `BLOCK_POWER` (default 200: breaches Medium blocks).
    */
-  explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[];
+  explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number; power?: number }): VoxelRecord[];
+  /**
+   * What is left of every damaged block (see `src/voxel/Durability.ts`). Data tier: it outlives
+   * mesh streaming, and only a repair, a reset or the voxel itself changing removes an entry.
+   */
+  readonly durability: Durability;
+  /** Every hinged door and how far each stands open (see `src/voxel/doors/field.ts`). */
+  readonly doors: DoorField;
+  /** The buildings commissioned since generation, in order: whoever stamps one on the sealed world records it here. */
+  readonly stamps: StampLog;
+  /** The voxel half of a save file: what differs from the generated world (see `src/voxel/VoxelSave.ts`). */
+  exportSave(): VoxelSaveData;
+  /** Why this voxel save cannot be loaded here, or null. */
+  checkSave(data: unknown): string | null;
+  /**
+   * Make the world what the file says. `onReset` listeners are not told: the caller replaces the
+   * sims too. Run `checkSave` first.
+   */
+  importSave(data: VoxelSaveData): void;
+  /** Which generated world this is (a save from another is refused). */
+  fingerprint(): WorldFingerprint;
+  /** Loose props in motion: the stools, tables, crates and barrels a kick or a blast sends flying. Pure (no three.js). */
+  readonly loose: LooseProps;
+  /**
+   * One melee blow of `power` (a `BLOCK_POWER` melee entry) on the voxel at integer coordinates.
+   * Says what happened so the caller can spark; a block that breaks drops a few debris cubes.
+   */
+  chip(x: number, y: number, z: number, power: number): ChipResult;
   /** Force all pending chunk remeshes to finish now (screenshots / tests). */
   flushMeshes(): void;
   /**
@@ -301,8 +344,20 @@ export interface AimRay {
   direction: Vector3;
 }
 
+/** The avatar's joints and own clothes, for whoever dresses it (the wardrobe's worn looks). */
+export interface PlayerWardrobeSeam {
+  /** Pivots at the neck, waist, shoulders and hips, and the feet-space body that carries them. */
+  readonly hinges: { head: Object3D; waist: Object3D; armL: Object3D; armR: Object3D; legL: Object3D; legR: Object3D; lift: Object3D };
+  /** Objects hung on the hinges: the avatar hides them with itself when the camera closes in. */
+  readonly worn: Object3D[];
+  /** Which of the avatar's own parts a worn look stands in for. */
+  dress(on: { hat: boolean; back: boolean; robe: boolean }): void;
+}
+
 export interface IPlayer {
   readonly state: PlayerState;
+  /** Where worn looks are hung (cosmetic). */
+  readonly wardrobe?: PlayerWardrobeSeam;
   /**
    * Root visual object of the player avatar. Contract: its position is the feet position
    * and its ONLY rotation is rotation.y = body facing yaw (avatar faces local -Z). Banking /
@@ -330,6 +385,8 @@ export interface IPlayer {
   setLook(yaw: number, pitch: number): void;
   /** Turn the body to the look direction for a moment (an attack or cast that is not a mouse button). */
   faceLook(seconds?: number): void;
+  /** Turn the body to a yaw of its own for a moment, whatever the camera looks at (a soft-aimed art). */
+  faceYaw(yaw: number, seconds?: number): void;
   /** Fire the Qi grapple along the aim ray. Returns true if it latched. */
   fireGrapple(): boolean;
   releaseGrapple(): void;
@@ -368,6 +425,14 @@ export interface DamageInfo {
   /** Knockback velocity to add to the victim (voxels / second). */
   impulse?: Vector3;
   source?: DamageSource;
+  /** How heavy the blow is: hit-stop, shake and the victim's reaction (default: from the damage). */
+  weight?: Weight;
+  /** Strain the blow loads onto the victim's guard (default: half the damage). */
+  strain?: number;
+  /** Goes through a block stance (kicks, class Heavies). */
+  unblockable?: boolean;
+  /** Which way the swing travels, -1 .. +1: turns the knock sideways. */
+  side?: number;
 }
 
 /** Anything a slash, skill or projectile can hurt: masters, villagers, guards, monsters. */
@@ -382,6 +447,17 @@ export interface CombatTarget {
    * villager ever goes for them.
    */
   readonly faction?: 'master' | 'villager' | 'monster' | 'caravan';
+  /** Out to hurt the player right now: lock-on picks these before anyone peaceful. */
+  readonly hostile?: boolean;
+  /** What a lock-on plate calls it. */
+  readonly label?: string;
+  /** Health and Strain as the lock-on plate shows them (a gauge-less target has no Strain). */
+  readonly hp?: number;
+  readonly maxHp?: number;
+  readonly strain?: number;
+  readonly maxStrain?: number;
+  /** Body yaw (yaw 0 faces -Z), for a blow in the back. */
+  readonly yaw?: number;
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 
@@ -402,6 +478,8 @@ export interface ProjectileSpec {
   radius: number;
   damage: number;
   craterRadius: number;
+  /** Block power of the blast it carves with (a `BLOCK_POWER` entry's `power`; default: the voxel system's). */
+  blockPower?: number;
   /** Blast reach on impact for shots that carve nothing (default: 1.6 x the crater radius). */
   splashRadius?: number;
   color: number;
@@ -418,6 +496,28 @@ export interface ProjectileSpec {
   onReflect?: () => void;
 }
 
+/** The fighter's weapons by item key ('dao:iron', 'qi_launcher_t2'); null = an empty slot. */
+export interface CombatLoadout {
+  primary: string | null;
+  secondary: string | null;
+  launcher: string | null;
+  hand: 'primary' | 'secondary' | 'fists';
+}
+
+/** How a melee blow at the player lands. */
+export interface StrikeOptions {
+  /** A heavy (crimson) attack: the Qi Shield does not stop it. */
+  unblockable?: boolean;
+  /** Horizontal knock speed. */
+  knock?: number;
+  /** Upward part of the knock (default: 0.45 x the knock). */
+  lift?: number;
+  /** Default: 'medium', or 'heavy' when unblockable. */
+  weight?: Weight;
+  /** Strain loaded onto the player's guard (default: the damage). */
+  strain?: number;
+}
+
 export interface ICombat {
   readonly masters: readonly IMaster[];
   /** Live list of everything that can be hit. */
@@ -428,11 +528,28 @@ export interface ICombat {
   spawnProjectile(spec: ProjectileSpec): unknown;
   /**
    * A melee blow aimed at the player. With the shield up it is blocked (or GOLD-parried inside the
-   * parry window) and no damage lands; otherwise the player takes `damage`. `unblockable` skips the shield.
+   * parry window) and no damage lands: an absorbed blow loads Strain onto the guard instead, and a
+   * full gauge is a Guard Break. Otherwise the player takes `damage`. `unblockable` skips the shield.
    */
-  strikePlayer(damage: number, from: Vector3, opts?: { unblockable?: boolean; knock?: number }): 'hit' | 'block' | 'parry' | 'miss';
-  /** Sword tempering multiplier applied to slash / wave / skill damage. */
-  swordMult: number;
+  strikePlayer(damage: number, from: Vector3, opts?: StrikeOptions): 'hit' | 'block' | 'parry' | 'miss';
+  /** Material multiplier of the weapon in hand (fists 1), applied to its own damage and to the Qi skills. */
+  readonly swordMult: number;
+  /** What the fighter carries and which weapon is out. */
+  readonly loadout: Readonly<CombatLoadout>;
+  /** Change any part of the loadout (the sim's loadout is pushed in through this). */
+  setLoadout(next: Partial<CombatLoadout>): void;
+  /** Draw the next weapon: Primary, Secondary, Fists (the `1` key on the weapon slot). */
+  cycleHand(): void;
+  /** Called when the player changes hand with the `1` key. */
+  onHandChange: ((hand: CombatLoadout['hand']) => void) | null;
+  /** Kick (the `X` key). Returns true if one started. */
+  kick(): boolean;
+  /** Throw the class Heavy of the weapon in hand (hold and release LMB). */
+  heavy(): boolean;
+  /** Toggle lock-on (MMB / `). Returns true if a target is now held. */
+  lockOn(): boolean;
+  /** Move a held lock to the next target right (+1) or left (-1), as the wheel does. */
+  lockCycle(dir: 1 | -1): void;
   /** Stand the dojo's ranged masters down (sparring, lesson panel). */
   setMastersPassive(on: boolean): void;
   /** Cast Qi skill 0 (C Slam) / 1 (V Crescent Wave) / 2 (Q Thunder Palm) as if its key was pressed. */
@@ -578,6 +695,29 @@ export interface VillageHudState {
   perf: VillagePerf | null;
 }
 
+/** Result of a save or load: `reason` is the line to show ('' when the player just closed the file picker). */
+export interface SaveResult {
+  ok: boolean;
+  reason: string;
+}
+
+/**
+ * Save and load. A save is one JSON file the player keeps (`src/save/SaveGame.ts`): the realm's
+ * sims and societies, what differs from the generated world, and where the player stands.
+ */
+export interface ISaveHost {
+  /** Why the game cannot be saved or loaded right now (a spar, a duel, the watch, a raid), or null. */
+  blocked(): string | null;
+  /** The session as a save object (tests, tools). */
+  compose(): unknown;
+  /** Load a save file's text. A refused or failed file leaves the session as it was. */
+  load(text: string): SaveResult;
+  /** Download the session as `daovoxellab-day-N.json`. */
+  exportFile(): SaveResult;
+  /** Ask for a file and load it. */
+  importFile(): Promise<SaveResult>;
+}
+
 export interface IVillageSystem {
   update(dt: number): void;
   /**
@@ -585,9 +725,13 @@ export interface IVillageSystem {
    * wilds a patch around them (no settlement's sim hears of that).
    */
   resetBounds?(): ResetArea;
+  /** Save and load (absent in a build without the realm). */
+  readonly save?: ISaveHost;
   readonly hud: VillageHudState;
   /** The social layer's view models: conversation, speech bubbles, chronicle, the law, the Chief's Desk. */
   readonly society: SocietyHud;
+  /** The Inventory's view model and its commands. */
+  readonly gear?: GearHud;
   /** Debug / screenshot / test handle (sim, runtime, avatars). */
   readonly debug: Record<string, unknown>;
 }

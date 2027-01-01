@@ -42,6 +42,23 @@ export interface Tuning {
   parryWindow: number; // seconds after raising shield that count as a GOLD parry
   parryCooldown: number; // seconds after lowering the shield before a raise can GOLD parry again (anti-mash)
   unlockAllSkills: number; // 0 / 1 sandbox toggle: C / V / Q skills usable without the Dojo Master
+  // --- impact
+  hitStopScale: number; // multiplier on every hit-stop (0 = none)
+  lockHalfLife: number; // seconds for the lock-on camera to close half the gap to its target
+  autoLockAssist: number; // 0..1: how much a Dash art steers and turns the camera at a foe (0 = off)
+  // --- weapons (base damage per class at Wood & Bronze; the jian's is slashDamage)
+  fistDamage: number;
+  daggerDamage: number;
+  daoDamage: number;
+  greatswordDamage: number;
+  spearDamage: number;
+  staffDamage: number;
+  weaponCadenceScale: number; // multiplier on every class's seconds-per-hit
+  weaponReachScale: number; // multiplier on every class's reach
+  heavyChargeTime: number; // seconds LMB must be held for a Heavy
+  kickDamage: number;
+  kickKnock: number;
+  knockScale: number; // multiplier on knockback dealt to and by the player
   hammerRadius: number; // voxels restored around the hit point
   hammerVoxelsPerSwing: number; // max voxels restored per swing
   // --- camera
@@ -84,6 +101,21 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   parryWindow: 0.22,
   parryCooldown: 0.45,
   unlockAllSkills: 0,
+  hitStopScale: 1,
+  lockHalfLife: 0.12,
+  autoLockAssist: 1,
+  fistDamage: 9,
+  daggerDamage: 13,
+  daoDamage: 36,
+  greatswordDamage: 62,
+  spearDamage: 32,
+  staffDamage: 20,
+  weaponCadenceScale: 1,
+  weaponReachScale: 1,
+  heavyChargeTime: 0.35,
+  kickDamage: 14,
+  kickKnock: 11,
+  knockScale: 1,
   hammerRadius: 3.5,
   hammerVoxelsPerSwing: 90,
   fovBase: 78,
@@ -102,7 +134,7 @@ export interface TuningSliderMeta {
   min: number;
   max: number;
   step: number;
-  group: 'Movement' | 'Dash & Stamina' | 'Wall-Run' | 'Grapple' | 'Flying Sword' | 'Rocket & Hammer' | 'Combat' | 'Camera';
+  group: 'Movement' | 'Dash & Stamina' | 'Wall-Run' | 'Grapple' | 'Flying Sword' | 'Rocket & Hammer' | 'Combat' | 'Impact' | 'Lock-on' | 'Weapons' | 'Durability' | 'Camera';
   /** Render as an on / off switch (value 0 or 1) instead of a slider. */
   toggle?: boolean;
 }
@@ -131,6 +163,21 @@ export const TUNING_SLIDERS: readonly TuningSliderMeta[] = [
   { key: 'parryWindow', label: 'Gold-Parry Window (s)', min: 0.05, max: 0.6, step: 0.01, group: 'Combat' },
   { key: 'parryCooldown', label: 'Gold-Parry Re-arm Cooldown (s)', min: 0, max: 1.5, step: 0.05, group: 'Combat' },
   { key: 'unlockAllSkills', label: 'Unlock All Skills (C / V / Q)', min: 0, max: 1, step: 1, group: 'Combat', toggle: true },
+  { key: 'fistDamage', label: 'Fists Damage', min: 1, max: 60, step: 1, group: 'Weapons' },
+  { key: 'daggerDamage', label: 'Twin Daggers Damage', min: 1, max: 80, step: 1, group: 'Weapons' },
+  { key: 'daoDamage', label: 'Dao Damage', min: 5, max: 150, step: 1, group: 'Weapons' },
+  { key: 'greatswordDamage', label: 'Zhanmadao Damage', min: 5, max: 250, step: 1, group: 'Weapons' },
+  { key: 'spearDamage', label: 'Spear Damage', min: 5, max: 150, step: 1, group: 'Weapons' },
+  { key: 'staffDamage', label: 'Staff Damage', min: 5, max: 120, step: 1, group: 'Weapons' },
+  { key: 'weaponCadenceScale', label: 'Seconds per Hit (scale)', min: 0.4, max: 2.5, step: 0.05, group: 'Weapons' },
+  { key: 'weaponReachScale', label: 'Reach (scale)', min: 0.5, max: 2, step: 0.05, group: 'Weapons' },
+  { key: 'heavyChargeTime', label: 'Heavy Charge Time', min: 0.15, max: 1.2, step: 0.01, group: 'Weapons' },
+  { key: 'kickDamage', label: 'Kick Damage', min: 0, max: 80, step: 1, group: 'Weapons' },
+  { key: 'kickKnock', label: 'Kick Knockback', min: 0, max: 30, step: 0.5, group: 'Weapons' },
+  { key: 'hitStopScale', label: 'Hit-Stop Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
+  { key: 'lockHalfLife', label: 'Lock Camera Half-Life', min: 0.02, max: 0.5, step: 0.01, group: 'Lock-on' },
+  { key: 'autoLockAssist', label: 'Dash-Art Auto-Aim', min: 0, max: 1, step: 0.05, group: 'Lock-on' },
+  { key: 'knockScale', label: 'Knockback Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
   { key: 'fovBase', label: 'Field of View', min: 60, max: 100, step: 1, group: 'Camera' },
   { key: 'fovKick', label: 'FOV Kick', min: 0, max: 30, step: 0.5, group: 'Camera' },
   { key: 'viewRadius', label: 'View Distance (chunks)', min: 10, max: 18, step: 1, group: 'Camera' },

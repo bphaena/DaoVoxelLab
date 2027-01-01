@@ -19,8 +19,11 @@ rules: `docs/ROADMAP.md`. Current step plan: `docs/PHASE2_STEP1_PLAN.md`.
   headless resolution; the 6-second unstuck watchdog and role fallbacks stay.
 - **Destructible and repairable.** Everything built registers with `PrefabRegistry` and can be
   hammered back.
-- **Destruction is a tier.** Only the Qi Rocket and the Stone Guardian carve voxels (`CRATER` in
-  `src/combat/combatMath.ts`); sword combos and starter skills carve nothing.
+- **Destruction is power against hardness.** Every source of block damage has a `BLOCK_POWER`
+  entry in `src/combat/combatMath.ts`; every block has a `BLOCK_HARDNESS` tier in
+  `src/voxel/hardness.ts`. Blocks lose durability, crack in three stages and break at zero.
+  Melee chips Light blocks and barely marks Medium ones; it never touches earth, Heavy or
+  Warded blocks. Only launchers and the Stone Guardian breach Medium and above.
 - **Scale.** 1 voxel = 1 unit; a cultivator is 1.8 tall; micro-props use 0.25 cells; entity
   sculpts use 1/16 cells.
 - **Glow budget.** Lantern/glow voxels stay within the worldgen test's bounds; halos are capped.

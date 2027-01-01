@@ -1,12 +1,14 @@
 /** What the realm Ledger shows: every town's books, the trade between them, and the world audit. */
 import { clockString, dayOf, minuteOfDay } from '../clock';
 import { GOODS, cloneStock, emptyStock } from '../goods';
+import { isItemKey, itemName } from '../items';
 import type { Stock } from '../types';
 import type { WorldCore } from './core';
 import { playerIsChief, wageReserve } from './core';
 import { gateTariff, lotsOf } from './caravan';
 import { contractSite } from './contracts';
 import { campById, caravanById, worldAudit } from './ledger';
+import { cloneLoadout } from './loadout';
 import { endS, otherEnd, roadsOf } from './road';
 import { campJurisdiction } from './threats';
 import type {
@@ -93,6 +95,7 @@ export function realmSnapshot(core: WorldCore): RealmSnapshot {
         earned: rec.total.earned, spent: rec.total.spent,
         tariffs, tariffIncome: rec.total.tariffs,
       },
+      shelf: rec.shelf.slice(),
     });
   }
   const goodsLines: RealmSnapshot['audit']['goodsLines'] = [];
@@ -147,6 +150,7 @@ export function realmSnapshot(core: WorldCore): RealmSnapshot {
       settlement: S.player.settlement, name: S.settlements[S.player.settlement].name, pack: cloneStock(S.player.pack),
       chiefOf, accepted: S.contracts.filter((k) => k.state === 'accepted').map((k) => k.id),
     },
+    loadout: cloneLoadout(S.player.loadout),
     audit: {
       w0: audit.w0,
       coinTotal: audit.coinTotal,
@@ -154,7 +158,9 @@ export function realmSnapshot(core: WorldCore): RealmSnapshot {
       coinOk,
       goodsLines,
       goodsOk,
+      itemLines: audit.items.map((r) => ({ ...r, name: isItemKey(r.key) ? itemName(r.key) : String(r.key) })),
+      itemsOk: audit.itemsOk,
     },
-    balanced: audit.balanced && coinOk,
+    balanced: audit.balanced && coinOk && audit.itemsOk,
   };
 }

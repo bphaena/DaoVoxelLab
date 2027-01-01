@@ -11,11 +11,18 @@
  *   goods:  per good, sum over towns of (tradeOut - tradeIn) === cargo + stashes + player pack
  *
  * together with every town's own two (`coinTotal === coinExpected + coinNet`, `auditGoods` zero).
+ *
+ * Weapons and launchers are counted one by one (`world/loadout.ts` holds their only doors):
+ *
+ *   items:  per item key, items.minted === the player's bag and slots + every forge shelf
  */
 import { GOODS, anyNegative, auditGoods, coinTotal, emptyStock } from '../goods';
+import { ITEM_KEYS } from '../items';
+import type { ItemKey } from '../items';
 import type { Good, Purse, Stock } from '../types';
 import type { WorldCore } from './core';
-import type { Camp, Caravan, CoinBucket, GoodsBucket, SettlementId, WorldAudit } from './types';
+import { heldItems } from './loadout';
+import type { Camp, Caravan, CoinBucket, GoodsBucket, SettlementId, WorldAudit, WorldState } from './types';
 
 function whole(n: number): number {
   return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
@@ -183,6 +190,9 @@ export function worldAudit(core: WorldCore): WorldAudit {
     if (drift[k] !== 0) goodsOk = false;
   }
   const coinDrift = net + purses + S.escrow + stashes;
+  const items = auditItems(S);
+  let itemsOk = true;
+  for (let i = 0; i < items.length; i++) if (!items[i].ok) itemsOk = false;
   return {
     w0,
     coinTotal: towns + purses + S.escrow + stashes,
@@ -191,9 +201,41 @@ export function worldAudit(core: WorldCore): WorldAudit {
     goodsDrift: drift,
     goods: { out, cargo, stashes: stash, pack },
     local,
+    items,
+    itemsOk,
     negative,
-    balanced: coinDrift === 0 && goodsOk && localOk && !negative,
+    balanced: coinDrift === 0 && goodsOk && localOk && itemsOk && !negative,
   };
+}
+
+/**
+ * The third identity: for every item key, `minted === held + shelved`. An item on a shelf or in a
+ * slot that is not a known key, or a key the books hold no count for, is a failed row of its own.
+ */
+function auditItems(S: WorldState): WorldAudit['items'] {
+  const held = new Map<string, number>(), shelved = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string): void => void m.set(k, (m.get(k) ?? 0) + 1);
+  const H = heldItems(S.player.loadout);
+  for (let i = 0; i < H.length; i++) bump(held, H[i]);
+  for (let s = 0; s < S.settlements.length; s++) {
+    const shelf = S.settlements[s].shelf;
+    for (let i = 0; i < shelf.length; i++) bump(shelved, shelf[i]);
+  }
+  const rows: WorldAudit['items'] = [];
+  for (let i = 0; i < ITEM_KEYS.length; i++) {
+    const key = ITEM_KEYS[i];
+    const minted = S.items.minted[key], h = held.get(key) ?? 0, sh = shelved.get(key) ?? 0;
+    held.delete(key);
+    shelved.delete(key);
+    if (minted === 0 && h === 0 && sh === 0) continue;
+    rows.push({ key, minted, held: h, shelved: sh, ok: Number.isInteger(minted) && minted >= 0 && minted === h + sh });
+  }
+  // Whatever is left is not an item key at all.
+  const strays = Array.from(new Set([...held.keys(), ...shelved.keys()])).sort();
+  for (let i = 0; i < strays.length; i++) {
+    rows.push({ key: strays[i] as ItemKey, minted: 0, held: held.get(strays[i]) ?? 0, shelved: shelved.get(strays[i]) ?? 0, ok: false });
+  }
+  return rows;
 }
 
 function addInto(into: Stock, from: Stock): void {

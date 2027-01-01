@@ -49,6 +49,10 @@ function boot(): void {
     perfMode: params.has('perf'),
     skills: { unlocked: [false, false, false], cooldown: [0, 0, 0] },
     hitStop: 0,
+    handWeapon: 'Jian',
+    handLauncher: 'Qi Launcher',
+    lockTarget: null,
+    swingAge: 99,
   };
 
   const input = new Input();

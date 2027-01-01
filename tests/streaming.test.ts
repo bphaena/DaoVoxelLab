@@ -5,7 +5,8 @@
  * around the view, in what order they come in, and when they are let go. The second half is the
  * promise that makes streaming safe: voxel data, the prefab tables and the prop field are never
  * discarded, so a crater, a hammer repair and a shattered prop survive "walk away until the
- * place is unloaded and frozen, then come back" bit for bit.
+ * place is unloaded and frozen, then come back" bit for bit. Block durability is data tier too:
+ * the crack overlay draws from it for loaded columns only, inside its instance cap.
  *
  * Both halves run on a world wider than the one the game ships today (768 x 64 x 384).
  */
@@ -18,6 +19,8 @@ import {
   MIN_VIEW_RADIUS, UNLOAD_MARGIN, UNLOAD_RADIUS, VEIL_MARGIN, VIEW_RADIUS, ChunkStreamer, clampViewRadius, columnWithin, curtainEnd,
   curtainStart, veilDistance,
 } from '../src/voxel/ChunkStreamer';
+import { MAX_CRACK_INSTANCES, createCrackPicks, pickCracks } from '../src/voxel/cracks/pick';
+import { Durability } from '../src/voxel/Durability';
 import { LanternGlow } from '../src/voxel/LanternGlow';
 import { LIGHT_WINDOW, createLightVolumeUniforms } from '../src/voxel/LanternLightField';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
@@ -607,6 +610,86 @@ describe('Persistence across mesh streaming on a 768 x 64 x 384 world', () => {
     expect(stateOf(a)).toEqual(stateOf(control));
     for (const p of a.reg.prefabs) expect(a.reg.integrity(p.id)).toBe(1);
   }, SLOW);
+
+  it('crack instances stay inside the cap on a long walk and come back to the same picks', { timeout: 20_000 }, () => {
+    const s = buildSide();
+    const durability = new Durability(s.world);
+    // More cracked blocks at the hall than the overlay can draw: its walls, and the ground around it.
+    for (let z = SITE.z - 30; z < SITE.z + 50; z++)
+      for (let x = SITE.x - 30; x < SITE.x + 50; x++) durability.damage(x, GROUND, z, 2 + ((x * 7 + z * 13) % 4)); // hairlines
+    for (let y = GROUND + 1; y <= GROUND + 7; y++)
+      for (let x = SITE.x; x < SITE.x + 14; x++) {
+        durability.damage(x, y, SITE.z, 100);
+        durability.damage(x, y, SITE.z + 11, 60);
+      }
+    // And a little wear at the far hut, 20 chunks and more to the east.
+    for (let x = SIZE_X - 60; x < SIZE_X - 52; x++) durability.damage(x, GROUND + 3, 100, 60);
+    const total = durability.size;
+    expect(total).toBeGreaterThan(MAX_CRACK_INSTANCES + 2000);
+
+    const streamer = new ChunkStreamer(s.world.chunksX, s.world.chunksZ);
+    const loaded = (cx: number, cz: number): boolean => streamer.isLoaded(cx, cz);
+    const keepHot = (cx: number, cz: number): boolean => streamer.keepHot(cx, cz);
+    s.world.freezeAfterSweeps = 30;
+    s.world.collapseAfterSweeps = 10;
+    const picks = createCrackPicks();
+    const home = { x: SITE.x + 7, y: GROUND + 2.6, z: SITE.z + 6 };
+    const view = { ...home };
+    streamer.update(view.x, view.z);
+    drain(streamer);
+    const snapshot = (): { count: number; cells: number[]; info: number[] } => {
+      const count = pickCracks(s.world, durability, loaded, view, picks);
+      return { count, cells: Array.from(picks.cells.subarray(0, count * 3)), info: Array.from(picks.info.subarray(0, count * 2)) };
+    };
+    const before = snapshot();
+    expect(before.count).toBe(MAX_CRACK_INSTANCES); // the cap bites at home
+    // The stage-3 wall outranks the acres of hairline ground: every exposed cell of it is drawn.
+    let stage3 = 0;
+    for (let i = 0; i < before.count; i++) if (before.info[i * 2] === 3) stage3++;
+    let wall3 = 0;
+    for (let y = GROUND + 1; y <= GROUND + 7; y++) for (let x = SITE.x; x < SITE.x + 14; x++) if (durability.stage(x, y, SITE.z) === 3) wall3++;
+    expect(wall3).toBeGreaterThan(90);
+    expect(stage3).toBe(wall3);
+
+    let peak = 0, least = Infinity, frames = 0;
+    const walk = (tx: number, tz: number, speed: number): void => {
+      for (;;) {
+        const dx = tx - view.x, dz = tz - view.z, d = Math.hypot(dx, dz), step = speed / 60;
+        if (d < step) break;
+        view.x += (dx / d) * step;
+        view.z += (dz / d) * step;
+        streamer.update(view.x, view.z, (dx / d) * speed, (dz / d) * speed);
+        for (let i = 0; i < 3; i++) if (streamer.next() < 0) break;
+        s.world.sweep(keepHot, 1);
+        // The overlay re-picks at most every 100 ms: every sixth frame here.
+        if (++frames % 6 === 0) {
+          const n = pickCracks(s.world, durability, loaded, view, picks);
+          peak = Math.max(peak, n);
+          least = Math.min(least, n);
+        }
+      }
+    };
+    // 20 chunks east and on to the hut: the hall's columns are unloaded, its cracks are not drawn.
+    walk(home.x + 20 * COLUMN_SIZE, home.z, 41.8);
+    walk(SIZE_X - 56, 96, 41.8);
+    drain(streamer);
+    for (let n = 0; n < 300; n++) s.world.sweep(keepHot, 4);
+    expect(streamer.isLoaded(Math.floor(SITE.x / COLUMN_SIZE), Math.floor(SITE.z / COLUMN_SIZE))).toBe(false);
+    expect(peak).toBeLessThanOrEqual(MAX_CRACK_INSTANCES);
+    expect(least).toBe(0); // the empty road between the two
+    expect(snapshot().count).toBe(8); // only the hut's wear is in view out here
+    expect(durability.size).toBe(total); // and not one entry was dropped on the way
+
+    // Back home: the same instances, in the same order, with the same stages and variants.
+    walk(home.x, home.z, 41.8);
+    view.x = home.x;
+    view.z = home.z;
+    streamer.update(view.x, view.z);
+    drain(streamer);
+    expect(snapshot()).toEqual(before);
+    expect(peak).toBeLessThanOrEqual(MAX_CRACK_INSTANCES);
+    expect(durability.size).toBe(total);
+  });
 
   it('the registry announces every change of a prefab\'s missing count, and only those', () => {
     const s = buildSide();

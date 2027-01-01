@@ -9,6 +9,8 @@ import type { DeepPartial, Good, LedgerSnapshot, Purse, SettlementFeatures, SimC
 import type { VillageLayout } from '../layoutTypes';
 import type { CastSpec } from '../villagers';
 import type { VillageSim } from '../index';
+import type { ItemKey } from '../items';
+import type { LoadoutState } from './loadout';
 
 export type SettlementId = number;
 export type RoadId = number;
@@ -445,6 +447,14 @@ export interface SettlementRecord {
   giftDay: number;
   /** Day a raid from its cave last got away with food (0 = never). */
   raidLossDay: number;
+  /** Weapons the town's forge has bought from the player and offers for sale, oldest first. */
+  shelf: ItemKey[];
+}
+
+/** The realm's count of every weapon and launcher that exists (the third identity, `worldAudit`). */
+export interface ItemsState {
+  /** Per key, dense in `ITEM_KEYS` order: how many have been made and not unmade. */
+  minted: Record<ItemKey, number>;
 }
 
 // ---------------------------------------------------------------------------- whole state
@@ -524,7 +534,11 @@ export interface WorldState {
     z: number;
     /** Goods the player is carrying between towns (taken from a cart, not yet sold). */
     pack: Stock;
+    /** Weapons, launcher and looks: they travel with the player. */
+    loadout: LoadoutState;
   };
+  /** How many of each weapon and launcher exist. */
+  items: ItemsState;
   stats: WorldStats;
 }
 
@@ -557,6 +571,12 @@ export interface WorldAudit {
   goods: { out: Stock; cargo: Stock; stashes: Stock; pack: Stock };
   /** Per settlement: its two local identities. */
   local: { id: SettlementId; coinOk: boolean; goodsOk: boolean }[];
+  /**
+   * Per item key that exists anywhere: `minted === held + shelved` when honest (`held` = the
+   * player's bag and equipment slots, `shelved` = every forge shelf).
+   */
+  items: { key: ItemKey; minted: number; held: number; shelved: number; ok: boolean }[];
+  itemsOk: boolean;
   negative: boolean;
   balanced: boolean;
 }
@@ -652,6 +672,8 @@ export interface RealmSettlementRow {
     tariffs: { with: SettlementId; name: string; pct: number; embargo: boolean }[];
     tariffIncome: number;
   };
+  /** What its forge has on the shelf, oldest first. */
+  shelf: ItemKey[];
 }
 
 export interface RealmCaravanRow {
@@ -763,6 +785,8 @@ export interface RealmSnapshot {
   /** Carts stopped on the road right now. */
   ambushes: { id: number; camp: CampId; campName: string; caravan: CaravanId; caravanName: string; x: number; z: number; live: boolean; harass: boolean; minutesLeft: number }[];
   player: { settlement: SettlementId; name: string; pack: Stock; chiefOf?: SettlementId[]; accepted?: number[] };
+  /** A copy of the player's loadout: bag, equipment slots, the hand and the looks. */
+  loadout: LoadoutState;
   /** The realm's books, as the Ledger prints them. */
   audit: {
     w0: number;
@@ -771,6 +795,9 @@ export interface RealmSnapshot {
     coinOk: boolean;
     goodsLines: { good: Good; out: number; held: number; ok: boolean }[];
     goodsOk: boolean;
+    /** Weapons and launchers: made, in the player's hands, on forge shelves. */
+    itemLines: { key: ItemKey; name: string; minted: number; held: number; shelved: number; ok: boolean }[];
+    itemsOk: boolean;
   };
   balanced: boolean;
 }

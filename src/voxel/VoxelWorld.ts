@@ -675,6 +675,96 @@ export class VoxelWorld {
     return changed;
   }
 
+  // ---------------------------------------------------------------- saved edits
+
+  /**
+   * FNV-1a over the sealed world as it is stored (one id per uniform chunk, the run-length
+   * bytes of the rest). Two builds that generate the same world give the same number; it costs
+   * the size of the pristine store, not of the world.
+   */
+  pristineHash(): number {
+    if (!this.pristine) throw new Error('VoxelWorld.pristineHash: seal() the world first');
+    let h = 0x811c9dc5;
+    for (let ck = 0; ck < this.pristine.length; ck++) {
+      const bytes = this.pristine[ck];
+      if (bytes === null) h = Math.imul(h ^ (256 + this.pristineUniform![ck]), 16777619);
+      else for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /**
+   * Every chunk that differs from the sealed world, run-length coded: `[chunkKey, bytes]` in key
+   * order. An untouched world yields nothing. O(edited chunks): for saves, not per frame.
+   */
+  exportEdits(): [number, Uint8Array][] {
+    if (!this.pristine) throw new Error('VoxelWorld.exportEdits: seal() the world first');
+    const out: [number, Uint8Array][] = [];
+    const want = this.scratchB;
+    for (let ck = 0; ck < this.edited.length; ck++) {
+      if (this.edited[ck] === 0) continue;
+      const bytes = this.pristine[ck];
+      let target: Uint8Array;
+      if (bytes === null) target = uniformVoxels(this.pristineUniform![ck]);
+      else {
+        decodeChunk(bytes, want);
+        target = want;
+      }
+      const now = this.peek(ck, this.scratchA);
+      let differs = false;
+      for (let li = 0; li < CHUNK_VOLUME; li++) {
+        if (now[li] !== target[li]) {
+          differs = true;
+          break;
+        }
+      }
+      if (differs) out.push([ck, encodeChunk(now)]);
+    }
+    return out;
+  }
+
+  /**
+   * Lay saved chunks (`exportEdits`) over the world as it is; the caller has put the sealed
+   * world back first. Like `restoreBox` this bypasses change listeners, marks the chunks around
+   * each changed voxel dirty and bumps `revision` once. Throws on a key or a chunk that cannot
+   * belong to this world, before anything is written. Returns the number of voxels changed.
+   */
+  importEdits(edits: readonly (readonly [number, Uint8Array])[]): number {
+    const n = this.chunkCount;
+    const decoded: Uint8Array[] = [];
+    for (const [ck, bytes] of edits) {
+      if (!Number.isInteger(ck) || ck < 0 || ck >= n) throw new Error(`saved chunk ${ck} is outside this world`);
+      const d = new Uint8Array(CHUNK_VOLUME);
+      decodeChunk(bytes, d);
+      decoded.push(d);
+    }
+    this.revision++;
+    let changed = 0;
+    for (let e = 0; e < edits.length; e++) {
+      const ck = edits[e][0], want = decoded[e];
+      const { cx, cy, cz } = this.chunkCoords(ck);
+      const now = this.peek(ck, this.scratchA);
+      let differs = false;
+      for (let li = 0; li < CHUNK_VOLUME; li++) {
+        if (now[li] === want[li]) continue;
+        differs = true;
+        changed++;
+        this.markDirtyAround((cx << 4) | (li & 15), (cy << 4) | (li >> 8), (cz << 4) | ((li >> 4) & 15));
+      }
+      if (!differs) continue;
+      const u = uniformValue(want);
+      if (u >= 0) this.setUniform(ck, u);
+      else {
+        const d = this.state[ck] === DENSE ? this.voxels[ck]! : this.state[ck] === FROZEN ? this.thaw(ck) : this.promote(ck);
+        d.set(want);
+        this.written[ck] = 0;
+      }
+      this.touched[ck] = this.clock;
+      this.edited[ck] = 1;
+    }
+    return changed;
+  }
+
   // ---------------------------------------------------------------- flat snapshots (tests, tools)
 
   /** Every voxel as one flat array, index = `world.index(x, y, z)`. O(world): not for per-frame use. */

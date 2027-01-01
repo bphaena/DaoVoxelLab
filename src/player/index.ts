@@ -23,6 +23,7 @@ import {
   type MoveEventKind, type PlayerHooks,
 } from './PlayerPhysics';
 import { CameraRig } from './CameraRig';
+import { boxFree } from './Collision';
 import { PlayerAvatar } from './PlayerAvatar';
 import { GrappleVisual } from './GrappleVisual';
 import { FlyingSwordVisual } from './FlyingSwordVisual';
@@ -59,6 +60,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
   const feet = new Vector3();
   const up = new Vector3(0, 1, 0);
 
+  let faceYawTo = 0, faceYawFor = 0; // a body yaw of its own (soft-aimed arts), and how long it holds
   let attackFacing = 0; // seconds the body keeps facing the look direction after an attack input
   let wallFxTimer = 0;
   let runDustTimer = 0;
@@ -68,6 +70,46 @@ export function createPlayer(ctx: GameContext): IPlayer {
   const feetPos = () => feet.set(state.position.x, state.position.y + 0.08, state.position.z);
 
   // ------------------------------------------------------------------ movement events
+  // ---- doors: a post-pass after the voxel collision, which knows nothing of them.
+  const before = new Vector3();
+  const doorShift = { x: 0, z: 0 };
+  function doorPass(): void {
+    const doors = ctx.voxel?.doors;
+    if (!doors || doors.doors.length === 0) return;
+    const p = state.position, v = state.velocity, r = state.radius;
+    // A fast step (a dash) must not carry the body through a shut leaf: stop at its face.
+    const mx = p.x - before.x, mz = p.z - before.z, moved = Math.hypot(mx, mz);
+    if (moved > r * 0.5) {
+      const hit = doors.segmentHit(before.x, before.y + state.height * 0.5, before.z, p.x, p.y + state.height * 0.5, p.z);
+      if (hit) {
+        const back = Math.max(0, hit.t * moved - r - 0.02) / moved;
+        p.x = before.x + mx * back;
+        p.z = before.z + mz * back;
+        const along = (v.x * mx + v.z * mz) / (moved * moved);
+        if (along > 0) {
+          v.x -= mx * along;
+          v.z -= mz * along;
+        }
+      }
+    }
+    // Standing in a leaf (it swung into the body, or the body walked into it): slide out, but
+    // never into a wall. Pinned between the two, the leaf passes.
+    if (!doors.resolve(p.x, p.y, p.z, r, state.height, doorShift)) return;
+    const sx = doorShift.x, sz = doorShift.z;
+    const tryMove = (dx: number, dz: number): boolean => {
+      if ((dx === 0 && dz === 0) || !boxFree(ctx.world, p.x + dx, p.y, p.z + dz, r, state.height)) return false;
+      p.x += dx;
+      p.z += dz;
+      const len = Math.hypot(dx, dz), nx = dx / len, nz = dz / len, into = v.x * nx + v.z * nz;
+      if (into < 0) {
+        v.x -= nx * into;
+        v.z -= nz * into;
+      }
+      return true;
+    };
+    if (!tryMove(sx, sz) && !tryMove(sx, 0)) tryMove(0, sz);
+  }
+
   const hooks: PlayerHooks = {
     onEvent(kind: MoveEventKind, value: number): void {
       switch (kind) {
@@ -238,6 +280,9 @@ export function createPlayer(ctx: GameContext): IPlayer {
     state.qi = state.maxQi;
     state.stamina = Math.max(1, Math.round(ctx.tuning.staminaPips));
     state.hurtTimer = 1.2; // brief spawn protection
+    state.strain = 0;
+    state.stagger = 0;
+    state.shieldLock = 0;
     snapVisuals();
     fx().flash(state.centerPosition(v2), QI_CYAN, 3, 0.4);
     fx().shockwave(feetPos(), QI_CYAN, 3, 0.5);
@@ -247,6 +292,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
   const player: IPlayer = {
     state,
     object: avatar.root,
+    wardrobe: avatar,
 
     update(dt: number): void {
       if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;
@@ -271,7 +317,13 @@ export function createPlayer(ctx: GameContext): IPlayer {
       cmd.aimDir = aimDir;
 
       // ---- simulate
-      if (dt > 0) stepPlayer(state, cmd, ctx.world, ctx.tuning, dt, hooks);
+      if (dt > 0) {
+        before.copy(state.position);
+        stepPlayer(state, cmd, ctx.world, ctx.tuning, dt, hooks);
+        doorPass();
+        // A loose prop that lies where the body now stands is shoved aside (it has no collision of its own).
+        ctx.voxel?.loose.nudge(state.position.x, state.position.y, state.position.z, state.radius, state.height);
+      }
 
       // ease out the stair-step visual offset
       motion.visualYOffset = Math.max(-1.3, Math.min(1.3, motion.visualYOffset)) * Math.exp(-16 * dt);
@@ -281,12 +333,14 @@ export function createPlayer(ctx: GameContext): IPlayer {
       rig.update(dt, motion.visualYOffset);
       if (input.mouseDown(0) || input.mouseDown(2)) attackFacing = 0.45;
       else attackFacing = Math.max(0, attackFacing - dt);
+      faceYawFor = Math.max(0, faceYawFor - dt);
       const time = ctx.game.time;
       avatar.update({
         dt, time,
         visualYOffset: motion.visualYOffset,
         fade: rig.avatarFade,
         facingLook: state.shieldActive || attackFacing > 0,
+        facingYaw: faceYawFor > 0 ? faceYawTo : null,
         steering: cmd.moveX !== 0 || cmd.moveY !== 0,
         cameraRoll: rig.roll,
       });
@@ -344,6 +398,12 @@ export function createPlayer(ctx: GameContext): IPlayer {
 
     faceLook(seconds = 0.45): void {
       attackFacing = Math.max(attackFacing, seconds);
+    },
+
+    faceYaw(yaw: number, seconds = 0.3): void {
+      if (!Number.isFinite(yaw)) return;
+      faceYawTo = yaw;
+      faceYawFor = Math.max(faceYawFor, seconds);
     },
 
     setLook(yaw: number, pitch: number): void {

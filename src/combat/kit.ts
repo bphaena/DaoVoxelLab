@@ -11,6 +11,10 @@ export interface CombatKit {
   readonly masters: MasterManager;
   readonly arcs: ArcFx;
   readonly held: HeldItems;
-  /** Sword tempering multiplier (1 / 1.25 / 1.5 / 1.8). */
+  /** The material multiplier of the weapon in hand (1 / 1.25 / 1.5 / 1.8; fists 1): the dojo skills scale by it too. */
   swordMult: number;
+  /** Item key of the weapon in hand ('dao:iron'), or null for fists. */
+  hand: string | null;
+  /** Item key of the equipped launcher, or null with none. */
+  launcher: string | null;
 }

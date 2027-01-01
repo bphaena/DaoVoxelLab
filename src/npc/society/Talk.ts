@@ -55,6 +55,8 @@ export class Talk {
       if (d >= bestD) continue;
       // No talking through a wall: there has to be open air between the two heads.
       if (d > 1.2 && ctx.world.raycast(p.x, p.y + 1.5, p.z, (b.x - p.x) / d, 0, (b.z - p.z) / d, d - 0.5)) continue;
+      // ...nor through a shut door: the door's own prompt speaks then.
+      if (ctx.voxel.doors.segmentHit(p.x, p.y + 1.5, p.z, b.x, p.y + 1.5, b.z)) continue;
       const v = S.villagers[a.vid];
       if (v.koMinutes > 0 || v.action === 'ko') continue;
       bestD = d;
@@ -159,8 +161,6 @@ export class Talk {
     const out: TalkAction[] = [];
     if (vid === deps.jobs.chiefVid) out.push({ id: 'jobs', label: 'Town jobs', detail: 'Take work, collect your pay', enabled: true });
     if (v.role === 'blacksmith') {
-      const t = deps.forge.temperLabel();
-      out.push({ id: 'temper', label: t.label, detail: t.detail, enabled: t.enabled });
       const L = S.player.loot;
       out.push({ id: 'donate', label: 'Donate your pouch', detail: `${L.ore} ore + ${L.shards} shards to ${bridge.town}`, enabled: L.ore + L.shards > 0 });
     }
@@ -245,9 +245,6 @@ export class Talk {
         this.close();
         soc.desk.openDesk();
         return;
-      case 'temper':
-        this.note(deps.forge.temper());
-        break;
       case 'donate':
         this.note(deps.forge.donate());
         break;

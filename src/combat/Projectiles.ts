@@ -51,6 +51,8 @@ export class Projectile {
   radius = 0.3;
   damage = 0;
   craterRadius = 0;
+  /** Block power of its blast; undefined = the voxel system's default. */
+  blockPower: number | undefined = undefined;
   splashRadius = 0;
   color = 0xffffff;
   life = 0;
@@ -233,6 +235,7 @@ export class ProjectileSystem {
     p.radius = o.radius;
     p.damage = o.damage;
     p.craterRadius = o.craterRadius;
+    p.blockPower = o.blockPower;
     p.splashRadius = o.splashRadius ?? 0;
     p.color = o.color;
     p.life = o.life;
@@ -263,7 +266,7 @@ export class ProjectileSystem {
   }
 
   private styleVisual(p: Projectile): void {
-    // The crescent wave brings its own mesh (Slash.ts); it only keeps a soft halo here.
+    // The crescent wave brings its own mesh (Melee.ts); it only keeps a soft halo here.
     const ball = p.kind !== 'wave';
     setQiBallColor(p.core.material, p.color);
     (p.aura.material as THREE.SpriteMaterial).color.setHex(p.color);
@@ -430,6 +433,12 @@ export class ProjectileSystem {
         const hit = world.raycast(this.p0.x, this.p0.y, this.p0.z, this.seg.x, this.seg.y, this.seg.z, segLen);
         if (hit) {
           bestT = clamp01(hit.distance / segLen);
+          what = 0;
+        }
+        // A door leaf stops a bolt and sets off a rocket exactly as a wall does.
+        const leaf = this.ctx.voxel.doors?.segmentHit(this.p0.x, this.p0.y, this.p0.z, this.p1.x, this.p1.y, this.p1.z);
+        if (leaf && leaf.t < bestT) {
+          bestT = leaf.t;
           what = 0;
         }
         if (p.team === 'enemy') {
@@ -648,6 +657,7 @@ export class ProjectileSystem {
     const reflected = p.reflected;
     const splash = p.splashRadius;
     const size = p.radius;
+    const blockPower = p.blockPower;
     const back = this.burstBack.copy(p.velocity);
     if (back.lengthSq() > 1e-8) back.normalize().negate();
     else back.set(0, 1, 0);
@@ -655,7 +665,7 @@ export class ProjectileSystem {
 
     let removed = 0;
     if (radius > 0 && !(midAir && !isRocket)) {
-      removed = ctx.voxel.explode(pt, radius, { color, debrisForce: isRocket ? 15 : 8 }).length;
+      removed = ctx.voxel.explode(pt, radius, { color, debrisForce: isRocket ? 15 : 8, power: blockPower }).length;
     } else {
       // No crater (an air-burst, or a shot below the demolition tier): flash, ring and sparks only.
       ctx.voxel.fx.flash(pt, color, Math.max(1.4, radius * 1.3, size * 1.2), 0.22);

@@ -32,6 +32,7 @@ import type { SettlementManifest } from '../../voxel/RegionGenerator';
 import { DAY, type RectXZ, type SimEvent, type VillageSim } from '../../sim';
 import { createWorldSim, type Settlement, type SettlementId, type WorldEvent, type WorldSim, type WorldSpec } from '../../sim/world';
 import { WorldBridge, type WorldBridgeOptions } from '../../bridge/WorldBridge';
+import { loadRealm, saveRealm, type RealmSaveData } from '../../bridge/realmSave';
 import { PathService } from '../Pathfinder';
 import { MINUTES_PER_SECOND, SPEEDS, VillageRuntime, type RuntimeClock, type RuntimeOptions } from '../VillageRuntime';
 
@@ -45,6 +46,8 @@ export interface RealmOptions {
   spec?: () => WorldSpec;
   /** Box the builders must not fill (the player). */
   avoid?: RuntimeOptions['avoid'];
+  /** Block durability, so a finished repair also mends the prefab's cracks. */
+  durability?: RuntimeOptions['durability'];
   /** Deterministic pathfinding (tests / headless runs). */
   expansionsPerUpdate?: number;
   /** The voxels of a settlement that is not in the generated list (one founded at runtime). */
@@ -170,6 +173,7 @@ export class Realm {
         field: this.field,
         clock: this.clock,
         avoid: this.opts.avoid,
+        durability: this.opts.durability,
         dormant: true,
         embody: (on) => this.world.setEmbodied(id, on),
         ingest: (events: SimEvent[]) => this.wb.ingestTown(id, events),
@@ -341,14 +345,42 @@ export class Realm {
    * bodies (the next `stream` gives them back); the caller restores the voxels.
    */
   reroll(seed: number = this.seed + 1): void {
+    const world = createWorldSim({ seed, spec: this.opts.spec?.() });
+    this.replace(world, new WorldBridge(world, { society: this.opts.society }), seed, 0);
+  }
+
+  // ------------------------------------------------------------------ save and load
+
+  /** The realm as plain data (see `src/bridge/realmSave.ts`). Call it between frames: the event queues are empty then. */
+  save(): RealmSaveData {
+    return saveRealm(this.world, this.wb, { seed: this.seed, acc: this.acc });
+  }
+
+  /**
+   * Become a saved realm. The save is restored in full before anything here is let go, so one
+   * that cannot be restored throws and leaves this realm as it was. Every town loses its bodies
+   * (the next `stream` gives them back where the sims say they are). The caller lays the saved
+   * voxels next and then calls `resyncNodes()`.
+   */
+  load(data: RealmSaveData): void {
+    const next = loadRealm(data, { society: this.opts.society });
+    this.replace(next.world, next.wb, data.host.seed, data.host.acc);
+  }
+
+  /** After a load, once the saved voxels lie: every town draws its crops, trees and veins as its sim has them. */
+  resyncNodes(): void {
+    for (const t of this.towns) t?.runtime.resyncNodes();
+  }
+
+  private replace(world: WorldSim, wb: WorldBridge, seed: number, acc: number): void {
     for (let i = this.live.length - 1; i >= 0; i--) this.onDehydrate?.(this.live[i]);
     this.live.length = 0;
     this.liveIds.length = 0;
     this.seed = seed;
-    this.world = createWorldSim({ seed, spec: this.opts.spec?.() });
-    this.wb = new WorldBridge(this.world, { society: this.opts.society });
+    this.world = world;
+    this.wb = wb;
     this.at = this.world.state.player.settlement;
-    this.acc = 0;
+    this.acc = acc;
     const all = this.world.settlements;
     // A settlement founded in the old realm is not in the new one: its runtime goes with it.
     for (let i = this.towns.length - 1; i >= all.length; i--) this.towns.pop()?.runtime.dispose();

@@ -4,7 +4,7 @@
  * Views only draw: the brains decide, `Monsters.ts` moves.
  */
 import * as THREE from 'three';
-import { glowMaterial, makeGlowSprite, mergeParts, tintedBox, vertexGlowMaterial, vertexLitMaterial } from '../../combat/gfx';
+import { TELL_NORMAL, glowMaterial, makeGlowSprite, mergeParts, tintedBox, vertexGlowMaterial, vertexLitMaterial } from '../../combat/gfx';
 
 export interface ViewState {
   dt: number;
@@ -15,9 +15,11 @@ export interface ViewState {
   squash: number;
   /** 0 = none, else 0..1 wind-up progress. */
   telegraph: number;
-  telegraphKind: 'none' | 'strike' | 'slam' | 'orbs' | 'charge';
+  telegraphKind: 'none' | 'strike' | 'slam' | 'orbs' | 'charge' | 'sweep' | 'boulder' | 'stomp';
   /** Seconds since the last strike landed (attack follow-through), large when idle. */
   sinceStrike: number;
+  /** Guardian: which blow that strike was (its follow-through differs). */
+  struck?: 'slam' | 'sweep' | 'boulder' | 'stomp';
   /** 0..1 white flash from a hit. */
   hitFlash: number;
   exposed: boolean;
@@ -163,7 +165,8 @@ export class GoblinView implements MobView {
     this.arm.position.set(0.4, 1.04, 0);
     this.sack = new THREE.Mesh(SACK, this.mat);
     this.sack.visible = false;
-    this.glint = makeGlowSprite(0xff4a20, 0.9, 0);
+    // White-gold: the cleaver (and the sling stone) can be blocked and parried.
+    this.glint = makeGlowSprite(TELL_NORMAL, 0.9, 0);
     this.glint.position.set(0, -0.4, -0.7);
     this.arm.add(this.glint);
     this.rig.add(torso, eyes, this.legL, this.legR, this.arm, this.sack);
@@ -278,15 +281,46 @@ export class GuardianView implements MobView {
     // Arms: hanging; raised overhead through the slam telegraph; hammered down after.
     let arms = stomp * 0.25;
     let lean = 0;
-    if (s.telegraphKind === 'slam' && s.telegraph > 0) {
+    // The sweep: the right arm is drawn out wide and the trunk wound up behind it, then both whip round.
+    let armR = NaN, spread = 0.08, twist = 0, lift = 0;
+    const struck = s.struck ?? 'slam';
+    if ((s.telegraphKind === 'slam' || s.telegraphKind === 'boulder') && s.telegraph > 0) {
       arms = Math.min(1, s.telegraph * 1.4) * 2.9;
       lean = 0.12 * s.telegraph;
       this.rig.position.x = Math.sin(s.time * 60) * 0.03 * s.telegraph;
+    } else if (s.telegraphKind === 'sweep' && s.telegraph > 0) {
+      const w = Math.min(1, s.telegraph * 1.5);
+      twist = -0.9 * w;
+      armR = 0.5 * w;
+      spread = 0.08 + 1.25 * w;
+      this.rig.position.x = 0;
+    } else if (s.telegraphKind === 'stomp' && s.telegraph > 0) {
+      // One great foot comes up: the whole body rises on the other leg.
+      lift = 0.55 * Math.min(1, s.telegraph * 1.3);
+      lean = 0.1 * s.telegraph;
+      arms = 0.6 * s.telegraph;
+      this.rig.position.x = Math.sin(s.time * 60) * 0.03 * s.telegraph;
     } else {
       this.rig.position.x = 0;
-      if (s.sinceStrike < 0.3) arms = 2.9 - (s.sinceStrike / 0.3) * 3.6;
+      if (struck === 'sweep') {
+        if (s.sinceStrike < 0.28) {
+          const f = s.sinceStrike / 0.28;
+          twist = -0.9 + 2.5 * f;
+          armR = 0.5;
+          spread = 1.33;
+        } else if (s.sinceStrike < 0.7) {
+          const f = (s.sinceStrike - 0.28) / 0.42;
+          twist = 1.6 * (1 - f);
+          armR = 0.5 * (1 - f);
+          spread = 0.08 + 1.25 * (1 - f);
+        }
+      } else if (struck === 'stomp') {
+        if (s.sinceStrike < 0.16) lift = -0.16 * (1 - s.sinceStrike / 0.16);
+      } else if (s.sinceStrike < 0.3) arms = 2.9 - (s.sinceStrike / 0.3) * 3.6;
       else if (s.sinceStrike < 0.8) arms = -0.7 * (1 - (s.sinceStrike - 0.3) / 0.5);
     }
+    this.rig.position.y += lift;
+    this.rig.rotation.y = twist;
     if (s.telegraphKind === 'charge') lean = -0.3 * Math.max(0.3, s.telegraph);
     if (s.charging) {
       lean = -0.5;
@@ -294,9 +328,10 @@ export class GuardianView implements MobView {
     }
     if (s.exposed) lean = -0.42; // slumped forward, core open
     else if (s.stunned) lean = -0.2;
-    this.armL.rotation.x = this.armR.rotation.x = arms;
+    this.armL.rotation.x = arms;
+    this.armR.rotation.x = Number.isNaN(armR) ? arms : armR;
     this.armL.rotation.z = -0.08;
-    this.armR.rotation.z = 0.08;
+    this.armR.rotation.z = spread;
     this.rig.rotation.x = lean;
 
     // Core: calm cyan, molten in phase 2, white-gold and swollen while exposed.

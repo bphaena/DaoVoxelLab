@@ -96,19 +96,22 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse); **Trade** on the doorstep of a town's Inn, Forge or Market stalls, which opens that counter's panel (see [Inventory, Market and Forge](#inventory-market-and-forge)) — otherwise **Qi grappling hook** (quick-cast) |
 | `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods that belong to no delivery), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
 | `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
 | `P` / `K` | While WANTED, beside a guard or inside the town's hall (the Jade Cloud Pavilion, Red Anvil Hall): **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
-| `1`–`5` / scroll | Hotbar |
-| `LMB` | Use the active slot |
-| `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a **GOLD parry** that reflects it. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal Qi-draining block) |
-| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, a shallow crater (taught by the Dojo Master) |
+| `1`–`5` / scroll | Hotbar (the wheel moves a lock-on instead while one is held). Pressing `1` again while the weapon slot is out draws the next weapon: **Primary → Secondary → Fists** |
+| `LMB` | Use the active slot. On the weapon slot: a tap is one hit of the combo (the last hit is the finisher), **hold and release** (0.35 s) throws the weapon's **Heavy** (8 Qi), and a click in the first 0.3 s of a dash throws its **Dash art** (10 Qi) |
+| `MMB` / `` ` `` | **Lock-on**: holds the camera on the target nearest the crosshair (a foe before a bystander; failing that the nearest within 12). The mouse can still glance up to 25° off it, `A` / `D` circle it, and the **wheel** moves the lock to the next target left or right. Press again to let go; it also lets go when the target falls, gets more than 40 away, stays out of sight for 1.5 s, or you mount the flying sword or open a panel |
+| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip). It also bursts a shut door open from the front, sends a loose prop flying and chips Light blocks |
+| `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
+| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
-| `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
+| `I` | **Inventory** — a mouse panel: your six equipment slots (Primary, Secondary, Qi Launcher, Hat, Back, Robe), the 24-slot weapon bag, and what else you carry (Spoils, Pack, Job satchel, coin). **Drag** a weapon onto a slot or **double-click** it to equip it or put it away; click an item to read its numbers. The world keeps running while it is open, and a blow closes it. `I` or `Esc` closes |
+| `T` / `Y` | At a town's forge: open the smith's book to **commission** a weapon, **reforge** one or trade at the **shelf** / while the smith is working, **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
 | `L` | **Ledger** — one **Books** tab per town (stock, coin, trade, wants, repair jobs, and what every villager is doing), **Caravans & Region** (every caravan's cargo, purse and arrival, and the realm's books) and, for the town you are in, **Chronicle & Web**; `←` / `→` switch tabs (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
@@ -119,11 +122,215 @@ Requires Node 20+.
 
 ### Hotbar
 
-1. **Sword** — `LMB` three-hit slash combo, `RMB` Qi Shield
+1. **Weapon** — the weapon in hand (`LMB` combo, hold for its Heavy, `RMB` Qi Shield). Press `1` again to change between your Primary, your Secondary and your Fists
 2. **Qi Grappling Hook** — latch any voxel surface, reel + swing, jump-cancel for huge air
 3. **Flying Sword** — sword-surf flight with banking and a boost trail
-4. **Qi Rocket** — carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet
+4. **Qi Launcher** — the launcher you have equipped; its rocket carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet. What it breaks depends on its power and the block's hardness (see *Breaking things*)
 5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
+
+### Weapons
+
+Six weapon classes and your fists share one combo driver; each has its own reach, arc, rhythm, **Heavy** (hold and
+release `LMB`, 8 Qi) and **Dash art** (click in the first 0.3 s of a dash, 10 Qi). The last hit of a combo is the
+finisher. You start with a Wood & Bronze Jian.
+
+| Weapon | Combo | Reach | Arc | Damage a hit | What it is for | Heavy | Dash art |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Fists** | 4 hits, 0.20 s | 2.4 | 90° | 9 | Always there; the third hit is a kick | Palm Strike | Flying Kick |
+| **Jian** | 3 hits, 0.28 s | 4.8 | 110° | 28 | The all-rounder; its finisher throws a Qi wave | Piercing Thrust | Dash-and-Slash |
+| **Twin Spirit Daggers** | 5 hits, 0.17 s | 3.2 | 100° | 13 | The fastest hands, the shortest reach | Cross Cut (two cuts) | Shadow Step (×1.5 from behind) |
+| **Ring-Guard Dao** | 3 hits, 0.36 s | 4.4 | 130° | 36 | Wide cuts for a crowd | Rising Cleave (launches) | Dash-and-Slash |
+| **Zhanmadao** | 2 hits, 0.62 s | 5.2 | 140° | 62 | Slow, heavy: every hit staggers | Overhead Cleave | none: too heavy to dash with |
+| **Red-Tassel Spear** | 3 hits, 0.40 s | 6.4 | 50° | 32 | The longest reach, the narrowest arc | Sweeping Arc (160°) | Lunge (9 reach) |
+| **Bo Staff** | 4 hits, 0.32 s | 5.4 | 150° | 20 | Loads a guard with Strain faster than any blade | Ground Pound (a ring around you) | Vault Kick |
+
+A weapon's **material** multiplies its damage: Wood & Bronze ×1, Forged Iron ×1.25, Spirit Steel ×1.5,
+Jade & Gold ×1.8 (and adds a little Strain and knockback). Fists take no material.
+
+The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 Strain that a block stance cannot stop.
+
+### Gauges
+
+| Gauge | Where | What it does |
+| --- | --- | --- |
+| **HP** | red bar, bottom left | Health. At zero you wake at the town's spawn. |
+| **Qi** | cyan bar under HP | Fuels the Qi Shield (drains while held), the grapple, the flying sword's boost and the Qi skills. Refills by itself. |
+| **Stamina** | pips above the hotbar | One pip per dash. Refills by itself. |
+| **Strain** | amber bar under Qi, hidden while empty | The one defensive gauge, yours and every armed fighter's (a thin amber line under their health). Hits fill it, absorbed hits fill it faster, and it drains after 1.2 s without being hit. Full is a **Guard Break**: you stagger for 0.9 s (no attack, no shield, slowed) and the shield stays down for 1.5 s; a foe staggers for 1.4 s and takes ×1.5 damage meanwhile. |
+
+### How foes fight
+
+The colour of a wind-up says what is coming.
+
+- **White-gold** is a normal blow: the Qi Shield absorbs it as Strain and a Perfect Parry turns it.
+- **Crimson** is a **heavy**: it goes through the shield and cannot be parried. Dash out, leave the circle or jump
+  the ring.
+- **Guards and bandits** circle you between blows, 3 to 4.5 voxels out, and raise a **block** when you start a swing
+  in reach. From the front (a 120° arc) it stops all but a fifth of the blow; it holds for 1.2 s at most and takes
+  2.5 s to come back. The Kick goes straight through it. After two normal attacks, or at once against a held
+  shield, they throw a heavy (0.8 s wind-up); the 0.9 s it takes them to recover is your opening. A bandit under
+  30 % health backs off once.
+- **Cultists** mark a **Ground Rune** under you: a crimson circle of radius 2.6 that goes off 1.1 s later for 14
+  damage and a toss into the air. It carves nothing, and three burn at once at most. A cultist with a blade within
+  3 voxels of it blinks 6 voxels back, once every 8 s.
+- **The Stone Guardian** has three more attacks. The **arm sweep** is a normal blow (a 270° arc, 5 reach, 18
+  damage): a Perfect Parry staggers the Guardian for a second. Below half health it also **throws a boulder** (a
+  crimson circle of radius 3 shows where it lands; 20 damage, and it breaks blocks like the ground slam) and
+  **stomps**: three rings run outward along the floor for 12 damage each; jump them.
+
+### Breaking things: power against hardness
+
+Every block has a **hardness tier** and every source of block damage a **power**. A block loses durability, shows
+cracks in three stages and breaks when it has none left. What a hit takes off is its power less the tier's armor.
+
+| Tier | Blocks | Durability | Armor | A blade or a boot | Bamboo Fire-Tube (60) | Bronze Qi Cannon (90) | Dragon-Maw Siege Launcher (420) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Earth** | soil, sand, crops, leaves | 20 | 0 | nothing | digs a crater | digs a crater | digs a crater |
+| **Light** | plaster, planks, thatch, paper screens, bamboo, crates, lanterns | 30 | 0 | chips it: 5 jian cuts, 3 kicks | breaks it in one shot | one shot | one shot |
+| **Medium** | stone, cobble, brick, tile, dark timber, roofs, red rock, ore | 120 | 8 | barely marks it (a tenth of the blow) | cracks it; the third shot breaches | the second shot breaches | one shot |
+| **Heavy** | fortress stone, iron | 600 | 40 | nothing | cracks it: thirty shots to breach | cracks it: twelve shots | the second shot breaches |
+| **Warded** | warded wall | 900 | 80 | nothing | nothing: the ward flashes | ninety shots | three shots breach |
+
+- A blast keeps its full power out to 70 % of its radius and fades to 35 % at the edge, so the rim of a crater
+  is cracked rather than gone.
+- **Melee** marks only Light and Medium blocks. A kick (power 12) also shakes the four blocks around the one it
+  lands on at half power; the Qi Shockwave Slam (14) strikes the floor in a ring of two voxels under you: planks and tiles crack, earth does not. Qi
+  waves, bolts, palms and fireballs hurt fighters, not walls.
+- The **Stone Guardian** (power 200) goes through Medium blocks at a blow and wears Heavy ones down.
+- **Cracks are damage**: the Repair Hammer and the town's builders make cracked blocks whole as well as putting
+  missing ones back, and `G` restores them with the rest of the town.
+- The **Siege Yard** beside each town's Dojo is a practice range: four target walls, one per tier (in Emerald
+  Hollow plaster, cobble, fortress stone and a warded wall), each named by its label and mended by the builders.
+
+### Doors
+
+Every doorway in both towns hangs a two-leaf door. They are shut unless somebody is using them.
+
+- **`E`** beside a door opens or closes it (the prompt reads *Open door* / *Close door* and names the building).
+- **Villagers** open a door as they walk up to it and it shuts behind the last one through; nobody is ever
+  locked in or out.
+- A shut door stops you, arrows, bolts and rockets, and you cannot talk to somebody through one.
+- **Kick** (`X`) a door from the front and it bursts inwards: whoever stands within 2.6 voxels behind it takes
+  half a kick (7 damage) and is thrown back. Doors open inwards, so a kick from the inside only rattles it.
+- A blast that reaches a door **shatters** it into its own planks; one that only comes near throws it open.
+  A shattered door is repaired like any furniture, with the Repair Hammer or by the town's builders.
+
+### Loose props
+
+Stools, small tables, crates and barrels are not nailed down. Stools stand at the inn and teahouse tables;
+crates and barrels at the barns, forges, market stalls and caravan yards.
+
+- **Kick** (`X`, or a kicking Dash art) one and it flies: a stool furthest, then a crate, a barrel, a small table.
+- A weapon's **Heavy** breaks a small table or a barrel and throws a stool or a crate. **Three hits** of a weapon
+  break a crate. Fists break none of them.
+- A **blast** that reaches a table, crate or barrel breaks it; a stool breaks only in the inner 70 % of the
+  blast. Whatever it does not break, out to 1.6 times its radius, is thrown outwards.
+- The **Shockwave Slam** throws every loose prop in its ring and breaks none.
+- A thrown prop bounces off walls and floors and lies where it comes to rest; it hurts nobody. Walk into one
+  that lies out of place, or let a villager do it, and it is shoved aside.
+- A prop that is broken or away from its spot counts as damage to its building: the Repair Hammer or the
+  town's builders put it back where it stood.
+
+### Inventory, Market and Forge
+
+**Inventory** (`I`). Three weapon slots (Primary, Secondary, Qi Launcher), three look slots (Hat, Back, Robe) and a
+24-slot weapon bag. You start with a Wood & Bronze Jian, a Bamboo Fire-Tube and the Peasant Linen robe. Whatever is
+in the Primary and Secondary slots is what `1` draws, and the Qi Launcher slot is what hotbar slot 4 fires. Looks
+change nothing but how you look. The panel also lists what else you carry: **Spoils** from the cave (ore, spirit
+shards, Guardian Cores), the **Pack** of trade goods (40 of each good at most) and the **Job satchel**.
+
+**Counters** (`E` on the doorstep). Each town has three, and each opens the same panel: the counter's stock on the
+left, your weapon bag in the middle, what you carry on the right.
+
+| Counter | Sells | Buys from your pack | Also | Hours |
+| --- | --- | --- | --- | --- |
+| **Inn** | bread | grain, bread | A meal: 2 coin, restores 30 health, for the hurt only | always open |
+| **Forge** | ore, iron, tools | ore, iron, wood | Buys cave ore out of your Spoils at its price for ore | always open |
+| **Market** | grain, bread, wood, tools | grain, bread, wood, ore, iron, tools | Sells looks | 06:00 to 20:00 |
+
+- The **bid** is the town's posted price; the **ask** is that plus 25%, rounded up, and never
+  less than 1 coin more. The two towns post different prices, so a pack bought in one can be sold in the other.
+- A town sells only the stock it holds **above its reserve** (the panel's *To spare* column) and pays only out of
+  the treasury coin **above its floor** (1.75 days of wages). Every coin you pay goes to that town's treasury.
+- Lots carried for a delivery contract are not for sale, and a town that has heard of a cart you robbed serves
+  you at no counter until the news goes stale.
+- A **look** is paid for once at a Market and kept for good; put it on from the Inventory's wardrobe row.
+
+| Look | Slot | Fee |
+| --- | --- | --- |
+| Bamboo Conical Hat (Douli) | Hat | 6 |
+| Scholar Topknot Cap | Hat | 12 |
+| Iron Guard Helm | Hat | 12 |
+| Princess Hairpin Crown | Hat | 20 |
+| Small Cloth Pack | Back | 6 |
+| Large Explorer Backpack | Back | 12 |
+| Flying-Sword Scabbard | Back | 12 |
+| Flowing Sect Cloak | Back | 20 |
+| Blacksmith Apron | Robe | 6 |
+| Jade Sect Robes | Robe | 12 |
+| Magistrate Crimson Coat | Robe | 20 |
+| Royal Gold Brocade | Robe | 20 |
+
+**The Forge** (`T` at a forge, or the tabs of its counter). The smith's book has three pages, and every line on
+them is the forge's own quote: what the work needs, what you hand in, what the town supplies and at what price, the
+smith's labour, the total, and the reason when it cannot be done.
+
+- **Commission**: have a weapon made. What you carry goes in first (ore and spirit shards from your Spoils, then
+  ore, iron and wood from your Pack); the town supplies the rest of the ore, iron and wood from its stock above the
+  reserve, at its **ask**. Spirit shards and Guardian Cores are yours alone to bring: no town stocks them. When the
+  store cannot spare what a piece takes, the quote says how much it can; what you carry yourself is worked all the
+  same. The labour is paid to the smith, and the piece lands in your weapon bag. The smith must be at work.
+
+| Piece | Ore | Iron | Wood | Spirit shards | Guardian Cores | Labour | Worth | Made at |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wood & Bronze Jian | 2 | – | 1 | – | – | 4 | 9 | either forge |
+| Forged Iron Jian | – | 3 | 1 | 6 | – | 8 | 30 | either forge |
+| Wood & Bronze Twin Spirit Daggers | 2 | – | 1 | – | – | 4 | 9 | either forge |
+| Forged Iron Twin Spirit Daggers | – | 3 | 1 | 6 | – | 8 | 30 | either forge |
+| Wood & Bronze Ring-Guard Dao | 3 | – | 1 | – | – | 5 | 12 | either forge |
+| Forged Iron Ring-Guard Dao | – | 4 | 1 | 6 | – | 10 | 37 | either forge |
+| Wood & Bronze Zhanmadao | 5 | – | 2 | – | – | 7 | 19 | either forge |
+| Forged Iron Zhanmadao | – | 7 | 2 | 6 | – | 14 | 57 | either forge |
+| Wood & Bronze Red-Tassel Spear | 1 | – | 3 | – | – | 4 | 9 | either forge |
+| Forged Iron Red-Tassel Spear | – | 2 | 3 | 6 | – | 8 | 27 | either forge |
+| Wood & Bronze Bo Staff | – | – | 4 | – | – | 3 | 7 | either forge |
+| Forged Iron Bo Staff | – | 1 | 4 | 6 | – | 7 | 22 | either forge |
+| Bamboo Fire-Tube | – | 4 | 2 | 8 | – | 12 | 42 | either forge |
+| Bronze Qi Cannon | – | 8 | 2 | 20 | 1 | 24 | 116 | either forge |
+| Dragon-Maw Siege Launcher | – | 14 | 4 | 40 | 3 | 40 | 244 | Great Redstone Forge only |
+
+- **Reforge**: take a melee weapon one material step up, where it lies (in a slot or in the bag). You bring the
+  spirit shards and Guardian Cores, the town's iron goes into it at no charge, and the labour is all the coin it
+  costs. Spirit Steel and Jade & Gold are reached only this way. A launcher cannot be reforged.
+
+| Reforge to | Spirit shards | Town iron | Guardian Cores | Labour |
+| --- | --- | --- | --- | --- |
+| Forged Iron | 6 | 3 | – | 6 |
+| Spirit Steel | 14 | 6 | 1 | 12 |
+| Jade & Gold | 30 | 10 | 2 | 20 |
+
+- **Shelf**: the forge buys any weapon you hold for **half its worth** (rounded down, out of the treasury coin
+  above its floor) and puts it on its shelf, where it sells for its **full worth**. A piece's worth is its inputs
+  (ore 2, iron 5, wood 1, a spirit shard 1, a Guardian Core 30) plus the labour; a Spirit Steel piece is worth its
+  Forged Iron worth plus 86, and a Jade & Gold piece 160 more than that. The shelf trades whether or not the smith
+  is in.
+- `Y` at the forge, while the smith is at work, **donates** the ore and spirit shards in your Spoils to the town
+  for Standing.
+
+### Saving and loading
+
+The Inventory (`I`) has two buttons in its footer.
+
+- **Export save** downloads the session as one JSON file, `daovoxellab-day-N.json`. Nothing is sent anywhere
+  and nothing is kept in the browser: the file is the save.
+- **Import save…** asks for such a file and becomes that session: both towns and the road between them, every
+  purse, skill and grudge, what you carry and wear, where you stand, and the world as you left it (craters,
+  cracked blocks, broken furniture, doors ajar, buildings the Chief ordered and how far the builders have got).
+- A file is checked whole before anything is touched. One saved in a **differently generated world**, a damaged
+  one or one from a newer build is refused with the reason, and the running session is left exactly as it was.
+- Neither button works in the middle of a spar, a duel, an arrest or a raid; the refusal says which.
+- Crops, trees and ore veins are redrawn from the town's books on a load, so a half-cut row may look whole or
+  bare again; what the farmers have actually harvested is what was saved.
 
 ### Training masters (in the Dojo courtyard)
 
@@ -283,8 +490,8 @@ One loop, closed end to end: **act → be seen → be talked about → court →
   a secret behind it is guarded like any other secret, and someone who never learned the cause is not offered the
   chip. What you say is heard by whoever
   is standing there, remembered, believed or doubted, and repeated. Lies can be caught. Village business lives in the
-  same panel: the Elder's **Village jobs** board, the blacksmith's **Temper sword** / **Donate your pouch** (the `T` /
-  `Y` quick keys still work), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /
+  same panel: the Elder's **Village jobs** board, the blacksmith's **Donate your pouch** (the `Y` quick key at the forge
+  still works), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /
   **Press a succession vote**.
 - **The village talks without you.** All 17 villagers live in both the economy and the social engine (same names,
   roles, places, wallets, day phases). They chat, gossip, flatter, borrow, court and feud on their own; near enough to
@@ -347,14 +554,15 @@ Scenes and the perf probe are regenerated by `scripts/society-shots.cjs` (`docs/
   a raid starts (three strikes, louder the nearer you are to the target, twice more while the raid lasts), the
   **compass strip** at the top of the screen marks the target in red beside the town's own marker, and an arrow at the
   screen edge points to it with the distance in voxels until it is in view.
-- **Master Shen, the Dojo Master,** stands in the Dojo courtyard. `E` to talk: he will **spar** (break his poise before
-  he lands four touches; it costs you nothing but pride) and he teaches the three Qi skills as your **Combat Level**
+- **Master Shen, the Dojo Master,** stands in the Dojo courtyard. `E` to talk: he will **spar** (fill his **Strain** to break
+  his guard before he lands four touches; it costs you nothing but pride) and he teaches the three Qi skills as your **Combat Level**
   rises — the Slam at once, the Crescent Wave at level 2, the Thunder Palm at level 3. XP comes from sparring, cave
   kills and raid defence. The Feel Tuner's **Unlock All Skills** switch skips the grind for sandbox testing.
 - **Drops and the forge.** Monsters drop voxel pickups — iron ore, spirit shards, the Guardian's Core. Take them to
-  the Iron Crane Forge while Tie Dachui is at work: `T` **tempers** your sword (three tiers, ×1.25 / ×1.5 / ×1.8
-  damage) using your shards and **real iron bars from the village store**, `Y` **donates** your ore and shards to the
-  village for Standing.
+  the Iron Crane Forge while Tie Dachui is at work: `T` opens the smith's book, where your shards, your cores and
+  **real iron bars from the village store** are **reforged** into your weapon (three steps, ×1.25 / ×1.5 / ×1.8
+  damage) or go into a **commission**; `Y` **donates** your ore and shards to the village for Standing. See
+  [Inventory, Market and Forge](#inventory-market-and-forge).
 
 Scenes and the combat perf probe are regenerated by `scripts/combat-shots.cjs` (`docs/screenshots/combat/`). With
 monsters, guards and a live raid in play the whole game step still averages about **0.15 ms** (p95 0.4 ms, worst
@@ -412,7 +620,7 @@ What changed after Playtest Stop #2:
   | Repair Buildings | mend anything damaged with the Repair Hammer (`5` / `R`); collect at the Chief or Board | 1 coin per 30 blocks |
   | Patrol | walk the guard round, gold beacon to gold beacon; collect at the Chief or Board | 5 coin per loop |
 
-  Goods the Chief currently **wants** pay ×1.5. Bread at the Inn costs 2 coin and heals you.
+  Goods the Chief currently **wants** pay ×1.5. A meal at the Inn's counter costs 2 coin and restores 30 health.
 
 The economy lives in `src/sim/` as a pure, deterministic, headless simulation (no Three.js, no DOM, seeded RNG),
 soak-tested for 100 in-game days in well under a second; `src/npc/` embodies it with walking, pathfinding bodies.
@@ -457,7 +665,8 @@ src/
                      Trade Road, the wilds, the caravan yard, Redstone Gorge and the wilderness
                      sites), resource nodes, prefab blueprints +
                      hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles,
-                     props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore)
+                     props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore;
+                     loose props that fly, rest, break and come home)
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
                      collision with step-up, third-person camera, avatar
   combat/            hotbar, slash, Qi shield + parry gate, rocket, hammer, projectiles, Qi skills,

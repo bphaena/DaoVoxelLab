@@ -16,6 +16,7 @@ import type { RealmLink } from './RealmPlayer';
 import { DAY, PLAYER, clockString, dayOf, minuteOfDay, type SimEvent } from '../../sim';
 import type { GameContext, VillageHudState } from '../../types';
 import type { Bubble, SocietyCmd, SocietyHud, Tone } from '../../societyTypes';
+import { mousePanelsOf } from '../../ui/mousePanels';
 import type { Guards } from '../Guards';
 import type { PlayerJobs } from '../PlayerJobs';
 import type { Actor, VillageRuntime } from '../VillageRuntime';
@@ -34,7 +35,7 @@ export interface SocietyDeps {
   jobs: PlayerJobs;
   guards: Guards;
   /** The forge desk, shared with the T / Y quick keys. Each returns the line to show. */
-  forge: { temperLabel(): { label: string; detail: string; enabled: boolean }; temper(): string; donate(): string };
+  forge: { donate(): string };
   /**
    * Realm mode: this town's bridge, kept by the `WorldBridge` (asked for again after a reroll).
    * Left out, the society makes its own (the standalone village).
@@ -702,12 +703,11 @@ export class Society {
 
   /** A mouse panel opened or closed: free or re-capture the pointer. */
   setMouse(): void {
-    const on = this.talk.open || this.desk.open;
-    if (on === this.hud.mouse) return;
-    this.hud.mouse = on;
-    this.ctx.game.mousePanel = on;
-    if (on) this.ctx.input.exitLock();
-    else this.ctx.input.requestLock();
+    // Through the shared arbiter: the Inventory, a counter or the Forge may hold the pointer too.
+    const panels = mousePanelsOf(this.ctx);
+    panels.set('talk', this.talk.open);
+    panels.set('desk', this.desk.open);
+    this.hud.mouse = panels.any;
   }
 
   // ------------------------------------------------------------------ frame

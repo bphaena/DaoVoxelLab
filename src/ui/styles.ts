@@ -7,6 +7,8 @@
  */
 
 /** Width of the Feel Tuner drawer in CSS px (also used to shift right-anchored HUD plates). */
+import { GEAR_CSS } from './gearStyles';
+
 export const TUNER_WIDTH = 380;
 
 const CSS = /* css */ `
@@ -116,6 +118,11 @@ const CSS = /* css */ `
 .dv-qi .dv-bar-fill{background:linear-gradient(90deg,#39c9c0,#6ff2e0)}
 .dv-qi.is-shield{border-color:var(--gold)}
 .dv-qi.is-shield .dv-bar-fill{background:linear-gradient(90deg,#e2b04a,#ffd36b)}
+.dv-strain{height:5px}
+.dv-strain .dv-bar-fill{background:linear-gradient(90deg,#c98a2c,#ffb24a 70%,#ff7a5a)}
+.dv-strain.is-broken{border-color:#ff7a5a}
+.dv-strain.is-broken .dv-bar-fill{background:#ff7a5a}
+.dv-strain-part.is-off{display:none}
 .dv-vital-num{font-size:13px;font-weight:700;text-align:right;line-height:1}
 .dv-vital-num.qi{font-size:10px;color:var(--qi);font-weight:600}
 
@@ -136,7 +143,7 @@ const CSS = /* css */ `
   transition:transform .12s cubic-bezier(.2,.9,.3,1.4),border-color .12s,color .12s,background-color .12s;overflow:hidden}
 .dv-slot-key{position:absolute;left:4px;top:2px;font-size:10px;font-weight:800;color:var(--dim)}
 .dv-slot-ico{position:absolute;left:13px;top:8px;width:22px;height:22px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.8))}
-.dv-slot-name{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-size:8px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.dv-slot-name{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-size:8px;font-weight:700;letter-spacing:.03em;white-space:nowrap;text-transform:uppercase}
 .dv-slot-cd{position:absolute;inset:0;--cd:0;opacity:0;
   background:conic-gradient(from 0deg,rgba(0,0,0,0) calc((1 - var(--cd)) * 360deg),rgba(0,0,0,.72) 0)}
 .dv-slot.is-cd .dv-slot-cd{opacity:1}
@@ -378,6 +385,17 @@ const CSS = /* css */ `
 .dv-ledger-panel{background:rgba(10,12,18,.985)}
 
 /* ------------------------------------------------------------------ society: bubbles, law, talk, chronicle, desk */
+.dv-lock{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none}
+.dv-lock-ring{position:absolute;left:-26px;top:-26px;width:52px;height:52px;box-sizing:border-box;border:2px solid #ffd76a;border-radius:50%;box-shadow:0 0 10px rgba(255,200,80,.55),inset 0 0 8px rgba(255,200,80,.35);animation:dv-lock-turn 2.4s linear infinite;border-left-color:transparent;border-right-color:transparent}
+.dv-lock-ring::after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff3c4;box-shadow:0 0 6px #ffd76a}
+@keyframes dv-lock-turn{to{transform:rotate(360deg)}}
+.dv-lock-plate{position:absolute;left:-48px;bottom:36px;width:96px;display:flex;flex-direction:column;align-items:stretch;gap:2px}
+.dv-lock-plate b{font:700 10px/1.1 var(--dv-font,system-ui);letter-spacing:.08em;text-transform:uppercase;text-align:center;color:#fff3c4;text-shadow:0 1px 2px #000,0 0 4px #000;white-space:nowrap}
+.dv-lock-bar{display:block;height:4px;border-radius:2px;background:rgba(10,8,6,.7);border:1px solid rgba(255,255,255,.18);overflow:hidden}
+.dv-lock-bar u{display:block;height:100%;text-decoration:none}
+.dv-lock-bar.is-hp u{background:linear-gradient(90deg,#d8452f,#ff7a5a)}
+.dv-lock-bar.is-strain{height:3px}
+.dv-lock-bar.is-strain u{background:linear-gradient(90deg,#c98a2c,#ffb24a)}
 .dv-bubbles{position:absolute;inset:0;pointer-events:none;transition:opacity .12s}
 body.is-talking .dv-bubbles{opacity:0}
 .dv-bubble{position:absolute;left:0;top:0;visibility:hidden;max-width:250px;padding:5px 9px 6px;border-radius:9px;background:rgba(250,246,236,.95);color:#1b1710;
@@ -579,6 +597,6 @@ export function injectStyles(): void {
   injected = true;
   const style = document.createElement('style');
   style.id = 'dv-hud-styles';
-  style.textContent = CSS;
+  style.textContent = CSS + GEAR_CSS;
   document.head.appendChild(style);
 }

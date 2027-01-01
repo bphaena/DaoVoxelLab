@@ -3,8 +3,9 @@
  * village treasury — coins are never minted: `treasury + wallets + player.coin` stays constant.
  */
 import type { Good, Loot, PlayerEconomy, PlayerJob, PlayerWorkKind, SimConfig, SimCore, Stock } from './types';
-import { dayOf } from './clock';
-import { consume, emptyStock, harvestYieldOf, produce } from './goods';
+import { dayOf, phaseOf } from './clock';
+import { tradeAvailable } from './external';
+import { consume, emptyStock, harvestYieldOf, produce, reserveOf } from './goods';
 import { isWanted } from './needs';
 import { woodYield } from './nodes';
 
@@ -342,38 +343,136 @@ export function temperQuote(sim: SimCore): TemperQuote {
 }
 
 /**
- * Temper the sword one tier. The shards and cores are the player's; the iron is REAL village
- * stock, pulled from the forge and then the barn and consumed in the books.
+ * Pay what reaching temper `tier` (1..3) costs, with no questions asked: the caller has checked
+ * that the pouch holds the shards and cores and the village the iron (`temperQuote`, or the
+ * realm's `quoteReforge`). The shards and cores are the player's; the iron is REAL village stock,
+ * pulled from the forge and then the barn and consumed in the books. False for a tier that does
+ * not exist (nothing is taken).
  */
-export function playerTemper(sim: SimCore): TemperQuote {
+export function payTemper(sim: SimCore, tier: number): boolean {
   const S = sim.state, P = S.player;
-  const q = temperQuote(sim);
-  if (!q.ok) return q;
-  P.loot.shards -= q.shards;
-  P.loot.cores -= q.cores;
-  let need = q.iron;
+  const cost = sim.config.temper[tier - 1];
+  if (!cost) return false;
+  P.loot.shards -= cost.shards;
+  P.loot.cores -= cost.cores;
+  let need = cost.iron;
   const forge = S.places.forge.bin, barn = S.places.barn.bin;
   const a = Math.min(need, forge.iron);
   forge.iron -= a;
   need -= a;
   barn.iron -= need;
-  consume(S, 'iron', q.iron);
-  P.swordTier = q.tier;
+  consume(S, 'iron', cost.iron);
+  return true;
+}
+
+/** Temper the sword one tier (`payTemper` for the next one). */
+export function playerTemper(sim: SimCore): TemperQuote {
+  const q = temperQuote(sim);
+  if (!q.ok) return q;
+  payTemper(sim, q.tier);
+  sim.state.player.swordTier = q.tier;
   sim.emit({ type: 'stockChanged' });
   return q;
 }
 
+// ---------------------------------------------------------------------------- the forge's commissions
+
+const wholeOf = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0);
+
+/** The town's smith and whether he is at his anvil: on shift, in his working hours, not knocked out. */
+export function smithAtWork(sim: SimCore): { id: number; name: string; working: boolean } | null {
+  const S = sim.state;
+  for (let i = 0; i < S.villagers.length; i++) {
+    const v = S.villagers[i];
+    if (v.role !== 'blacksmith') continue;
+    return { id: v.id, name: v.name, working: v.koMinutes === 0 && phaseOf(sim.config, v.shift, S.minute) === 'work' };
+  }
+  return null;
+}
+
+/**
+ * What the town can put into a piece of work at its own forge: what lies in the forge bin, plus
+ * what it could sell (`tradeAvailable`: banked surplus and barn stock above the reserve).
+ */
+export function forgeSpare(sim: SimCore, good: Good): number {
+  return Math.max(0, sim.state.places.forge.bin[good]) + tradeAvailable(sim, good);
+}
+
+/**
+ * Carry goods up to the forge bin for a commission. Goods only change shelf inside the town, so
+ * the books are untouched. `own` = goods the customer has just handed in at the barn: they go up
+ * whatever the reserve says. Otherwise the town's own stock, banked surplus first and then the
+ * barn, and never below the reserve (`tradeAvailable`). Returns what went up.
+ */
+export function stockForge(sim: SimCore, good: Good, qty: number, own = false): number {
+  const S = sim.state, barn = S.places.barn.bin, forge = S.places.forge.bin;
+  let want = wholeOf(qty), moved = 0;
+  if (own) {
+    moved = Math.min(want, Math.max(0, barn[good]));
+    barn[good] -= moved;
+  } else {
+    const fromSurplus = Math.min(want, Math.max(0, S.surplus[good]));
+    S.surplus[good] -= fromSurplus;
+    want -= fromSurplus;
+    const fromBarn = Math.min(want, Math.max(0, barn[good] - reserveOf(S, sim.config, good)));
+    barn[good] -= fromBarn;
+    moved = fromSurplus + fromBarn;
+  }
+  if (moved <= 0) return 0;
+  forge[good] += moved;
+  sim.emit({ type: 'stockChanged' });
+  return moved;
+}
+
+/** A recipe at the forge uses up goods from the forge bin: consumed in the books. Returns what was used. */
+export function forgeUse(sim: SimCore, good: Good, qty: number): number {
+  const S = sim.state, forge = S.places.forge.bin;
+  const n = Math.min(wholeOf(qty), Math.max(0, forge[good]));
+  if (n <= 0) return 0;
+  forge[good] -= n;
+  consume(S, good, n);
+  sim.emit({ type: 'stockChanged' });
+  return n;
+}
+
+/**
+ * Guardian Cores leave the pouch for a piece of work. Cores are not a good (no town stocks them
+ * and no book counts them): like the cores a tempering takes, they are simply spent.
+ */
+export function spendCores(sim: SimCore, qty: number): number {
+  const L = sim.state.player.loot;
+  const n = Math.min(wholeOf(qty), Math.max(0, L.cores));
+  L.cores -= n;
+  return n;
+}
+
+/**
+ * The `imported` door. Loot is outside the books; this is the one way it comes in: up to `qty` of
+ * the ore or shards in the pouch go into a bin of the town and are booked as imported. Returns
+ * what came in. (Cores are not a good: no town stocks them, so they never pass through here.)
+ */
+function bookLoot(sim: SimCore, good: 'ore' | 'shards', qty: number, place: 'barn' | 'forge'): number {
+  const S = sim.state, P = S.player;
+  const n = Math.min(Number.isFinite(qty) ? Math.max(0, Math.floor(qty)) : 0, Math.max(0, P.loot[good]));
+  if (n <= 0) return 0;
+  P.loot[good] -= n;
+  S.places[place].bin[good] += n;
+  S.audit.imported[good] += n;
+  return n;
+}
+
+/** Loot ore or shards from the pouch into the barn (a sale of spoils) or the forge bin (a commission). */
+export function importLoot(sim: SimCore, good: 'ore' | 'shards', qty: number, place: 'barn' | 'forge' = 'barn'): number {
+  const n = bookLoot(sim, good, qty, place);
+  if (n > 0) sim.emit({ type: 'stockChanged' });
+  return n;
+}
+
 /** Give the village every ore and shard in the pouch (cores are kept for the blade). */
 export function playerDonate(sim: SimCore): { ore: number; shards: number; standing: number } {
-  const S = sim.state, P = S.player, barn = S.places.barn.bin;
-  const ore = P.loot.ore, shards = P.loot.shards;
-  if (ore + shards <= 0) return { ore: 0, shards: 0, standing: 0 };
-  barn.ore += ore;
-  barn.shards += shards;
-  S.audit.imported.ore += ore;
-  S.audit.imported.shards += shards;
-  P.loot.ore = 0;
-  P.loot.shards = 0;
+  const S = sim.state, P = S.player;
+  if (P.loot.ore + P.loot.shards <= 0) return { ore: 0, shards: 0, standing: 0 };
+  const ore = bookLoot(sim, 'ore', P.loot.ore, 'barn'), shards = bookLoot(sim, 'shards', P.loot.shards, 'barn');
   const standing = ore + shards * 2;
   P.standing += standing;
   sim.emit({ type: 'stockChanged' });

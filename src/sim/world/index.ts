@@ -34,12 +34,19 @@ import { adjustRegard, declareEmbargo, diplomacyOnEvent, liftEmbargo, sendGift, 
 import { planFirstMacros, planMacroFor, tickMacro, triggerMacro } from './macro';
 import { defaultRealmRules } from './rules';
 import { addCamp, relinkCamps, sellPack, threatsOnReport, tickThreats } from './threats';
+import { buyShelf, forgeItem, quoteForge, quoteReforge, quoteSellItem, quoteShelf, reforgeItem, sellItem } from './forge';
+import type { ForgeQuote, ItemQuote, ItemResult, ReforgeQuote } from './forge';
+import { buyGoods, quoteBuy, quoteLook, quoteSell, quoteSpoils, sellGoods, sellSpoils, unlockLook, vendors } from './market';
+import type { CounterKind, GoodsQuote, LookQuote, TradeResult, Vendor } from './market';
 import { moveGoods, movePlayer, worldAudit, worldTransfer } from './ledger';
+import { cycleHand, emptyItems, mintStarter, moveItem, setLook } from './loadout';
+import type { ItemKey } from '../items';
+import type { Hand, LookSlot, SlotRef } from './loadout';
 import { newsKnownAt, postNews } from './news';
 import type { NewsSpec } from './news';
 import { computePrices, defaultTradeConfig, refreshPrices, zeroPrices } from './prices';
 import { jurisdictionAt, makeRoad } from './road';
-import { hashWorld, parseWorldSave } from './serialize';
+import { hashWorld, migrateWorldState, parseWorldSave } from './serialize';
 import type { SavedSpec, WorldSave } from './serialize';
 import { realmSnapshot } from './snapshot';
 import { defaultWorldSpec } from './spec';
@@ -54,7 +61,9 @@ export { WORLD_SIZE, EMERALD_DEPLETED_VEINS, defaultCamps, defaultWorldSpec, eme
 export { defaultRealmRules } from './rules';
 export { activeMacro, famineAt, foodReserve, foodStock, hungry, playerIsChief } from './core';
 export { DIPLOMACY_AT, neighboursOf, settleRegard, temperOf } from './diplomacy';
-export { campJurisdiction, harasses, knownRobber } from './threats';
+export { campJurisdiction, freePack, harasses, knownRobber } from './threats';
+export * from './market';
+export * from './forge';
 export { liveOnBoard } from './contracts';
 export {
   BORDER_HYSTERESIS, TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS, endS, jurisdictionAt, makeRoad, otherEnd, pointAt, polylineLength,
@@ -68,6 +77,12 @@ export { NEWS_CAP, NEWS_PER_CARRIER, asWord } from './news';
 export type { NewsSpec } from './news';
 export type { SavedSpec, WorldSave } from './serialize';
 export type { WorldCore } from './core';
+export * from '../items';
+export {
+  BAG_SLOTS, LAUNCHER, LOOKS, LOOK_IDS, PRIMARY, SECONDARY, STARTER_KIT, bagSlot, cloneLoadout, freeBagSlot, heldItems, inHand,
+  slotItem, slotRefusal, starterLoadout,
+} from './loadout';
+export type { Hand, LoadoutState, LookSlot, SlotRef } from './loadout';
 export { REDSTONE_GORGE_CAST } from '../casts/redstoneGorge';
 export * from '../layouts/redstoneGorge';
 
@@ -159,6 +174,44 @@ export interface WorldSim {
   sellPack(good: Good, qty: number): ActionResult & { sold: number; paid: number };
   /** Start a Famine or Feast by hand (tests, the playtest console). */
   triggerMacro(kind: MacroKind, s: SettlementId, days?: number): ActionResult & { id: number };
+
+  // ---- the loadout (`state.player.loadout`) ----
+  /** Move an item between the bag and the equipment slots, or swap two. Each must suit where it lands. */
+  moveItem(from: SlotRef, to: SlotRef): ActionResult;
+  /** Wear an unlocked look in its slot; `id` null takes it off. */
+  setLook(slot: LookSlot, id: string | null): ActionResult;
+  /** Primary -> Secondary -> Fists, passing over an empty slot. Returns what is now in hand. */
+  cycleHand(): Hand;
+
+  // ---- the counters of the town the player stands in (`world/market.ts`): quote, then act on the quote ----
+  /** Every Inn, Forge and Market counter in the realm, with where it stands and what it trades. */
+  vendors(): Vendor[];
+  /** Goods for coin at the town's ask; only what it holds above its reserve, up to the pack's cap. */
+  quoteBuy(counter: CounterKind, good: Good, qty: number): GoodsQuote;
+  buyGoods(quote: GoodsQuote): TradeResult;
+  /** Goods out of the pack at the town's posted price, out of its coin above the treasury floor. */
+  quoteSell(counter: CounterKind, good: Good, qty: number): GoodsQuote;
+  sellGoods(quote: GoodsQuote): TradeResult;
+  /** Cave ore out of the loot pouch, to the Forge, at the posted price for ore. */
+  quoteSpoils(qty: number): GoodsQuote;
+  sellSpoils(quote: GoodsQuote): TradeResult;
+  /** A look, unlocked once at the Market for its fee. */
+  quoteLook(id: string): LookQuote;
+  unlockLook(quote: LookQuote): ActionResult & { coin: number };
+
+  // ---- the forge's own work (`world/forge.ts`): the smith must be at his anvil ----
+  /** What having an item made would take: each input from the player as far as it goes, the rest from the town at its ask. */
+  quoteForge(key: ItemKey): ForgeQuote;
+  forgeItem(quote: ForgeQuote): ItemResult;
+  /** What reforging the item in a loadout slot one material step would take (the temper table, plus labour). */
+  quoteReforge(slot: SlotRef): ReforgeQuote;
+  reforgeItem(quote: ReforgeQuote): ItemResult;
+  /** What the forge would pay for the item in a loadout slot: half its reference value; it goes onto the shelf. */
+  quoteSellItem(slot: SlotRef): ItemQuote;
+  sellItem(quote: ItemQuote): ItemResult;
+  /** What piece `index` on the forge's shelf costs: its reference value. */
+  quoteShelf(index: number): ItemQuote;
+  buyShelf(quote: ItemQuote): ItemResult;
 }
 
 function emptyTally(): TradeTally {
@@ -242,6 +295,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
       today: emptyTally(), todayDay: dayOf(state.minute), total: emptyTally(),
       seen: { bankedDay: sim.state.bankedDay, raidId: 0, chief: sim.state.office.holder },
       nextMacro: null, sweepDay: 0, giftDay: 0, raidLossDay: 0,
+      shelf: [],
     };
     state.settlements.push(rec);
     rec.prices = computePrices(core, id);
@@ -397,6 +451,26 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     addCamp: (spec) => addCamp(core, spec),
     sellPack: (good, qty) => sellPack(core, good, qty),
     triggerMacro: (kind, s, days) => triggerMacro(core, kind, s, days),
+    moveItem: (from, to) => moveItem(core, from, to),
+    setLook: (slot, id) => setLook(core, slot, id),
+    cycleHand: () => cycleHand(core),
+    vendors: () => vendors(core),
+    quoteBuy: (counter, good, qty) => quoteBuy(core, counter, good, qty),
+    buyGoods: (q) => buyGoods(core, q),
+    quoteSell: (counter, good, qty) => quoteSell(core, counter, good, qty),
+    sellGoods: (q) => sellGoods(core, q),
+    quoteSpoils: (qty) => quoteSpoils(core, qty),
+    sellSpoils: (q) => sellSpoils(core, q),
+    quoteLook: (id) => quoteLook(core, id),
+    unlockLook: (q) => unlockLook(core, q),
+    quoteForge: (key) => quoteForge(core, key),
+    forgeItem: (q) => forgeItem(core, q),
+    quoteReforge: (slot) => quoteReforge(core, slot),
+    reforgeItem: (q) => reforgeItem(core, q),
+    quoteSellItem: (slot) => quoteSellItem(core, slot),
+    sellItem: (q) => sellItem(core, q),
+    quoteShelf: (index) => quoteShelf(core, index),
+    buyShelf: (q) => buyShelf(core, q),
   };
   return { world, core, addSettlement };
 }
@@ -405,6 +479,7 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
   const seed = (opts.seed ?? 1) >>> 0;
   const spec = opts.spec ?? defaultWorldSpec();
   if (spec.settlements.length === 0) throw new Error('a realm needs at least one settlement');
+  const items = emptyItems();
   const state: WorldState = {
     version: 1,
     seed,
@@ -429,7 +504,9 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
     rules: mergeRules(defaultRealmRules(), spec.rules),
     news: [],
     nextNewsId: 1,
-    player: { settlement: 0, x: 0, z: 0, pack: emptyStock() },
+    // The starter kit: the one time items come from nothing.
+    player: { settlement: 0, x: 0, z: 0, pack: emptyStock(), loadout: mintStarter(items) },
+    items,
     stats: {
       trips: 0, limps: 0, forcedLegs: 0, lotsMoved: 0, coinMoved: 0, newsDelivered: 0, playerCrossings: 0,
       famines: 0, feasts: 0, ambushes: 0, ambushesLive: 0, robberies: 0, repelled: 0, harried: 0, sweeps: 0, campsCleared: 0,
@@ -456,5 +533,9 @@ export function restoreWorldSim(json: string): WorldSim {
   const save = parseWorldSave(json);
   const sims = save.sims.map((f) => restoreVillageSimFromSave(f));
   const specs: SettlementSpec[] = save.specs.map((s, i) => ({ ...s, layout: sims[i].layout }));
+  // A save from before loadouts: the sword it had tempered becomes the starter jian's material.
+  let swordTier = 0;
+  for (let i = 0; i < sims.length; i++) swordTier = Math.max(swordTier, sims[i].state.player.swordTier | 0);
+  migrateWorldState(save.state, swordTier);
   return build(save.state, sims, specs).world;
 }

@@ -30,6 +30,10 @@
  *     the limit counts when another lap is slow at the same place, or a lap has more than three
  *     of them; a single one that no other lap repeats is printed as a note (a busy machine);
  *   - never more than the streamer's own bound of columns loaded;
+ *   - the crack overlay never draws more instances than its cap. Before the laps more blocks
+ *     are cracked round the spawn than the cap holds, so the cap bites at home; every leak
+ *     trip (at least 20 chunks out where the world is big enough) must land with exactly the
+ *     instances it started with, and with every damaged block still on record;
  *   - the same lap flown twice ends with the same columns loaded;
  *   - a straight flight out and back, repeated with the village frozen, returns
  *     `renderer.info.memory.geometries` and `.textures` to their start value every time
@@ -90,10 +94,46 @@ function layPath() {
     const d = Math.hypot(c[0] - spawn.x, c[1] - spawn.z);
     if (d > farD) (farD = d), (far = c);
   }
-  const reach = Math.min(1, ((ctx.voxel.streamStats().viewRadius + 2) * 2 * 16 + 32) / farD);
+  // (Never less than 20 chunks and a bit: the crack overlay must come back the same from there.)
+  const reach = Math.min(1, Math.max((ctx.voxel.streamStats().viewRadius + 2) * 2 * 16 + 32, 20 * 16 + 16) / farD);
   const out = [spawn.x + (far[0] - spawn.x) * reach, spawn.z + (far[1] - spawn.z) * reach];
   window.__streamTrip = [[spawn.x, spawn.z], out, [spawn.x, spawn.z]];
   return window.__streamPath.length - 1;
+}
+
+/**
+ * Runs in the page: crack the ground and whatever stands on it round the spawn, more blocks
+ * than the overlay has instances, and return what it draws from the home camera.
+ *
+ * The damage arrives a strip at a time with the overlay rebuilt in between, as it does in play
+ * (a blast at a time). Handing a fresh page thousands of cracks at once makes the first few
+ * rebuilds of lap 1 run in code the engine has not compiled yet (6 to 11 ms each instead of 1),
+ * which is a property of this script, not of any game the player can get into.
+ */
+function seedCracks() {
+  const { ctx } = window.__dao;
+  const voxel = ctx.voxel, world = ctx.world, spawn = voxel.landmarks.spawn, durability = voxel.durability;
+  if (!durability || typeof voxel.streamStats().crackCap !== 'number') return null;
+  const cap = voxel.streamStats().crackCap, R = Math.ceil(Math.sqrt((cap * 1.6) / Math.PI));
+  const cx = Math.floor(spawn.x), cz = Math.floor(spawn.z);
+  for (let dz = -R; dz <= R; dz++) {
+    for (let dx = -R; dx <= R; dx++) {
+      if (dx * dx + dz * dz > R * R) continue;
+      const x = cx + dx, z = cz + dz, y = world.surfaceY(x, z) - 1;
+      // A light touch: every tier it lands on stays standing (earth has the fewest hit points).
+      if (y >= 1 && world.isSolid(x, y, z)) durability.damage(x, y, z, 4 + ((dx * 7 + dz * 13) & 7));
+    }
+    if ((dz & 1) === 0) voxel.update(0.2);
+  }
+  return { seeded: durability.size, cap };
+}
+
+/** Runs in the page: what the overlay holds right now, with every pending rebuild done. */
+function crackCount() {
+  const voxel = window.__dao.ctx.voxel;
+  voxel.update(0.2);
+  const s = voxel.streamStats();
+  return { cracks: s.cracks, damaged: s.damagedBlocks, rebuilds: s.crackRebuilds, rebuildMs: s.crackRebuildMs };
 }
 
 /**
@@ -112,7 +152,7 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
   const out = {
     steps: [], distance: 0, stepMax: 0, streamMax: 0, backlogMax: 0, unmeshedNearMax: 0, unmeshedFrames: 0,
     columnsMax: 0, geometriesMax: 0, pendingEditsMax: 0, worstAt: null, streamOver: 0, streamColumns: 0, streamTotal: 0,
-    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0,
+    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0, cracksMax: 0, crackMsMax: 0,
     slow: [],
   };
   const frame = (dx, dz) => {
@@ -154,6 +194,8 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
     out.trianglesMax = Math.max(out.trianglesMax, drawn.triangles);
     out.drawnMax = Math.max(out.drawnMax, s.drawnColumns || 0);
     out.shadowMax = Math.max(out.shadowMax, s.shadowColumns || 0);
+    out.cracksMax = Math.max(out.cracksMax, s.cracks || 0);
+    out.crackMsMax = Math.max(out.crackMsMax, s.crackRebuildMs || 0);
   };
   if (leg < 0) {
     for (let i = 0; i < 60; i++) frame(0, 1);
@@ -171,6 +213,7 @@ function flyLeg({ leg, speed, trip, maxStep = Infinity, maxStream = Infinity }) 
   out.end = {
     columns: end.columns, backlog: end.backlog, geometries: info.memory.geometries, textures: info.memory.textures,
     queuedPeak: end.backlogMax, loads: end.loads, unloads: end.unloads, halos: end.halos, halosDropped: end.halosDropped, lightRebakes: end.lightRebakes,
+    cracks: end.cracks, damaged: end.damagedBlocks,
   };
   return out;
 }
@@ -227,14 +270,14 @@ async function flyLap(page, legs, lap) {
   const r = {
     frames: 0, distance: 0, stepMax: 0, streamMax: 0, backlogMax: 0, unmeshedNearMax: 0, unmeshedFrames: 0,
     columnsMax: 0, geometriesMax: 0, pendingEditsMax: 0, worstAt: null, end: null, streamOver: 0, streamColumns: 0, streamTotal: 0,
-    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0,
+    drawsMax: 0, trianglesMax: 0, drawnMax: 0, shadowMax: 0, cracksMax: 0, crackMsMax: 0,
     slow: [],
   };
   const steps = [];
   for (let leg = 0; leg <= legs; leg++) {
     const part = await page.evaluate(flyLeg, { leg: leg < legs ? leg : -1, speed: SPEED, trip: false, maxStep: MAX_STEP_MS, maxStream: MAX_STREAM_MS });
     if (part.stepMax > r.stepMax) r.worstAt = part.worstAt;
-    for (const k of ['stepMax', 'streamMax', 'backlogMax', 'unmeshedNearMax', 'columnsMax', 'geometriesMax', 'pendingEditsMax', 'drawsMax', 'trianglesMax', 'drawnMax', 'shadowMax']) r[k] = Math.max(r[k], part[k]);
+    for (const k of ['stepMax', 'streamMax', 'backlogMax', 'unmeshedNearMax', 'columnsMax', 'geometriesMax', 'pendingEditsMax', 'drawsMax', 'trianglesMax', 'drawnMax', 'shadowMax', 'cracksMax', 'crackMsMax']) r[k] = Math.max(r[k], part[k]);
     for (const k of ['unmeshedFrames', 'streamOver', 'streamColumns', 'streamTotal']) r[k] += part[k];
     for (const f of part.slow) r.slow.push(f);
     r.distance += part.distance;
@@ -285,6 +328,16 @@ async function flyLap(page, legs, lap) {
       console.warn(`note: all ${setup.columnsTotal} columns fit inside view radius ${setup.viewRadius}; nothing streams. Use a smaller --view.`);
     }
     const legs = await page.evaluate(layPath);
+    // ---- cracks: more damaged blocks at home than the overlay has instances.
+    const seeded = await page.evaluate(seedCracks);
+    let cracks = null;
+    if (!seeded) report.notes0 = ['this build has no crack overlay: its cap was not checked'];
+    else {
+      cracks = report.cracks = { ...seeded, home: (await page.evaluate(crackCount)).cracks, trips: [] };
+      if (seeded.seeded <= seeded.cap) failures.push(`cracks: only ${seeded.seeded} blocks could be cracked round the spawn (the cap is ${seeded.cap}): the cap was not exercised`);
+      if (cracks.home > seeded.cap) failures.push(`cracks: ${cracks.home} instances at home (cap ${seeded.cap})`);
+      if (cracks.home === 0) failures.push('cracks: nothing is drawn at home although the ground there is cracked');
+    }
     for (let lap = 0; lap < LAPS; lap++) {
       await page.evaluate(() => window.__dao.ctx.voxel.resetStreamStats());
       const r = await flyLap(page, legs, lap);
@@ -294,13 +347,16 @@ async function flyLap(page, legs, lap) {
       if (r.queuedPeak > MAX_BACKLOG) failures.push(`${tag}: backlog reached ${r.queuedPeak} columns (limit ${MAX_BACKLOG})`);
       if (r.columnsMax > setup.maxLoaded) failures.push(`${tag}: ${r.columnsMax} columns loaded (bound ${setup.maxLoaded})`);
       if (r.end.backlog > 0) failures.push(`${tag}: ${r.end.backlog} columns still queued a second after landing`);
+      if (cracks) {
+        if (r.cracksMax > cracks.cap) failures.push(`${tag}: ${r.cracksMax} crack instances in a frame (cap ${cracks.cap})`);
+      }
     }
     // Wall time on a busy machine includes other programs' time slices. The laps fly the same
     // path, so a frame that is slow because of the game is slow at the same place in every lap;
     // one that is slow once, somewhere else each time, is the machine. A slow frame fails the
     // check when another lap has one within half a second of the same place, when a lap has
     // more than SPIKE_ALLOWANCE of them, or when there is only one lap to go by.
-    report.notes = [];
+    report.notes = report.notes0 || [];
     report.laps.forEach((r, lap) => {
       const tag = `lap ${lap + 1}`;
       const describe = (f) =>
@@ -320,16 +376,35 @@ async function flyLap(page, legs, lap) {
 
     // ---- leak: out and back three times with the village frozen. Trip 1 sets the start value.
     report.trips = [];
+    if (cracks) {
+      // The laps ran the whole game, which may have mended or dug a block or two at home: the
+      // flights below freeze the village, so what is drawn now is what every trip must land on.
+      const now = await page.evaluate(crackCount);
+      cracks.home = now.cracks;
+      cracks.damaged = now.damaged;
+      if (cracks.home > cracks.cap) failures.push(`cracks: ${cracks.home} instances at home (cap ${cracks.cap})`);
+      if (cracks.damaged <= cracks.cap) failures.push(`cracks: ${cracks.damaged} damaged blocks left at home after the laps (the cap is ${cracks.cap}): the cap was not exercised`);
+    }
     for (let trip = 0; trip < 3; trip++) {
-      let end = null, unloads = 0, frames = 0;
+      let end = null, unloads = 0, frames = 0, farCracks = 0;
       for (const leg of [0, 1, -1]) {
         const part = await page.evaluate(flyLeg, { leg, speed: SPEED, trip: true });
         end = part.end;
+        if (leg === 0) farCracks = end.cracks || 0;
+        if (cracks && part.cracksMax > cracks.cap) failures.push(`trip ${trip + 1}: ${part.cracksMax} crack instances in a frame (cap ${cracks.cap})`);
         frames += part.steps.length;
         if (part.unmeshedNearMax > 0) failures.push(`trip ${trip + 1}: ${part.unmeshedNearMax} unmeshed column(s) inside the curtain start`);
       }
       unloads = end.unloads;
       report.trips.push({ frames, columns: end.columns, geometries: end.geometries, textures: end.textures, unloads });
+      if (cracks) {
+        // Out (20 chunks or more where the world allows) and back: the same instances as before.
+        const now = await page.evaluate(crackCount);
+        cracks.trips.push({ cracks: now.cracks, far: farCracks, damaged: now.damaged, rebuilds: now.rebuilds });
+        if (now.cracks !== cracks.home) failures.push(`cracks: ${cracks.home} instances at home before the flights, ${now.cracks} after trip ${trip + 1}`);
+        if (now.damaged !== cracks.damaged) failures.push(`cracks: ${now.damaged} damaged blocks on record after trip ${trip + 1}, ${cracks.damaged} before`);
+        if (farCracks > cracks.cap) failures.push(`cracks: ${farCracks} instances at the far end of trip ${trip + 1} (cap ${cracks.cap})`);
+      }
       if (VERBOSE) console.log(`  trip ${trip + 1}: ${frames} frames, ${end.columns} columns, ${end.geometries} geometries, ${end.textures} textures`);
     }
     const start = report.trips[0];
@@ -382,6 +457,13 @@ async function flyLap(page, legs, lap) {
   if (report.trips) {
     console.log(`leak flight (out and back x3, village frozen): geometries ${report.trips.map((t) => t.geometries).join(' -> ')}, textures ${report.trips.map((t) => t.textures).join(' -> ')}, columns ${report.trips.map((t) => t.columns).join(' -> ')}`);
   }
+  if (report.cracks) {
+    const c = report.cracks;
+    console.log(
+      `cracks: ${c.seeded} damaged blocks round the spawn, ${c.home} instances at home (cap ${c.cap}); at most ${Math.max(0, ...report.laps.map((r) => r.cracksMax))} in a lap frame,` +
+      ` slowest rebuild ${Math.max(0, ...report.laps.map((r) => r.crackMsMax)).toFixed(2)} ms; after each trip ${c.trips.map((t) => t.cracks).join(' -> ')} (far end ${c.trips.map((t) => t.far).join(', ')})`,
+    );
+  }
   if (report.cull && report.cull.length > 0) {
     const sum = (f) => report.cull.reduce((n, c) => n + f(c), 0);
     console.log(
@@ -396,5 +478,5 @@ async function flyLap(page, legs, lap) {
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
-  console.log('\nOK: budgets held, nothing leaked, culling changed no pixel, no page errors.');
+  console.log('\nOK: budgets held, nothing leaked, cracks stayed inside their cap, culling changed no pixel, no page errors.');
 })();

@@ -419,6 +419,15 @@ export const LINES = {
     'The cause of it is hidden from me.',
     "I don't know why. Nobody said.",
   ),
+  // They know what happened and not what lay behind it: {x} is whoever set it in motion.
+  why_ask_actor: L(
+    'No idea what sparked it — ask {x} yourself.',
+    'What lay behind it I cannot say; {x} is the one to ask.',
+    "How should I know what started it? Go and ask {x}!",
+    'The why of it is not mine to sell. {x} could tell you, if so minded.',
+    'What moved it is known to Heaven, and to {x}. Ask there.',
+    "I, um, I don't know what started it. Maybe ask {x}?",
+  ),
   withheld: L(
     'I have something. Not with {x} listening.',
     'There is a thing worth telling, though not while {x} can hear.',

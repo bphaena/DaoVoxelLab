@@ -311,3 +311,32 @@ function free(solid: SolidFn, sx: number, sy: number, sz: number, sin: number, c
   const flat = Math.cos(bp) * len;
   return boxFree(solid, sx + sin * flat, sy - Math.sin(bp) * len, sz + cos * flat);
 }
+
+/**
+ * Lock-on pull: ease the look angles toward the ones that put `target` on the crosshair, as a
+ * damped spring with the given half-life (the gap halves every `halfLife` seconds). Yaw takes the
+ * short way round. Writes `out.yaw` / `out.pitch`.
+ */
+export function lockLook(
+  yaw: number, pitch: number,
+  eye: { x: number; y: number; z: number }, target: { x: number; y: number; z: number },
+  dt: number, halfLife: number, pitchLimit: number,
+  out: { yaw: number; pitch: number },
+): { yaw: number; pitch: number } {
+  const dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4 || !(dt > 0)) {
+    out.yaw = yaw;
+    out.pitch = pitch;
+    return out;
+  }
+  const wantYaw = Math.atan2(-dx, -dz);
+  const wantPitch = Math.max(-pitchLimit, Math.min(pitchLimit, Math.asin(Math.max(-1, Math.min(1, dy / len)))));
+  const k = halfLife > 0 ? 1 - Math.pow(0.5, dt / halfLife) : 1;
+  let d = (wantYaw - yaw) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
+  out.yaw = yaw + d * k;
+  out.pitch = pitch + (wantPitch - pitch) * k;
+  return out;
+}

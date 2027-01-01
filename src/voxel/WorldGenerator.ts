@@ -13,10 +13,11 @@ import { SOUTH_ROAD } from '../sim/layout';
 import type { RectXZ } from '../sim/layoutTypes';
 import { defaultWorldSpec } from '../sim/world/spec';
 import type { WorldSpec } from '../sim/world/types';
-import type { IPrefabRegistry, PrefabKind } from '../types';
+import type { IPrefabRegistry, PrefabKind, Vec3i } from '../types';
 import { BlockId as B } from './blocks';
 import { furnish, type FurnishExtra } from './Furnish';
 import type { PropField } from './props/field';
+import { DOOR_PROP, placeDoors, type DoorSeed } from './doors/doorways';
 import { realmTerrain, riverX } from './RealmTerrain';
 import { buildRedstoneSite, planRedstoneFurniture, redstoneManifest, type RedstoneBuild } from './RedstoneGorge';
 import {
@@ -53,6 +54,11 @@ export interface WorldManifest {
   wilds: WildSite[];
   /** The ONE furniture field of the world. */
   props: PropField;
+  /**
+   * Every hinged door, each with the `swing_door` prop (`prop`, an id in `props`) that keeps its
+   * books. Doors write no voxel and no Barrier cell.
+   */
+  doors: (DoorSeed & { prop: number })[];
   /**
    * The settlement the running game embodies (Emerald Hollow), in the shape the village code
    * reads: its settlement manifest (the same object as `settlements[0]`) plus `props`.
@@ -198,9 +204,15 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
     if (chest) site.stash = { x: chest.x, y: chest.y, z: chest.z };
   }
   world.seal();
-  const home = finishEmerald(world, base, props, { sites: yardSite ? [yardSite] : [], caravanYard: yardSite });
+  const home = finishEmerald(world, base, props, { sites: [...(yardSite ? [yardSite] : []), ...emeraldSite.siegeYard], caravanYard: yardSite });
   const others = towns.map((t, i) => redstoneManifest(world, t.spec.id, t.spec.name, t.build, plans[i].planners, townNodes[i], props));
-  return { settlements: [home, ...others], road, wilds: wild.sites, props, home };
+  // Doors last: they are found by reading the finished, sealed buildings and change no voxel.
+  const settlements = [home, ...others];
+  const doors = placeDoors(world, prefabs, settlements).map((seed) => ({
+    ...seed,
+    prop: props.add({ propId: DOOR_PROP[seed.size], x: seed.at.x, y: seed.at.y, z: seed.at.z, rot: seed.at.rot, tag: 'door', place: seed.place, prefabId: seed.prefabId }).id,
+  }));
+  return { settlements, road, wilds: wild.sites, props, doors, home };
 }
 
 /** A caravan yard's loose gear: crates and barrels by the cart bay. */
@@ -208,11 +220,12 @@ export function yardFurniture(yard: StampedSite, site: SettlementSite): FurnishE
   const bay = yard.spots['cart bay'];
   const reserved = [site.arrive, site.door, ...Object.values(site.spots)];
   if (!bay) return { reserved, requests: [] };
-  const at = [];
+  const at: Vec3i[] = [];
   for (let r = 1; r <= 3; r++)
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) if (Math.max(Math.abs(dx), Math.abs(dz)) === r) at.push({ x: bay.x + dx, y: bay.y, z: bay.z + dz });
-  return { reserved, requests: [{ prop: 'crate_and_barrel_stack', at, place: null, prefab: site.name }] };
+  // The stack stands; the crate and the barrel beside it are loose (props/loose.ts).
+  return { reserved, requests: ['crate_and_barrel_stack', 'wooden_crate', 'storage_barrel'].map((prop) => ({ prop, at, place: null, prefab: site.name })) };
 }
 
 export { ROAD_HALF };

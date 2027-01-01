@@ -32,6 +32,7 @@ import { barrierCells, type PropField, type PropSeed } from './props/field';
 import { propBounds, rotatedFootprint, type Bounds, type PropRotation } from './props/placement';
 import { lanternsIn, type RegionPlace, type SettlementManifest, type SettlementSite } from './RegionGenerator';
 import type { ResourceNodes } from './ResourceNodes';
+import { buildSiegeYard, siegeYardRect, type SiegeYardSpec } from './SiegeYard';
 import { Sculptor, groundTop, paveForecourt, stampCell, stampSite, type StampedSite } from './SiteTools';
 import { FEET, GROUND_Y, hash } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
@@ -54,9 +55,23 @@ export interface RedstoneBuild {
   jailGate: Vec3i[];
   /** Footprints of every building: the Trade Road leaves them alone. */
   rects: RectXZ[];
+  /** The Siege Yard's four target walls (see `REDSTONE_SIEGE_YARD`). */
+  siegeYard: SettlementSite[];
 }
 
 const inRect = (r: RectXZ, x: number, z: number, pad = 0): boolean => x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
+
+/**
+ * Redstone Gorge's Siege Yard. The Gorge has no dojo: its yard is on the open floor south of
+ * the Watchtower & Jail, where the guards drill, with the gorge wall behind the targets.
+ */
+export const REDSTONE_SIEGE_YARD: SiegeYardSpec = {
+  name: 'Gorge Siege Yard',
+  x0: 596,
+  z: 236,
+  light: { block: B.WoodPlank, material: 'Plank' },
+  medium: { block: B.Brick, material: 'Brick' },
+};
 
 /** The town's own materials for a catalog building: slate for thatch, iron for gilt, scree for lawn. */
 const FORGE_TOWN: PaletteThemeId = 'redstone_slate';
@@ -90,6 +105,18 @@ export function buildRedstoneSite(world: VoxelWorld, prefabs: IPrefabRegistry, l
     stamped.set(site.name, s);
     extras.push(s);
     rects.push(site.rect);
+  }
+
+  // ---------------------------------------------------------------- the Siege Yard (only where its ground is this town's open floor)
+  let siegeYard: SettlementSite[] = [];
+  {
+    const r = siegeYardRect(REDSTONE_SIEGE_YARD);
+    let free = true;
+    for (let z = r.z0 - 4; z <= r.z1 && free; z++) for (let x = r.x0; x <= r.x1 && free; x++) if (!world.inBounds(x, FEET, z) || !floorFree(x, z)) free = false;
+    if (free) {
+      siegeYard = buildSiegeYard(world, prefabs, REDSTONE_SIEGE_YARD);
+      rects.push(r);
+    }
   }
 
   // ---------------------------------------------------------------- the mine: an adit through the head wall
@@ -381,7 +408,7 @@ export function buildRedstoneSite(world: VoxelWorld, prefabs: IPrefabRegistry, l
       }
   }
 
-  return { layout, stamped, byPlace, extras, forecourts, board, jailGate, rects };
+  return { layout, stamped, byPlace, extras, forecourts, board, jailGate, rects, siegeYard };
 }
 
 // ============================================================================ furniture
@@ -481,6 +508,8 @@ export class RoomPlanner {
     options.sort((a, b) => a.score - b.score || a.seed.x - b.seed.x || a.seed.z - b.seed.z);
     for (const { seed } of options) {
       if (propProblem(world, seed, false, this.reserved, this.boxes) !== null) continue;
+      // A prop that blocks nothing (a stool) still keeps off the cells people stand on.
+      if (def.solid === false && this.reserved.has(world.index(seed.x, seed.y, seed.z))) continue;
       const cells = barrierCells(def, seed);
       const extra = new Set(cells.map((c) => world.index(c.x, c.y, c.z)));
       const reach = this.reach(extra);
@@ -502,20 +531,21 @@ const ROOM_PROPS: Record<string, readonly (readonly [string, string, { freestand
   grand_two_story_inn: [
     ['tavern_banquet_table', 'dining hall', { freestanding: true }], ['tea_table_set', 'stage', { freestanding: true }], ['tea_table_set', 'dining hall', { freestanding: true, radius: 6 }],
     ['wine_jar_rack', 'bar'], ['crate_and_barrel_stack', 'bar'], ['carved_bed', 'guest room 1'], ['carved_bed', 'guest room 2'], ['carved_bed', 'guest room 3'], ['privacy_screen', 'landing'],
+    ['wooden_stool', 'dining hall', { freestanding: true }], ['wooden_stool', 'dining hall', { freestanding: true }], ['wooden_stool', 'stage', { freestanding: true }], ['storage_barrel', 'bar'],
   ],
   jail_barracks: [['weapon_rack', 'guard post'], ['carved_bed', 'bunk'], ['wooden_wardrobe', 'officer'], ['crate_and_barrel_stack', 'interrogation']],
   village_shrine: [['meditation_mat', 'steps', { freestanding: true }], ['bonsai_stand', 'altar']],
-  courtyard_teahouse: [['tea_table_set', '*', { freestanding: true }], ['tea_table_set', '*', { freestanding: true, radius: 6 }], ['privacy_screen', '*'], ['bonsai_stand', '*']],
-  village_granary_v2: [['crate_and_barrel_stack', 'loading deck'], ['crate_and_barrel_stack', 'bins']],
+  courtyard_teahouse: [['tea_table_set', '*', { freestanding: true }], ['tea_table_set', '*', { freestanding: true, radius: 6 }], ['privacy_screen', '*'], ['bonsai_stand', '*'], ['wooden_stool', '*', { freestanding: true }], ['wooden_stool', '*', { freestanding: true }]],
+  village_granary_v2: [['crate_and_barrel_stack', 'loading deck'], ['crate_and_barrel_stack', 'bins'], ['wooden_crate', 'loading deck'], ['storage_barrel', 'bins']],
   bakery_oven_house: [['bakery_bread_rack', 'bread counter'], ['steaming_hearth_pot', 'kneading table'], ['crate_and_barrel_stack', 'oven']],
-  smithy_workshop: [['blacksmith_anvil', 'anvil', { freestanding: true, radius: 2 }], ['weapon_rack', 'trough'], ['crate_and_barrel_stack', 'forge']],
+  smithy_workshop: [['blacksmith_anvil', 'anvil', { freestanding: true, radius: 2 }], ['weapon_rack', 'trough'], ['crate_and_barrel_stack', 'forge'], ['wooden_crate', 'forge'], ['storage_barrel', 'trough']],
   village_gatehouse: [['weapon_rack', 'guard room'], ['crate_and_barrel_stack', 'stair foot']],
   peasant_cottage_rect: [['carved_bed', 'bed'], ['wooden_wardrobe', 'hearth']],
   carpenter_lumber_mill: [['crate_and_barrel_stack', 'drying shed'], ['weapon_rack', 'joiner']],
   woodland_cabin: [['carved_bed', 'bed'], ['wooden_wardrobe', 'table']],
   ascetic_mountain_cave: [['crate_and_barrel_stack', 'spring'], ['crate_and_barrel_stack', 'bed'], ['carved_bed', 'bed']],
-  stable_cart_shed: [['crate_and_barrel_stack', 'cart bay'], ['crate_and_barrel_stack', 'aisle']],
-  market_stall_row: [['bakery_bread_rack', '*'], ['wine_jar_rack', '*'], ['crate_and_barrel_stack', '*']],
+  stable_cart_shed: [['crate_and_barrel_stack', 'cart bay'], ['crate_and_barrel_stack', 'aisle'], ['storage_barrel', 'cart bay']],
+  market_stall_row: [['bakery_bread_rack', '*'], ['wine_jar_rack', '*'], ['crate_and_barrel_stack', '*'], ['wooden_crate', '*'], ['storage_barrel', '*']],
   pawnshop_bank: [['treasury_chest', 'teller'], ['scroll_bookshelf', 'clerk'], ['bonsai_stand', 'customer']],
   hot_spring_bathhouse: [['privacy_screen', '*'], ['privacy_screen', '*', { radius: 6 }], ['bonsai_stand', '*'], ['wooden_wardrobe', '*', { radius: 6 }]],
   lantern_shop: [['crate_and_barrel_stack', '*'], ['scroll_bookshelf', '*']],
@@ -705,7 +735,7 @@ export function redstoneManifest(
   const plaza = places.plaza.arrive;
   const b = layout.bounds;
   const hallRect = hall?.site.rect ?? REDSTONE_SQUARE;
-  const sites = build.extras.map((s) => siteEntry(world, s, build.forecourts.get(s.site.name)));
+  const sites = [...build.extras.map((s) => siteEntry(world, s, build.forecourts.get(s.site.name))), ...build.siegeYard];
   const gateFront = jail?.spots['interrogation'] ?? jail?.spots['guard post'];
   const cell = jail?.spots['prisoner'];
   return {

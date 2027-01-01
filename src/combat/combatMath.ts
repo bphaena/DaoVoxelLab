@@ -228,26 +228,61 @@ export function subSteps(speed: number, dt: number, maxStep: number, maxDt: numb
   return Math.max(1, Math.min(64, Number.isFinite(n) ? n : 1));
 }
 
+/** One source of block damage: how it strikes, how hard, and how far it reaches (in voxels). */
+export interface BlockPower {
+  readonly kind: 'melee' | 'blast';
+  readonly power: number;
+  readonly radius: number;
+}
+
+const NO_BLOCK_POWER: BlockPower = { kind: 'melee', power: 0, radius: 0 };
+
 /**
- * Destruction power tiers: the voxel crater radius each attack is allowed to carve.
+ * Destruction is power against hardness: every source of block damage has an entry here, every
+ * block has a tier in `src/voxel/hardness.ts`, and `effective(power, tier, kind)` decides what
+ * gets through.
  *
- *   0   basic sword combo (all three hits and the finisher's crescent), the starter Qi skills
- *       (C Slam, V Crescent Wave, Q Thunder Palm), a guard's bolt and the dojo masters' sparring
- *       shots. They throw sparks, dust and rings off stone; walls and floors stay whole.
- *   >0  dedicated demolition only: the slot-4 Qi Rocket (radius from the Feel Tuner) and the
- *       Stone Guardian's slam and charge.
+ *   melee   fists, feet and blades strike one voxel at a time (`voxel.chip`). They chip Light
+ *           blocks, barely mark Medium ones and never touch earth, Heavy or Warded blocks.
+ *   blast   launchers and the Stone Guardian carve a sphere (`voxel.explode`): full power out
+ *           to 70 % of the radius, 35 % at the edge. Only these breach Medium and above.
+ *   power 0 the sword's crescent, the Qi skills' projectiles and every sparring or guard shot:
+ *           sparks, dust and rings off stone; walls and floors stay whole.
  */
-export const CRATER = {
-  swordCombo: 0,
-  swordWave: 0,
-  slam: 0,
-  crescentWave: 0,
-  thunderPalm: 0,
-  guardBolt: 0,
-  masterFireball: 0,
-  masterSkyOrb: 0,
-  guardianCharge: 2.9,
-} as const;
+export const BLOCK_POWER = {
+  punch: { kind: 'melee', power: 2, radius: 1 },
+  /** The voxel struck, and its four face neighbours at half power. */
+  kick: { kind: 'melee', power: 12, radius: 1 },
+  /** The Wood & Bronze jian's light attack; weapon classes and materials scale it. */
+  swordCombo: { kind: 'melee', power: 6, radius: 1 },
+  /** C slam: a ring of radius 2 on the ground. */
+  slam: { kind: 'melee', power: 14, radius: 2 },
+  swordWave: NO_BLOCK_POWER,
+  crescentWave: NO_BLOCK_POWER,
+  thunderPalm: NO_BLOCK_POWER,
+  guardBolt: NO_BLOCK_POWER,
+  masterFireball: NO_BLOCK_POWER,
+  masterSkyOrb: NO_BLOCK_POWER,
+  cultRune: NO_BLOCK_POWER,
+  stompRipple: NO_BLOCK_POWER,
+  leapLanding: NO_BLOCK_POWER,
+  launcherT1: { kind: 'blast', power: 60, radius: 4.2 },
+  launcherT2: { kind: 'blast', power: 90, radius: 5.0 },
+  launcherT3: { kind: 'blast', power: 420, radius: 6.0 },
+  guardianSlam: { kind: 'blast', power: 200, radius: 2.2 },
+  guardianCharge: { kind: 'blast', power: 200, radius: 2.9 },
+  guardianBoulder: { kind: 'blast', power: 200, radius: 3.0 },
+} as const satisfies Record<string, BlockPower>;
+
+export type BlockPowerSource = keyof typeof BLOCK_POWER;
+
+/**
+ * The crater radius each source may carve: its blast radius, or 0 for everything that is not a
+ * blast. Derived from `BLOCK_POWER` and read-only; kept so older imports still work.
+ */
+export const CRATER: Readonly<Record<BlockPowerSource, number>> = Object.freeze(
+  Object.fromEntries(Object.entries(BLOCK_POWER).map(([k, v]) => [k, v.kind === 'blast' ? v.radius : 0])) as Record<BlockPowerSource, number>,
+);
 
 /** Knockback of the C slam at full strength: horizontal speed (hurl) and vertical speed (pop). */
 export const SLAM_KNOCK = { out: 20, outBonus: 16, up: 7.5, upBonus: 4.5 } as const;

@@ -9,9 +9,10 @@
  */
 
 import {
-  addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
-  learnFact, livingKnowers, materializeClaim, partsText,
+  addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, instigatorOf, involves, isCrime, isWhyKind,
+  knownFactsOf, knows, learnFact, livingKnowers, materializeClaim, partsText, sparkOf, type Cause,
 } from './facts';
+import { clauseOf, inMouth, whoIn } from './reasons';
 import { actOnCrime, canReopen, debunk, makeLovers, makePeace, makeRivals, onLearn, tellFact, wed } from './react';
 import { clamp, div, hash32, rngInt } from './rng';
 import {
@@ -20,7 +21,7 @@ import {
 } from './ties';
 import type {
   Badge, Block, ChronicleEntry, ClaimSpec, Composer, EscalateMove, Fact, FactId, FlatterTarget, FlatterTone, KinKind,
-  MockTarget, OfferWhat, Part, Person, PersonId, PlaceId, Reason, Reply, RequestWhat, SliderId, SocialState,
+  Motive, MockTarget, OfferWhat, Part, Person, PersonId, PlaceId, Reason, Reply, RequestWhat, SliderId, SocialState,
   RelevantOption, SpeakCtx, Suggestion, Suggestions, TieDelta, Topic, VoiceId,
 } from './types';
 import { DAY_LINES, FLATTER_FRAGMENT, MOCK_FRAGMENT, MOCK_NOUN, MOVE_PHRASE, inTownWords, roleClassOf, say, wantLine, type LineKey } from './voices';
@@ -40,6 +41,23 @@ interface Turn {
   witnesses: PersonId[];
   salt: number;
   r: Reply;
+  /** What moved the speaker to it, when an NPC is playing a card (`SpeakCtx.motive`). */
+  motive?: Motive;
+}
+
+/**
+ * Why the speaker did what this turn records. A villager with no card in hand acts on the bad
+ * blood that is plainly there; the wanderer's reasons are their own, and none is put on record.
+ */
+function sparkFor(T: Turn): Motive | undefined {
+  if (T.motive !== undefined || T.from.isPlayer) return T.motive;
+  return { cause: clauseOf('bad_blood', whoIn(T.state, T.fromId), whoIn(T.state, T.toId)) };
+}
+
+/** Why the listener tells the asker a thing in reply: they were asked. */
+function askedFor(T: Turn): Motive | undefined {
+  if (T.to.isPlayer) return undefined;
+  return { cause: clauseOf('asked', whoIn(T.state, T.toId), whoIn(T.state, T.fromId)) };
 }
 
 /** What this person is after, worded from where they stand (the Chief never envies "the Elder"). */
@@ -151,7 +169,7 @@ function pickShare(T: Turn, filter: (f: Fact) => boolean): SharePick {
 /** Listener shares a fact with the asker (asker learns it, with the usual judging). */
 function shareInto(T: Turn, f: Fact, lead: string): void {
   const { state, toId, fromId } = T;
-  tellFact(state, toId, fromId, f, null, T.witnesses);
+  tellFact(state, toId, fromId, f, null, T.witnesses, askedFor(T));
   T.r.parts.push(tx(lead));
   // "Listen: the wanderer ...", but "You won't believe this! The wanderer ..."
   const parts = factParts(T, f, !/[.!?]\s*$/.test(lead));
@@ -299,7 +317,7 @@ function airFact(T: Turn, f: Fact): boolean {
   const { state, toId, fromId, r } = T;
   if (T.from.knownFacts.has(f.id)) return true;
   if (!shareGate(state, toId, fromId, f).ok) return false;
-  tellFact(state, toId, fromId, f, null, T.witnesses);
+  tellFact(state, toId, fromId, f, null, T.witnesses, askedFor(T));
   r.badges.push({ label: f.secret ? 'Secret Learned' : 'Learned', deltas: [], tone: 'good' });
   r.newFactIds.push(f.id);
   state.stats.gossip++;
@@ -451,9 +469,67 @@ function answerNews(T: Turn): void {
 }
 
 /**
+ * What `speakerId` can honestly say when `askerId` asks "Why?" about `f`:
+ *  - `fact`: the reason is another fact, and they believe it (told like any other fact);
+ *  - `text`: the reason is a clause they can say (one that travels with the fact, or their own
+ *    motive for a thing they set in motion);
+ *  - `ask`: they know what happened and not what lay behind it, but they know who would;
+ *  - `none`: nothing to give, and nobody to send the asker to.
+ * `hush`: it is the motive behind a story they themselves put about, kept like any secret.
+ */
+type WhyPlan =
+  | { t: 'none' }
+  | { t: 'fact'; fact: Fact; own: string | null; hush: boolean }
+  | { t: 'text'; text: string; since: string | null; hush: boolean }
+  | { t: 'ask'; id: PersonId }
+  | { t: 'ask_afar'; name: string };
+
+const NO_WHY: WhyPlan = { t: 'none' };
+
+function whyPlan(state: SocialState, speakerId: PersonId, askerId: PersonId, f: Fact): WhyPlan {
+  const drama = isWhyKind(f);
+  const by = drama ? instigatorOf(state, f) : null;
+  const mine = by === speakerId;
+  const slander = drama && f.kind === 'rumor';
+  const hush = slander && mine;
+  // Their own motive, for a thing they set in motion (on a fine, it is kept in `since`: the charge is the cause).
+  const kept = f.verb === 'punished' ? f.since : f.cause;
+  const own = mine && kept !== undefined && kept !== '' ? kept : null;
+  // Why a slanderer told the story is theirs alone: to everyone else the story stands on whatever proof came with it.
+  let cause: Cause | null;
+  if (slander && !mine) cause = f.supportId !== null && findFact(state, f.supportId) ? { factId: f.supportId } : null;
+  else cause = causeOf(state, f);
+  if (cause !== null && cause.factId === undefined) {
+    const since = f.since !== undefined && f.since !== '' && f.since !== cause.text ? f.since : null;
+    return { t: 'text', text: cause.text, since, hush };
+  }
+  if (cause !== null && believes(state, speakerId, cause.factId)) return { t: 'fact', fact: factOf(state, cause.factId), own, hush };
+  // They know what happened, not what lay behind it.
+  if (mine) return own !== null ? { t: 'text', text: own, since: null, hush } : NO_WHY;
+  if (!drama) return f.instigatorName !== undefined && f.instigatorName !== '' && f.cause === undefined ? { t: 'ask_afar', name: f.instigatorName } : NO_WHY;
+  // Who would know: the one who set it in motion. A fine is the watch's to explain (who brought the
+  // charge is not common knowledge, though the guard knows); a story about someone points at them,
+  // or at whoever the speaker had it from.
+  const heard = state.people[speakerId].heardFrom[f.id];
+  const ask: (PersonId | null | undefined)[] = f.verb === 'punished' ? [f.subject, speakerId === f.subject ? by : null]
+    : slander ? [f.subject, heard]
+    : [by];
+  for (let i = 0; i < ask.length; i++) {
+    const id = ask[i];
+    if (id === null || id === undefined || id < 0 || id >= state.people.length || id === speakerId || id === askerId) continue;
+    if (state.people[id].alive) return { t: 'ask', id };
+  }
+  // Nobody left to ask: the clause on record is better than a shrug.
+  if (!slander && kept !== undefined && kept !== '') return { t: 'text', text: kept, since: null, hush: false };
+  return NO_WHY;
+}
+
+/**
  * "Why?" after a fact the listener spoke of: the reason on record (`causeOf`), and only as far
  * as the listener knows it. A cause that is itself a fact is told like any other fact: they must
  * believe it, be willing to share it with this asker, and nobody it would hurt may be listening.
+ * Whoever set a thing in motion can always say what moved them; anyone else who does not know
+ * the reason says who to ask.
  */
 function answerWhy(T: Turn, id: FactId): void {
   const { state, toId, fromId, to, r } = T;
@@ -464,37 +540,58 @@ function answerWhy(T: Turn, id: FactId): void {
     return;
   }
   r.summary = `${T.from.name} asked ${to.name} why: "${factText(state, f)}"`;
-  const cause = to.disbelieved.has(f.id) ? null : causeOf(state, f);
-  if (cause === null) {
+  const plan = to.disbelieved.has(f.id) ? NO_WHY : whyPlan(state, toId, fromId, f);
+  if (plan.t === 'none') {
     r.parts.push(voiced(T, 'why_unknown'));
     r.outcome = 'nothing';
     return;
   }
-  if (cause.factId === undefined) {
-    for (const p of voicedParts(T, 'why_because', () => [tx(cause.text)])) r.parts.push(p);
-    if (f.since !== undefined && f.since !== '' && f.since !== cause.text) {
-      const since = f.since;
+  if (plan.t === 'ask' || plan.t === 'ask_afar') {
+    const who: Part = plan.t === 'ask' ? pLink(T, plan.id) : tx(plan.name);
+    for (const p of voicedParts(T, 'why_ask_actor', () => [who])) r.parts.push(p);
+    r.outcome = 'pointed';
+    return;
+  }
+  if (plan.hush) {
+    // To say why they told it is to own that they had a reason to: it is kept as a secret is.
+    const kept: Fact = { ...f, secret: true, truth: true };
+    const ear = blockerOf(state, kept, T.witnesses, true);
+    if (ear >= 0) {
+      for (const p of voicedParts(T, 'withheld', () => [pLink(T, ear, true)])) r.parts.push(p);
+      r.badges.push({ label: `Holding back: ${nameOf(state, ear)} is within earshot`, deltas: [], tone: 'neutral' });
+      r.outcome = 'guarded';
+      return;
+    }
+    const gate = shareGate(state, toId, fromId, kept);
+    if (!gate.ok) {
+      r.parts.push(voiced(T, 'guarded'));
+      guardBadge(T, gate);
+      r.outcome = 'guarded';
+      return;
+    }
+  }
+  const sayText = (text: string, since: string | null): void => {
+    const mine = inMouth(text, whoIn(state, toId), whoIn(state, fromId));
+    for (const p of voicedParts(T, 'why_because', () => [tx(mine)])) r.parts.push(p);
+    if (since !== null) {
       r.parts.push(tx(' '));
       for (const p of voicedParts(T, 'why_since', () => [tx(since)])) r.parts.push(p);
     }
     r.outcome = 'answered';
-    return;
-  }
-  const behind = factOf(state, cause.factId);
-  if (!believes(state, toId, behind.id)) {
-    // They know what happened, not what lay behind it.
-    r.parts.push(voiced(T, 'why_unknown'));
-    r.outcome = 'nothing';
-    return;
-  }
+  };
+  if (plan.t === 'text') return sayText(plan.text, plan.since);
+  const behind = plan.fact;
   const who = blockerOf(state, behind, T.witnesses, true);
   if (who >= 0) {
+    // What moved them is theirs to say, even when the wrong behind it is not for these ears.
+    if (plan.own !== null) return sayText(plan.own, null);
     for (const p of voicedParts(T, 'withheld', () => [pLink(T, who, true)])) r.parts.push(p);
     r.badges.push({ label: `Holding back: ${nameOf(state, who)} is within earshot`, deltas: [], tone: 'neutral' });
     r.outcome = 'guarded';
     return;
   }
   if (!airFact(T, behind)) {
+    if (plan.own !== null) return sayText(plan.own, null);
     r.parts.push(voiced(T, 'guarded'));
     guardBadge(T, shareGate(state, toId, fromId, behind));
     r.outcome = 'guarded';
@@ -504,11 +601,14 @@ function answerWhy(T: Turn, id: FactId): void {
   r.outcome = r.newFactIds.length > 0 ? 'shared' : 'answered';
 }
 
-/** Does `pid` have a reason to give for `f`? (A reason that is itself a fact must be one they believe.) */
-function hasWhy(state: SocialState, pid: PersonId, f: Fact): boolean {
+/**
+ * Does `pid` have something to say when asked "Why?" about `f`? A reason that is itself a fact
+ * must be one they believe; for the drama kinds (`WHY_KINDS`) a believer always has an answer,
+ * if only who to ask, unless `askerId` is the very one they would send them to.
+ */
+export function hasWhy(state: SocialState, pid: PersonId, f: Fact, askerId: PersonId = -1): boolean {
   if (!believes(state, pid, f.id)) return false;
-  const cause = causeOf(state, f);
-  return cause !== null && (cause.factId === undefined || believes(state, pid, cause.factId));
+  return whyPlan(state, pid, askerId, f).t !== 'none';
 }
 
 function doAsk(T: Turn, topic: Topic): void {
@@ -654,7 +754,7 @@ function resolveTold(T: Turn, block: Block & { verb: 'tell_about' }): { f: Fact;
   }
   if (block.claim) {
     const before = state.nextFactId;
-    const f = materializeClaim(state, fromId, block.claim, supportId);
+    const f = materializeClaim(state, fromId, block.claim, supportId, T.motive);
     if (f.id >= before) T.r.newFactIds.push(f.id);
     return { f, supportId };
   }
@@ -668,7 +768,7 @@ function doTell(T: Turn, block: Block & { verb: 'tell_about' }): void {
   if (!told) return;
   const { f, supportId } = told;
   r.said = tellSaid(T, f, supportId, 'i_gossip');
-  const res = tellFact(state, fromId, toId, f, supportId, T.witnesses);
+  const res = tellFact(state, fromId, toId, f, supportId, T.witnesses, T.motive);
   if (res.verdict) r.reasons = res.verdict.reasons;
   // Quoted speech reads from the speaker's mouth: "I", "you", "the wanderer".
   const what = factText(state, f, { speakerId: fromId, listenerId: toId });
@@ -700,7 +800,7 @@ function doTell(T: Turn, block: Block & { verb: 'tell_about' }): void {
       }
       r.outcome = 'believed';
       if (to.isGuard && isCrime(f) && to.handled.indexOf(f.id) < 0 && f.subject !== toId) {
-        actOnCrime(state, toId, fromId, f);
+        actOnCrime(state, toId, fromId, f, T.motive);
         r.parts.push(tx(' ' + say(to.voice, 'reportAck', T.salt)));
         r.badges.push({ label: 'The Watch Is Alerted', deltas: [], tone: 'neutral' });
       }
@@ -747,7 +847,7 @@ function doReport(T: Turn, factId: FactId): void {
   if (from.handled.indexOf(f.id) < 0) from.handled.push(f.id);
   if (to.isPlayer) { r.outcome = 'said'; return; }
   if (!to.isGuard) {
-    tellFact(state, fromId, toId, f, null, T.witnesses);
+    tellFact(state, fromId, toId, f, null, T.witnesses, T.motive);
     r.parts = [voiced(T, 'notWatch')];
     r.outcome = 'not_guard';
     r.summary = `${from.name} told ${to.name} of a crime ("${what}"), but ${to.name} is no guard.`;
@@ -760,7 +860,7 @@ function doReport(T: Turn, factId: FactId): void {
     r.summary = `${from.name} reported "${what}" to ${to.name}, who already had it in hand.`;
     return;
   }
-  const res = tellFact(state, fromId, toId, f, null, T.witnesses);
+  const res = tellFact(state, fromId, toId, f, null, T.witnesses, T.motive);
   if (res.verdict) r.reasons = res.verdict.reasons;
   for (let i = 0; i < res.badges.length; i++) r.badges.push(res.badges[i]);
   if (res.status === 'caught') {
@@ -777,7 +877,7 @@ function doReport(T: Turn, factId: FactId): void {
     r.outcome = 'not_crime';
     r.summary = `${from.name} reported "${what}" to ${to.name}: no crime in it.`;
   } else {
-    const severity = actOnCrime(state, toId, fromId, f);
+    const severity = actOnCrime(state, toId, fromId, f, T.motive);
     r.parts = [voiced(T, 'reportAck')];
     if (f.subject !== fromId) badge(T, 'Report Filed', apply(T, { trust: 5, respect: 3 }), 'good');
     else badge(T, 'Confession Heard', apply(T, { respect: 4 }), 'neutral');
@@ -984,13 +1084,17 @@ function doEscalate(T: Turn, move: EscalateMove): void {
 
 /**
  * A fight is settled. Used for NPC duels (rolled here) and for player duels the game resolved
- * (reported back as a 'duel_result' world event).
+ * (reported back as a 'duel_result' world event). `spark`: who brought it to blows, and why,
+ * when that is known (the winner need not be the one who started it).
  */
-export function finishDuel(state: SocialState, winnerId: PersonId, loserId: PersonId, witnesses: PersonId[]): Fact {
+export function finishDuel(state: SocialState, winnerId: PersonId, loserId: PersonId, witnesses: PersonId[], spark?: { by: PersonId; motive?: Motive }): Fact {
   const w = person(state, winnerId);
   const l = person(state, loserId);
   state.stats.duels++;
-  const f = addFact(state, { verb: 'bested', subject: winnerId, object: loserId, knowers: [winnerId, loserId, ...witnesses] });
+  const f = addFact(state, {
+    verb: 'bested', subject: winnerId, object: loserId, knowers: [winnerId, loserId, ...witnesses],
+    ...(spark ? { ...sparkOf(spark.motive), instigator: spark.by } : {}),
+  });
   adjustTie(state, loserId, winnerId, { respect: 10, fear: 15, affection: -5 });
   adjustTie(state, winnerId, loserId, { respect: -5, fear: -20 });
   shiftMood(state, winnerId, 20);
@@ -1034,7 +1138,9 @@ function startDuel(T: Turn, challengerId: PersonId, targetId: PersonId): void {
   const everyone = overhearers(state, challengerId, targetId, true);
   const a = duelStrength(state, person(state, challengerId));
   const b = duelStrength(state, person(state, targetId));
-  const f = a >= b ? finishDuel(state, challengerId, targetId, everyone) : finishDuel(state, targetId, challengerId, everyone);
+  // Whoever spoke first this turn set it in motion: the challenger, or the one whose insult drew the challenge.
+  const spark = { by: T.fromId, motive: sparkFor(T) };
+  const f = a >= b ? finishDuel(state, challengerId, targetId, everyone, spark) : finishDuel(state, targetId, challengerId, everyone, spark);
   T.r.newFactIds.push(f.id);
 }
 
@@ -1128,7 +1234,7 @@ function doMock(T: Turn, target: MockTarget, publicly: boolean): void {
         if (k.verb === 'humiliated' && k.subject === fromId && k.object === toId) f = k;
       }
       if (f) for (let i = 0; i < T.witnesses.length; i++) learnFact(state, T.witnesses[i], f.id, -1);
-      else f = addFact(state, { verb: 'humiliated', subject: fromId, object: toId, knowers: [fromId, toId, ...T.witnesses] });
+      else f = addFact(state, { verb: 'humiliated', subject: fromId, object: toId, knowers: [fromId, toId, ...T.witnesses], ...sparkOf(sparkFor(T)), instigator: fromId });
       r.newFactIds.push(f.id);
     }
   }
@@ -1388,6 +1494,7 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
   state.talkCount++;
   state.stats.conversations++;
   const T: Turn = { state, fromId, toId, from, to, witnesses, salt: hash32(state.seed, state.talkCount, fromId, toId), r };
+  if (ctx.motive !== undefined) T.motive = ctx.motive;
 
   switch (block.verb) {
     case 'ask_about': doAsk(T, block.topic); break;
@@ -1419,7 +1526,7 @@ export function speak(state: SocialState, fromId: PersonId, toId: PersonId, bloc
   if (block.verb === 'ask_about' && block.topic.t === 'fact' && r.outcome === 'answered') {
     const asked = findFact(state, block.topic.id);
     const whyId = block.topic.id;
-    if (asked && hasWhy(state, toId, asked) && !r.followUps.some((x) => x.block.verb === 'ask_about' && x.block.topic.t === 'why' && x.block.topic.id === whyId)) {
+    if (asked && hasWhy(state, toId, asked, fromId) && !r.followUps.some((x) => x.block.verb === 'ask_about' && x.block.topic.t === 'why' && x.block.topic.id === whyId)) {
       const taken = r.followUps.some((x) => x.label === 'Why?');
       r.followUps.unshift({ label: taken ? 'Why did that happen?' : 'Why?', block: { verb: 'ask_about', topic: { t: 'why', id: whyId } }, hint: 'Ask what lay behind it' });
       if (r.followUps.length > 6) r.followUps.length = 6;
@@ -1484,7 +1591,7 @@ export function followUps(state: SocialState, askerId: PersonId, targetId: Perso
     // A fact the speaker has a reason for can be asked after: "Why?" comes first.
     const f = findFact(state, part.id);
     const out = [mk({ t: 'fact', id: part.id })];
-    if (f && hasWhy(state, targetId, f)) out.unshift({ ...mk({ t: 'why', id: part.id }), hint: 'Ask what lay behind it' });
+    if (f && hasWhy(state, targetId, f, askerId)) out.unshift({ ...mk({ t: 'why', id: part.id }), hint: 'Ask what lay behind it' });
     return out;
   }
   return [];

@@ -6,6 +6,8 @@
  *
  * The same swing puts shattered furniture (micro-props) back together: each prop within the
  * hammer's radius pops back whole and counts as `field.repairCost` voxels of repair work.
+ *
+ * Whatever the swing has left after that makes cracked blocks whole again (`Durability.healNear`).
  */
 import * as THREE from 'three';
 import type { VoxelRecord } from '../types';
@@ -19,6 +21,8 @@ const MAX_BURSTS = 18;
 const RANGE_CHECK_INTERVAL = 0.1;
 /** Shattered props one swing can put back. */
 const PROPS_PER_SWING = 3;
+/** Cracked blocks one voxel of swing budget makes whole (mending a crack is lighter work than placing a block). */
+const CRACKS_PER_VOXEL = 4;
 
 export class Hammer {
   cooldown = 0;
@@ -30,6 +34,8 @@ export class Hammer {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly avoid = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly wasDamaged: boolean[] = [];
+  private readonly boxMin = { x: 0, y: 0, z: 0 };
+  private readonly boxMax = { x: 0, y: 0, z: 0 };
 
   constructor(private readonly kit: CombatKit) {}
 
@@ -91,6 +97,15 @@ export class Hammer {
         }
       }
     }
+    // What is left of the swing mends cracked blocks: lighter work, and no repair credit.
+    const budget = Math.max(1, Math.round(tuning.hammerVoxelsPerSwing)) - restored.length;
+    const healed = budget > 0 ? ctx.voxel.durability.healNear(this.aim, tuning.hammerRadius, budget * CRACKS_PER_VOXEL) : 0;
+    if (restored.length === 0 && healed > 0) {
+      projectiles.emitBurst(this.aim, QI_GOLD, 9, 3.4, 0.5, 0.2, -0.15, this.up, 0.9);
+      ctx.voxel.fx.shockwave(this.aim, QI_GOLD, Math.max(1.2, tuning.hammerRadius * 0.6), 0.25);
+      ctx.audio.play('repairPop', 0.7, 1.1 + Math.random() * 0.08);
+      return true;
+    }
     if (restored.length === 0) {
       // Whiff: a small puff where the hammer lands so the swing still has weight.
       projectiles.emitBurst(this.aim, WHITE_HOT, 4, 2.5, 0.25, 0.1, 0.4, null, 1);
@@ -150,7 +165,7 @@ export class Hammer {
    * camera) with the most missing blueprint voxels within the hammer radius. A crater is a
    * hole, so the plain aim point would sail through it into the building; walking the ray
    * finds the damage the crosshair is actually passing over. Falls back to the aim point.
-   * Shattered furniture counts as damage too. Returns true if damage is in reach.
+   * Shattered furniture and cracked blocks count as damage too. Returns true if damage is in reach.
    */
   private findRepairPoint(): boolean {
     const ctx = this.kit.ctx;
@@ -166,8 +181,15 @@ export class Hammer {
     // grazes a crater's rim), so each swing fills a satisfying chunk.
     const SAMPLE_CAP = 48;
     const field = ctx.voxel.props;
+    const durability = ctx.voxel.durability, lo = this.boxMin, hi = this.boxMax;
+    const crackedAt = (x: number, y: number, z: number): number => {
+      if (durability.size === 0) return 0;
+      lo.x = x - radius, lo.y = y - radius, lo.z = z - radius;
+      hi.x = x + radius, hi.y = y + radius, hi.z = z + radius;
+      return Math.ceil(durability.crackedInBox(lo, hi) / CRACKS_PER_VOXEL);
+    };
     const damageAt = (x: number, y: number, z: number): number =>
-      Math.min(SAMPLE_CAP, prefabs.missingNear(x, y, z, radius, SAMPLE_CAP).length + field.shatteredNear(x, y, z, radius).length * field.repairCost);
+      Math.min(SAMPLE_CAP, prefabs.missingNear(x, y, z, radius, SAMPLE_CAP).length + field.shatteredNear(x, y, z, radius).length * field.repairCost + crackedAt(x, y, z));
     let best = damageAt(this.aim.x, this.aim.y, this.aim.z);
     for (let t = Math.min(2, maxT); t <= maxT + 1e-3 && best < SAMPLE_CAP; t += 1) {
       const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;

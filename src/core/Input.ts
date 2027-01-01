@@ -20,6 +20,8 @@
 export class Input {
   gameplayEnabled = true;
   pointerLocked = false;
+  /** What the game last asked for: a lock (`requestLock`) or a free pointer (`exitLock`). */
+  private lockWanted = true;
   wheelSteps = 0;
 
   private keysDown = new Set<string>();
@@ -67,6 +69,8 @@ export class Input {
     });
 
     element.addEventListener('mousedown', (e) => {
+      // Middle button is lock-on: stop the browser starting its autoscroll.
+      if (e.button === 1) e.preventDefault();
       if (!this.pointerLocked) {
         if (this.canLock()) this.requestLock();
         return; // the click that grabs the pointer is not a gameplay click
@@ -93,6 +97,10 @@ export class Input {
       if (!this.pointerLocked) {
         this.endCtrl();
         this.releaseAll();
+      } else if (!this.lockWanted) {
+        // A lock asked for as a panel closed can be granted after the next panel has opened:
+        // the request is answered a moment later. Whoever spoke last wins.
+        document.exitPointerLock();
       }
     });
   }
@@ -109,6 +117,7 @@ export class Input {
   }
 
   requestLock(): void {
+    this.lockWanted = true;
     try {
       const p = this.element?.requestPointerLock() as unknown;
       if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => {});
@@ -118,6 +127,7 @@ export class Input {
   }
 
   exitLock(): void {
+    this.lockWanted = false;
     if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock();
   }
 

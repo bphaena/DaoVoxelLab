@@ -36,7 +36,7 @@ import { PLAYER } from '../sim';
 import type { SimEvent } from '../sim';
 import type { Camp, Caravan, NewsItem, SettlementId, WorldEvent, WorldSim } from '../sim/world';
 import type { ChronicleEntry, Fact, FactVerb, SocialState, SocietySpec } from '../social';
-import { VERBS, chronicleLine, describeFact, div, hash32, partsText, societyOf } from '../social';
+import { VERBS, causeOf, chronicleLine, describeFact, div, findFact, hash32, instigatorOf, partsText, societyOf } from '../social';
 import { SocialBridge, type SavedBridge, type Tidings, type TidingsResult } from './SocialBridge';
 
 // ------------------------------------------------------------------ tuning
@@ -190,6 +190,12 @@ interface WorldBridgeState {
   mine: number[];
   /** "creditor:debtor" -> coin of food left on credit that the creditor's cart has not yet come home to tell of. */
   credit: Record<string, number>;
+  /**
+   * News id -> what lay behind a story the bridge posted, as words that can leave the town it
+   * began in: the reason on record (`cause`) and who set it in motion (`by`: "Lin Fu of Emerald
+   * Hollow"). The realm's news item is not touched. Absent until a story has either.
+   */
+  why?: Record<number, { cause?: string; by?: string }>;
   stats: WorldBridgeStats;
 }
 
@@ -438,10 +444,47 @@ export class WorldBridge {
       const item = this.world.postNews(id, { kind: news.kind, about: news.about, weight: Math.max(1, Math.min(5, div(f.weight + 10, 20))), detail: news.detail });
       // The town it came from knows it already: it is not told there as word of the realm.
       this.st.mine.push(item.id);
+      this.noteWhy(item.id, b, f);
       this.st.stats.posted++;
       n++;
     }
     return n;
+  }
+
+  /**
+   * What lay behind a story that is leaving town, in words a stranger can be told. A reason that
+   * is itself a fact of this town cannot cross (its ids mean nothing elsewhere), so it is told as
+   * its own sentence, and only if the town would say it aloud: a charge the watch has acted on, or
+   * a true thing that is no secret. Otherwise the clause kept beside it stands.
+   */
+  private noteWhy(newsId: number, b: SocialBridge, f: Fact): void {
+    const soc = b.social;
+    const entry: { cause?: string; by?: string } = {};
+    const c = causeOf(soc, f);
+    if (c !== null && c.factId === undefined) {
+      entry.cause = c.text;
+    } else if (c !== null) {
+      const behind = findFact(soc, c.factId);
+      const charge = f.verb === 'punished' || f.verb === 'exposed';
+      if (behind !== null && !behind.secret && (charge || (behind.truth && behind.kind !== 'rumor'))) {
+        entry.cause = lowerFirst(partsText(describeFact(soc, behind, { speakerId: -2 })));
+      } else if (f.cause !== undefined && f.cause !== '') {
+        entry.cause = f.cause;
+      }
+    }
+    // Who to ask: whoever set it in motion (for a fine, the guard who levied it: who brought the charge is the watch's to say).
+    const who = f.verb === 'punished' ? f.subject : instigatorOf(soc, f);
+    if (who !== null && who !== soc.playerId && soc.people[who]) entry.by = `${soc.people[who].name} of ${b.town}`;
+    if (entry.cause === undefined && entry.by === undefined) return;
+    const why = this.st.why ?? (this.st.why = {});
+    // The realm forgets old news; so does this.
+    const live = this.world.state.news;
+    for (const key of Object.keys(why)) {
+      let kept = false;
+      for (let i = 0; i < live.length && !kept; i++) kept = live[i].id === Number(key);
+      if (!kept) delete why[Number(key)];
+    }
+    why[newsId] = entry;
   }
 
   /** Every carrier standing in a town before a leg: that town's news is ready before it rolls out. */
@@ -489,11 +532,18 @@ export class WorldBridge {
     const weight = Math.max(30, Math.min(90, item.weight * 20));
     const said = spoken(item.detail);
     const deed = PLAYER_DEEDS[kind];
+    // The reason travels with the item: whoever is told the news is told why. The realm's own
+    // reason comes first; a story a town sent out carries what that town had on record (`noteWhy`).
+    const why = this.st.why !== undefined ? this.st.why[item.id] : undefined;
+    const reason = item.cause !== undefined ? item.cause : why !== undefined ? why.cause : undefined;
+    const cause = reason !== undefined ? lowerFirst(spoken(reason)) : '';
+    const by = why !== undefined && why.by !== undefined ? why.by : '';
     if (item.about === 'player' && deed) {
-      return { key, verb: deed.verb, aboutPlayer: true, detail: said !== '' ? said : deed.else(origin), tpl: deed.tpl, valence: VERBS[deed.verb].valence, weight, carrier };
+      const mine: Tidings = { key, verb: deed.verb, aboutPlayer: true, detail: said !== '' ? said : deed.else(origin), tpl: deed.tpl, valence: VERBS[deed.verb].valence, weight, carrier };
+      if (cause !== '') mine.cause = cause;
+      if (by !== '') mine.by = by;
+      return mine;
     }
-    // The realm's own reason travels with the item: whoever is told the news is told why.
-    const cause = item.cause !== undefined ? lowerFirst(spoken(item.cause)) : '';
     const named = item.about !== '' && item.about !== 'player';
     // The town the item is about, when it names one; else the town it came from.
     const town = named && this.isTown(item.about) ? item.about : origin;
@@ -539,6 +589,7 @@ export class WorldBridge {
     }
     const t: Tidings = { key, verb: 'tidings', aboutPlayer: false, detail, valence, weight, carrier };
     if (cause !== '') t.cause = cause;
+    if (by !== '') t.by = by;
     return t;
   }
 

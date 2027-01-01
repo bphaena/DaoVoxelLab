@@ -68,6 +68,16 @@ export abstract class MasterBase implements IMaster, CombatTarget {
     this.group.add(this.flashSprite);
   }
 
+  /** What the target lock calls this master (`hp` and `maxHp` are fields above). */
+  get label(): string {
+    return this.name;
+  }
+
+  /** In a bout with the player right now. */
+  get hostile(): boolean {
+    return this.sparring && !this.passive;
+  }
+
   /** Seconds this master stays willing to fight a player who is outside the ring (set by taking a hit). */
   protected provoked = 0;
   /** The player struck this master and has not left the ring since: the bout is on. */

@@ -1,12 +1,12 @@
 /**
  * The realm's promises, recomputed from raw state (never from `world.audit()`), for every world
- * suite: both coin identities and both goods identities (`expectHonest`), and an end to everything
- * that can begin (`expectBounded`).
+ * suite: both coin identities, both goods identities and the items identity (`expectHonest`), and
+ * an end to everything that can begin (`expectBounded`).
  */
 import { expect } from 'vitest';
 import { DAY, GOODS, anyNegative, auditGoods, coinTotal, dayOf, emptyStock, minuteOfDay } from '../src/sim';
 import type { Stock } from '../src/sim';
-import { stanceOf } from '../src/sim/world';
+import { BAG_SLOTS, ITEM_KEYS, isLauncher, isMelee, stanceOf } from '../src/sim/world';
 import type { WorldSim } from '../src/sim/world';
 
 // ------------------------------------------------------------------ the two world identities, recomputed here
@@ -55,11 +55,39 @@ export function expectHonest(w: WorldSim, label = ''): void {
   expect(net + purses + S.escrow + stashCoin, `world coin identity ${label}`).toBe(0);
   // World goods: what left the towns and has not arrived is on a cart, in a stash or in the pack.
   for (const g of GOODS) expect(out[g] - held[g], `world goods identity: ${g} ${label}`).toBe(0);
+  expectItems(w, label);
   // ... and the realm's own audit agrees.
   const a = w.audit();
   expect(a.balanced, `world.audit() ${label}`).toBe(true);
+  expect(a.itemsOk, `world.audit() items ${label}`).toBe(true);
   expect(a.coinDrift).toBe(0);
   expect(a.negative).toBe(false);
+}
+
+/**
+ * The items identity, from raw state: for every key, what the books say was made is what the
+ * player holds plus what lies on the forge shelves. Nothing holds an unknown key.
+ */
+export function expectItems(w: WorldSim, label = ''): void {
+  const S = w.state, L = S.player.loadout;
+  expect(L.bag.length, `bag size ${label}`).toBe(BAG_SLOTS);
+  const count = new Map<string, number>();
+  const add = (k: string | null): void => {
+    if (k) count.set(k, (count.get(k) ?? 0) + 1);
+  };
+  for (const k of L.bag) add(k);
+  add(L.primary);
+  add(L.secondary);
+  add(L.launcher);
+  for (const rec of S.settlements) for (const k of rec.shelf) add(k);
+  for (const k of count.keys()) expect(ITEM_KEYS as readonly string[], `a real item key ${label}`).toContain(k);
+  expect(Object.keys(S.items.minted), `the books cover every key ${label}`).toEqual([...ITEM_KEYS]);
+  for (const k of ITEM_KEYS) expect(S.items.minted[k], `items identity: ${k} ${label}`).toBe(count.get(k) ?? 0);
+  // Slots hold what suits them, and an empty weapon slot is never in hand.
+  if (L.primary) expect(isMelee(L.primary), `primary holds a weapon ${label}`).toBe(true);
+  if (L.secondary) expect(isMelee(L.secondary), `secondary holds a weapon ${label}`).toBe(true);
+  if (L.launcher) expect(isLauncher(L.launcher), `the launcher slot holds a launcher ${label}`).toBe(true);
+  if (L.hand !== 'fists') expect(L[L.hand], `the hand holds a weapon ${label}`).not.toBeNull();
 }
 
 export function w0(w: WorldSim): number {

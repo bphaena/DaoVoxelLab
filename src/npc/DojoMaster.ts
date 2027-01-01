@@ -4,25 +4,36 @@
  * He stands in the dojo courtyard. [E] opens his lesson board:
  *   1  Spar — a friendly bout. His staff thrusts are telegraphed and parryable (a GOLD parry
  *      staggers him), his qi bolts can be reflected, and he will leap to wherever you stand.
- *      Nobody is hurt for real: four touches and the bout is his, break his poise and it is yours.
+ *      Between blows he circles and blocks a swing from the front; after two thrusts, or against
+ *      a held shield, comes the crimson overhead that no shield stops.
+ *      Nobody is hurt for real: four touches and the bout is his, fill his Strain and it is yours.
  *   Skills — he teaches each Qi skill the moment the player's Combat Level allows it.
  * The ranged dojo masters stand down while the board is open or a bout is on.
  */
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext, VillageHudState, VillageJobOption } from '../types';
-import { NamePlate } from '../combat/gfx';
+import { NamePlate, TELL_HEAVY, telegraph } from '../combat/gfx';
 import { leadTarget } from '../combat/combatMath';
+import { IMPACT, Stance, hitOf } from '../combat/impact';
 import { SKILL_COST, SKILL_NAMES } from '../combat/Skills';
 import { martialLevel, xpForNext } from '../sim';
 import { NpcBody } from './NpcBody';
 import { nearestStandable, type Cell } from './Pathfinder';
+import { BLOCK_ARC_COS, CRAFT } from './fightCraft';
+import { showOutcome } from './foeFx';
+import { GroundMarks } from './GroundMarks';
 import { GUARD, GuardBrain, type GuardSense } from './GuardBrain';
+import { strafeCell } from './guardPursuit';
 import type { VillageRuntime } from './VillageRuntime';
 import { VillagerAvatar, type AvatarPose } from './VillagerAvatar';
+import { DOJO_MASTER } from './wardrobe';
 
 const REACH = 3.6;
-const POISE = 220;
+/** His guard: the same Strain gauge the player has. Every point of damage dealt fills it by one. */
+const MAX_STRAIN = 220;
 const TOUCHES = 4;
+/** His overhead (the heavy the shared brain gives him). His thrust (6) and bolt (5) are unchanged. */
+const HEAVY_DAMAGE = 9;
 const RING = 24; // step this far from the courtyard centre and the bout is forfeit
 const SKILL_KEY = ['C', 'V', 'Q'];
 const SKILL_TEXT = [
@@ -36,6 +47,15 @@ export class DojoMaster implements CombatTarget {
   readonly position = new THREE.Vector3();
   readonly hitRadius = 0.8;
   readonly faction = 'master' as const;
+  readonly label = 'Master Shen';
+  readonly maxStrain = MAX_STRAIN;
+  get hostile(): boolean {
+    return this.sparring;
+  }
+  /** Which way he faces (0 looks down -Z). */
+  get yaw(): number {
+    return this.body.yaw;
+  }
   /** Only a sparring partner can be struck. */
   get alive(): boolean {
     return this.sparring;
@@ -44,7 +64,7 @@ export class DojoMaster implements CombatTarget {
   /** True while his board is open (PlayerJobs leaves the shared board alone). */
   panelOpen = false;
   sparring = false;
-  private poise = POISE;
+  strain = 0;
   private touches = 0;
   private hpSeen = 100;
   private hpBefore = 100;
@@ -52,12 +72,23 @@ export class DojoMaster implements CombatTarget {
   private readonly body: NpcBody;
   private readonly avatar: VillagerAvatar;
   private readonly plate: NamePlate;
-  private readonly brain = new GuardBrain();
+  private readonly brain = new GuardBrain(99);
+  /**
+   * His block and his reactions. Gauge-less for the resolver: the 220 points the bout is fought
+   * over are the `strain` above, filled by the damage that gets through.
+   */
+  private readonly stance = new Stance(0, CRAFT.blockFrac, BLOCK_ARC_COS);
   private readonly spot: Cell;
   private repath = 0;
   private wasTelegraph = false;
+  private strafeFail = false;
+  /** He is circling or standing his ground: eyes on the player, whatever his feet do. */
+  private facing = false;
   private readonly pose: AvatarPose = { x: 0, y: 0, z: 0, yaw: 0, walkSpeed: 0, onGround: true };
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: true, airborne: false, onGround: true };
+  /** The crimson ring of his overhead, held on the ground for the whole wind-up. */
+  private readonly marks: GroundMarks;
+  private heavyMark = 0;
   private readonly v1 = new THREE.Vector3();
   private readonly v2 = new THREE.Vector3();
   private readonly v3 = new THREE.Vector3();
@@ -69,9 +100,10 @@ export class DojoMaster implements CombatTarget {
     this.spot = nearestStandable(ctx.world, Math.round(c.x) - 8, Math.round(c.y), Math.round(c.z) + 1, 4) ?? { x: Math.round(c.x) - 8, y: Math.round(c.y), z: Math.round(c.z) + 1 };
     this.body = new NpcBody(ctx.world, runtime.paths, { speed: 4.6 });
     this.body.placeAt(this.spot);
-    this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', tool: 'staff' });
+    this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', outfit: DOJO_MASTER });
     ctx.scene.add(this.avatar.root);
-    this.plate = new NamePlate('POISE', '#ffd76a');
+    this.marks = new GroundMarks(ctx.scene, 1);
+    this.plate = new NamePlate('STRAIN', '#ffb24a');
     this.plate.sprite.visible = false;
     ctx.scene.add(this.plate.sprite);
     ctx.combat.registerTarget(this);
@@ -150,7 +182,7 @@ export class DojoMaster implements CombatTarget {
     b.subtitle = `"Show me your form." Combat Level ${level} · ${P.xp} XP${next > 0 ? ` (next level at ${next})` : ''} — earned by sparring, clearing the cave and defending the village.`;
     const options: VillageJobOption[] = [{
       key: '1', id: 'spar', title: 'Spar with Master Shen',
-      detail: 'Parry his staff (tap RMB as it lands), reflect his bolts, break his poise. Four touches and the bout is his. Nobody is hurt.',
+      detail: 'Fill his Strain to break his guard. Parry the staff, reflect the bolts. His crimson overhead cannot be blocked: step away from it. Four clean touches and the bout is his. Nobody is hurt.',
       pay: `${P.sparWinDay === day ? '—' : `+${cfg.xpSparWin} XP`} win · ${P.sparLossDay === day ? '—' : `+${cfg.xpSparLoss} XP`} lesson`,
       wanted: false, active: false,
     }];
@@ -187,14 +219,15 @@ export class DojoMaster implements CombatTarget {
     if (this.sparring) return;
     const ctx = this.ctx;
     this.sparring = true;
-    this.poise = POISE;
+    this.strain = 0;
     this.touches = 0;
     this.countdown = 1.4;
     this.hpBefore = ctx.player.state.hp;
     this.brain.reset();
-    this.plate.set(1);
+    this.stance.reset();
+    this.plate.set(0);
     ctx.combat.setMastersPassive(true);
-    ctx.hud.toast('SPAR · break his poise — parry the staff, reflect the bolts', '#ffd76a');
+    ctx.hud.toast('SPAR · fill his Strain. Parry the staff, reflect the bolts, step out of the crimson overhead', '#ffd76a');
     ctx.audio.play('swordSummon', 0.7, 0.9);
   }
 
@@ -202,6 +235,10 @@ export class DojoMaster implements CombatTarget {
     if (!this.sparring) return;
     const ctx = this.ctx;
     this.sparring = false;
+    this.facing = false;
+    this.stance.reset();
+    this.marks.clear();
+    this.heavyMark = 0;
     this.plate.sprite.visible = false;
     this.avatar.setCombat('none');
     this.body.speedScale = 1;
@@ -225,16 +262,25 @@ export class DojoMaster implements CombatTarget {
 
   takeDamage(amount: number, info?: DamageInfo): void {
     if (!this.sparring || !(amount > 0) || this.countdown > 0) return;
-    const dealt = Math.round(amount);
-    this.poise = Math.max(0, this.poise - dealt);
-    this.plate.set(this.poise / POISE);
+    // His staff answers like anyone's guard: blocked in front, a flinch or a reel by weight.
+    const out = this.stance.take(hitOf(amount, info, this.position), this.position);
+    if (out.react === 'stagger') this.brain.stagger(out.reactTime);
+    else if (out.react !== 'none') this.brain.reel(out.reactTime);
+    showOutcome(this.ctx, this.position, out, this.label);
+    const k = out.knock;
+    this.body.impulse(k.x * 0.6, Math.min(5, k.y * 0.6), k.z * 0.6);
+    this.fill220(Math.round(out.damage), !!info?.crit);
+  }
+
+  /** Damage that got through fills the gauge the bout is fought over. */
+  private fill220(dealt: number, crit: boolean): void {
+    if (dealt <= 0) return;
+    this.strain = Math.min(MAX_STRAIN, this.strain + dealt);
+    this.plate.set(this.strain / MAX_STRAIN);
     const p = this.v3.copy(this.position);
     p.y += 1;
-    this.ctx.hud.spawnDamageNumber(p, dealt, { crit: !!info?.crit });
-    const imp = info?.impulse;
-    if (imp) this.body.impulse(imp.x * 0.6, Math.min(5, imp.y * 0.6), imp.z * 0.6);
-    if (dealt >= 30) this.brain.stagger(0.5);
-    if (this.poise <= 0) this.endSpar(true);
+    this.ctx.hud.spawnDamageNumber(p, dealt, { crit });
+    if (this.strain >= MAX_STRAIN) this.endSpar(true);
   }
 
   private touch(): void {
@@ -267,20 +313,51 @@ export class DojoMaster implements CombatTarget {
     s.visible = ctx.world.lineOfSight(p.x, p.y + 1.5, p.z, t.x, t.y + 1, t.z);
     s.onGround = body.onGround;
     s.airborne = state.flying || (!state.onGround && !ctx.world.isSolidAt(t.x, t.y - 2.5, t.z));
+    s.swingAge = ctx.game.swingAge;
+    s.shielding = state.shieldActive;
+    s.strafeBlocked = this.strafeFail;
+    this.strafeFail = false;
+    this.stance.step(dt);
     const it = this.brain.step(s);
+    this.stance.blocking = it.block;
+    this.stance.committed = this.brain.committed;
 
+    this.facing = it.move !== 'approach';
     if (it.move === 'approach') {
       if (this.repath <= 0) {
         this.repath = 0.4;
         body.setGoal(nearestStandable(ctx.world, Math.round(t.x), Math.round(t.y), Math.round(t.z), 2) ?? this.runtime.ground(t.x, t.z), { arriveRadius: 1.3 });
       }
-    } else {
-      if (body.goal) body.setGoal(null);
-      body.yaw = Math.atan2(-(t.x - p.x), -(t.z - p.z));
+    } else if (it.move === 'strafe') {
+      // Between blows he circles, staff between them.
+      body.speedScale = 1;
+      if (this.repath <= 0 || !body.goal) {
+        this.repath = 0.3;
+        const cell = strafeCell(ctx.world, p, t, it.strafeSide, it.radial);
+        if (cell) body.setGoal(cell, { arriveRadius: 0.45 });
+        else {
+          this.strafeFail = true;
+          if (body.goal) body.setGoal(null);
+        }
+      }
+    } else if (body.goal) body.setGoal(null);
+    if (this.facing) body.yaw = Math.atan2(-(t.x - p.x), -(t.z - p.z));
+    this.stance.facing = body.yaw;
+    if (it.telegraph !== 'none' && !this.wasTelegraph) {
+      const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      if (it.telegraph === 'heavy') {
+        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
+        this.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
+      } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
     }
-    if (it.telegraph !== 'none' && !this.wasTelegraph) ctx.audio.play('telegraph', 0.45, it.telegraph === 'thrust' ? 1.3 : 1.7);
+    // The crimson ring stays under him for the whole wind-up.
+    if (it.telegraph === 'heavy') this.marks.place(this.heavyMark, p.x, p.y, p.z);
+    else if (this.heavyMark && !it.heavy) {
+      this.marks.cancel(this.heavyMark);
+      this.heavyMark = 0;
+    }
     this.wasTelegraph = it.telegraph !== 'none';
-    this.avatar.setCombat(it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
+    this.avatar.setCombat(it.block ? 'block' : it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
 
     if (it.thrust) {
       this.avatar.strike();
@@ -288,12 +365,24 @@ export class DojoMaster implements CombatTarget {
       if (s.dist <= GUARD.thrustReach + 0.7 && Math.abs(s.dy) <= 2) {
         const r = ctx.combat.strikePlayer(6, this.v1.set(p.x, p.y + 1.2, p.z), { knock: 6 });
         if (r === 'parry') {
-          this.brain.stagger(GUARD.parryStagger);
+          this.stance.parried();
+          this.brain.stagger(IMPACT.parryStagger);
           const d = s.dist || 1;
           body.impulse(((p.x - t.x) / d) * 7, 3, ((p.z - t.z) / d) * 7);
-          this.takeDamage(25, { crit: true });
+          this.fill220(25, true);
         } else if (r === 'hit') this.touch();
       }
+    }
+    if (it.heavy) {
+      // The overhead: no shield stops it. Step out of its reach.
+      this.avatar.strike(true);
+      ctx.audio.play('slash', 0.6, 0.6);
+      const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      const at = this.v1.set(p.x - fx * 1.4, p.y + 0.15, p.z - fz * 1.4);
+      ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
+      ctx.voxel.fx.shockwave(at, TELL_HEAVY, 1.6, 0.18);
+      if (s.dist <= GUARD.heavyReach + 0.7 && Math.abs(s.dy) <= 2
+        && ctx.combat.strikePlayer(HEAVY_DAMAGE, this.v2.set(p.x, p.y + 1.2, p.z), { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy' }) === 'hit') this.touch();
     }
     if (it.bolt) {
       this.avatar.strike();
@@ -332,6 +421,10 @@ export class DojoMaster implements CombatTarget {
     }
     body.update(dt);
     body.drainEvents();
+    if (this.sparring && this.facing && !body.hopping) {
+      const t = ctx.player.state.position, p = body.position;
+      body.yaw = Math.atan2(-(t.x - p.x), -(t.z - p.z));
+    }
     this.hpSeen = ctx.player.state.hp;
     this.position.set(body.position.x, body.position.y + 0.95, body.position.z);
 
@@ -347,6 +440,7 @@ export class DojoMaster implements CombatTarget {
     pose.onGround = body.onGround;
     this.avatar.setAction(body.moving && body.walkSpeed > 0.25 ? 'walk' : 'idle');
     this.avatar.update(dt, pose, ctx.camera, dist);
+    this.marks.update(dt);
     if (this.sparring) {
       this.plate.sprite.position.set(rp.x, rp.y + 2.45, rp.z);
       this.plate.view(dist);

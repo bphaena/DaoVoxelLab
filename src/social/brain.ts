@@ -8,15 +8,16 @@
  * identical rules, and every action lands in the chronicle.
  */
 
-import { addFact, believes, factText, focusOf, impersonal, involves, isCrime, knownFactsOf, pruneFacts, type FactSpec } from './facts';
+import { addFact, believes, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, pruneFacts, type FactSpec } from './facts';
 import { duelReady, speak } from './legoTalk';
 import { actOnCrime, canReopen, makeFriends, makePeace, makeRivals, onLearn, roomForRival, settleTrust } from './react';
+import { motiveClause, whoIn, type ReasonKey } from './reasons';
 import { clamp, div, hash32, rngInt, rngShuffle } from './rng';
 import {
   attractionOk, chemistry, committedElsewhere, countMemories, emit, hasKin, isBloodKin, kinKinds, kinSince, log, nameOf,
   peekTie, person, placeOf, recalls, remember, removeKin, spouseOf,
 } from './ties';
-import type { Block, Fact, FlatterTone, MemoryEntry, MockTarget, Person, PersonId, PlaceId, Reason, Reply, SocialState, SpeakCtx } from './types';
+import type { Block, Fact, FactId, FlatterTone, MemoryEntry, MockTarget, Motive, Person, PersonId, PlaceId, Reason, Reply, SocialState, SpeakCtx } from './types';
 
 export type CardId =
   | 'Chat' | 'AskNews' | 'GossipFact' | 'Flirt' | 'Court' | 'Confess' | 'Kiss' | 'Propose'
@@ -60,9 +61,10 @@ function wants(p: Person, w: string): boolean {
 class Scorer {
   reasons: Reason[] = [];
   score = 0;
-  add(label: string, delta: number): this {
+  /** `key`: the stable name of a reason that can be the motive for a drama card (see reasons.ts). */
+  add(label: string, delta: number, key?: ReasonKey): this {
     const d = Math.trunc(delta);
-    if (d !== 0) this.reasons.push({ label, delta: d });
+    if (d !== 0) this.reasons.push(key === undefined ? { label, delta: d } : { label, delta: d, key });
     this.score += d;
     return this;
   }
@@ -186,19 +188,19 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
     if (rival || t.affection <= -35) {
       const target = pickMock(state, pid, T);
       const publicly = s.boldness > 20;
-      offer('InsultRival', T.id, new Scorer().add('Dislikes them', div(-t.affection, 3)).add('Boldness', div(s.boldness, 5))
-        .add('Hot temper', has(me, 'hot_tempered') ? 12 : 0).add('Rivals', rival ? 8 : 0).add('Warmth holds them back', -div(s.warmth, 4))
+      offer('InsultRival', T.id, new Scorer().add('Dislikes them', div(-t.affection, 3), 'dislikes').add('Boldness', div(s.boldness, 5), 'bold')
+        .add('Hot temper', has(me, 'hot_tempered') ? 12 : 0, 'hot_temper').add('Rivals', rival ? 8 : 0, 'rivals').add('Warmth holds them back', -div(s.warmth, 4))
         .add('Fears them', -div(t.fear, 2)).add('Honor holds them back', -div(s.honor, 4)).add('Not worth the trouble', -6)
         .add('The duel settled it for now', settled(T.id) ? -40 : 0),
       { verb: 'mock', target, publicly }, `Mock ${T.name}'s ${target}${publicly ? ' in public' : ''}`);
     }
     if (!rival && t.affection <= -45 && t.trust <= -25 && roomForRival(state, pid, T.id)) {
-      offer('StartFeud', T.id, new Scorer().add('Hatred has boiled over', 28).add('Boldness', div(s.boldness, 4)).add('Warmth holds them back', -div(s.warmth, 4)),
+      offer('StartFeud', T.id, new Scorer().add('Hatred has boiled over', 28, 'hatred').add('Boldness', div(s.boldness, 4), 'bold').add('Warmth holds them back', -div(s.warmth, 4)),
         { verb: 'mock', target: 'lineage', publicly: true }, `Swear a feud against ${T.name}`);
     }
     if (rival && s.boldness >= 15 && duelReady(state, pid, T.id) && (recalls(state, pid, T.id, 'mocked', 6) || recalls(state, pid, T.id, 'wronged', 6))) {
-      offer('Challenge', T.id, new Scorer().add('Insult must be answered', 18).add('Boldness', div(s.boldness, 4))
-        .add('Hot temper', has(me, 'hot_tempered') ? 15 : 0).add('Fears them', -div(t.fear, 2)).add('The duel settled it for now', settled(T.id) ? -40 : 0),
+      offer('Challenge', T.id, new Scorer().add('Insult must be answered', 18, 'slight').add('Boldness', div(s.boldness, 4), 'bold')
+        .add('Hot temper', has(me, 'hot_tempered') ? 15 : 0, 'hot_temper').add('Fears them', -div(t.fear, 2)).add('The duel settled it for now', settled(T.id) ? -40 : 0),
       { verb: 'request', what: 'duel' }, `Challenge ${T.name} to a duel`);
     }
     if (rival ? s.warmth >= 20 && s.honor >= 0 : t.awkwardness >= 10) {
@@ -264,13 +266,13 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
     if ((!done || reopen) && isCrime(f) && !f.resolved && culprit !== pid && person(state, culprit).alive) {
       const tc = peekTie(state, pid, culprit);
       const personal = f.object === pid || (f.place !== null && (me.work === f.place || me.home === f.place));
-      const sc = new Scorer().add('A crime should be answered', 30).add('Honor', div(s.honor, 2)).add('Severity', div(-f.valence, 4))
-        .add('It hit home', personal ? 15 : 0).add('Fond of the culprit', -div(Math.max(0, tc.affection), 2))
+      const sc = new Scorer().add('A crime should be answered', 30, 'justice').add('Honor', div(s.honor, 2), 'honor').add('Severity', div(-f.valence, 4), 'grave')
+        .add('It hit home', personal ? 15 : 0, 'hit_home').add('Fond of the culprit', -div(Math.max(0, tc.affection), 2))
         .add('Afraid of the culprit', -div(tc.fear, 2)).add('The culprit is kin', kinKinds(state, pid, culprit).some((k) => k !== 'rival') ? -40 : 0)
-        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0).add('Fined, and never made it good', reopen ? 12 : 0)
+        .add('Would enjoy seeing them fall', tc.affection <= -30 ? 15 : 0, 'spite').add('Fined, and never made it good', reopen ? 12 : 0, 'unpaid')
         .add('Only a whisper, and no proof', f.secret && !personal && state.world ? -state.world.hush : 0);
       if (me.isGuard) {
-        offer('Arrest', culprit, sc.add('It is my duty', 30), null, `Act on the crime: ${factText(state, f)}`, {}, f.id);
+        offer('Arrest', culprit, sc.add('It is my duty', 30, 'duty'), null, `Act on the crime: ${factText(state, f)}`, {}, f.id);
       } else if (guard && guard.id !== culprit && (reopen || guard.handled.indexOf(f.id) < 0)) {
         offer('ReportCrime', guard.id, sc, { verb: 'report', factId: f.id }, `Report to ${guard.name}: ${factText(state, f)}`, { private: true }, f.id);
       }
@@ -289,8 +291,8 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
           if (!ear || c.status > ear.status) ear = c;
         }
         if (ear) {
-          offer('ExposeSecret', ear.id, new Scorer().add('A secret that would ruin an enemy', 22).add('Hates them', div(-tx.affection, 2))
-            .add('Cunning', div(s.cunning, 6)).add('Honor holds them back', -div(s.honor, 6)),
+          offer('ExposeSecret', ear.id, new Scorer().add('A secret that would ruin an enemy', 22, 'ruin').add('Hates them', div(-tx.affection, 2), 'hates')
+            .add('Cunning', div(s.cunning, 6), 'cunning').add('Honor holds them back', -div(s.honor, 6)),
           { verb: 'tell_about', factId: f.id }, `Expose to ${ear.name}: ${factText(state, f)}`, {}, f.id);
         }
       }
@@ -303,11 +305,11 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
     const tf = peekTie(state, pid, focus);
     // Word from the road has no one in it to spare or to spite.
     const personal = !impersonal(f);
-    const base = new Scorer().add('Juicy', div(f.weight, 2)).add('Loves gossip', has(me, 'gossip') ? 20 : 0).add('Stale', -clamp((state.day - f.day) * 2, 0, 60))
+    const base = new Scorer().add('Juicy', div(f.weight, 2), 'juicy').add('Loves gossip', has(me, 'gossip') ? 20 : 0, 'gossip').add('Stale', -clamp((state.day - f.day) * 2, 0, 60))
       .add('Sworn to secrecy', f.secret && s.honor > 0 ? -div(s.honor, 2) - 10 : 0)
       .add('Would hurt someone dear', personal && f.valence < 0 && tf.affection >= 40 ? -60 : 0)
-      .add('Would hurt someone they dislike', personal && f.valence < 0 && tf.affection <= -20 ? 15 : 0)
-      .add('Proud of it', ownLie ? 10 : 0).add('Not one for chatter', -12);
+      .add('Would hurt someone they dislike', personal && f.valence < 0 && tf.affection <= -20 ? 15 : 0, 'spite_told')
+      .add('Proud of it', ownLie ? 10 : 0, 'proud').add('Not one for chatter', -12);
     for (let k = 0; k < present.length; k++) {
       const T = present[k];
       if (T.knownFacts.has(f.id) || T.unsure.has(f.id) || (personal && T.id === focus)) continue;
@@ -371,8 +373,8 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
           : victim !== null
             ? { verb: 'tell_about', claim: { verb: 'stole_from', subject: hated, object: victim } }
             : { verb: 'tell_about', claim: { verb: 'skims', subject: hated } };
-        offer('SpreadSlander', ear.id, new Scorer().add('Scheming', 8).add('Cunning', div(s.cunning, 4)).add('No scruples', div(-s.honor, 3))
-          .add('Hates the target', div(-worst, 3)).add('Has been caught lying', -25 * countMemories(state, pid, pid, 'caught')),
+        offer('SpreadSlander', ear.id, new Scorer().add('Scheming', 8, 'scheming').add('Cunning', div(s.cunning, 4), 'cunning').add('No scruples', div(-s.honor, 3), 'no_scruples')
+          .add('Hates the target', div(-worst, 3), 'hates').add('Has been caught lying', -25 * countMemories(state, pid, pid, 'caught')),
         block, `Slander ${nameOf(state, hated)} to ${ear.name}`, { private: true });
       }
     }
@@ -380,6 +382,63 @@ export function scoreCards(state: SocialState, pid: PersonId): CardOption[] {
 
   out.sort((a, b) => b.score - a.score || (a.card < b.card ? -1 : a.card > b.card ? 1 : a.targetId - b.targetId));
   return out;
+}
+
+/**
+ * The wrong that rankles most: the worst thing `actor` remembers of `target` that is a fact on
+ * record (the latest, of two that rankle alike), or null when they hold no such grudge.
+ */
+export function rootGrudge(state: SocialState, actorId: PersonId, targetId: PersonId): FactId | null {
+  const memories = person(state, actorId).memories;
+  let worst: MemoryEntry | null = null;
+  for (let i = 0; i < memories.length; i++) {
+    const m = memories[i];
+    if (m.aboutId !== targetId || m.factId === null || m.feeling >= 0) continue;
+    if (worst === null || m.feeling <= worst.feeling) worst = m;
+  }
+  return worst !== null ? worst.factId : null;
+}
+
+/** The drama cards (and plain gossip, which can spill a secret): what the villager does is recorded with its motive. */
+const MOTIVE_CARDS: readonly CardId[] = ['InsultRival', 'StartFeud', 'Challenge', 'ReportCrime', 'Arrest', 'ExposeSecret', 'SpreadSlander', 'GossipFact'];
+
+/** Who a card is aimed at: not always who it is played to (a report is made to a guard, about a culprit). */
+function foeOf(state: SocialState, o: CardOption): PersonId {
+  const told = o.block !== null && o.block.verb === 'tell_about' ? o.block : null;
+  switch (o.card) {
+    case 'ReportCrime':
+    case 'Arrest': {
+      const f = o.factId !== null ? findFact(state, o.factId) : null;
+      return f ? f.subject : o.targetId;
+    }
+    case 'ExposeSecret': {
+      const f = o.factId !== null ? findFact(state, o.factId) : null;
+      return f ? focusOf(f) : o.targetId;
+    }
+    case 'SpreadSlander': {
+      if (told && told.claim) return told.claim.subject;
+      const f = told && told.factId !== undefined ? findFact(state, told.factId) : null;
+      return f ? f.subject : o.targetId;
+    }
+    default:
+      return o.targetId;
+  }
+}
+
+/**
+ * Why a villager is playing the card they chose: the reason that weighed most, in words, and
+ * the wrong they hold against the other when there is one on record. A pure read of the scorer's
+ * own reasons: it decides nothing.
+ */
+export function motiveOf(state: SocialState, actorId: PersonId, o: CardOption): Motive | undefined {
+  if (MOTIVE_CARDS.indexOf(o.card) < 0) return undefined;
+  const foe = foeOf(state, o);
+  const gossip = o.card === 'GossipFact';
+  const cause = motiveClause(o.reasons, whoIn(state, actorId), whoIn(state, foe), gossip ? 'gossip' : 'bad_blood');
+  // Idle gossip is told to a listener, not at them: no grudge lies behind it.
+  const grudge = gossip || foe === actorId ? null : rootGrudge(state, actorId, foe);
+  // A lie told about them rankles too, but the lie is not what happened: only a wrong they believe in is named as the cause.
+  return grudge !== null && believes(state, actorId, grudge) ? { cause, causeId: grudge } : { cause };
 }
 
 /** One villager picks and plays their best card. Returns what they did (or null: kept to themselves). */
@@ -397,30 +456,28 @@ export function actNpc(state: SocialState, pid: PersonId): { option: CardOption;
   const me = person(state, pid);
   me.recent.push({ card: best.card, targetId: best.targetId, day: state.day });
   if (me.recent.length > 48) me.recent.shift();
+  const motive = motiveOf(state, pid, best);
 
   if (best.card === 'Arrest' && best.factId !== null) {
     const f = state.facts.find((x) => x.id === best.factId);
     if (f) {
       log(state, pid, f.subject, 'Arrest', `${me.name} acted on what they knew: "${factText(state, f)}".`, [], ['crime', 'justice']);
-      actOnCrime(state, pid, pid, f);
+      actOnCrime(state, pid, pid, f, motive);
     }
     return { option: best, reply: null };
   }
   if (!best.block) return { option: best, reply: null };
-  const reply = speak(state, pid, best.targetId, best.block, best.ctx);
+  const reply = speak(state, pid, best.targetId, best.block, motive === undefined ? best.ctx : { ...best.ctx, motive });
 
   if (best.card === 'ExposeSecret' && best.factId !== null && me.handled.indexOf(best.factId) < 0) me.handled.push(best.factId);
   if (best.card === 'StartFeud') {
     makeRivals(state, pid, best.targetId, `${me.name} swore a feud`);
-    // The wrong that rankles most is why: the worst thing they remember of the other, when it is a fact on record.
-    let worst: MemoryEntry | null = null;
-    for (let i = 0; i < me.memories.length; i++) {
-      const m = me.memories[i];
-      if (m.aboutId !== best.targetId || m.factId === null || m.feeling >= 0) continue;
-      if (worst === null || m.feeling <= worst.feeling) worst = m;
-    }
-    const feud: FactSpec = { verb: 'feud', subject: pid, object: best.targetId, knowers: [pid, best.targetId, ...reply.witnesses] };
-    if (worst !== null && worst.factId !== null) feud.causeId = worst.factId;
+    // The wrong that rankles most is why (`rootGrudge`, as it stands once the words are out); the
+    // hatred itself is kept beside it in words, and stands alone when no wrong is on record.
+    const grudge = rootGrudge(state, pid, best.targetId);
+    const feud: FactSpec = { verb: 'feud', subject: pid, object: best.targetId, knowers: [pid, best.targetId, ...reply.witnesses], instigator: pid };
+    if (motive !== undefined) feud.cause = motive.cause;
+    if (grudge !== null) feud.causeId = grudge;
     addFact(state, feud);
   }
   if (best.card === 'Confess' && (reply.outcome === 'weirded_out' || reply.outcome === 'let_down' || reply.outcome === 'refused_taken')) {
