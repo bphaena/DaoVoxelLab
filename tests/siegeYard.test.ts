@@ -11,10 +11,10 @@ import { placeLabels } from '../src/ui/labelSources';
 import { BlockId, EMISSIVE } from '../src/voxel/blocks';
 import { blast, type BlastStats } from '../src/voxel/blast';
 import { Durability } from '../src/voxel/Durability';
-import { BLOCK_HARDNESS } from '../src/voxel/hardness';
+import { BLOCK_HARDNESS, TIERS, effective } from '../src/voxel/hardness';
 import { REDSTONE_SIEGE_YARD } from '../src/voxel/RedstoneGorge';
 import { EMERALD_SIEGE_YARD } from '../src/voxel/RegionGenerator';
-import { SIEGE_WALL, SIEGE_YARD_LENGTH, siegeWalls, siegeYardRect, type SiegeWall, type SiegeYardSpec } from '../src/voxel/SiegeYard';
+import { SIEGE_WALL, SIEGE_YARD_LENGTH, isSiegeWall, siegeWalls, siegeYardRect, type SiegeWall, type SiegeYardSpec } from '../src/voxel/SiegeYard';
 import { MEADOWS } from '../src/voxel/Terrain';
 import { FEET, GROUND_Y } from '../src/voxel/TownGenerator';
 import { buildRealm } from './helpers/realmWorld';
@@ -220,5 +220,55 @@ describe('shooting the Siege Yard', () => {
     expect(durability.healBox(heavyPrefab.min, heavyPrefab.max)).toBeGreaterThan(0);
     expect(durability.crackedInBox(heavyPrefab.min, heavyPrefab.max)).toBe(0);
     for (const w of walls) expect(standing(r.world, w), w.name).toBe(20);
+  });
+});
+
+describe('the Siege Yard and the law', () => {
+  it('its eight walls, and no other prefab of the realm, are named as targets', () => {
+    const r = buildRealm();
+    const targets = r.prefabs.prefabs.filter((p) => isSiegeWall(p.name)).map((p) => p.name).sort();
+    expect(targets).toEqual(YARDS.flatMap((y) => siegeWalls(y.spec).map((w) => w.name)).sort());
+  });
+
+  it('damage there is never blamed on the player: the runtime asks before it calls a witness', () => {
+    const src = Object.values(import.meta.glob('../src/npc/VillageRuntime.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+    expect(src).toMatch(/this\.blameTimer > 0 && !this\.onRange\(p, m\.x, m\.z\)/);
+    expect(src).toMatch(/if \(isSiegeWall\(p\.name\)\) return true;/);
+  });
+});
+
+describe('README: power against hardness', () => {
+  const readme = Object.values(import.meta.glob('../README.md', { query: '?raw', import: 'default', eager: true }))[0] as string;
+  const from = readme.indexOf('### Breaking things: power against hardness');
+  const section = readme.slice(from, readme.indexOf('### Doors', from));
+  const row = (tier: string): string[] => section.split('\n').find((l) => l.startsWith(`| **${tier}**`))!.split('|').map((c) => c.trim());
+  const shots = (power: number, tier: keyof typeof TIERS): number => Math.ceil(TIERS[tier].hp / effective(power, TIERS[tier], 'blast'));
+  const P = BLOCK_POWER;
+
+  it('the table states each tier\'s durability and armor, and the launchers\' powers', () => {
+    expect(from).toBeGreaterThan(0);
+    for (const [label, tier] of [['Earth', 'earth'], ['Light', 'light'], ['Medium', 'medium'], ['Heavy', 'heavy'], ['Warded', 'warded']] as const) {
+      const cells = row(label);
+      expect(cells[3], label).toBe(String(TIERS[tier].hp));
+      expect(cells[4], label).toBe(String(TIERS[tier].armor));
+    }
+    expect(section).toContain(`Bamboo Fire-Tube (${P.launcherT1.power})`);
+    expect(section).toContain(`Bronze Qi Cannon (${P.launcherT2.power})`);
+    expect(section).toContain(`Dragon-Maw Siege Launcher (${P.launcherT3.power})`);
+    expect(section).toContain(`A kick (power ${P.kick.power})`);
+    expect(section).toContain(`Qi Shockwave Slam (${P.slam.power})`);
+    expect(section).toContain(`**Stone Guardian** (power ${P.guardianSlam.power})`);
+  });
+
+  it('the shot counts it quotes are the ones the numbers give', () => {
+    expect([shots(P.launcherT1.power, 'light'), shots(P.launcherT1.power, 'medium'), shots(P.launcherT2.power, 'medium'), shots(P.launcherT3.power, 'medium')]).toEqual([1, 3, 2, 1]);
+    expect([shots(P.launcherT1.power, 'heavy'), shots(P.launcherT2.power, 'heavy'), shots(P.launcherT3.power, 'heavy')]).toEqual([30, 12, 2]);
+    expect(effective(P.launcherT1.power, TIERS.warded, 'blast')).toBe(0);
+    expect([shots(P.launcherT2.power, 'warded'), shots(P.launcherT3.power, 'warded')]).toEqual([90, 3]);
+    // A jian cut and a kick against plaster; a blade against stone takes a tenth.
+    expect(Math.ceil(TIERS.light.hp / effective(P.swordCombo.power, TIERS.light, 'melee'))).toBe(5);
+    expect(Math.ceil(TIERS.light.hp / effective(P.kick.power, TIERS.light, 'melee'))).toBe(3);
+    expect(effective(P.swordCombo.power, TIERS.medium, 'melee')).toBeCloseTo(P.swordCombo.power / 10);
+    expect(effective(P.guardianSlam.power, TIERS.medium, 'blast')).toBeGreaterThanOrEqual(TIERS.medium.hp);
   });
 });

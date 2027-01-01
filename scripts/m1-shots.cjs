@@ -19,6 +19,7 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
 const URL = opt('--url', 'http://localhost:5173/?shot=1');
 const GATE = opt('--gate', 'a');
+const SCENES = opt('--scenes', '');
 const ONLY = args[0] ? args[0].split(',') : null;
 const OUT = path.resolve(__dirname, '..', 'docs', 'screenshots', 'm1');
 
@@ -52,6 +53,33 @@ const M1 = () => {
     return A;
   };
   H.hand = () => ctx.game.handWeapon;
+  /** The four Siege Yard walls of the home town, west to east, with their voxel boxes. */
+  H.yard = () => ctx.voxel.prefabs.prefabs.filter((p) => p.name.startsWith('Siege Yard: ')).sort((a, b) => a.min.x - b.min.x)
+    .map((p) => ({ name: p.name, id: p.id, min: p.min, x1: p.min.x + 4, y0: p.min.y + 1, y1: p.min.y + 4, mid: H.V(p.min.x + 2.5, p.min.y + 3, p.min.z + 0.5) }));
+  /** Solid voxels left in a wall's top four rows (the wall itself, without its footing). */
+  H.wallLeft = (w) => {
+    let n = 0;
+    for (let x = w.min.x; x <= w.x1; x++) for (let y = w.y0; y <= w.y1; y++) if (ctx.world.isSolid(x, y, w.min.z)) n++;
+    return n;
+  };
+  H.cracked = (w) => ctx.voxel.durability.crackedInBox({ x: w.min.x, y: w.y0, z: w.min.z }, { x: w.x1, y: w.y1, z: w.min.z });
+  /** Stand `dist` north of a wall (the firing side), looking at it. */
+  H.fireAt = (w, dist) => { H.stand(H.V(w.mid.x, ctx.voxel.landmarks.spawn.y, w.min.z - dist), w.mid); };
+  /** A door of the home town by its building's name, with where to stand outside and inside it. */
+  H.door = (owner) => {
+    const doors = ctx.voxel.doors, home = ctx.voxel.landmarks.spawn;
+    // A named door, or else the shut door nearest the town's spawn with nobody within eight voxels of it.
+    const quiet = (x) => x.angle === 0 && !x.broken && !H.rt.actors.some((a) => Math.hypot(a.body.position.x - x.center.x, a.body.position.z - x.center.z) < 8);
+    const dist = (x) => Math.hypot(x.center.x - home.x, x.center.z - home.z);
+    const d = owner ? doors.doors.find((x) => x.seed.owner === owner) : doors.doors.filter(quiet).sort((a, b) => dist(a) - dist(b))[0];
+    if (!d) return null;
+    const r = d.seed.at.rot, f = H.V(-[0, 1, 0, -1][r], 0, [1, 0, -1, 0][r]);
+    const c = H.V(d.center.x, d.center.y, d.center.z);
+    return { d, doors, f, c, eye: c.clone().add(H.V(0, 1.6, 0)), outside: (k) => c.clone().addScaledVector(f, k), inside: (k) => c.clone().addScaledVector(f, -k) };
+  };
+  H.doorDeg = (D) => Math.round((D.d.angle * 180) / Math.PI);
+  /** How far the player stands out in front of a door's leaves (negative: inside). */
+  H.side = (D) => { const p = ctx.player.state.position; return H.r1((p.x - D.c.x) * D.f.x + (p.z - D.c.z) * D.f.z); };
   return true;
 };
 
@@ -208,9 +236,232 @@ const GATES = {
       return { launcher: ctx.game.handLauncher, qi: Math.round(spent), cd: H.r1(ctx.game.slotCooldown[3]), fail: ctx.game.handLauncher === 'Dragon-Maw Siege Launcher' && spent >= 29 ? undefined : 'the siege launcher did not fire' };
     })()`,
   },
-  b: {},
+  b: {
+    // ---------------------------------------------------------------- power against hardness
+    'b01-siege-yard': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const Y = H.yard();
+      const mid = H.V((Y[0].min.x + Y[3].x1 + 1) / 2, Y[0].y1, Y[0].min.z);
+      H.stand(H.V(mid.x, ctx.voxel.landmarks.spawn.y, mid.z - 15), mid); H.run(0.6);
+      return { walls: Y.map((w) => w.name), fail: Y.length === 4 ? undefined : 'the Siege Yard is not four walls' };
+    },
+    'b02-fire-tube-breaches-plaster-cracks-cobble': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const Y = H.yard(), light = Y[3], medium = Y[2];
+      const before = [H.wallLeft(light), H.wallLeft(medium)];
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(3);
+      H.fireAt(light, 12); H.run(0.6); ctx.combat.primaryFire(); H.run(1.2);
+      H.fireAt(medium, 12); H.run(0.8); ctx.combat.primaryFire(); H.run(1.2);
+      const after = [H.wallLeft(light), H.wallLeft(medium)], cracks = H.cracked(medium);
+      const mid = H.V((light.mid.x + medium.mid.x) / 2, light.mid.y, light.min.z);
+      H.stand(H.V(mid.x, ctx.voxel.landmarks.spawn.y, mid.z - 9), mid); H.run(0.5);
+      const fine = H.S.justice.player.wantedFine;
+      return { before, after, cracks, fine, fail: fine > 0 ? 'shooting at the Siege Yard is not a crime' : after[0] < before[0] - 6 && after[1] === before[1] && cracks > 0 ? undefined : 'one Fire-Tube shot should breach plaster and only crack cobble' };
+    },
+    'b03-third-shot-breaches-cobble': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const medium = H.yard()[2], before = H.wallLeft(medium), left = [];
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(3);
+      for (let i = 0; i < 3; i++) { H.fireAt(medium, 12); H.run(0.8); ctx.combat.primaryFire(); H.run(i === 2 ? 0.45 : 1.2); left.push(H.wallLeft(medium)); }
+      H.fireAt(medium, 9);
+      return { before, left, fail: left[1] === before && left[2] < before ? undefined : 'cobble should stand two Fire-Tube shots and give on the third' };
+    },
+    'b04-fortress-stone-shrugs-the-fire-tube': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const heavy = H.yard()[1], before = H.wallLeft(heavy);
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(3);
+      for (let i = 0; i < 3; i++) { H.fireAt(heavy, 12); H.run(0.8); ctx.combat.primaryFire(); H.run(i === 2 ? 0.42 : 1.2); }
+      const after = H.wallLeft(heavy), cracks = H.cracked(heavy);
+      H.fireAt(heavy, 9);
+      return { before, after, cracks, fail: after === before ? undefined : 'a first-tier launcher breached fortress stone' };
+    },
+    'b05-siege-launcher-breaches-fortress-stone': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const heavy = H.yard()[1], before = H.wallLeft(heavy), left = [];
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t3' }); ctx.combat.selectSlot(3);
+      for (let i = 0; i < 2; i++) { H.fireAt(heavy, 14); H.run(0.8); ctx.player.state.qi = 100; ctx.combat.primaryFire(); H.run(i ? 0.55 : 2.2); left.push(H.wallLeft(heavy)); }
+      return { before, left, fail: left[0] === before && left[1] < before ? undefined : 'fortress stone should stand one Siege Launcher shot and give on the second' };
+    },
+    'b06-warded-wall-shrugs-the-fire-tube': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const ward = H.yard()[0], before = H.wallLeft(ward);
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(3);
+      H.fireAt(ward, 8); H.run(0.8); ctx.combat.primaryFire(); H.run(0.38);
+      const after = H.wallLeft(ward), cracks = H.cracked(ward);
+      return { before, after, cracks, fail: before === 20 && after === before && cracks === 0 ? undefined : 'a warded wall took damage from a first-tier launcher' };
+    },
+    'b07-blade-cracks-plaster-stage-by-stage': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const light = H.yard()[3], before = H.wallLeft(light), stages = [];
+      ctx.combat.setLoadout({ primary: 'jian:wood_bronze', hand: 'primary' });
+      const aim = H.V(light.mid.x, light.y0 + 1.5, light.min.z + 0.5), v = { x: Math.floor(aim.x), y: Math.floor(aim.y), z: light.min.z };
+      H.stand(H.V(aim.x, ctx.voxel.landmarks.spawn.y, light.min.z - 2.2), aim); ctx.game.activeSlot = 0; H.run(0.8);
+      let blows = 0;
+      while (ctx.world.isSolid(v.x, v.y, v.z) && blows < 40) {
+        H.look(aim); ctx.combat.primaryFire(); H.run(0.75); blows++;
+        const st = ctx.voxel.durability.stage(v.x, v.y, v.z);
+        if (stages[stages.length - 1] !== st) stages.push(st);
+        if (st === 2 && !H.shot) H.shot = true;
+        if (st === 2) break;
+      }
+      return { blows, stages, left: [before, H.wallLeft(light)], fail: stages.includes(1) && stages.includes(2) ? undefined : 'a blade should crack plaster in stages' };
+    },
+    'b08-kick-breaks-plaster-sword-cannot-mark-fortress-stone': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const Y = H.yard(), light = Y[3], heavy = Y[1], before = H.wallLeft(light);
+      ctx.combat.setLoadout({ primary: 'jian:wood_bronze', hand: 'primary' }); ctx.game.activeSlot = 0;
+      // Ten sword blows on fortress stone: sparks, no mark.
+      const hAim = H.V(heavy.mid.x, heavy.y0 + 1.5, heavy.min.z + 0.5);
+      H.stand(H.V(hAim.x, ctx.voxel.landmarks.spawn.y, heavy.min.z - 2.2), hAim); H.run(0.6);
+      for (let i = 0; i < 10; i++) { H.look(hAim); ctx.combat.primaryFire(); H.run(0.75); }
+      const marks = H.cracked(heavy);
+      // Kicks on plaster until the voxel under the boot gives.
+      const aim = H.V(light.mid.x, light.y0 + 1.5, light.min.z + 0.5);
+      H.stand(H.V(aim.x, ctx.voxel.landmarks.spawn.y, light.min.z - 1.9), aim); H.run(0.6);
+      let kicks = 0;
+      while (H.wallLeft(light) === before && kicks < 12) { H.look(aim); ctx.player.state.stamina = 9; if (ctx.combat.kick()) kicks++; H.run(0.85); }
+      H.look(aim); ctx.player.state.stamina = 9; ctx.combat.kick(); H.run(0.22);
+      return { marks, kicks, left: [before, H.wallLeft(light)], cracks: H.cracked(light), fail: marks === 0 && H.wallLeft(light) < before ? undefined : 'kicks should break plaster and a blade should not mark fortress stone' };
+    },
+    'b09-hammer-mends-cracks': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const medium = H.yard()[2];
+      ctx.voxel.explode(H.V(medium.mid.x, medium.mid.y, medium.min.z - 0.6), 4.2, { power: 60 });
+      H.run(0.3);
+      const cracked = H.cracked(medium);
+      H.fireAt(medium, 3.5); ctx.combat.selectSlot(4); H.run(0.6);
+      let swings = 0;
+      while (H.cracked(medium) > 0 && swings < 30) { H.look(medium.mid); ctx.combat.primaryFire(); H.run(0.5); swings++; }
+      return { cracked, swings, left: H.cracked(medium), fail: cracked > 0 && H.cracked(medium) < cracked ? undefined : 'the Repair Hammer did not mend cracks' };
+    },
+    // ---------------------------------------------------------------- doors
+    'b10-door-shut-with-prompt': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      if (!D) return { fail: 'no quiet door in town' };
+      H.stand(D.outside(1.9), D.eye); H.run(0.6);
+      const prompt = ctx.village.hud.prompt;
+      return { doors: D.doors.doors.length, owner: D.d.seed.owner, style: D.d.seed.style, prompt: prompt && prompt.text, fail: prompt && prompt.text === 'Open door' ? undefined : 'no Open door prompt' };
+    },
+    'b11-e-opens-the-door': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      H.stand(D.outside(1.9), D.eye); H.run(0.6);
+      ctx.input.press('KeyE'); H.run(0.05); ctx.input.release('KeyE'); H.run(1.2);
+      const prompt = ctx.village.hud.prompt, deg = H.doorDeg(D);
+      // Walk through the open doorway.
+      const z0 = ctx.player.state.position.clone();
+      ctx.input.press('KeyW'); H.run(0.9, () => H.look(D.inside(3).add(H.V(0, 1.6, 0)))); ctx.input.release('KeyW');
+      const through = !D.doors.inFront(D.d.id, ctx.player.state.position.x, ctx.player.state.position.z);
+      H.stand(D.outside(3.2), D.eye); H.run(0.2);
+      return { deg, prompt: prompt && prompt.text, through, walked: H.r1(ctx.player.state.position.distanceTo(z0)), fail: deg === 95 && prompt && prompt.text === 'Close door' && through ? undefined : 'E did not open the door, or the doorway is not clear' };
+    },
+    'b12-shut-door-stops-the-player-and-a-bolt': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door(), far = D.inside(6).add(H.V(0, 1.6, 0));
+      H.stand(D.outside(3), far); H.run(0.4);
+      ctx.input.press('KeyW'); H.run(1.4, () => H.look(far)); ctx.input.release('KeyW');
+      const walked = H.side(D);
+      // A dash straight at it must not tunnel through either.
+      H.stand(D.outside(5), far); H.run(0.3);
+      ctx.input.press('KeyW'); H.run(0.1, () => H.look(far)); ctx.input.press('ShiftLeft'); H.run(0.05); ctx.input.release('ShiftLeft'); H.run(0.8, () => H.look(far)); ctx.input.release('KeyW');
+      const dashed = H.side(D);
+      // ...nor a Qi wave from the blade.
+      const post = H.post(D.inside(2.5).add(H.V(0, 1, 0)), { label: 'Behind the door' });
+      H.stand(D.outside(4), far); H.run(0.3);
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(0);
+      const p = ctx.player.state.position, bolt = !!D.doors.segmentHit(p.x, p.y + 1.4, p.z, D.inside(3).x, p.y + 1.4, D.inside(3).z);
+      return { walked, dashed, bolt, fail: walked > -0.1 && dashed > -0.1 && bolt ? undefined : 'a shut door let something through' };
+    },
+    'b13-kick-bursts-the-door': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      // Somebody stands just behind it.
+      const behind = H.post(D.inside(1.3).add(H.V(0, 1, 0)), { label: 'Behind the door' });
+      H.stand(D.outside(1.9), D.eye); H.run(0.6);
+      const ok = ctx.combat.kick(); H.run(0.32);
+      const mid = H.doorDeg(D);
+      return { ok, mid, knocked: behind.log, fail: ok && mid > 20 && behind.log.length === 1 && behind.log[0][0] === 7 ? undefined : 'the kick did not burst the door into whoever stood behind it' };
+    },
+    'b14-kick-from-inside-only-rattles': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      H.stand(D.inside(1.9), D.eye); H.run(0.6);
+      const ok = ctx.combat.kick(); H.run(0.3);
+      const rattled = D.d.rattle > 0 || D.d.angle === 0;
+      H.run(0.5);
+      const prompt = ctx.village.hud.prompt;
+      return { ok, deg: H.doorDeg(D), detail: prompt && prompt.detail, fail: ok && rattled && D.d.angle === 0 && prompt && /inwards/.test(prompt.detail || '') ? undefined : 'a kick from inside should rattle the door and say why' };
+    },
+    'b15-villagers-hold-doors': () => {
+      const { ctx } = __dao;
+      H.time(5 * 60 + 50);
+      const doors = ctx.voxel.doors;
+      let seen = null;
+      const t = H.until(() => (seen = doors.doors.find((d) => d.byNpc && d.angle > 1.2)) !== undefined, 240);
+      if (!seen) return { t, fail: 'no villager opened a door in four minutes of a morning' };
+      const r = seen.seed.at.rot, f = H.V(-[0, 1, 0, -1][r], 0, [1, 0, -1, 0][r]), c = H.V(seen.center.x, seen.center.y, seen.center.z);
+      H.stand(c.clone().addScaledVector(f, 14), c);
+      H.cam(c.clone().addScaledVector(f, 6.5).add(H.V(1.5, 2.8, 1.5)), c.clone().add(H.V(0, 1.6, 0)));
+      const open = Math.round((seen.angle * 180) / Math.PI), owner = seen.seed.owner;
+      return { t, owner, open, fail: undefined };
+    },
+    'b16-doors-shut-behind-villagers': () => {
+      const { ctx } = __dao;
+      H.time(5 * 60 + 50);
+      const doors = ctx.voxel.doors;
+      let opened = 0, most = 0;
+      H.run(150, () => { const n = doors.doors.filter((d) => d.angle > 0).length; most = Math.max(most, n); if (doors.activeCount > 0) opened++; });
+      H.time(23 * 60); H.run(20);
+      const left = doors.doors.filter((d) => d.angle > 0).length;
+      const D = H.door('Drunken Crane Inn');
+      H.stand(D.outside(9), D.eye); H.run(0.3);
+      return { framesWithADoorMoving: opened, mostOpenAtOnce: most, openAtNight: left, fail: opened > 0 && left === 0 ? undefined : 'doors opened by villagers should all be shut again by night' };
+    },
+    'b17-rocket-shatters-the-door': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      H.stand(D.outside(11), D.eye);
+      ctx.combat.setLoadout({ launcher: 'qi_launcher_t1' }); ctx.combat.selectSlot(3); H.run(0.8);
+      H.look(D.eye); ctx.combat.primaryFire();
+      H.until(() => D.d.broken, 2); H.run(0.16);
+      const broken = D.d.broken, prop = ctx.voxel.props.props[D.d.prop].shattered, prompt = ctx.village.hud.prompt;
+      return { broken, prop, boxes: D.doors.boxes(D.d.id).length, fail: broken && prop ? undefined : 'the rocket did not shatter the door' };
+    },
+    'b18-hammer-hangs-the-door-again': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const D = H.door();
+      ctx.voxel.explode(D.outside(0.4).add(H.V(0, 1.5, 0)), 2.2, { power: 60 });
+      H.run(1.5);
+      const broken = D.d.broken;
+      H.stand(D.outside(3.2), D.eye); ctx.combat.selectSlot(4); H.run(0.5);
+      let swings = 0;
+      while ((D.d.broken || ctx.game.hammerInRange) && swings < 80) { H.look(D.eye); ctx.combat.primaryFire(); H.run(0.4); swings++; }
+      H.run(0.4);
+      return { broken, swings, mended: !D.d.broken, deg: H.doorDeg(D), fail: broken && !D.d.broken ? undefined : 'the Repair Hammer did not hang the door again' };
+    },
+  },
   c: {},
 };
+
+// Scratch scenes while debugging: --gate x --scenes file.cjs (a module exporting { name: scene }).
+if (SCENES) GATES.x = require(path.resolve(SCENES));
 
 const main = async () => {
   fs.mkdirSync(OUT, { recursive: true });

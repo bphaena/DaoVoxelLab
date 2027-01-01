@@ -435,6 +435,12 @@ export class ProjectileSystem {
           bestT = clamp01(hit.distance / segLen);
           what = 0;
         }
+        // A door leaf stops a bolt and sets off a rocket exactly as a wall does.
+        const leaf = this.ctx.voxel.doors?.segmentHit(this.p0.x, this.p0.y, this.p0.z, this.p1.x, this.p1.y, this.p1.z);
+        if (leaf && leaf.t < bestT) {
+          bestT = leaf.t;
+          what = 0;
+        }
         if (p.team === 'enemy') {
           if (state.hp > 0) {
             if (state.shieldActive) {

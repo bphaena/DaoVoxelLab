@@ -40,9 +40,11 @@ function volume(m: MicroMesh): number {
 }
 
 describe('prop catalog', () => {
-  it('holds exactly the 24 designed props', () => {
-    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS].sort());
-    expect(new Set(PROPS.map((p) => p.name)).size).toBe(24);
+  it('holds exactly the 24 designed props, and the two doors the door field keeps its books with', () => {
+    const DOORS = ['swing_door', 'swing_door_tall'];
+    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS].sort());
+    expect(PROPS.filter((p) => p.category === 'door').map((p) => p.id).sort()).toEqual(DOORS);
+    expect(new Set(PROPS.map((p) => p.name)).size).toBe(26);
     expect(() => getProp('ikea_shelf')).toThrow(/unknown prop/);
   });
 
@@ -75,7 +77,8 @@ describe('prop catalog', () => {
     expect(def.footprintVoxels).toEqual(footprintOf(def.dims));
     // Nothing wider than a banquet table or taller than the dragon throne.
     expect(Math.max(def.dims.x, def.dims.z) * MICRO).toBeLessThanOrEqual(4);
-    expect(def.dims.y * MICRO).toBeLessThanOrEqual(4);
+    // (A door is as tall as its doorway: 4 voxels, or 5 for a hall's.)
+    expect(def.dims.y * MICRO).toBeLessThanOrEqual(def.category === 'door' ? 5 : 4);
     expect(buildGrid(def).glow.some((v) => v > 0)).toBe(def.emissive === true);
     // Rich enough to read as an object, not a lump.
     const grid = buildGrid(def), colors = new Set([...grid.cells, ...grid.facePaint.values()]);

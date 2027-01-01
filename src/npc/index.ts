@@ -26,6 +26,7 @@ import { FILTERS, buildChronicle } from './society/chronicle';
 import { RealmPlayer } from './society/RealmPlayer';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
 import { CaravanViews } from './realm/CaravanViews';
+import { DoorHands } from './DoorHands';
 import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
 
@@ -105,6 +106,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
   // ...and the camps beside them: garrisons, live ambushes, the player's own hand on a cart.
   const foes = new RoadFoes({ ctx, realm, caravans, hud, society: shud });
+  const doorHands = new DoorHands(ctx, hud);
   // Every body the realm can show is built once now, so none of them is a slow frame on the road.
   for (const v of views) v?.prewarm();
   caravans.prewarm();
@@ -473,6 +475,13 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       else if (!hud.board.open) hud.prompt = null;
       foes.interact();
       caravans.interact();
+      // Doors: every villager body holds the ones it walks up to; the player's E comes last.
+      for (let i = 0; i < views.length; i++) {
+        const v = views[i];
+        if (!v || !v.hydrated) continue;
+        for (const a of v.runtime.actors) doorHands.hold(a.body.position.x, a.body.position.y, a.body.position.z, a.body.moving);
+      }
+      doorHands.interact(dt, hud.board.open || shud.mouse);
       realmPlayer.frame(dt);
       ledgerKeys(dt);
       refreshHud(dt);

@@ -16,6 +16,7 @@ import type { VoxelWorld } from '../voxel/VoxelWorld';
 import { PROP_REPAIR_COST, type AABB, type FieldProp, type PropField } from '../voxel/props/field';
 import type { RegionManifest, RegionPlace, SettlementManifest } from '../voxel/RegionGenerator';
 import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
+import { isSiegeWall } from '../voxel/SiegeYard';
 import {
   createVillageSim, plotStage, repairRate, treeStage, villagerPosition, DAY,
   type Action, type BuildJob, type DeepPartial, type NodeRef, type PlaceId, type SimConfig, type SimEvent,
@@ -113,6 +114,8 @@ const SWING_SECONDS = 0.9;
 const JAIL_SLOTS = [{ x: 0, z: 0 }, { x: -1, z: -1 }, { x: 1, z: -1 }, { x: -1, z: 1 }, { x: 1, z: 1 }];
 /** Voxels of repair work a shattered prop adds to its building's job. */
 const PROP_COST = PROP_REPAIR_COST;
+/** Ground this near a Siege Yard wall is part of the range: the largest launcher's crater fits inside it. */
+const RANGE_MARGIN = 8;
 const WORK_AT_PLACE: ReadonlySet<Action> = new Set<Action>([
   'bake', 'smelt', 'forge', 'serve', 'write', 'stocktake', 'paywages', 'inspect',
 ]);
@@ -184,6 +187,7 @@ export class VillageRuntime {
   private seed: number;
   /** Seconds left in which fresh damage is the PLAYER's doing (a crime if witnessed). */
   private blameTimer = 0;
+  private ranges: PrefabInfo[] | null = null;
   raidHost: RaidHost | null = null;
 
   constructor(
@@ -1095,6 +1099,18 @@ export class VillageRuntime {
     if (reported) this.handleEvents(this.sim.drainEvents());
   }
 
+  /**
+   * The Siege Yard is there to be shot at: damage to its target walls, and to the ground a blast
+   * digs around them, is nobody's crime (the builders still mend it).
+   */
+  private onRange(p: PrefabInfo, x: number, z: number): boolean {
+    if (isSiegeWall(p.name)) return true;
+    if (p.kind !== 'ground') return false;
+    this.ranges ??= this.prefabs.prefabs.filter((q) => isSiegeWall(q.name) && this.owns(q));
+    for (const q of this.ranges) if (x >= q.min.x - RANGE_MARGIN && x <= q.max.x + RANGE_MARGIN && z >= q.min.z - RANGE_MARGIN && z <= q.max.z + RANGE_MARGIN) return true;
+    return false;
+  }
+
   /** Report a prefab whose repair work changed since it was last looked at. True when it had. */
   private checkDamage(p: PrefabInfo): boolean {
     if (p.kind === 'wild' || !this.owns(p)) return false;
@@ -1117,7 +1133,7 @@ export class VillageRuntime {
       x: m.x, z: m.z, missing: is, place: this.placeByPrefab.get(p.id),
     });
     this.reportIntegrity(p);
-    if (is > was + 3 && this.blameTimer > 0) {
+    if (is > was + 3 && this.blameTimer > 0 && !this.onRange(p, m.x, m.z)) {
       this.witness(m.x, m.z);
       this.onBlamedDamage?.(this.placeByPrefab.get(p.id), is - was, m.x, m.y, m.z);
     }

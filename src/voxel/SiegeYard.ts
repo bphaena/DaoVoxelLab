@@ -70,6 +70,9 @@ export interface SiegeWall {
 const HEAVY: SiegeTarget = { block: B.FortressStone, material: 'Fortress Stone' };
 const WARDED: SiegeTarget = { block: B.WardedWall, material: 'Warded Wall' };
 
+/** True for the prefab name of a target wall of any town's yard ("Siege Yard: Plaster", "Gorge Siege Yard: Plank"). */
+export const isSiegeWall = (prefabName: string): boolean => prefabName.includes('Siege Yard: ');
+
 /** The four walls of a yard, west to east, without building anything. */
 export function siegeWalls(spec: SiegeYardSpec): SiegeWall[] {
   const targets = [WARDED, HEAVY, spec.medium, spec.light];

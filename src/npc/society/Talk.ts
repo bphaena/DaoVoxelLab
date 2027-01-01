@@ -55,6 +55,8 @@ export class Talk {
       if (d >= bestD) continue;
       // No talking through a wall: there has to be open air between the two heads.
       if (d > 1.2 && ctx.world.raycast(p.x, p.y + 1.5, p.z, (b.x - p.x) / d, 0, (b.z - p.z) / d, d - 0.5)) continue;
+      // ...nor through a shut door: the door's own prompt speaks then.
+      if (ctx.voxel.doors.segmentHit(p.x, p.y + 1.5, p.z, b.x, p.y + 1.5, b.z)) continue;
       const v = S.villagers[a.vid];
       if (v.koMinutes > 0 || v.action === 'ko') continue;
       bestD = d;

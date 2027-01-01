@@ -19,3 +19,6 @@
   ceilings ≥ 5 clear voxels (6 in halls); `FOOTPRINTS` run up to `XL_SQ` 31×31 / `XL_RECT` 35×23.
 - Regional looks come from `PALETTE_THEMES` via `stampBlueprint(..., { remap })` (`prefabs/palette.ts`),
   never from a hand-rolled repaint loop. A swap keeps collision and adds no glow.
+- Doors (`doors/`, three.js-free except `DoorRenderer.ts`) write no voxel: a door is a `door`-tagged
+  prop in the `PropField` plus a `DoorField` state (angle, broken). NPC bodies and the pathfinder
+  never test them; a body near one holds it open. Only `explode()` shatters one.

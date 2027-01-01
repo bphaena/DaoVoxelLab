@@ -101,6 +101,8 @@ export class Melee {
   onAssistEnd: (() => void) | null = null;
   /** What a kick or a blade does to the world beyond voxels (doors, loose props). Returns true if it struck something. */
   onWorldStrike: ((from: THREE.Vector3, dir: THREE.Vector3, reach: number, kind: 'kick' | 'blade', power: number) => boolean) | null = null;
+  /** Something that is not a voxel stands between the two points and stops a blow (a shut door). */
+  screen: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
   /** While > 0 the live arc keeps cutting projectiles that fly into it. */
   private cutTimer = 0;
   private readonly cutDir = new THREE.Vector3();
@@ -338,6 +340,7 @@ export class Melee {
       if (o.ring) {
         if (Math.abs(to.y) > 3) continue;
       } else if (!inCone(this.dir, to, cos, m.hitRadius + 1.2)) continue;
+      if (this.screen?.(this.chest, m.position)) continue;
       // Knock: along the stroke for a cut, outward for a ring.
       if (o.ring) this.fwd.set(to.x, 0, to.z);
       else this.fwd.copy(this.dir).setY(0);
@@ -404,7 +407,7 @@ export class Melee {
     projectiles.emitBurst(this.v, FIST_COLOR, hits ? 14 : 6, 7, 0.26, 0.12, 0.2, this.dir, 0.6);
     ctx.audio.play('slash', 0.7, 0.6);
     const world = this.onWorldStrike?.(this.chest, this.dir, KICK.reach, 'kick', KICK.blockPower) ?? false;
-    if (!hits && !world) this.strikeWall(false, 0, KICK.reach, 'fist', KICK.blockPower);
+    if (!hits && !world) this.strikeWall(false, 0, KICK.reach, 'fist', KICK.blockPower, true);
   }
 
   // ------------------------------------------------------------------ heavy and dash arts
@@ -562,7 +565,7 @@ export class Melee {
     ctx.player.addShake(IMPACT.shake[art.weight] * 0.8);
     if (!ring) {
       const world = art.swing === 'kick' ? (this.onWorldStrike?.(this.chest, this.dir, art.reach, 'kick', o.blockPower) ?? false) : false;
-      if (!hits && !world) this.strikeWall(true, Math.PI / 2 - 0.2, art.reach * 0.8, st.cls === 'unarmed' || art.swing === 'kick' ? 'fist' : 'edge', o.blockPower);
+      if (!hits && !world) this.strikeWall(true, Math.PI / 2 - 0.2, art.reach * 0.8, st.cls === 'unarmed' || art.swing === 'kick' ? 'fist' : 'edge', o.blockPower, art.swing === 'kick');
     }
   }
 
@@ -585,13 +588,13 @@ export class Melee {
   }
 
   /** The blade meets stone: sparks off the surface, a puff of dust and a ring. Nothing is carved. */
-  private strikeWall(finisher: boolean, roll: number, reach: number, how: 'edge' | 'point' | 'fist', power: number): void {
+  private strikeWall(finisher: boolean, roll: number, reach: number, how: 'edge' | 'point' | 'fist', power: number, spread = false): void {
     const { ctx, projectiles } = this.kit;
     const c = this.chest, d = this.dir;
     const hit = ctx.world.raycast(c.x, c.y, c.z, d.x, d.y, d.z, reach);
     if (!hit) return;
-    this.wallHit.set(hit.px - d.x * 0.02, hit.py - d.y * 0.02, hit.pz - d.z * 0.02);
-    this.wallPower = power;
+    this.wallHit.set(hit.x, hit.y, hit.z);
+    this.wallNormal.set(hit.nx, hit.ny, hit.nz);
     const n = this.fwd.set(hit.nx, hit.ny, hit.nz);
     if (n.lengthSq() < 1e-6) n.copy(d).negate();
     const at = this.v.set(hit.px, hit.py, hit.pz).addScaledVector(n, 0.12);
@@ -612,12 +615,15 @@ export class Melee {
     if (finisher) fx.shockwave(at, QI_CYAN, 2.2, 0.25);
     ctx.audio.play('hit', finisher ? 0.5 : 0.35, how === 'fist' ? 0.9 : 1.7);
     ctx.player.addShake(finisher ? 0.12 : 0.06);
-    this.onWallStrike?.(this.wallHit, this.wallPower);
+    this.onWallStrike?.(this.wallHit, this.wallNormal, power, spread);
   }
   private readonly wallHit = new THREE.Vector3();
-  private wallPower = 0;
-  /** A blow met a wall at this point with this block power (the durability system chips it). */
-  onWallStrike: ((at: THREE.Vector3, power: number) => void) | null = null;
+  private readonly wallNormal = new THREE.Vector3();
+  /**
+   * A blow of this block power met the voxel `at` (integer coordinates) on the face `normal`.
+   * `spread`: a kick, which also shakes the four voxels around it in the wall's plane.
+   */
+  onWallStrike: ((at: THREE.Vector3, normal: THREE.Vector3, power: number, spread: boolean) => void) | null = null;
 
   /** Something was struck: hit marker, the thud, and hit-stop and shake by the blow's weight. */
   private onHit(weight: Weight): void {

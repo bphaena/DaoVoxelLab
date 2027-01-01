@@ -105,9 +105,9 @@ Requires Node 20+.
 | `1`–`5` / scroll | Hotbar (the wheel moves a lock-on instead while one is held). Pressing `1` again while the weapon slot is out draws the next weapon: **Primary → Secondary → Fists** |
 | `LMB` | Use the active slot. On the weapon slot: a tap is one hit of the combo (the last hit is the finisher), **hold and release** (0.35 s) throws the weapon's **Heavy** (8 Qi), and a click in the first 0.3 s of a dash throws its **Dash art** (10 Qi) |
 | `MMB` / `` ` `` | **Lock-on**: holds the camera on the target nearest the crosshair (a foe before a bystander; failing that the nearest within 12). The mouse can still glance up to 25° off it, `A` / `D` circle it, and the **wheel** moves the lock to the next target left or right. Press again to let go; it also lets go when the target falls, gets more than 40 away, stays out of sight for 1.5 s, or you mount the flying sword or open a panel |
-| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip) |
+| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip). It also bursts a shut door open from the front and chips Light blocks |
 | `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
-| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, a shallow crater (taught by the Dojo Master) |
+| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
 | `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
@@ -124,7 +124,7 @@ Requires Node 20+.
 1. **Weapon** — the weapon in hand (`LMB` combo, hold for its Heavy, `RMB` Qi Shield). Press `1` again to change between your Primary, your Secondary and your Fists
 2. **Qi Grappling Hook** — latch any voxel surface, reel + swing, jump-cancel for huge air
 3. **Flying Sword** — sword-surf flight with banking and a boost trail
-4. **Qi Launcher** — the launcher you have equipped; its rocket carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet
+4. **Qi Launcher** — the launcher you have equipped; its rocket carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet. What it breaks depends on its power and the block's hardness (see *Breaking things*)
 5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
 
 ### Weapons
@@ -156,6 +156,43 @@ The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 
 | **Qi** | cyan bar under HP | Fuels the Qi Shield (drains while held), the grapple, the flying sword's boost and the Qi skills. Refills by itself. |
 | **Stamina** | pips above the hotbar | One pip per dash. Refills by itself. |
 | **Strain** | amber bar under Qi, hidden while empty | The one defensive gauge, yours and every armed fighter's (a thin amber line under their health). Hits fill it, absorbed hits fill it faster, and it drains after 1.2 s without being hit. Full is a **Guard Break**: you stagger for 0.9 s (no attack, no shield, slowed) and the shield stays down for 1.5 s; a foe staggers for 1.4 s and takes ×1.5 damage meanwhile. |
+
+### Breaking things: power against hardness
+
+Every block has a **hardness tier** and every source of block damage a **power**. A block loses durability, shows
+cracks in three stages and breaks when it has none left. What a hit takes off is its power less the tier's armor.
+
+| Tier | Blocks | Durability | Armor | A blade or a boot | Bamboo Fire-Tube (60) | Bronze Qi Cannon (90) | Dragon-Maw Siege Launcher (420) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Earth** | soil, sand, crops, leaves | 20 | 0 | nothing | digs a crater | digs a crater | digs a crater |
+| **Light** | plaster, planks, thatch, paper screens, bamboo, crates, lanterns | 30 | 0 | chips it: 5 jian cuts, 3 kicks | breaks it in one shot | one shot | one shot |
+| **Medium** | stone, cobble, brick, tile, dark timber, roofs, red rock, ore | 120 | 8 | barely marks it (a tenth of the blow) | cracks it; the third shot breaches | the second shot breaches | one shot |
+| **Heavy** | fortress stone, iron | 600 | 40 | nothing | cracks it: thirty shots to breach | cracks it: twelve shots | the second shot breaches |
+| **Warded** | warded wall | 900 | 80 | nothing | nothing: the ward flashes | ninety shots | three shots breach |
+
+- A blast keeps its full power out to 70 % of its radius and fades to 35 % at the edge, so the rim of a crater
+  is cracked rather than gone.
+- **Melee** marks only Light and Medium blocks. A kick (power 12) also shakes the four blocks around the one it
+  lands on at half power; the Qi Shockwave Slam (14) strikes the floor in a ring of two voxels under you: planks and tiles crack, earth does not. Qi
+  waves, bolts, palms and fireballs hurt fighters, not walls.
+- The **Stone Guardian** (power 200) goes through Medium blocks at a blow and wears Heavy ones down.
+- **Cracks are damage**: the Repair Hammer and the town's builders make cracked blocks whole as well as putting
+  missing ones back, and `G` restores them with the rest of the town.
+- The **Siege Yard** beside each town's Dojo is a practice range: four target walls, one per tier (in Emerald
+  Hollow plaster, cobble, fortress stone and a warded wall), each named by its label and mended by the builders.
+
+### Doors
+
+Every doorway in both towns hangs a two-leaf door. They are shut unless somebody is using them.
+
+- **`E`** beside a door opens or closes it (the prompt reads *Open door* / *Close door* and names the building).
+- **Villagers** open a door as they walk up to it and it shuts behind the last one through; nobody is ever
+  locked in or out.
+- A shut door stops you, arrows, bolts and rockets, and you cannot talk to somebody through one.
+- **Kick** (`X`) a door from the front and it bursts inwards: whoever stands within 2.6 voxels behind it takes
+  half a kick (7 damage) and is thrown back. Doors open inwards, so a kick from the inside only rattles it.
+- A blast that reaches a door **shatters** it into its own planks; one that only comes near throws it open.
+  A shattered door is repaired like any furniture, with the Repair Hammer or by the town's builders.
 
 ### Training masters (in the Dojo courtyard)
 

@@ -17,6 +17,7 @@ import type { IPrefabRegistry, PrefabKind } from '../types';
 import { BlockId as B } from './blocks';
 import { furnish, type FurnishExtra } from './Furnish';
 import type { PropField } from './props/field';
+import { DOOR_PROP, placeDoors, type DoorSeed } from './doors/doorways';
 import { realmTerrain, riverX } from './RealmTerrain';
 import { buildRedstoneSite, planRedstoneFurniture, redstoneManifest, type RedstoneBuild } from './RedstoneGorge';
 import {
@@ -53,6 +54,11 @@ export interface WorldManifest {
   wilds: WildSite[];
   /** The ONE furniture field of the world. */
   props: PropField;
+  /**
+   * Every hinged door, each with the `swing_door` prop (`prop`, an id in `props`) that keeps its
+   * books. Doors write no voxel and no Barrier cell.
+   */
+  doors: (DoorSeed & { prop: number })[];
   /**
    * The settlement the running game embodies (Emerald Hollow), in the shape the village code
    * reads: its settlement manifest (the same object as `settlements[0]`) plus `props`.
@@ -200,7 +206,13 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
   world.seal();
   const home = finishEmerald(world, base, props, { sites: [...(yardSite ? [yardSite] : []), ...emeraldSite.siegeYard], caravanYard: yardSite });
   const others = towns.map((t, i) => redstoneManifest(world, t.spec.id, t.spec.name, t.build, plans[i].planners, townNodes[i], props));
-  return { settlements: [home, ...others], road, wilds: wild.sites, props, home };
+  // Doors last: they are found by reading the finished, sealed buildings and change no voxel.
+  const settlements = [home, ...others];
+  const doors = placeDoors(world, prefabs, settlements).map((seed) => ({
+    ...seed,
+    prop: props.add({ propId: DOOR_PROP[seed.size], x: seed.at.x, y: seed.at.y, z: seed.at.z, rot: seed.at.rot, tag: 'door', place: seed.place, prefabId: seed.prefabId }).id,
+  }));
+  return { settlements, road, wilds: wild.sites, props, doors, home };
 }
 
 /** A caravan yard's loose gear: crates and barrels by the cart bay. */

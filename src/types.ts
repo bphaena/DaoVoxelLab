@@ -18,6 +18,7 @@ import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
 import type { Durability } from './voxel/Durability';
+import type { DoorField } from './voxel/doors/field';
 import type { ChipResult } from './voxel/blast';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
@@ -293,6 +294,8 @@ export interface IVoxelSystem {
    * mesh streaming, and only a repair, a reset or the voxel itself changing removes an entry.
    */
   readonly durability: Durability;
+  /** Every hinged door and how far each stands open (see `src/voxel/doors/field.ts`). */
+  readonly doors: DoorField;
   /**
    * One melee blow of `power` (a `BLOCK_POWER` melee entry) on the voxel at integer coordinates.
    * Says what happened so the caller can spark; a block that breaks drops a few debris cubes.

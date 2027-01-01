@@ -20,7 +20,7 @@ import { lookDirection } from '../types';
 import type { CombatKit } from './kit';
 import { aimQuaternion, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
-import { CRATER, blastFalloff, inCone, slamKnock } from './combatMath';
+import { BLOCK_POWER, CRATER, blastFalloff, inCone, slamKnock } from './combatMath';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
 
 export const SKILL_KEYS = ['KeyC', 'KeyV', 'KeyQ'] as const;
@@ -362,8 +362,14 @@ export class Skills {
     }
     projectiles.destroyEnemyInCone(at, this.up, radius, -1);
 
-    // Tier 0: the ground cracks with light and throws dust. Not one voxel is removed.
-    ctx.events.emit('explosion', { position: at.clone(), radius: CRATER.slam, removed: 0, source: 'player' });
+    // Power against hardness: the ring strikes the floor it lands on, one melee blow per voxel.
+    // Planks and tiles crack and give; earth takes nothing.
+    let removed = 0;
+    const R = BLOCK_POWER.slam.radius, fx0 = Math.floor(state.position.x), fy0 = Math.floor(state.position.y - 0.5), fz0 = Math.floor(state.position.z);
+    for (let dx = -R; dx <= R; dx++)
+      for (let dz = -R; dz <= R; dz++)
+        if (dx * dx + dz * dz <= R * R && ctx.voxel.chip(fx0 + dx, fy0, fz0 + dz, BLOCK_POWER.slam.power).result === 'broken') removed++;
+    ctx.events.emit('explosion', { position: at.clone(), radius: CRATER.slam, removed, source: 'player' });
     const fx = ctx.voxel.fx;
     this.rollCracks(at, radius);
     this.slamRingRadius = radius;

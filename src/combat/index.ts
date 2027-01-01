@@ -25,7 +25,7 @@ import { Shield } from './Shield';
 import { Skills } from './Skills';
 import { Melee } from './Melee';
 import { LockOn } from './LockOn';
-import { LAUNCHER_STATS, gearName, isLauncher, parseWeapon, statsOf } from './weapons/classes';
+import { KICK, LAUNCHER_STATS, gearName, isLauncher, parseWeapon, statsOf } from './weapons/classes';
 import type { CombatKit } from './kit';
 
 export function createCombat(ctx: GameContext): ICombat {
@@ -55,6 +55,61 @@ export function createCombat(ctx: GameContext): ICombat {
   slash.softAim = (reach) => lock.soft(reach);
   slash.onAssist = (target, time) => lock.assist(target, time);
   slash.onAssistEnd = () => lock.endAssist();
+  // A kick at a door: from the front it bursts inwards and knocks whoever stands behind it; from
+  // inside it only rattles (the leaves open inwards).
+  const doorEnd = new THREE_Vector3(), doorKnock = new THREE_Vector3();
+  const DOOR_KICK_HEIGHTS = [0, 0.9] as const;
+  // No blow lands through a shut door.
+  slash.screen = (from, to) => ctx.voxel.doors.segmentHit(from.x, from.y, from.z, to.x, to.y, to.z) !== null;
+  slash.onWorldStrike = (from, dir, reach, kind) => {
+    if (kind !== 'kick') return false;
+    const doors = ctx.voxel.doors;
+    // At belt height, or else a step higher: a door often stands one step up from the street.
+    let hit: ReturnType<typeof doors.segmentHit> = null;
+    for (const up of DOOR_KICK_HEIGHTS) {
+      const y = from.y + up;
+      doorEnd.copy(from).addScaledVector(dir, reach);
+      const h = doors.segmentHit(from.x, y, from.z, doorEnd.x, y, doorEnd.z);
+      if (!h) continue;
+      const wall = ctx.world.raycast(from.x, y, from.z, dir.x, 0, dir.z, reach);
+      if (wall && wall.distance < h.t * reach) continue;
+      hit = h;
+      break;
+    }
+    if (!hit) return false;
+    const door = doors.doors[hit.id], front = doors.inFront(hit.id, from.x, from.z);
+    const result = doors.kick(hit.id, front);
+    if (!result) return false;
+    doorEnd.set(hit.x, hit.y, hit.z);
+    ctx.voxel.fx.burst({ position: doorEnd, color: 0xb8a890, count: result === 'burst' ? 10 : 4, speed: 2.4, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
+    ctx.player.addShake(result === 'burst' ? 0.16 : 0.07);
+    if (result !== 'burst') return true;
+    // Whoever stood behind it takes the leaf in the face: the kick's knock at half strength.
+    const targets = projectiles.targets;
+    for (let k = targets.length - 1; k >= 0; k--) {
+      const m = targets[k];
+      if (!m || !m.alive || Math.abs(m.position.y - door.center.y) > 2.5) continue;
+      const dx = m.position.x - door.center.x, dz = m.position.z - door.center.z;
+      if (dx * dx + dz * dz > 2.6 * 2.6 || doors.inFront(hit.id, m.position.x, m.position.z)) continue;
+      doorKnock.set(dir.x, 0, dir.z).normalize().multiplyScalar(KICK.knock / 2).setY(KICK.lift / 2);
+      m.takeDamage(Math.round(KICK.damage / 2), { from, impulse: doorKnock, source: 'player' });
+    }
+    return true;
+  };
+  // Power against hardness: a blow that meets a wall chips the voxel it landed on.
+  slash.onWallStrike = (at, normal, power, spread) => {
+    if (!(power > 0)) return;
+    ctx.voxel.chip(at.x, at.y, at.z, power);
+    if (!spread) return;
+    // A kick: the four voxels around it in the plane of the face, at half power.
+    const ax = Math.abs(normal.x) > 0.5 ? 0 : 1, ay = Math.abs(normal.y) > 0.5 ? 0 : 1, az = Math.abs(normal.z) > 0.5 ? 0 : 1;
+    if (ax + ay + az !== 2) return;
+    for (const s of [-1, 1]) {
+      if (ax) ctx.voxel.chip(at.x + s, at.y, at.z, power / 2);
+      if (ay) ctx.voxel.chip(at.x, at.y + s, at.z, power / 2);
+      if (az && !(ax && ay)) ctx.voxel.chip(at.x, at.y, at.z + s, power / 2);
+    }
+  };
   const shield = new Shield(kit);
   const rocket = new Rocket(kit);
   const hammer = new Hammer(kit);

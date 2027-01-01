@@ -22,7 +22,12 @@ import { bindEntityUniforms } from './entities/material';
 import { Environment } from './Environment';
 import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
-import type { PropField } from './props/field';
+import type { FieldProp, PropField } from './props/field';
+import type { ShatterOptions } from './props/shatter';
+import { DoorField } from './doors/field';
+import { BUILTIN_DOORS } from './doors/model';
+import { DoorRenderer } from './doors/DoorRenderer';
+import { PACK } from '../packs/weaponDoorPack';
 import { MicroDebrisPool, PropRenderer } from './props/renderer';
 import type { RegionManifest } from './RegionGenerator';
 import { generateWorld, type WorldManifest } from './WorldGenerator';
@@ -170,9 +175,41 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   scene.add(propRenderer.group);
   const propDebris = new MicroDebrisPool((x, y, z) => world.isSolidAt(x, y, z));
   scene.add(propDebris.mesh);
-  const showProps = (): void => propRenderer.setProps(props.props.filter((p) => !p.shattered));
+  // (A door's prop only keeps its books: the leaves are drawn by the door renderer.)
+  const showProps = (): void => propRenderer.setProps(props.props.filter((p) => !p.shattered && p.tag !== 'door'));
   showProps();
   props.onChange(showProps);
+
+  // ---- doors: the field is the truth here too. No voxel and no Barrier cell stands for a door.
+  const doorPack = PACK.doors();
+  const doors = new DoorField(doorPack?.model ?? BUILTIN_DOORS, realm.doors);
+  const doorRenderer = new DoorRenderer(doors, doorPack ? doorPack.figure : null, { distance: PROP_DRAW_DISTANCE });
+  scene.add(doorRenderer.group);
+  props.onChange((prop, shattered) => {
+    const door = prop.tag === 'door' ? doors.byProp(prop.id) : null;
+    if (!door) return;
+    doors.setBroken(door.id, shattered);
+    doorRenderer.invalidate();
+  });
+  /** A door in a blast breaks into the pack's own splinters, from wherever its leaves stand. */
+  let blastAt: { x: number; y: number; z: number } | undefined;
+  const doorPieces: ShatterOptions = {
+    pieces(prop) {
+      const door = doors.byProp((prop as FieldProp).id);
+      return door ? doors.model.shatter(door.seed.style, door.seed.size, door.seed.at, door.angle, blastAt, door.id + 1) : null;
+    },
+  };
+  const doorEar = new THREE.Vector3();
+  doors.onEvent = (door, event) => {
+    // Heard only from nearby: villagers open doors all over town.
+    const d = doorEar.set(door.center.x, door.center.y + 1.5, door.center.z).distanceTo(ctx.player.state.position);
+    if (d > 26) return;
+    const near = 1 - d / 26;
+    if (event === 'kick') ctx.audio.play('dash', 0.9 * near, 0.55);
+    else if (event === 'rattle') ctx.audio.play('hit', 0.6 * near, 0.7);
+    else if (event === 'open') ctx.audio.play('dash', 0.3 * near, 0.45);
+    else ctx.audio.play('hit', 0.3 * near, 0.55);
+  };
 
   // The view radius around the spawn point is meshed before the first frame.
   chunks.flush(landmarks.spawn);
@@ -206,8 +243,18 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     if (blastStats.warded > 0) fx.shockwave(tmp.copy(position), WARD_RIPPLE, radius * 1.2, 0.35);
     const color = opts?.color ?? 0xffa24a;
     const force = opts?.debrisForce ?? 7 + radius * 2;
+    // A door just outside the blast is thrown open if it came from the door's front. (One inside
+    // it goes to splinters with the furniture, below.)
+    for (const d of doors.near(position.x, position.z, radius * 1.6 + 2).slice()) {
+      if (d.broken || d.prop < 0) continue;
+      const b = props.boundsOf(d.prop);
+      const dx = Math.max(b.min.x - position.x, 0, position.x - b.max.x), dy = Math.max(b.min.y - position.y, 0, position.y - b.max.y), dz = Math.max(b.min.z - position.z, 0, position.z - b.max.z);
+      const gap = Math.hypot(dx, dy, dz);
+      if (gap > radius && gap <= radius * 1.6) doors.kick(d.id, doors.inFront(d.id, position.x, position.z));
+    }
     // Furniture the blast touches flies apart whole. This is the only place props shatter.
-    const broken = props.shatterInSphere(position, radius);
+    blastAt = position;
+    const broken = props.shatterInSphere(position, radius, doorPieces);
     if (broken.debris.length > 0) propDebris.spawn(broken.debris);
 
     if (removed.length > 0) {
@@ -270,6 +317,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       world.restoreBox(wholeWorld.min, wholeWorld.max);
       durability.clear();
       props.reset();
+      doors.reset();
     } else {
       // Whole chunks are restored, so everything below works on the chunk-aligned box.
       area = {
@@ -280,6 +328,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       // `restoreBox` bypasses change events, so the store is cleared over the same box by hand.
       durability.clearBox({ x: area.x0, y: 0, z: area.z0 }, { x: area.x1, y: world.sizeY - 1, z: area.z1 });
       props.resetIn(area.x0, area.z0, area.x1, area.z1);
+      doors.resetIn(area.x0, area.z0, area.x1, area.z1);
     }
     prefabs.resync();
     // The pristine world predates every commission, so stand those buildings back up from
@@ -298,6 +347,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     }
     env.lanterns.rescan();
     fx.clear();
+    doorRenderer.invalidate();
     ghosts.invalidate();
     ctx.game.nearestDamagedPrefab = null;
     for (const fn of resetListeners) fn(area);
@@ -323,6 +373,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     props,
     durability,
     chip,
+    doors,
 
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
@@ -343,6 +394,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       cracks.update(dt, env.viewPosition);
       propRenderer.update(dt, env.viewPosition);
       propDebris.update(dt);
+      doors.step(dt);
+      doorRenderer.update(dt, env.viewPosition);
     },
 
     render(): void {

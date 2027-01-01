@@ -121,6 +121,28 @@ export class PropField {
     }
   }
 
+  /**
+   * One more prop, intact, after the field was made (doors, added once every building stands).
+   * Ids are indices, so props added later never renumber the ones before.
+   */
+  add(s: PropSeed): FieldProp {
+    const def = getProp(s.propId);
+    const prop: FieldProp = {
+      propId: s.propId, x: s.x, y: s.y, z: s.z, rot: s.rot ?? 0,
+      id: this.props.length,
+      tag: s.tag ?? '',
+      place: s.place ?? null,
+      prefabId: s.prefabId ?? -1,
+      shattered: false,
+      cells: barrierCells(def, s),
+    };
+    if (s.variant !== undefined) prop.variant = s.variant;
+    this.props.push(prop);
+    this.bounds.push(propBounds(def, prop));
+    this.lay(prop);
+    return prop;
+  }
+
   /** World-space box of a prop. */
   boundsOf(id: number): Bounds {
     return this.bounds[id];

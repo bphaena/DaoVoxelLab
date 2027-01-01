@@ -12,7 +12,7 @@ export const MICRO = 0.25;
 /** Sub-voxels per world voxel along one axis. */
 export const MICRO_PER_VOXEL = 4;
 
-export type PropCategory = 'home' | 'tavern' | 'craft' | 'civic' | 'lighting';
+export type PropCategory = 'home' | 'tavern' | 'craft' | 'civic' | 'lighting' | 'door';
 export interface Dims {
   x: number;
   y: number;

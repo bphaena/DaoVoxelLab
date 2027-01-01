@@ -30,6 +30,11 @@ export interface ShatterOptions {
   force?: number;
   /** Upper limit of pieces per prop; bigger props are sampled evenly. Default 56. */
   maxPiecesPerProp?: number;
+  /**
+   * Pieces for a prop that brings its own (a door, whose leaves may stand open); null or [] =
+   * break its micro-grid apart as usual.
+   */
+  pieces?(prop: PlacedProp): MicroDebris[] | null;
 }
 
 export interface ShatterResult<P extends PlacedProp> {
@@ -78,7 +83,9 @@ export function shatterPropsInRadius<P extends PlacedProp>(props: readonly P[], 
     if (!propTouchesSphere(p, center, radius)) result.remaining.push(p);
     else {
       result.destroyed.push(p);
-      breakApart(p, i, center, radius, force, options.maxPiecesPerProp ?? 56, result.debris);
+      const own = options.pieces?.(p);
+      if (own && own.length > 0) for (const piece of own) result.debris.push(piece);
+      else breakApart(p, i, center, radius, force, options.maxPiecesPerProp ?? 56, result.debris);
     }
   });
   return result;
