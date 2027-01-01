@@ -265,7 +265,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       if (v.society.duels.inBout) return 'Finish the duel first';
       if (v.guards.engaged > 0) return 'Not while the watch has its blades out for you';
       const raid = v.runtime.sim.state.cave.raid;
-      if (raid && raid.live) return 'Not while a raid on the cave is under way';
+      if (raid && raid.live) return 'Not while raiders from the cave are on the road';
     }
     return null;
   }

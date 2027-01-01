@@ -281,6 +281,21 @@ smith's labour, the total, and the reason when it cannot be done.
 - `Y` at the forge, while the smith is at work, **donates** the ore and spirit shards in your Spoils to the town
   for Standing.
 
+### Saving and loading
+
+The Inventory (`I`) has two buttons in its footer.
+
+- **Export save** downloads the session as one JSON file, `daovoxellab-day-N.json`. Nothing is sent anywhere
+  and nothing is kept in the browser: the file is the save.
+- **Import save…** asks for such a file and becomes that session: both towns and the road between them, every
+  purse, skill and grudge, what you carry and wear, where you stand, and the world as you left it (craters,
+  cracked blocks, broken furniture, doors ajar, buildings the Chief ordered and how far the builders have got).
+- A file is checked whole before anything is touched. One saved in a **differently generated world**, a damaged
+  one or one from a newer build is refused with the reason, and the running session is left exactly as it was.
+- Neither button works in the middle of a spar, a duel, an arrest or a raid; the refusal says which.
+- Crops, trees and ore veins are redrawn from the town's books on a load, so a half-cut row may look whole or
+  bare again; what the farmers have actually harvested is what was saved.
+
 ### Training masters (in the Dojo courtyard)
 
 They are sparring partners, not sentries: **they never attack first**, so you can walk into the Dojo and talk to

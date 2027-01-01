@@ -63,6 +63,7 @@ export class GearHost {
       this.setOpen(cmd.type === 'open');
       return { ok: true, text: '' };
     }
+    if (cmd.type === 'exportSave' || cmd.type === 'importSave') return this.saveFile(cmd.type === 'exportSave');
     const out = this.model.dispatch(cmd);
     if (!out.ok && out.text) {
       this.ctx.hud?.toast(out.text, '#ff9d88');
@@ -70,6 +71,30 @@ export class GearHost {
     } else if (cmd.type !== 'select') this.ctx.audio.play('slot', 0.5, 1.1);
     this.sync();
     return out;
+  }
+
+  /** The Inventory's two save buttons. Both answer with a toast; a refusal says why and changes nothing. */
+  private saveFile(write: boolean): GearOutcome {
+    const save = this.ctx.village?.save;
+    if (!save) return { ok: false, text: '' };
+    const say = (r: { ok: boolean; reason: string }): void => {
+      if (r.reason) this.ctx.hud?.toast(r.reason, r.ok ? '#9be8c4' : '#ff9d88');
+      this.ctx.audio.play('ui', 0.6, r.ok ? 1.2 : 0.7);
+      this.sync(); // a loaded file is another sim: rebind before redrawing
+      this.model.refresh(true);
+    };
+    if (write) {
+      const r = save.exportFile();
+      say(r);
+      return { ok: r.ok, text: r.reason };
+    }
+    const blocked = save.blocked();
+    if (blocked) {
+      say({ ok: false, reason: blocked });
+      return { ok: false, text: blocked };
+    }
+    void save.importFile().then(say);
+    return { ok: true, text: '' };
   }
 
   /** Push the sim's loadout to combat and the looks to the avatar, if they changed. */

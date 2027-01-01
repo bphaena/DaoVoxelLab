@@ -253,11 +253,18 @@ export class InventoryPanel {
 
     this.foot.textContent = '';
     statCardView(this.foot, h.card, 'Click an item to read its numbers.');
-    const close = el('button', 'dv-chip is-close', this.foot, 'Close  ·  I / Esc');
-    close.type = 'button';
-    close.addEventListener('click', (e) => {
-      e.stopPropagation();
-      g.dispatch({ type: 'close' });
-    });
+    // The whole session as one JSON file, and back again. A refusal is a toast that says why.
+    const chip = (text: string, title: string, cmd: GearCmd, cls = ''): void => {
+      const b = el('button', `dv-chip${cls}`, this.foot, text);
+      b.type = 'button';
+      b.title = title;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        g.dispatch(cmd);
+      });
+    };
+    chip('Export save', 'Download this session as a JSON file', { type: 'exportSave' }, ' is-save');
+    chip('Import save…', 'Load a session from a JSON file you exported', { type: 'importSave' }, ' is-save');
+    chip('Close  ·  I / Esc', '', { type: 'close' }, ' is-close');
   }
 }

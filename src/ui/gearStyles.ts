@@ -50,7 +50,7 @@ export const GEAR_CSS = /* css */ `
 .dv-inv-stat{display:flex;justify-content:space-between;gap:8px;font-size:11px;border-bottom:1px solid rgba(255,255,255,.06)}
 .dv-inv-stat span{color:var(--dim)}.dv-inv-stat b{font-weight:700}
 .dv-inv-card .dv-inv-note{margin-top:4px;color:var(--txt)}
-.dv-inv-foot .dv-chip.is-close{white-space:nowrap;flex:none}
+.dv-inv-foot .dv-chip.is-close,.dv-inv-foot .dv-chip.is-save{white-space:nowrap;flex:none}
 .dv-inv-ghost{position:absolute;z-index:5;transform:translate(-50%,-115%);padding:4px 9px;font-size:11px;font-weight:800;white-space:nowrap;color:#17130a;background:var(--gold);border-radius:3px;box-shadow:0 3px 10px rgba(0,0,0,.5);pointer-events:none}
 .dv-trade-panel{width:1236px}
 .dv-trade-tabs{display:flex;gap:6px;margin-left:auto}

@@ -268,6 +268,9 @@ export type GearCmd =
   | { type: 'use'; slot: GearSlotId }
   /** Wear a look the player owns (or take it off if it is on). */
   | { type: 'look'; id: string }
+  /** Write the session to a JSON file / read one back (the Inventory's footer). */
+  | { type: 'exportSave' }
+  | { type: 'importSave' }
   // --- at a counter
   | { type: 'leave' }
   | { type: 'tab'; tab: CounterTabId }
