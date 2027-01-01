@@ -32,6 +32,7 @@ import { barrierCells, type PropField, type PropSeed } from './props/field';
 import { propBounds, rotatedFootprint, type Bounds, type PropRotation } from './props/placement';
 import { lanternsIn, type RegionPlace, type SettlementManifest, type SettlementSite } from './RegionGenerator';
 import type { ResourceNodes } from './ResourceNodes';
+import { buildSiegeYard, siegeYardRect, type SiegeYardSpec } from './SiegeYard';
 import { Sculptor, groundTop, paveForecourt, stampCell, stampSite, type StampedSite } from './SiteTools';
 import { FEET, GROUND_Y, hash } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
@@ -54,9 +55,23 @@ export interface RedstoneBuild {
   jailGate: Vec3i[];
   /** Footprints of every building: the Trade Road leaves them alone. */
   rects: RectXZ[];
+  /** The Siege Yard's four target walls (see `REDSTONE_SIEGE_YARD`). */
+  siegeYard: SettlementSite[];
 }
 
 const inRect = (r: RectXZ, x: number, z: number, pad = 0): boolean => x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
+
+/**
+ * Redstone Gorge's Siege Yard. The Gorge has no dojo: its yard is on the open floor south of
+ * the Watchtower & Jail, where the guards drill, with the gorge wall behind the targets.
+ */
+export const REDSTONE_SIEGE_YARD: SiegeYardSpec = {
+  name: 'Gorge Siege Yard',
+  x0: 596,
+  z: 236,
+  light: { block: B.WoodPlank, material: 'Plank' },
+  medium: { block: B.Brick, material: 'Brick' },
+};
 
 /** The town's own materials for a catalog building: slate for thatch, iron for gilt, scree for lawn. */
 const FORGE_TOWN: PaletteThemeId = 'redstone_slate';
@@ -90,6 +105,18 @@ export function buildRedstoneSite(world: VoxelWorld, prefabs: IPrefabRegistry, l
     stamped.set(site.name, s);
     extras.push(s);
     rects.push(site.rect);
+  }
+
+  // ---------------------------------------------------------------- the Siege Yard (only where its ground is this town's open floor)
+  let siegeYard: SettlementSite[] = [];
+  {
+    const r = siegeYardRect(REDSTONE_SIEGE_YARD);
+    let free = true;
+    for (let z = r.z0 - 4; z <= r.z1 && free; z++) for (let x = r.x0; x <= r.x1 && free; x++) if (!world.inBounds(x, FEET, z) || !floorFree(x, z)) free = false;
+    if (free) {
+      siegeYard = buildSiegeYard(world, prefabs, REDSTONE_SIEGE_YARD);
+      rects.push(r);
+    }
   }
 
   // ---------------------------------------------------------------- the mine: an adit through the head wall
@@ -381,7 +408,7 @@ export function buildRedstoneSite(world: VoxelWorld, prefabs: IPrefabRegistry, l
       }
   }
 
-  return { layout, stamped, byPlace, extras, forecourts, board, jailGate, rects };
+  return { layout, stamped, byPlace, extras, forecourts, board, jailGate, rects, siegeYard };
 }
 
 // ============================================================================ furniture
@@ -705,7 +732,7 @@ export function redstoneManifest(
   const plaza = places.plaza.arrive;
   const b = layout.bounds;
   const hallRect = hall?.site.rect ?? REDSTONE_SQUARE;
-  const sites = build.extras.map((s) => siteEntry(world, s, build.forecourts.get(s.site.name)));
+  const sites = [...build.extras.map((s) => siteEntry(world, s, build.forecourts.get(s.site.name))), ...build.siegeYard];
   const gateFront = jail?.spots['interrogation'] ?? jail?.spots['guard post'];
   const cell = jail?.spots['prisoner'];
   return {

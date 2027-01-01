@@ -198,7 +198,7 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
     if (chest) site.stash = { x: chest.x, y: chest.y, z: chest.z };
   }
   world.seal();
-  const home = finishEmerald(world, base, props, { sites: yardSite ? [yardSite] : [], caravanYard: yardSite });
+  const home = finishEmerald(world, base, props, { sites: [...(yardSite ? [yardSite] : []), ...emeraldSite.siegeYard], caravanYard: yardSite });
   const others = towns.map((t, i) => redstoneManifest(world, t.spec.id, t.spec.name, t.build, plans[i].planners, townNodes[i], props));
   return { settlements: [home, ...others], road, wilds: wild.sites, props, home };
 }
