@@ -8,7 +8,10 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../../types';
 import type { ChamberId, MonsterKind, PlaceId, SimEvent } from '../../sim';
-import { NamePlate } from '../../combat/gfx';
+import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph, vertexLitMaterial } from '../../combat/gfx';
+import { IMPACT, type Outcome } from '../../combat/impact';
+import { bareHit } from '../fightCraft';
+import { GroundMarks } from '../GroundMarks';
 import { leadTarget, solveBallisticArc } from '../../combat/combatMath';
 import { NpcBody } from '../NpcBody';
 import { isStandable, nearestStandable, type Cell } from '../Pathfinder';
@@ -18,7 +21,8 @@ import type { Pickups } from '../Pickups';
 import type { CaveManifest } from '../../voxel/CaveGenerator';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
-  guardianGoalY, guardianLanding, guardianLeapLift, type GuardianEscapeInput, type GuardianIntent, type Sense,
+  guardianGoalY, guardianLanding, guardianLeapLift, inSweep, stompHits, stompRadius, stompSpent,
+  type GuardianEscapeInput, type GuardianIntent, type Sense,
 } from './brains';
 import { GoblinView, GuardianView, SlimeView, type MobView, type ViewState } from './MonsterViews';
 
@@ -29,8 +33,33 @@ const RUNNER_FIGHT_RANGE = 1.7; // a runner only turns on what is right on top o
 const STONE_COLOR = 0xb8b0a0;
 const ORB_COLOR = 0xa890ff;
 const SLAM_COLOR = 0xff7a1a;
-const SLAM_RING = 0xff2a12; // the danger edge: red
-const SLAM_FILL = 0xffb52e; // the filling disc: gold
+const SLAM_RING = TELL_HEAVY; // the danger edge: crimson, like every blow no shield stops
+const SLAM_FILL = TELL_HEAVY; // the filling disc
+const BOULDER_CRATER = 2.2; // → BLOCK_POWER.guardianBoulder when the durability table lands
+const SLAM_HIT_STOP = 0.1;
+const SHAKE_RANGE = 30; // a slam shakes the camera less the further off it lands
+
+/** A boulder in the air, and where it comes down. */
+interface Boulder {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  t: number;
+  flight: number;
+  gravity: number;
+  radius: number;
+  damage: number;
+  to: THREE.Vector3;
+}
+
+/** One ring of a stomp ripple running along the floor. */
+interface StompRing {
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  damage: number;
+  hit: boolean;
+}
 
 const NAMES: Record<MonsterKind, string> = {
   slime: 'Cave Slime', mini: 'Slimelet', goblin: 'Goblin Raider', slinger: 'Goblin Slinger', guardian: 'Stone Guardian',
@@ -84,8 +113,16 @@ export class Mob implements CombatTarget {
   /** A crater-leap in flight: how far up and how far across it goes (`leapSpan` 0 = none to draw). */
   leapRise = 0;
   leapSpan = 0;
+  /** The arm sweep's arc on the floor (a `GroundMarks` id; 0 = none). */
+  sweepMark = 0;
   wasTelegraph = false;
   damageMult = 1;
+  /** Has someone to fight, and it is the player (lock-on ranks these first). */
+  hostile = false;
+  /** Mid heavy attack (the Guardian always; a goblin through its wind-up): a light blow does not make it flinch. */
+  committed = false;
+  /** How the last blow was resolved (`resolveHit`): the reaction its weight earned. */
+  outcome: Outcome | null = null;
   onDamaged: ((m: Mob, dealt: number, info?: DamageInfo) => void) | null = null;
 
   constructor(readonly id: number, readonly kind: MonsterKind, body: NpcBody, cell: Cell, phase: number) {
@@ -133,6 +170,20 @@ export class Mob implements CombatTarget {
     this.syncPosition();
   }
 
+  /** What a lock-on plate calls it, and its health as the plate shows it. */
+  get label(): string {
+    return NAMES[this.kind];
+  }
+
+  get maxHp(): number {
+    return this.hpMax;
+  }
+
+  /** Which way a goblin faces (0 looks down -Z); a slime and the Guardian have no back to speak of. */
+  get yaw(): number | undefined {
+    return this.goblin || this.slinger ? this.body.yaw : undefined;
+  }
+
   get centerY(): number {
     return this.kind === 'guardian' ? 2.3 : this.kind === 'mini' ? 0.3 : this.kind === 'slime' ? 0.45 : 0.95;
   }
@@ -144,7 +195,11 @@ export class Mob implements CombatTarget {
 
   takeDamage(amount: number, info?: DamageInfo): void {
     if (!this.alive || !(amount > 0)) return;
-    const dealt = Math.max(1, Math.round(amount * this.damageMult));
+    // No gauge and no block: the blow lands whole and the body answers its weight. A light blow
+    // makes it flinch (unless it is committed to a blow of its own), anything heavier makes it reel.
+    const out = bareHit(amount * this.damageMult, info, this.position, this.committed || this.kind === 'guardian', this.hp);
+    this.outcome = out;
+    const dealt = Math.max(1, Math.round(out.damage));
     this.hp = Math.max(0, this.hp - dealt);
     this.vs.hitFlash = 1;
     this.plate?.set(this.hp / this.hpMax);
@@ -155,9 +210,9 @@ export class Mob implements CombatTarget {
       const k = this.kind === 'mini' ? 1.25 : 1;
       this.body.impulse(imp.x * k, Math.min(9, imp.y * k), imp.z * k);
     }
-    if (dealt >= 25) {
-      this.goblin?.stagger(0.3);
-      this.slinger?.stagger(0.3);
+    if (out.react !== 'none') {
+      this.goblin?.stagger(out.reactTime);
+      this.slinger?.stagger(out.reactTime);
     }
     this.onDamaged?.(this, dealt, info);
   }
@@ -182,6 +237,14 @@ export class Monsters implements RaidHost {
   private readonly v3 = new THREE.Vector3();
   private readonly ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
+  /** Warning circles that last as long as the danger does: the sweep's arc, a boulder's landing, stomp rings. */
+  private readonly marks: GroundMarks;
+  private readonly boulders: Boulder[] = [];
+  private readonly rings: StompRing[] = [];
+  private readonly rockGeo = new THREE.BoxGeometry(1.5, 1.3, 1.5);
+  private readonly rockMat = vertexLitMaterial(0.2);
+  /** The rock held overhead through the boulder wind-up. */
+  private readonly held: THREE.Mesh;
 
   private readonly cave: CaveManifest;
 
@@ -190,7 +253,13 @@ export class Monsters implements RaidHost {
     this.cave = cave ?? ctx.voxel.manifest.cave;
     const m = this.cave.mouth;
     this.mouth = nearestStandable(ctx.world, m.x, m.y, m.z + 2, 5) ?? { x: m.x, y: m.y, z: m.z + 2 };
-    // The unblockable-slam warning: a red-gold ring on the floor that fills as the fists come up.
+    this.marks = new GroundMarks(ctx.scene, 8);
+    this.rockMat.vertexColors = false;
+    this.rockMat.color.setHex(0x6c6972);
+    this.held = new THREE.Mesh(this.rockGeo, this.rockMat);
+    this.held.visible = false;
+    ctx.scene.add(this.held);
+    // The unblockable-slam warning: a crimson ring on the floor that fills as the fists come up.
     const mat = () => new THREE.MeshBasicMaterial({
       color: SLAM_COLOR, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
     });
@@ -294,6 +363,16 @@ export class Monsters implements RaidHost {
     for (const m of [...this.mobs]) this.remove(m);
     this.raidId = 0;
     this.ring.visible = this.disc.visible = false;
+    this.clearHazards();
+  }
+
+  /** Boulders in the air, stomp rings and warning circles go with the fight they belonged to. */
+  private clearHazards(): void {
+    for (const b of this.boulders) b.mesh.removeFromParent();
+    this.boulders.length = 0;
+    this.rings.length = 0;
+    this.marks.clear();
+    this.held.visible = false;
   }
 
   /** New village / world reset: everything alive goes back to its post at full health. */
@@ -301,6 +380,7 @@ export class Monsters implements RaidHost {
     for (const m of [...this.mobs]) this.remove(m);
     this.raidId = 0;
     this.ring.visible = this.disc.visible = false;
+    this.clearHazards();
     this.syncChambers();
   }
 
@@ -452,6 +532,7 @@ export class Monsters implements RaidHost {
       vs.loot = !!m.carry;
 
       const foe = this.pickFoe(m, dPlayer);
+      m.hostile = foe?.kind === 'player';
       if (m.slime) this.stepSlime(m, foe, dt);
       else if (m.goblin) this.stepGoblin(m, foe, dt);
       else if (m.slinger) this.stepSlinger(m, foe, dt);
@@ -492,6 +573,9 @@ export class Monsters implements RaidHost {
       }
     }
     if (!ringShown) this.ring.visible = this.disc.visible = false;
+    if (this.boulders.length > 0) this.flyBoulders(dt);
+    if (this.rings.length > 0) this.runRings(dt);
+    this.marks.update(dt);
     this.separate();
 
     // The last raider is dead or gone: the raid is over.
@@ -629,10 +713,10 @@ export class Monsters implements RaidHost {
   }
 
   /** A blow on whatever the mob is fighting. Returns true when it was GOLD-parried. */
-  private hit(m: Mob, foe: Foe, damage: number, knock: number): boolean {
+  private hit(m: Mob, foe: Foe, damage: number, knock: number, weight: 'light' | 'medium' | 'heavy' = 'medium'): boolean {
     const from = m.position;
     if (foe.kind === 'player') {
-      const r = this.ctx.combat.strikePlayer(damage, from, { knock });
+      const r = this.ctx.combat.strikePlayer(damage, from, { knock, weight });
       return r === 'parry';
     }
     const t = foe.actor.body.position;
@@ -731,7 +815,12 @@ export class Monsters implements RaidHost {
     m.vs.telegraph = it.telegraph;
     m.vs.telegraphKind = it.telegraph > 0 ? 'strike' : 'none';
     m.vs.stunned = m.goblin!.state === 'stagger';
-    if (it.telegraph > 0 && !m.wasTelegraph) this.ctx.audio.play('telegraph', 0.35, 1.5);
+    m.committed = m.goblin!.committed;
+    // White-gold at the cleaver: it can be blocked and parried.
+    if (it.telegraph > 0 && !m.wasTelegraph) {
+      const bp = body.position;
+      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal');
+    }
     m.wasTelegraph = it.telegraph > 0;
     // A runner that has not reached the food yet is committed: it does not break for the cave.
     const committed = m.runner && m.errand === 'advance';
@@ -762,7 +851,7 @@ export class Monsters implements RaidHost {
       // The cleaver only bites if the target is still in front of it.
       if (s.dist <= GOBLIN.reach + 0.5 && Math.abs(s.dy) < 2.2) {
         if (this.hit(m, foe, GOBLIN.damage, 5)) {
-          m.goblin!.stagger(1.6);
+          m.goblin!.stagger(IMPACT.parryStagger);
           const dx = body.position.x - t.x, dz = body.position.z - t.z, d = Math.hypot(dx, dz) || 1;
           body.impulse((dx / d) * 7, 3, (dz / d) * 7);
         }
@@ -777,7 +866,11 @@ export class Monsters implements RaidHost {
     m.vs.telegraph = it.telegraph;
     m.vs.telegraphKind = it.telegraph > 0 ? 'strike' : 'none';
     m.vs.stunned = m.slinger!.state === 'stagger';
-    if (it.telegraph > 0 && !m.wasTelegraph) this.ctx.audio.play('telegraph', 0.3, 1.8);
+    m.committed = m.slinger!.committed;
+    if (it.telegraph > 0 && !m.wasTelegraph) {
+      const bp = body.position;
+      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal');
+    }
     m.wasTelegraph = it.telegraph > 0;
     if (!foe) {
       this.goHome(m);
@@ -835,12 +928,16 @@ export class Monsters implements RaidHost {
     vs.orbs = it.telegraph === 'orbs' ? brain.volley : brain.state === 'volley' ? Math.max(0, brain.volley - 1) : 0;
     m.damageMult = it.damageMult;
     if (it.telegraph !== 'none' && !m.wasTelegraph) {
-      ctx.audio.play('telegraph', 0.8, it.telegraph === 'slam' ? 0.55 : 0.9);
+      // One language for every wind-up: crimson for what no shield stops, white-gold for the rest.
+      // (The slam and the leap paint their own crimson ring; the others get theirs in `guardianCraft`.)
+      if (it.heavy) telegraph(ctx, this.v1.set(p.x, p.y + 0.3, p.z), 'heavy', { radius: it.telegraph === 'slam' ? GUARDIAN.slamRadius : 3, duration: 0.4 });
+      else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 1.6, p.y + (it.telegraph === 'orbs' ? 4.6 : 2.6), p.z - Math.cos(body.yaw) * 1.6), 'normal');
       if (it.telegraph === 'slam' && !this.slamHintShown) {
         this.slamHintShown = true;
-        ctx.hud.toast('RED-GOLD RING = UNBLOCKABLE — get out of it!', '#ff9a4a');
+        ctx.hud.toast('CRIMSON RING: no shield stops it. Get out of it!', '#ff6a6a');
       }
     }
+    const began = it.telegraph !== 'none' && !m.wasTelegraph;
     m.wasTelegraph = it.telegraph !== 'none';
     if (!foe) {
       this.goHome(m);
@@ -903,9 +1000,10 @@ export class Monsters implements RaidHost {
       if (it.move === 'approach') this.goTo(m, t.x, guardianGoalY(p.x, p.y, p.z, this.cave.arena), t.z, 3.2);
       else {
         body.setGoal(null);
-        if (!it.stunned && !it.exposed && it.telegraph !== 'slam') this.face(m, t.x, t.z);
+        if (!it.stunned && !it.exposed && it.telegraph !== 'slam' && it.telegraph !== 'stomp' && brain.state !== 'sweepRecover') this.face(m, t.x, t.z);
       }
     }
+    this.guardianCraft(m, s, it, foe, t, began);
     // A route answer only counts for the approach it was asked for.
     if (it.move !== 'approach') body.planState = 'none';
     const leapRing = this.stepGuardianLeap(m, s, it, t);
@@ -958,13 +1056,140 @@ export class Monsters implements RaidHost {
       ctx.voxel.fx.shockwave(this.v2, 0xffd76a, it.slam.radius * 0.6, 0.3);
       ctx.voxel.fx.flash(at, SLAM_COLOR, 6, 0.3);
       ctx.audio.play('explosion', 0.9, 0.55);
-      ctx.player.addShake(0.7);
+      // The whole hall feels it: a beat of hit-stop, and a shake that fades with distance.
+      ctx.game.hitStop = Math.max(ctx.game.hitStop, SLAM_HIT_STOP * ctx.tuning.hitStopScale);
+      ctx.player.addShake(0.25 + 0.65 * Math.max(0, 1 - s.dist / SHAKE_RANGE));
       // Out of the ring or well above the floor = safe. A shield does nothing.
       if (s.dist <= it.slam.radius && s.dy < 3.2 && s.dy > -3) {
         ctx.combat.strikePlayer(it.slam.damage, m.position, { unblockable: true, knock: 11 });
       }
     }
     return ring;
+  }
+
+  /**
+   * The Guardian's three newer attacks. The arm sweep is a normal blow (white-gold: block it, or
+   * Perfect Parry it to stagger the Guardian); the boulder and the stomp ripple are heavies
+   * (crimson: get out of the circle, jump the ring).
+   */
+  private guardianCraft(m: Mob, s: Sense, it: GuardianIntent, foe: Foe, t: { x: number; y: number; z: number }, starting: boolean): void {
+    const ctx = this.ctx, brain = m.guardian!, body = m.body, p = body.position, vs = m.vs, fx = ctx.voxel.fx;
+    // ---- arm sweep
+    if (it.telegraph === 'sweep') {
+      // The arc it will cover, painted white-gold on the floor for the whole wind-up; it turns with the Guardian.
+      const y = this.floorUnder(p.x, p.y + 1.5, p.z);
+      if (starting || m.sweepMark === 0) {
+        m.sweepMark = this.marks.add({
+          x: p.x, y, z: p.z, radius: GUARDIAN.sweepReach, seconds: GUARDIAN.sweepTelegraph * (1 - it.telegraphFrac), color: TELL_NORMAL, mode: 'fuse',
+          arc: (GUARDIAN.sweepArcDeg * Math.PI) / 180, yaw: body.yaw,
+        });
+      } else this.marks.place(m.sweepMark, p.x, y, p.z, body.yaw);
+    } else if (m.sweepMark !== 0) {
+      this.marks.cancel(m.sweepMark);
+      m.sweepMark = 0;
+    }
+    if (it.sweep) {
+      vs.sinceStrike = 0;
+      vs.struck = 'sweep';
+      ctx.audio.play('slash', 0.8, 0.45);
+      const fxx = -Math.sin(body.yaw), fzz = -Math.cos(body.yaw);
+      fx.burst({ position: this.v1.set(p.x + fxx * 3, p.y + 0.4, p.z + fzz * 3), color: 0x8a8690, count: 14, speed: 6, life: 0.5, size: 0.3, gravity: 0.4, glow: false });
+      if (inSweep(p.x, p.z, body.yaw, t.x, t.z, it.sweep.reach, it.sweep.arcDeg) && Math.abs(s.dy) < 3.2) {
+        if (this.hit(m, foe, it.sweep.damage, it.sweep.knock, 'heavy')) {
+          // Perfect Parry: the arm is thrown back and the Guardian reels.
+          brain.onSweepParried();
+          fx.flash(this.v1.set(p.x + fxx * 1.8, p.y + 2.4, p.z + fzz * 1.8), TELL_NORMAL, 3, 0.2);
+          ctx.player.addShake(0.3);
+        }
+      }
+    }
+    // ---- boulder toss
+    this.held.visible = it.telegraph === 'boulder';
+    if (this.held.visible) {
+      if (starting) fx.burst({ position: this.v1.set(p.x - Math.sin(body.yaw) * 1.6, p.y + 0.3, p.z - Math.cos(body.yaw) * 1.6), color: 0x8a8690, count: 18, speed: 5, life: 0.7, size: 0.32, gravity: 0.5, glow: false });
+      // Torn out of the floor and hauled up over its head.
+      const k = Math.min(1, it.telegraphFrac * 1.4);
+      this.held.position.set(p.x - Math.sin(body.yaw) * (1.6 - 1.2 * k), p.y + 0.6 + 4.9 * k, p.z - Math.cos(body.yaw) * (1.6 - 1.2 * k));
+      this.held.rotation.set(this.time * 1.3, this.time * 0.9, 0);
+    }
+    if (it.boulder) {
+      vs.sinceStrike = 0;
+      vs.struck = 'boulder';
+      const from = this.v1.set(p.x, p.y + 5.5, p.z);
+      const to = new THREE.Vector3(t.x, this.floorUnder(t.x, t.y + 1.5, t.z), t.z);
+      const vel = solveBallisticArc(from, to, it.boulder.gravity, it.boulder.flight, new THREE.Vector3());
+      const mesh = new THREE.Mesh(this.rockGeo, this.rockMat);
+      mesh.position.copy(from);
+      ctx.scene.add(mesh);
+      this.boulders.push({ mesh, vel, t: 0, flight: it.boulder.flight, gravity: it.boulder.gravity, radius: it.boulder.radius, damage: it.boulder.damage, to });
+      // Where it comes down: a crimson circle that fills for exactly the time the boulder is in the air.
+      this.marks.add({ x: to.x, y: to.y, z: to.z, radius: it.boulder.radius, seconds: it.boulder.flight, color: TELL_HEAVY, mode: 'fuse' });
+      ctx.audio.play('rocketFire', 0.6, 0.5);
+    }
+    // ---- stomp ripple
+    if (it.stomp) {
+      vs.sinceStrike = 0;
+      vs.struck = 'stomp';
+      const y = this.rimFloor(p.x, p.y, p.z, 4);
+      this.rings.push({ x: p.x, y, z: p.z, age: 0, damage: it.stomp.damage, hit: false });
+      this.marks.add({
+        x: p.x, y, z: p.z, from: GUARDIAN.stompFrom, radius: GUARDIAN.stompReach, width: GUARDIAN.stompWidth,
+        seconds: (GUARDIAN.stompReach - GUARDIAN.stompFrom) / GUARDIAN.stompSpeed, color: TELL_HEAVY, mode: 'ripple',
+      });
+      fx.burst({ position: this.v1.set(p.x, y + 0.3, p.z), color: 0x8a8690, count: 16, speed: 7, life: 0.5, size: 0.3, gravity: 0.5, glow: false });
+      ctx.audio.play('land', 0.9, 0.5);
+      ctx.player.addShake(0.12 + 0.3 * Math.max(0, 1 - s.dist / SHAKE_RANGE));
+    }
+    if (it.slam) vs.struck = 'slam';
+  }
+
+  /** Boulders in the air: each lands where its circle was painted, when the circle is full. */
+  private flyBoulders(dt: number): void {
+    const ctx = this.ctx, state = ctx.player.state, pp = state.position;
+    for (let i = this.boulders.length - 1; i >= 0; i--) {
+      const b = this.boulders[i], pos = b.mesh.position;
+      b.t += dt;
+      b.vel.y -= b.gravity * dt;
+      pos.addScaledVector(b.vel, dt);
+      b.mesh.rotation.x += dt * 5;
+      b.mesh.rotation.z += dt * 3;
+      if (b.t < b.flight) continue;
+      b.mesh.removeFromParent();
+      this.boulders.splice(i, 1);
+      // It breaks on the floor: a shallow scar, a voxel deep (the blast is centred above the floor).
+      const at = this.v1.set(b.to.x, b.to.y + 1.05, b.to.z);
+      const removed = ctx.voxel.explode(at, BOULDER_CRATER).length;
+      ctx.events.emit('explosion', { position: at.clone(), radius: BOULDER_CRATER, removed, source: 'enemy' });
+      ctx.voxel.fx.shockwave(this.v2.set(b.to.x, b.to.y + 0.3, b.to.z), TELL_HEAVY, b.radius, 0.3);
+      ctx.voxel.fx.burst({ position: at, color: 0x8a8690, count: 22, speed: 7, life: 0.7, size: 0.32, gravity: 0.5, glow: false });
+      ctx.audio.play('explosion', 0.7, 0.8);
+      const d = Math.hypot(pp.x - b.to.x, pp.z - b.to.z);
+      ctx.player.addShake(0.15 + 0.45 * Math.max(0, 1 - d / SHAKE_RANGE));
+      // Out of the circle = safe. A shield does nothing.
+      if (state.hp > 0 && d <= b.radius && Math.abs(pp.y - b.to.y) < 3) {
+        ctx.combat.strikePlayer(b.damage, at, { unblockable: true, knock: 8, weight: 'heavy' });
+      }
+    }
+  }
+
+  /** Stomp rings run outward along the floor. Each catches the player once: jump it, or stand in the gap. */
+  private runRings(dt: number): void {
+    const ctx = this.ctx, state = ctx.player.state, pp = state.position;
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.age += dt;
+      if (stompSpent(r.age)) {
+        this.rings.splice(i, 1);
+        continue;
+      }
+      if (r.hit || state.hp <= 0 || !stompHits(r.age, pp.x, pp.z, r.x, r.z, pp.y - r.y)) continue;
+      r.hit = true;
+      ctx.voxel.fx.flash(this.v1.set(pp.x, r.y + 0.4, pp.z), TELL_HEAVY, 1.6, 0.15);
+      // The blow comes from the ring's centre, so it throws the player outward with the wave.
+      this.v2.set(r.x, r.y + 0.5, r.z);
+      if (stompRadius(r.age) < 0.5) this.v2.x += 0.01;
+      ctx.combat.strikePlayer(r.damage, this.v2, { unblockable: true, knock: 5, lift: 4, weight: 'heavy' });
+    }
   }
 
   /** Is a point inside the Guardian's Hall: over its floor ellipse, between pit depth and the vault? */

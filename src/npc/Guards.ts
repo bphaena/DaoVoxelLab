@@ -9,12 +9,19 @@
  *   qinggong leap  up to a roof, roof to roof and down off one: wherever his feet cannot follow
  *   blitz          a sprint burst across open ground that ends in a thrust
  *   led Qi bolt    crater radius 0: a guard never scars the village he protects
+ *   strafe, block  he circles between blows and raises the shaft against a swing (frontal only)
+ *   overhead       the HEAVY: crimson, 0.80 s tell, cannot be blocked or parried
+ * A guard holds a `Stance`: the player's hits go through `resolveHit`, so they are blocked, make
+ * him flinch or reel by weight, and fill his Strain to a Guard Break like anyone else's.
  * The chase itself (sensing, steering, leaping) lives in `guardPursuit.ts`, where it is unit-tested.
  */
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../types';
 import { leadTarget } from '../combat/combatMath';
-import { makeGlowSprite } from '../combat/gfx';
+import { TELL_HEAVY, makeGlowSprite, telegraph } from '../combat/gfx';
+import { IMPACT, Stance, hitOf } from '../combat/impact';
+import { BLOCK_ARC_COS, CRAFT } from './fightCraft';
+import { showOutcome, showParried } from './foeFx';
 import { GUARD, GuardBrain, type GuardMode, type GuardSense } from './GuardBrain';
 import { chaseStep, createPursuit, type PursuitState } from './guardPursuit';
 import type { Actor, VillageRuntime } from './VillageRuntime';
@@ -30,6 +37,12 @@ class VillagerTarget implements CombatTarget {
   readonly position = new THREE.Vector3();
   readonly hitRadius = 0.75;
   readonly faction = 'villager' as const;
+  /** A guard's guard (null for everyone else: a villager has no Strain gauge). */
+  stance: Stance | null = null;
+  /** In a bout with the player: the duel's own health and guard stand in for the villager's. */
+  bout: DuelView | null = null;
+  /** After the player right now (a guard in a fight with them). */
+  hostile = false;
 
   constructor(private readonly owner: Guards, readonly actor: Actor) {}
 
@@ -37,15 +50,48 @@ class VillagerTarget implements CombatTarget {
     return this.owner.runtime.sim.state.villagers[this.actor.vid].koMinutes === 0;
   }
 
+  /** Which way the villager faces (0 looks down -Z). */
+  get yaw(): number {
+    return this.actor.body.yaw;
+  }
+
+  get label(): string {
+    return this.owner.runtime.sim.state.villagers[this.actor.vid].name;
+  }
+
+  get hp(): number {
+    return this.bout ? Math.max(0, this.bout.hp) : this.owner.runtime.sim.state.villagers[this.actor.vid].hp;
+  }
+
+  get maxHp(): number {
+    return this.bout ? this.bout.maxHp : 100;
+  }
+
+  get strain(): number | undefined {
+    return (this.bout?.stance ?? this.stance)?.strain;
+  }
+
+  get maxStrain(): number | undefined {
+    return (this.bout?.stance ?? this.stance)?.maxStrain;
+  }
+
   takeDamage(amount: number, info?: DamageInfo): void {
     this.owner.struck(this, amount, info);
   }
+}
+
+/** What a street bout lends a villager's target while it lasts (see `Guards.duelist`). */
+export interface DuelView {
+  hp: number;
+  maxHp: number;
+  stance: Stance;
 }
 
 interface GuardRig {
   actor: Actor;
   target: VillagerTarget;
   brain: GuardBrain;
+  stance: Stance;
   glow: THREE.Sprite;
   pursuit: PursuitState;
   wasTelegraph: boolean;
@@ -59,6 +105,8 @@ export class Guards {
   private readonly comrades: { x: number; y: number; z: number }[] = [];
   /** A blow the player lands may belong to a duel: true = handled, not an assault. */
   intercept: ((vid: number, amount: number) => boolean) | null = null;
+  /** The blow `intercept` is being asked about (its weight, side and Strain), for the duel to resolve. */
+  struckInfo: DamageInfo | undefined = undefined;
   /**
    * The player has asked the watch for words (fine, surrender, a coin in the sleeve): guards after
    * the player keep their spears up and hold their ground until it is said. Raiders are still fought.
@@ -104,7 +152,8 @@ export class Guards {
         const glow = makeGlowSprite(BOLT_COLOR, 0.8, 0);
         glow.visible = false;
         this.ctx.scene.add(glow);
-        this.rigs.push({ actor, target: t, brain: new GuardBrain(), glow, pursuit: createPursuit(), wasTelegraph: false, fighting: false });
+        t.stance = new Stance(GUARD.maxStrain, CRAFT.blockFrac, BLOCK_ARC_COS);
+        this.rigs.push({ actor, target: t, brain: new GuardBrain(actor.vid), stance: t.stance, glow, pursuit: createPursuit(), wasTelegraph: false, fighting: false });
       }
     }
   }
@@ -116,22 +165,43 @@ export class Guards {
     return n;
   }
 
+  /** A villager starts (or, with null, ends) a bout with the player: the target shows the bout's health and Strain. */
+  duelist(vid: number, bout: DuelView | null): void {
+    for (const t of this.targets) {
+      if (t.actor.vid !== vid) continue;
+      t.bout = bout;
+      t.hostile = bout !== null;
+    }
+  }
+
   /** A slash / skill / blast landed on a villager. */
   struck(t: VillagerTarget, amount: number, info?: DamageInfo): void {
     if (!(amount > 0)) return;
     const sim = this.runtime.sim, S = sim.state, v = S.villagers[t.actor.vid];
     const byPlayer = info?.source !== 'guard' && info?.source !== 'monster' && info?.source !== 'world';
     if (!byPlayer) return; // a guard's bolt or a stray stone never hurts the neighbours
+    this.struckInfo = info;
     if (this.intercept?.(t.actor.vid, amount)) return;
     // In the middle of a raid a wild swing at a goblin is forgiven (unless the player is already wanted).
     if (S.cave.raid && S.crime.level !== 'hostile') return;
     const guard = v.role === 'guard';
-    const dealt = Math.round(amount);
-    const imp = info?.impulse;
+    let dealt = Math.round(amount);
+    let imp: { x: number; y: number; z: number } | undefined = info?.impulse;
+    const rig = t.stance ? this.rigs.find((r) => r.target === t) : undefined;
+    if (rig) {
+      // A guard answers the blow with his guard: blocked in front, a flinch or a reel by weight,
+      // and a Guard Break when his Strain fills.
+      const out = rig.stance.take(hitOf(amount, info, t.position), t.position, (v.hp * GUARD.hp) / 100);
+      dealt = Math.round(out.damage);
+      imp = out.knock;
+      if (out.react === 'guardBreak' || out.react === 'stagger') rig.brain.stagger(out.reactTime);
+      else if (out.react !== 'none') rig.brain.reel(out.reactTime);
+      showOutcome(this.ctx, t.position, out, v.name);
+    }
     this.runtime.hitVillager(t.actor.vid, dealt * (guard ? 100 / GUARD.hp : 1), 'player', imp ? { x: imp.x, y: Math.min(7, imp.y), z: imp.z } : undefined);
     const p = this.v3.copy(t.position);
     p.y += 0.9;
-    this.ctx.hud.spawnDamageNumber(p, dealt, { crit: !!info?.crit });
+    if (dealt > 0) this.ctx.hud.spawnDamageNumber(p, dealt, { crit: !!info?.crit });
     this.ctx.voxel.fx.burst({ position: t.position, color: 0xfff0c0, count: 6, speed: 4, life: 0.25, size: 0.14, gravity: 0.6 });
   }
 
@@ -157,6 +227,7 @@ export class Guards {
       const a = rig.actor, v = S.villagers[a.vid], body = a.body, avatar = avatars[a.vid];
       const p = body.position;
       const able = v.koMinutes === 0 && v.action !== 'sleep';
+      rig.stance.step(dt);
 
       // ---- who to fight
       let mob: Mob | null = null, mode: GuardMode = 'calm';
@@ -176,7 +247,9 @@ export class Guards {
       const dPlayer = Math.hypot(state.position.x - p.x, state.position.z - p.z);
       if (able && !mob && level !== 'calm' && playerUp && dPlayer < CHASE_RANGE) mode = level;
 
+      rig.target.hostile = rig.target.bout !== null || (!mob && mode === 'hostile');
       if (mode === 'calm') {
+        rig.stance.blocking = rig.stance.committed = false;
         if (rig.fighting) {
           rig.fighting = false;
           rig.brain.reset();
@@ -194,6 +267,7 @@ export class Guards {
       }
       if (this.parley && !mob) {
         rig.brain.reset();
+        rig.stance.blocking = rig.stance.committed = false;
         body.setGoal(null);
         rig.wasTelegraph = false;
         rig.glow.visible = false;
@@ -206,12 +280,18 @@ export class Guards {
       const from = this.v2.set(p.x, p.y, p.z);
       this.comrades.length = 0;
       for (const o of this.rigs) if (o !== rig && o.fighting) this.comrades.push(o.actor.body.position);
+      // What the culprit's blade and shield are doing (a raider has neither).
+      s.swingAge = mob ? 99 : ctx.game.swingAge;
+      s.shielding = !mob && state.shieldActive;
       const it = chaseStep(ctx.world, body, rig.brain, rig.pursuit, t, {
         mode, dt, slot: a.vid, speedDiv: runtime.speed, avoid: this.comrades,
         airborne: !mob && (state.flying || (!state.onGround && !ctx.world.isSolidAt(t.x, t.y - 2.5, t.z))),
         ground: (x, z) => runtime.ground(x, z),
       }, s);
       if (!mob && s.visible && s.dist < 40) seesPlayer = true;
+      rig.stance.blocking = it.block;
+      rig.stance.committed = rig.brain.committed;
+      rig.stance.facing = body.yaw;
 
       const leapt = rig.pursuit.leapTo;
       if (leapt) {
@@ -237,10 +317,14 @@ export class Guards {
       }
 
       // ---- tells
-      if (it.telegraph !== 'none' && !rig.wasTelegraph) ctx.audio.play('telegraph', 0.4, it.telegraph === 'thrust' ? 1.3 : 1.7);
-      rig.wasTelegraph = it.telegraph !== 'none';
-      avatar?.setCombat(it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
       const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      if (it.telegraph !== 'none' && !rig.wasTelegraph) {
+        // White-gold at the weapon for what can be parried; crimson on the ground for the heavy.
+        if (it.telegraph === 'heavy') telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
+        else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+      }
+      rig.wasTelegraph = it.telegraph !== 'none';
+      avatar?.setCombat(it.block ? 'block' : it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
       if (it.telegraph === 'bolt') {
         rig.glow.visible = true;
         rig.glow.position.set(p.x - fx * 0.55, p.y + 1.45, p.z - fz * 0.55);
@@ -257,12 +341,27 @@ export class Guards {
           if (mob) {
             const d = s.dist || 1;
             mob.takeDamage(GUARD.thrustVsMonster, { source: 'guard', from: chest, impulse: this.v2.set(((t.x - p.x) / d) * 5, 2.5, ((t.z - p.z) / d) * 5) });
-          } else if (ctx.combat.strikePlayer(GUARD.thrustDamage, chest, { knock: 5 }) === 'parry') {
-            rig.brain.stagger(GUARD.parryStagger);
+          } else if (ctx.combat.strikePlayer(GUARD.thrustDamage, chest, { knock: 5, weight: 'medium' }) === 'parry') {
+            // A Perfect Parry: staggered, and the Strain it loads may break his guard outright.
+            const broke = rig.stance.parried() === 'guardBreak';
+            rig.brain.stagger(Math.max(IMPACT.parryStagger, rig.stance.staggered));
             const d = s.dist || 1;
             body.impulse(((p.x - t.x) / d) * 7, 3, ((p.z - t.z) / d) * 7);
             avatar?.emote('hurt', 1.5);
+            showParried(ctx, rig.target.position, broke, v.name);
           }
+        }
+      }
+
+      // ---- the overhead: crimson, no shield stops it; step out of its reach or take it
+      if (it.heavy) {
+        avatar?.strike(true);
+        ctx.audio.play('slash', 0.6, 0.6);
+        const at = this.v1.set(p.x - fx * 1.4, p.y + 0.15, p.z - fz * 1.4);
+        ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
+        ctx.voxel.fx.shockwave(at, TELL_HEAVY, 1.6, 0.18);
+        if (!mob && s.dist <= GUARD.heavyReach + 0.7 && Math.abs(s.dy) <= 2) {
+          ctx.combat.strikePlayer(GUARD.heavyDamage, this.v2.set(p.x, p.y + 1.2, p.z), { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy' });
         }
       }
 

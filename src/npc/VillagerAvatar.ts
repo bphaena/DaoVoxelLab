@@ -175,6 +175,9 @@ class LimbSkeleton extends Skeleton {
   }
 }
 
+/** Fighting poses laid over the routine clip (see `setCombat`). */
+export type CombatPose = 'none' | 'ready' | 'thrust' | 'bolt' | 'heavy' | 'block';
+
 export class VillagerAvatar {
   /** Owner adds / removes this from the scene. `root.position` = feet. */
   readonly root = new Object3D();
@@ -183,9 +186,10 @@ export class VillagerAvatar {
   onStrike: (() => void) | null = null;
   /** World position of the tool head / right hand (refreshed on strikes and while visibly swinging). */
   readonly handWorld = new Vector3();
-  private combatKind: 'none' | 'ready' | 'thrust' | 'bolt' = 'none';
+  private combatKind: CombatPose = 'none';
   private combatFrac = 0;
   private sinceStrike = 9;
+  private struckHeavy = false;
 
   private readonly lift = new Bone();
   private readonly waist = new Bone();
@@ -349,16 +353,18 @@ export class VillagerAvatar {
 
   /**
    * Fighting pose over whatever clip is playing: 'ready' = weapon levelled, 'thrust' / 'bolt' =
-   * wind-up (`frac` 0..1), then `strike()` snaps the follow-through. 'none' returns to the routine.
+   * wind-up (`frac` 0..1), then `strike()` snaps the follow-through. 'heavy' = the weapon raised
+   * overhead in both hands, 'block' = the shaft held across the body. 'none' returns to the routine.
    */
-  setCombat(kind: 'none' | 'ready' | 'thrust' | 'bolt', frac = 0): void {
+  setCombat(kind: CombatPose, frac = 0): void {
     this.combatKind = kind;
     this.combatFrac = frac;
   }
 
-  /** The blow lands / the bolt leaves the palm now. */
-  strike(): void {
+  /** The blow lands / the bolt leaves the palm now. `heavy` = the overhead comes down. */
+  strike(heavy = false): void {
     this.sinceStrike = 0;
+    this.struckHeavy = heavy;
   }
 
   /** Point the worker faces / reaches toward while standing (node, crater); null = keep `pose.yaw`. */
@@ -804,6 +810,37 @@ export class VillagerAvatar {
         T[ARM_RZ] = 0.12;
         T[WAIST_Y_] = -0.25 * f;
         aim = HALF_PI * 0.9;
+      } else if (since < 0.3 && this.struckHeavy) {
+        // The overhead has come down: both hands low in front, the body bent over the blow.
+        T[ARM_RX] = 0.85;
+        T[ARM_RZ] = -0.12;
+        T[ARM_LX] = 0.95;
+        T[ARM_LZ] = 0.4;
+        T[WAIST_X] = -0.5;
+        T[WAIST_Y_] = -0.1;
+        if (!moving) {
+          T[LEG_L] = 0.55;
+          T[LEG_R] = -0.45;
+        }
+        aim = -0.45;
+      } else if (ck === 'block') {
+        // The shaft held upright across the body in both hands.
+        T[ARM_RX] = 1.25;
+        T[ARM_RZ] = -0.45;
+        T[ARM_LX] = 1.25;
+        T[ARM_LZ] = 0.55;
+        T[WAIST_X] = -0.06;
+        T[WAIST_Y_] = 0.2;
+        aim = HALF_PI * 0.92;
+      } else if (ck === 'heavy') {
+        // Raised overhead in both hands and leaning back under it: the long tell.
+        T[ARM_RX] = 1.6 + 1.25 * f;
+        T[ARM_RZ] = -0.18;
+        T[ARM_LX] = 1.5 + 1.2 * f;
+        T[ARM_LZ] = 0.42;
+        T[WAIST_X] = 0.06 + 0.16 * f;
+        T[WAIST_Y_] = 0.1;
+        aim = HALF_PI * (0.55 + 0.75 * f);
       } else if (since < 0.22) {
         // The lunge: arm and spear driven straight out, body behind it.
         T[ARM_RX] = 1.5;

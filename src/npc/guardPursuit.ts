@@ -11,6 +11,7 @@
  * place his feet cannot reach. Now "no way to walk there" (`blocked`) is itself a reason to leap.
  */
 import type { VoxelWorld } from '../voxel/VoxelWorld';
+import { strafePoint } from './fightCraft';
 import { GUARD, type GuardBrain, type GuardIntent, type GuardMode, type GuardSense } from './GuardBrain';
 import type { NpcBody } from './NpcBody';
 import { isStandable, nearestStandable, type Cell } from './Pathfinder';
@@ -34,10 +35,27 @@ export interface PursuitState {
   leapSeconds: number;
   /** Leaps made since the chase began (debug / tests). */
   leaps: number;
+  /** The last strafe step had nowhere to go: the brain hears of it next frame and turns round. */
+  strafeFail: boolean;
 }
 
 export function createPursuit(): PursuitState {
-  return { repath: 0, leapTo: null, leapSeconds: 0, leaps: 0 };
+  return { repath: 0, leapTo: null, leapSeconds: 0, leaps: 0, strafeFail: false };
+}
+
+const STRAFE_REPATH = 0.3;
+const strafeTo = { x: 0, z: 0 };
+
+/**
+ * The cell one strafe step from `p` around `target` leads to, or null when a wall, a drop or a
+ * ledge is in the way (the "wall probe" that flips the side).
+ */
+export function strafeCell(world: VoxelWorld, p: Point, target: Point, side: number, radial: number): Cell | null {
+  const g = strafePoint(p.x, p.z, target.x, target.z, side, radial, strafeTo);
+  if (world.isSolidAt(g.x, p.y + 1.1, g.z) || world.isSolidAt((g.x + p.x) / 2, p.y + 1.1, (g.z + p.z) / 2)) return null;
+  const c = nearestStandable(world, Math.floor(g.x), Math.floor(p.y + 0.01), Math.floor(g.z), 1);
+  if (!c || Math.abs(c.y - p.y) > 1.05 || Math.hypot(c.x + 0.5 - g.x, c.z + 0.5 - g.z) > 1.2) return null;
+  return c;
 }
 
 export interface ChaseOptions {
@@ -142,8 +160,10 @@ export function chaseStep(
   st.leapTo = null;
   body.agile = true;
   senseChase(world, body, target, o, s);
+  s.strafeBlocked = st.strafeFail;
+  st.strafeFail = false;
   const it = brain.step(s);
-  body.speedScale = (GUARD.sprint * it.sprint) / Math.max(1, o.speedDiv ?? 1);
+  body.speedScale = ((it.move === 'strafe' ? GUARD.strafeSpeed : GUARD.sprint) * it.sprint) / Math.max(1, o.speedDiv ?? 1);
 
   if (it.move === 'approach') {
     if (st.repath <= 0 || it.blitz) {
@@ -153,6 +173,19 @@ export function chaseStep(
         ?? o.ground?.(target.x, target.z) ?? null;
       if (c) body.setGoal(c, { arriveRadius: o.mode === 'warned' ? 3.5 : 1.3 });
     }
+  } else if (it.move === 'strafe' && !body.hopping) {
+    // Circle the target, eyes (and the block) on it the whole way round.
+    if (st.repath <= 0 || !body.goal) {
+      st.repath = STRAFE_REPATH;
+      const c = strafeCell(world, p, target, it.strafeSide, it.radial);
+      if (c) body.setGoal(c, { arriveRadius: 0.45 });
+      else {
+        st.strafeFail = true;
+        if (body.goal) body.setGoal(null);
+      }
+    }
+    const dx = target.x - p.x, dz = target.z - p.z;
+    if (dx * dx + dz * dz > 1e-3) body.yaw = Math.atan2(-dx, -dz);
   } else if (!body.hopping) {
     if (body.goal) body.setGoal(null);
     const dx = target.x - p.x, dz = target.z - p.z;

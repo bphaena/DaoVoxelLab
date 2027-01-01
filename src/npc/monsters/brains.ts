@@ -27,6 +27,13 @@ export const GUARDIAN = {
   exposedSeconds: 4, exposedDamageMult: 2,
   chargeTelegraph: 0.7, chargeSpeed: 14, chargeMax: 2.4, chargeDamage: 22, chargeFrom: 15, selfStun: 2,
   phase2At: 0.5, idle: 1.0, idlePhase2: 0.65,
+  // Arm sweep: the close-range blow a shield or a Perfect Parry answers (a parry staggers it).
+  sweepTelegraph: 0.7, sweepArcDeg: 270, sweepReach: 5, sweepDamage: 18, sweepKnock: 9, sweepRecover: 0.8, sweepStagger: 1.0,
+  // Boulder toss (phase 2): lobbed at where the target stands; the landing circle shows for the whole flight.
+  boulderTelegraph: 0.9, boulderFlight: 1.1, boulderGravity: 18, boulderRadius: 3, boulderDamage: 20, boulderRecover: 0.9,
+  // Stomp ripple (phase 2): rings run outward along the floor; jump one, or stand in the gap between two.
+  stompTelegraph: 0.8, stompRings: 3, stompGap: 0.5, stompDamage: 12, stompSpeed: 8, stompWidth: 1.2,
+  stompFrom: 1.5, stompReach: 16, stompClear: 0.9, stompRecover: 0.9,
   // Crater-leap (`guardianEscape`): how it gets itself out of a rocket crater in its arena.
   pitDepth: 1.5, stallSeconds: 2.5, stallMove: 1, stallCloser: 0.5,
   leapTelegraph: 0.9, leapSeconds: 0.7, leapRadius: 5, leapCooldown: 4, leapMin: 3, leapBias: 0.5,
@@ -132,10 +139,15 @@ export class GoblinBrain {
   private timer = 0;
   private readonly out: GoblinIntent = { move: 'none', telegraph: 0, strike: false, fleeing: false };
 
-  /** A parried cleaver (or a heavy hit) leaves it reeling. */
+  /** A parried cleaver (or a blow that makes it reel) breaks whatever it was doing. */
   stagger(seconds: number): void {
+    this.timer = this.state === 'stagger' ? Math.max(this.timer, seconds) : seconds;
     this.state = 'stagger';
-    this.timer = Math.max(this.timer, seconds);
+  }
+
+  /** Mid wind-up: a light blow does not stop the cleaver (`Guard.committed`). */
+  get committed(): boolean {
+    return this.state === 'windup';
   }
 
   step(s: Sense): GoblinIntent {
@@ -209,8 +221,13 @@ export class SlingerBrain {
   }
 
   stagger(seconds: number): void {
+    this.timer = this.state === 'stagger' ? Math.max(this.timer, seconds) : seconds;
     this.state = 'stagger';
-    this.timer = Math.max(this.timer, seconds);
+  }
+
+  /** Mid wind-up: a light blow does not stop the throw (`Guard.committed`). */
+  get committed(): boolean {
+    return this.state === 'windup';
   }
 
   step(s: Sense): SlingerIntent {
@@ -262,7 +279,123 @@ export class SlingerBrain {
 
 export type GuardianState =
   | 'dormant' | 'idle' | 'slamWindup' | 'slamRecover' | 'orbWindup' | 'volley' | 'watch'
-  | 'chargeWindup' | 'charging' | 'selfStun' | 'exposed' | 'leapWindup' | 'leaping';
+  | 'chargeWindup' | 'charging' | 'selfStun' | 'exposed' | 'leapWindup' | 'leaping'
+  | 'sweepWindup' | 'sweepRecover' | 'boulderWindup' | 'stompWindup' | 'stomping';
+
+// ---- pattern choice
+
+/** Everything the Guardian can open with out of `idle`. */
+export type GuardianPattern = 'slam' | 'sweep' | 'orbs' | 'charge' | 'boulder' | 'stomp';
+export const GUARDIAN_PATTERNS: readonly GuardianPattern[] = ['slam', 'sweep', 'orbs', 'charge', 'boulder', 'stomp'];
+/** close = inside the slam ring; far = a charge away, or out of sight; mid = between. */
+export type GuardianBand = 'close' | 'mid' | 'far';
+
+export function guardianBand(dist: number, visible: boolean): GuardianBand {
+  if (dist <= GUARDIAN.slamRadius + 0.5) return 'close';
+  return dist >= GUARDIAN.chargeFrom || !visible ? 'far' : 'mid';
+}
+
+const CANDIDATES: Record<GuardianBand, readonly [readonly GuardianPattern[], readonly GuardianPattern[]]> = {
+  close: [['slam', 'sweep'], ['slam', 'sweep', 'stomp']],
+  mid: [['orbs'], ['orbs', 'boulder', 'stomp']],
+  far: [['charge'], ['charge', 'boulder']],
+};
+const BLIND: readonly GuardianPattern[] = ['charge'];
+
+/**
+ * What it may open with from a range band, in order of preference. Phase 2 adds the boulder and
+ * the stomp. A target it cannot see (far band, behind a wall) is only ever charged.
+ */
+export function guardianCandidates(band: GuardianBand, phase: 1 | 2, visible = true): readonly GuardianPattern[] {
+  if (band === 'far' && !visible) return BLIND;
+  return CANDIDATES[band][phase - 1];
+}
+
+/** When each pattern was last used (a pick counter, not a clock). */
+export interface PatternMemory {
+  picks: number;
+  last: GuardianPattern | null;
+  used: Record<GuardianPattern, number>;
+}
+
+export function createPatternMemory(): PatternMemory {
+  return { picks: 0, last: null, used: { slam: 0, sweep: 0, orbs: 0, charge: 0, boulder: 0, stomp: 0 } };
+}
+
+export function resetPatternMemory(m: PatternMemory): void {
+  m.picks = 0;
+  m.last = null;
+  for (const k of GUARDIAN_PATTERNS) m.used[k] = 0;
+}
+
+/**
+ * Pick the next pattern: the candidate used least recently (ties go to the earlier in the list),
+ * and never the one it used last while the band offers another. No dice: the same fight plays
+ * the same way. A band with a single candidate (phase 1 at mid range has only the orb volley)
+ * can only repeat it.
+ */
+export function pickPattern(candidates: readonly GuardianPattern[], m: PatternMemory): GuardianPattern {
+  let best = candidates[0], bestAt = Infinity;
+  for (let i = 0; i < candidates.length; i++) {
+    const k = candidates[i];
+    if (k === m.last && candidates.length > 1) continue;
+    if (m.used[k] < bestAt) {
+      best = k;
+      bestAt = m.used[k];
+    }
+  }
+  m.picks++;
+  m.used[best] = m.picks;
+  m.last = best;
+  return best;
+}
+
+// ---- shapes of the new attacks
+
+/**
+ * Is a point inside the arm sweep? The sweep covers `arcDeg` centred on where the Guardian faces
+ * (`yaw` as `NpcBody.yaw`: 0 looks down -Z), out to `reach`: everything but a wedge behind it.
+ */
+export function inSweep(gx: number, gz: number, yaw: number, px: number, pz: number, reach: number = GUARDIAN.sweepReach, arcDeg: number = GUARDIAN.sweepArcDeg): boolean {
+  const dx = px - gx, dz = pz - gz, d = Math.hypot(dx, dz);
+  if (d > reach) return false;
+  if (d < 1e-3) return true;
+  const dot = (dx * -Math.sin(yaw) + dz * -Math.cos(yaw)) / d;
+  return dot >= Math.cos((arcDeg * Math.PI) / 360) - 1e-9;
+}
+
+/** Inside the band between two circles round a centre (the annulus `combatMath.inRing` does not test). */
+export function inAnnulus(px: number, pz: number, cx: number, cz: number, inner: number, outer: number): boolean {
+  const d = Math.hypot(px - cx, pz - cz);
+  return d >= inner && d <= outer;
+}
+
+/** Radius of a stomp ring `age` seconds after the foot came down. */
+export function stompRadius(age: number): number {
+  return GUARDIAN.stompFrom + GUARDIAN.stompSpeed * Math.max(0, age);
+}
+
+/** A stomp ring is spent once it has run `stompReach` from the foot. */
+export function stompSpent(age: number): boolean {
+  return stompRadius(age) > GUARDIAN.stompReach;
+}
+
+/**
+ * Does the ring that came down `age` seconds ago, centred on (cx, cz), catch something standing
+ * at (px, pz) whose feet are `up` above the floor the ring runs on? A jump of `stompClear`
+ * clears it; so does standing in the gap between two rings.
+ */
+export function stompHits(age: number, px: number, pz: number, cx: number, cz: number, up: number): boolean {
+  if (age < 0 || stompSpent(age)) return false;
+  if (up > GUARDIAN.stompClear || up < -2) return false;
+  const r = stompRadius(age), half = GUARDIAN.stompWidth / 2;
+  return inAnnulus(px, pz, cx, cz, r - half, r + half);
+}
+
+/** Clear floor between one ring's back edge and the next ring's front edge. */
+export function stompGapWidth(): number {
+  return GUARDIAN.stompGap * GUARDIAN.stompSpeed - GUARDIAN.stompWidth;
+}
 
 export interface GuardianSlam {
   /** The shield does NOTHING against the slam: dash, jump or fly out of the ring. */
@@ -284,11 +417,42 @@ export interface GuardianOrb {
   speed: number;
 }
 
+/** The arm sweep lands this frame: a NORMAL blow (block it, or Perfect Parry it to stagger the Guardian). */
+export interface GuardianSweep {
+  parryable: true;
+  reach: number;
+  arcDeg: number;
+  damage: number;
+  knock: number;
+}
+
+/** The boulder leaves its hands this frame (a HEAVY: the landing circle cannot be blocked). */
+export interface GuardianBoulder {
+  unblockable: true;
+  flight: number;
+  gravity: number;
+  radius: number;
+  damage: number;
+}
+
+/** One ring of the stomp ripple starts this frame (a HEAVY: jump it or stand in the gap). */
+export interface GuardianStomp {
+  unblockable: true;
+  index: number;
+  of: number;
+  damage: number;
+}
+
 export interface GuardianIntent {
   move: 'none' | 'approach' | 'charge';
-  telegraph: 'none' | 'slam' | 'orbs' | 'charge';
+  telegraph: 'none' | 'slam' | 'orbs' | 'charge' | 'sweep' | 'boulder' | 'stomp';
+  /** The wind-up showing is a HEAVY (crimson): slam, leap, boulder, stomp. Else white-gold. */
+  heavy: boolean;
   /** 0..1 progress of the current telegraph. */
   telegraphFrac: number;
+  sweep: GuardianSweep | null;
+  boulder: GuardianBoulder | null;
+  stomp: GuardianStomp | null;
   slam: GuardianSlam | null;
   orb: GuardianOrb | null;
   /** Crater-leap: true on the single frame the wind-up ends (the body hops now). */
@@ -310,12 +474,13 @@ export class GuardianBrain {
   private timer = 0;
   private telegraphTotal = 1;
   private slamsLeft = 0;
-  private slamsInARow = 0;
+  private readonly memory = createPatternMemory();
   private volleySize = 0;
   private fired = 0;
   private reflected = 0;
   private readonly out: GuardianIntent = {
-    move: 'none', telegraph: 'none', telegraphFrac: 0, slam: null, orb: null, leap: false, landing: null, exposed: false, stunned: false,
+    move: 'none', telegraph: 'none', heavy: false, telegraphFrac: 0, sweep: null, boulder: null, stomp: null,
+    slam: null, orb: null, leap: false, landing: null, exposed: false, stunned: false,
     phase: 1, enraged: false, damageMult: 1,
   };
 
@@ -336,6 +501,18 @@ export class GuardianBrain {
     this.timer = GUARDIAN.exposedSeconds;
   }
 
+  /** The pattern it chose last (debug / screenshots). */
+  get lastPattern(): GuardianPattern | null {
+    return this.memory.last;
+  }
+
+  /** The arm sweep was Perfect-Parried: it reels for `sweepStagger`. */
+  onSweepParried(): void {
+    if (this.state !== 'sweepRecover') return;
+    this.state = 'selfStun';
+    this.timer = GUARDIAN.sweepStagger;
+  }
+
   /** The charge ran into a wall, the player, or out of room. */
   onChargeImpact(): void {
     if (this.state !== 'charging') return;
@@ -349,7 +526,6 @@ export class GuardianBrain {
    */
   beginLeap(): boolean {
     if (this.state !== 'idle') return false;
-    this.slamsInARow = 0;
     this.state = 'leapWindup';
     this.timer = this.telegraphTotal = GUARDIAN.leapTelegraph;
     return true;
@@ -359,7 +535,12 @@ export class GuardianBrain {
     this.state = 'dormant';
     this.phase = 1;
     this.timer = 0;
-    this.slamsInARow = 0;
+    resetPatternMemory(this.memory);
+  }
+
+  private begin(state: GuardianState, telegraph: number): void {
+    this.state = state;
+    this.timer = this.telegraphTotal = telegraph;
   }
 
   private toIdle(): void {
@@ -378,6 +559,9 @@ export class GuardianBrain {
     o.telegraph = 'none';
     o.telegraphFrac = 0;
     o.slam = null;
+    o.sweep = null;
+    o.boulder = null;
+    o.stomp = null;
     o.orb = null;
     o.leap = false;
     o.landing = null;
@@ -398,18 +582,84 @@ export class GuardianBrain {
         this.timer -= s.dt;
         if (s.dist > 3.5) o.move = 'approach';
         if (this.timer > 0) break;
-        if (s.dist <= GUARDIAN.slamRadius + 0.5 && this.slamsInARow < 2) {
-          this.slamsInARow++;
-          this.slamsLeft = this.phase === 2 ? 1 : 0;
-          this.beginSlam(GUARDIAN.slamTelegraph);
-        } else if (s.dist >= GUARDIAN.chargeFrom || !s.visible) {
-          this.slamsInARow = 0;
-          this.state = 'chargeWindup';
-          this.timer = this.telegraphTotal = GUARDIAN.chargeTelegraph;
-        } else {
-          this.slamsInARow = 0;
-          this.state = 'orbWindup';
-          this.timer = this.telegraphTotal = GUARDIAN.orbTelegraph;
+        // Range band -> candidates -> the one used least recently, never the last one again.
+        switch (pickPattern(guardianCandidates(guardianBand(s.dist, s.visible), this.phase, s.visible), this.memory)) {
+          case 'slam':
+            this.slamsLeft = this.phase === 2 ? 1 : 0;
+            this.beginSlam(GUARDIAN.slamTelegraph);
+            break;
+          case 'sweep':
+            this.begin('sweepWindup', GUARDIAN.sweepTelegraph);
+            break;
+          case 'charge':
+            this.begin('chargeWindup', GUARDIAN.chargeTelegraph);
+            break;
+          case 'boulder':
+            this.begin('boulderWindup', GUARDIAN.boulderTelegraph);
+            break;
+          case 'stomp':
+            this.begin('stompWindup', GUARDIAN.stompTelegraph);
+            break;
+          default:
+            this.begin('orbWindup', GUARDIAN.orbTelegraph);
+            break;
+        }
+        break;
+      case 'sweepWindup':
+        // It steps in behind the arm: the sweep is thrown at whoever is close, not at the air.
+        this.timer -= s.dt;
+        o.telegraph = 'sweep';
+        o.telegraphFrac = clamp01(1 - this.timer / this.telegraphTotal);
+        if (s.dist > 3.5) o.move = 'approach';
+        if (this.timer <= 0) {
+          o.sweep = {
+            parryable: true, reach: GUARDIAN.sweepReach, arcDeg: GUARDIAN.sweepArcDeg,
+            damage: GUARDIAN.sweepDamage, knock: GUARDIAN.sweepKnock,
+          };
+          o.telegraph = 'none';
+          o.move = 'none';
+          this.state = 'sweepRecover';
+          this.timer = GUARDIAN.sweepRecover;
+        }
+        break;
+      case 'sweepRecover':
+        this.timer -= s.dt;
+        if (this.timer <= 0) this.toIdle();
+        break;
+      case 'boulderWindup':
+        this.timer -= s.dt;
+        o.telegraph = 'boulder';
+        o.telegraphFrac = clamp01(1 - this.timer / this.telegraphTotal);
+        if (this.timer <= 0) {
+          o.boulder = {
+            unblockable: true, flight: GUARDIAN.boulderFlight, gravity: GUARDIAN.boulderGravity,
+            radius: GUARDIAN.boulderRadius, damage: GUARDIAN.boulderDamage,
+          };
+          o.telegraph = 'none';
+          this.state = 'slamRecover';
+          this.timer = GUARDIAN.boulderRecover;
+        }
+        break;
+      case 'stompWindup':
+      case 'stomping':
+        this.timer -= s.dt;
+        if (this.state === 'stompWindup') {
+          o.telegraph = 'stomp';
+          o.telegraphFrac = clamp01(1 - this.timer / this.telegraphTotal);
+          if (this.timer > 0) break;
+          // The foot comes down: the first ring starts this frame.
+          o.telegraph = 'none';
+          this.state = 'stomping';
+          this.fired = 0;
+        }
+        if (this.timer <= 0) {
+          o.stomp = { unblockable: true, index: this.fired, of: GUARDIAN.stompRings, damage: GUARDIAN.stompDamage };
+          this.fired++;
+          this.timer = GUARDIAN.stompGap;
+          if (this.fired >= GUARDIAN.stompRings) {
+            this.state = 'slamRecover';
+            this.timer = GUARDIAN.stompRecover;
+          }
         }
         break;
       case 'slamWindup':
@@ -514,6 +764,7 @@ export class GuardianBrain {
         }
         break;
     }
+    o.heavy = o.telegraph === 'slam' || o.telegraph === 'boulder' || o.telegraph === 'stomp';
     o.exposed = this.state === 'exposed';
     o.stunned = this.state === 'exposed' || this.state === 'selfStun';
     o.phase = this.phase;

@@ -3,22 +3,28 @@
  *
  *   villager vs villager   the social engine already knows who wins; the two walk at each other,
  *                          trade blows for a few seconds, and the loser reels away.
- *   villager vs the player a real bout: the challenger comes at you with telegraphed strikes
- *                          (block / parry them), you wear him down with your own. Blows landed in
- *                          a duel are not assault. Walk away and you forfeit.
+ *   villager vs the player a real bout: the challenger fights with the swordsman's brain
+ *                          (`FoeBrain` under the `DUELIST` profile): white-gold strikes to block
+ *                          or parry, a block of his own, circling between blows and the crimson
+ *                          overhead that no shield stops. You wear him down with your own blows
+ *                          (they resolve through his `Stance`: Strain, Guard Break). Blows landed
+ *                          in a duel are not assault. Walk away and you forfeit. The rules of the
+ *                          verdict are in `duelMath`.
  */
 import * as THREE from 'three';
+import { telegraph } from '../../combat/gfx';
+import { IMPACT, Stance, hitOf } from '../../combat/impact';
+import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
+import { showOutcome, showParried } from '../foeFx';
+import { strafeCell } from '../guardPursuit';
+import { DUELIST, FOE_STRAFE, FoeBrain, type FoeSense } from '../realm/roadFoeMath';
 import type { Actor } from '../VillageRuntime';
+import { BOUT, boutVerdict } from './duelMath';
 import type { Society } from './Society';
 
 const FIGHT_SECONDS = 5.5;
 const APPROACH_SECONDS = 9;
 const TAUNTS = ['Take it back!', 'You always were slow.', 'Is that all?', 'Say it again - I dare you.', 'Yield, and we are done.'];
-const BOUT_HP = 70;
-const BOUT_SECONDS = 75;
-const RING = 28;
-const REACH = 2.5;
-const TELL = 0.55;
 
 interface Staged {
   a: Actor;
@@ -34,11 +40,14 @@ interface Bout {
   vid: number;
   actor: Actor;
   hp: number;
+  maxHp: number;
   t: number;
   countdown: number;
-  cooldown: number;
-  tell: number;
-  stagger: number;
+  /** The swordsman's brain and guard for this bout. */
+  brain: FoeBrain;
+  stance: Stance;
+  wasTell: boolean;
+  strafeFail: boolean;
   repath: number;
   /** The challenger is still on the way over (seconds spent walking). -1 = face to face. */
   approach: number;
@@ -49,6 +58,7 @@ export class Duels {
   private bout: Bout | null = null;
   private readonly v1 = new THREE.Vector3();
   private readonly v2 = new THREE.Vector3();
+  private readonly sense: FoeSense = { dt: 0, hasTarget: true, dist: 0, dy: 0, visible: true };
 
   constructor(private readonly soc: Society) {}
 
@@ -70,6 +80,7 @@ export class Duels {
   }
 
   private release(a: Actor): void {
+    this.soc.deps.guards.duelist(a.vid, null);
     this.soc.runtime.setOverride(a, false);
     a.body.speedScale = 1;
     this.soc.deps.avatars()[a.vid]?.setCombat('none');
@@ -172,7 +183,14 @@ export class Duels {
     soc.runtime.setOverride(a, true);
     a.body.setGoal(null);
     const far = soc.distTo(vid) > 6;
-    this.bout = { vid, actor: a, hp: BOUT_HP, t: 0, countdown: 2.5, cooldown: 1, tell: 0, stagger: 0, repath: 0, approach: far ? 0 : -1 };
+    this.bout = {
+      vid, actor: a, hp: BOUT.hp, maxHp: BOUT.hp, t: 0, countdown: 2.5, repath: 0, approach: far ? 0 : -1,
+      brain: new FoeBrain(DUELIST, 0, vid),
+      stance: new Stance(DUELIST.maxStrain ?? 0, CRAFT.blockFrac, BLOCK_ARC_COS),
+      wasTell: false, strafeFail: false,
+    };
+    // The bout's own health and Strain show on his plate while it lasts.
+    soc.deps.guards.duelist(vid, this.bout);
     if (far) soc.toast(`${soc.nameOf(vid).toUpperCase()} IS COMING FOR YOU · a duel`, 'bad');
     else this.announce(vid, byPlayer);
   }
@@ -180,7 +198,7 @@ export class Duels {
   private announce(vid: number, byPlayer: boolean): void {
     const soc = this.soc;
     soc.say(vid, byPlayer ? 'So be it. Blades out.' : 'You and me. Now.', 'bad');
-    soc.toast(`DUEL · ${soc.nameOf(vid).toUpperCase()} — wear them down; block or parry the strikes. Walk away = forfeit`, 'bad');
+    soc.toast(`DUEL · ${soc.nameOf(vid).toUpperCase()}: wear them down. Block or parry the strikes, step away from the crimson overhead. Walk away and you forfeit`, 'bad');
     soc.ctx.audio.play('telegraph', 0.7, 0.9);
   }
 
@@ -189,11 +207,21 @@ export class Duels {
     const b = this.bout;
     if (!b || b.vid !== vid) return false;
     if (b.approach >= 0 || b.countdown > 0) return true;
-    b.hp -= amount;
-    const p = b.actor.body.position;
-    this.soc.ctx.hud?.spawnDamageNumber(this.v1.set(p.x, p.y + 1.9, p.z), Math.round(amount), {});
-    this.soc.ctx.voxel.fx.burst({ position: this.v1, color: 0xfff0c0, count: 6, speed: 4, life: 0.25, size: 0.14, gravity: 0.6 });
-    b.stagger = Math.max(b.stagger, 0.25);
+    // The blow meets his guard: blocked in front, a flinch or a reel by weight, a Guard Break when
+    // his Strain fills.
+    const soc = this.soc, ctx = soc.ctx, body = b.actor.body, p = body.position;
+    const info = soc.deps.guards.struckInfo;
+    const at = this.v2.set(p.x, p.y + 0.95, p.z);
+    const out = b.stance.take(hitOf(amount, info, at), at, b.hp);
+    b.hp -= out.damage;
+    if (out.react === 'guardBreak' || out.react === 'stagger') b.brain.stagger(out.reactTime);
+    else if (out.react !== 'none') b.brain.reel(out.reactTime);
+    const k = out.knock;
+    if (k.x !== 0 || k.y !== 0 || k.z !== 0) body.impulse(k.x, Math.min(7, k.y), k.z);
+    showOutcome(ctx, at, out, soc.nameOf(vid));
+    const dealt = Math.round(out.damage);
+    if (dealt > 0) ctx.hud?.spawnDamageNumber(this.v1.set(p.x, p.y + 1.9, p.z), dealt, { crit: !!info?.crit });
+    ctx.voxel.fx.burst({ position: this.v1.set(p.x, p.y + 1.9, p.z), color: 0xfff0c0, count: 6, speed: 4, life: 0.25, size: 0.14, gravity: 0.6 });
     return true;
   }
 
@@ -217,7 +245,7 @@ export class Duels {
     const avatar = soc.deps.avatars()[b.vid];
     avatar?.emote(playerWon ? 'hurt' : 'happy', 4);
     soc.say(b.vid, playerWon ? 'I yield! ...Well fought.' : 'Know your place.', playerWon ? 'neutral' : 'bad');
-    soc.toast(playerWon ? `DUEL WON · ${soc.nameOf(b.vid)} yields${seen.length ? ` — ${seen.length} saw it` : ''}` : `DUEL LOST${line ? ` · ${line}` : ''}`, playerWon ? 'good' : 'bad');
+    soc.toast(playerWon ? `DUEL WON · ${soc.nameOf(b.vid)} yields${seen.length ? ` · ${seen.length} saw it` : ''}` : `DUEL LOST${line ? ` · ${line}` : ''}`, playerWon ? 'good' : 'bad');
     soc.ctx.audio.play(playerWon ? 'repairComplete' : 'telegraph', 0.7, playerWon ? 1.3 : 0.6);
   }
 
@@ -255,51 +283,79 @@ export class Duels {
       return;
     }
     b.t += dt;
-    if (b.hp <= 0) return this.finish(true, '');
-    if (state.hp <= 30) return this.finish(false, 'You are beaten.');
-    if (dist > RING) return this.finish(false, 'You walked away.');
-    if (b.t > BOUT_SECONDS) return this.finish(false, 'You could not finish it.');
+    const verdict = boutVerdict(b.hp, false, state.hp, dist, b.t);
+    if (verdict === 'won') return this.finish(true, '');
+    if (verdict === 'beaten') return this.finish(false, 'You are beaten.');
+    if (verdict === 'walked') return this.finish(false, 'You walked away.');
+    if (verdict === 'timeout') return this.finish(false, 'You could not finish it.');
 
-    if (b.stagger > 0) {
-      b.stagger -= dt;
-      avatar?.setCombat('ready');
-      return;
-    }
-    // close the distance
+    // The swordsman's brain decides; this only moves the body and lands the blows.
+    const st = DUELIST, stance = b.stance, brain = b.brain, s = this.sense;
+    stance.step(dt);
+    s.dt = dt;
+    s.dist = dist;
+    s.dy = t.y - p.y;
+    s.swingAge = ctx.game.swingAge;
+    s.shielding = state.shieldActive;
+    s.strafeBlocked = b.strafeFail;
+    b.strafeFail = false;
+    s.hpFrac = b.hp / b.maxHp;
+    const it = brain.step(s);
+    stance.blocking = it.block;
+    stance.committed = brain.committed;
+    stance.facing = body.yaw;
+
     b.repath -= dt;
-    if (dist > REACH - 0.4 && b.tell <= 0) {
+    if (it.move === 'approach') {
       if (b.repath <= 0) {
         b.repath = 0.35;
         body.speedScale = 1.25;
         body.setGoal(soc.runtime.ground(t.x, t.z), { arriveRadius: 1.4 });
       }
-    } else if (b.tell <= 0) body.setGoal(null);
-
-    b.cooldown -= dt;
-    if (b.tell > 0) {
-      b.tell -= dt;
-      avatar?.setCombat('thrust', 1 - Math.max(0, b.tell) / TELL);
-      if (b.tell <= 0) {
-        avatar?.strike();
-        ctx.audio.play('slash', 0.5, 0.95);
-        b.cooldown = 1.1 + Math.random() * 0.6;
-        if (dist <= REACH + 0.6 && dy <= 2) {
-          const chest = this.v2.set(p.x, p.y + 1.2, p.z);
-          if (ctx.combat.strikePlayer(9, chest, { knock: 4 }) === 'parry') {
-            b.stagger = 1.3;
-            b.hp -= 12;
-            const d = dist || 1;
-            body.impulse(((p.x - t.x) / d) * 6, 3, ((p.z - t.z) / d) * 6);
-            avatar?.emote('hurt', 1.2);
-          }
+    } else if (it.move === 'strafe') {
+      // Circling between blows, eyes on you.
+      body.speedScale = FOE_STRAFE.speed + 0.25;
+      if (b.repath <= 0 || !body.goal) {
+        b.repath = 0.3;
+        const c = strafeCell(ctx.world, p, t, it.strafeSide, it.radial);
+        if (c) body.setGoal(c, { arriveRadius: 0.45 });
+        else {
+          b.strafeFail = true;
+          if (body.goal) body.setGoal(null);
         }
       }
-    } else {
-      avatar?.setCombat('ready');
-      if (b.cooldown <= 0 && dist <= REACH && dy <= 2) {
-        b.tell = TELL;
-        ctx.audio.play('telegraph', 0.4, 1.3);
+    } else if (body.goal) body.setGoal(null);
+
+    const chest = this.v2.set(p.x, p.y + 1.2, p.z);
+    if (it.telegraph > 0 && !b.wasTell) {
+      // White-gold for the strike you may block or parry, crimson for the overhead.
+      if (it.heavyTell) telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+      else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 0.7, p.y + 1.3, p.z - Math.cos(body.yaw) * 0.7), 'normal');
+    }
+    b.wasTell = it.telegraph > 0;
+    avatar?.setCombat(it.block ? 'block' : it.telegraph > 0 ? (it.heavyTell ? 'heavy' : 'thrust') : 'ready', it.telegraph);
+
+    const inReach = Math.abs(s.dy) <= 2;
+    if (it.strike) {
+      avatar?.strike();
+      ctx.audio.play('slash', 0.5, 0.95);
+      if (dist <= st.reach + 0.6 && inReach && ctx.combat.strikePlayer(st.damage, chest, { knock: st.knock, weight: 'medium' }) === 'parry') {
+        // A Perfect Parry: he staggers, his Strain jumps, and it costs him bout health.
+        const broke = stance.parried() === 'guardBreak';
+        brain.stagger(Math.max(IMPACT.parryStagger, stance.staggered));
+        b.hp -= BOUT.parryCost;
+        const d = dist || 1;
+        body.impulse(((p.x - t.x) / d) * 6, 3, ((p.z - t.z) / d) * 6);
+        avatar?.emote('hurt', 1.2);
+        showParried(ctx, chest, broke, soc.nameOf(b.vid));
       }
+    }
+    if (it.heavy) {
+      avatar?.strike(true);
+      ctx.audio.play('slash', 0.6, 0.6);
+      const at = this.v1.set(p.x - Math.sin(body.yaw) * 1.3, p.y + 0.15, p.z - Math.cos(body.yaw) * 1.3);
+      ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
+      if (dist <= st.reach + 0.9 && inReach) ctx.combat.strikePlayer(st.heavy ?? st.damage, chest, { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy' });
     }
   }
 

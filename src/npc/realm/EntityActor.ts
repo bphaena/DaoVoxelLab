@@ -6,11 +6,16 @@
  * (`place`) and how it moves (`pose`). The caravans drive theirs along the road; road foes get a
  * brain on top of the same three parts. An actor is `mortal` or not: one that is not (a cart,
  * an ox) takes the blow, flinches and stands; a mortal one loses `hp` and calls `onDeath` once.
+ * A mortal actor's blows go through the impact model (`resolveHit`): one that holds a `stance`
+ * (a humanoid) can block, gains Strain and can be Guard-Broken; one without (a beast) has no
+ * gauge and reacts by the blow's weight alone. `outcome` is how the last blow was resolved.
  *
  * Rigs are built here and thrown away by `dispose()`. Geometry belongs to the pack's cache and
  * the material to whoever passed it in, so neither is disposed with the actor.
  */
 import { Vector3, type Material, type Object3D } from 'three';
+import { hitOf, type Outcome, type Stance } from '../../combat/impact';
+import { bareHit } from '../fightCraft';
 import type { CombatTarget, DamageInfo, ICombat } from '../../types';
 import { applyPose, buildEntity, type EntityRig, type PoseInput } from '../../voxel/entities';
 
@@ -39,6 +44,15 @@ export class EntityActor implements CombatTarget {
   readonly maxHp: number;
   hp: number;
   alive = true;
+  /** What a lock-on plate calls it, and whether it is after the player right now (the owner says). */
+  label?: string;
+  hostile = false;
+  /** A humanoid's guard: block, Strain, Guard Break. Null = no gauge (a beast, a cart). */
+  stance: Stance | null = null;
+  /** Mid heavy attack (a beast's charge): a light blow does not make it flinch. The owner says. */
+  committed = false;
+  /** How the last blow on a mortal actor was resolved (null before the first, and for a cart). */
+  outcome: Outcome | null = null;
   /** Blows taken since it was built. */
   hits = 0;
   /** Called on every blow that lands (after `hp` is taken off a mortal actor). */
@@ -65,6 +79,14 @@ export class EntityActor implements CombatTarget {
     return this.rig.root;
   }
 
+  get strain(): number | undefined {
+    return this.stance?.strain;
+  }
+
+  get maxStrain(): number | undefined {
+    return this.stance?.maxStrain;
+  }
+
   /** Put it in the scene and make it hittable. */
   spawn(scene: Object3D, combat: ICombat): void {
     scene.add(this.rig.root);
@@ -72,6 +94,11 @@ export class EntityActor implements CombatTarget {
       combat.registerTarget(this);
       this.registered = combat;
     }
+  }
+
+  /** Which way a fighter with a guard faces (0 looks down -Z); a beast or a cart gives none. */
+  get yaw(): number | undefined {
+    return this.stance ? this.rig.root.rotation.y : undefined;
   }
 
   /** Feet at (x, y, z), facing `yaw` (0 = -Z), nose up by `pitch`. */
@@ -108,6 +135,9 @@ export class EntityActor implements CombatTarget {
     this.hits++;
     this.flinch = FLINCH;
     if (this.mortal) {
+      if (this.stance) this.outcome = this.stance.take(hitOf(amount, info, this.position), this.position, this.hp);
+      else this.outcome = bareHit(amount, info, this.position, this.committed, this.hp);
+      amount = this.outcome.damage;
       this.hp -= amount;
       if (this.hp <= 0) {
         this.hp = 0;

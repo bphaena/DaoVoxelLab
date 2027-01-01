@@ -10,6 +10,7 @@
  * in its stash, whether a cart was robbed. This file only decides which report is the honest
  * one for what happened in front of the player.
  */
+import { BlockTimer, CRAFT, StrafeSide, strafeRadial, wantsHeavy } from '../fightCraft';
 import type { Good, Stock } from '../../sim';
 import type { CampKind, CaravanKind, WorldReport } from '../../sim/world';
 
@@ -52,6 +53,19 @@ export interface FoeStats {
   chargeMin: number;
   chargeSpeed: number;
   chargeMax: number;
+  /** Strain its guard takes before a Guard Break (humanoids; beasts have no gauge). */
+  maxStrain?: number;
+  /** Fights like a swordsman: circles between blows, blocks a swing, throws the heavy (`fightCraft`). */
+  craft?: boolean;
+  /** Damage of its heavy (crimson, unblockable) blow; 0 / omitted = it has none. */
+  heavy?: number;
+  /** Backs off once when its health is low (`CRAFT.retreatBelow`) before it re-engages. */
+  retreatOnce?: boolean;
+  /** Caster: every Nth cast is a Ground Rune instead of orbs (0 / omitted = never), `runes` marks a cast. */
+  runeEvery?: number;
+  runes?: number;
+  /** Caster: blinks away when its target comes close (`BLINK`). */
+  blink?: boolean;
 }
 
 const NONE = { reach: 0, recover: 0, holdMin: 0, holdMax: 0, range: 0, cooldown: 0, orbSpeed: 0, volley: 0, volleyGap: 0, reflectDamage: 0, chargeFrom: 0, chargeMin: 0, chargeSpeed: 0, chargeMax: 0 };
@@ -60,21 +74,23 @@ export const FOES: Readonly<Record<FoeKind, FoeStats>> = {
   bandit: {
     ...NONE, entity: 'bandit_marauder', label: 'Bandit Marauder', brain: 'melee', hp: 70, speed: 5.4,
     centreY: 0.95, hitRadius: 0.7, plateY: 2.1, telegraph: 0.45, damage: 9, knock: 5, fleeBelow: 0.25, aggro: 18,
-    reach: 2.1, recover: 0.7,
+    reach: 2.1, recover: 0.7, maxStrain: 80, craft: true, heavy: 14, retreatOnce: true,
   },
   acolyte: {
     ...NONE, entity: 'cultist_acolyte', label: 'Cultist Acolyte', brain: 'caster', hp: 50, speed: 4.2,
     centreY: 0.95, hitRadius: 0.7, plateY: 2.1, telegraph: 0.7, damage: 8, knock: 3, fleeBelow: 0.25, aggro: 24,
     holdMin: 9, holdMax: 15, range: 26, cooldown: 2.8, orbSpeed: 15, volley: 1, volleyGap: 0, reflectDamage: 50,
+    maxStrain: 60, runeEvery: 3, runes: 1, blink: true,
   },
   elder: {
     ...NONE, entity: 'cultist_elder', label: 'Cultist Elder', brain: 'caster', hp: 160, speed: 3.2,
     centreY: 1.1, hitRadius: 0.8, plateY: 2.45, telegraph: 1.3, damage: 12, knock: 4, fleeBelow: 0, aggro: 28,
     holdMin: 11, holdMax: 18, range: 30, cooldown: 5.5, orbSpeed: 13, volley: 3, volleyGap: 0.3, reflectDamage: 60,
+    maxStrain: 120, runeEvery: 2, runes: 3, blink: true,
   },
   wolf: {
     ...NONE, entity: 'wilderness_wolf', label: 'Wilderness Wolf', brain: 'melee', hp: 45, speed: 7,
-    centreY: 0.6, hitRadius: 0.65, plateY: 1.4, telegraph: 0.35, damage: 7, knock: 3, fleeBelow: 0.4, aggro: 16,
+    centreY: 0.6, hitRadius: 0.65, plateY: 1.4, telegraph: 0.4, damage: 7, knock: 3, fleeBelow: 0.4, aggro: 16,
     reach: 1.9, recover: 0.9,
   },
   boar: {
@@ -82,6 +98,16 @@ export const FOES: Readonly<Record<FoeKind, FoeStats>> = {
     centreY: 0.8, hitRadius: 1.0, plateY: 1.95, telegraph: 0.8, damage: 16, knock: 9, fleeBelow: 0, aggro: 20,
     reach: 2.0, recover: 1.5, chargeFrom: 14, chargeMin: 7, chargeSpeed: 13, chargeMax: 1.6,
   },
+};
+
+/**
+ * A village duelist (`society/Duels.ts`): the same swordsman's brain as a bandit, with the bout's
+ * own numbers. Not a road foe (it has no entity and no camp), so it is not in `FOES`.
+ */
+export const DUELIST: FoeStats = {
+  ...NONE, entity: '', label: 'Duelist', brain: 'melee', hp: 70, speed: 4.6,
+  centreY: 0.95, hitRadius: 0.75, plateY: 2.1, telegraph: 0.55, damage: 9, knock: 4, fleeBelow: 0, aggro: 0,
+  reach: 2.5, recover: 0.7, maxStrain: 100, craft: true, heavy: 14,
 };
 
 /** The limits of the layer: how much of the realm's trouble gets a body at once, and for how long. */
@@ -205,12 +231,35 @@ export interface FoeSense {
   dist: number;
   dy: number;
   visible: boolean;
+  /** Seconds since the target began its latest swing (0 on the frame it starts; omit = none). */
+  swingAge?: number;
+  /** The target is holding a shield up. */
+  shielding?: boolean;
+  /** The last strafe step had nowhere to go (a wall, a drop). */
+  strafeBlocked?: boolean;
+  /** Own health 0..1 (omit = full). */
+  hpFrac?: number;
+  /** Ground Runes already burning (a caster marks no more than `RUNE.max`). */
+  runesLive?: number;
 }
 
 export interface FoeIntent {
-  move: 'none' | 'approach' | 'retreat' | 'charge';
+  move: 'none' | 'approach' | 'retreat' | 'charge' | 'strafe';
+  /** While strafing: which way round (+1 / -1), and +1 back off / -1 close in / 0 hold the range. */
+  strafeSide: 1 | -1;
+  radial: -1 | 0 | 1;
+  /** The block is up this frame. */
+  block: boolean;
   /** 0 = none, else progress 0..1 of the wind-up being shown. */
   telegraph: number;
+  /** The wind-up being shown is a HEAVY (crimson: the overhead, a Ground Rune). */
+  heavyTell: boolean;
+  /** The heavy blow lands this frame (unblockable; the owner checks reach). */
+  heavy: boolean;
+  /** A Ground Rune is marked under the target this frame. */
+  rune: boolean;
+  /** The caster blinks away this frame (the owner finds the free line; `blinkFailed` if there is none). */
+  blink: boolean;
   /** The blow lands this frame (the owner checks reach and the shield). */
   strike: boolean;
   /** An orb leaves this frame; `shotIndex` of `stats.volley`. */
@@ -225,7 +274,15 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-export type FoeBrainState = 'idle' | 'close' | 'windup' | 'recover' | 'volley' | 'charge' | 'stagger';
+export type FoeBrainState =
+  | 'idle' | 'close' | 'windup' | 'recover' | 'volley' | 'charge' | 'stagger'
+  | 'heavy' | 'strafe' | 'block' | 'retreat' | 'blink';
+
+/** One spell of circling between blows, and how far the target may go before the foe gives chase. */
+export const FOE_STRAFE = { seconds: 1.4, leash: 8, speed: 0.6 } as const;
+
+/** A cultist's answer to a blade in its face: a short blink back along a free line. */
+export const BLINK = { within: 3, back: 6, seconds: 0.35, cooldown: 8 } as const;
 
 /**
  * One brain for every road foe; `stats.brain` picks the pattern.
@@ -234,6 +291,11 @@ export type FoeBrainState = 'idle' | 'close' | 'windup' | 'recover' | 'volley' |
  *   charger  close to `chargeFrom` (or back off to `chargeMin`: it wants a run-up), paw the
  *            ground (`telegraph`), run straight for `chargeMax` seconds or until it hits
  *            (`endCharge`), stand winded for `recover`
+ * A `craft` fighter (bandit, duelist) adds the swordsman's three habits from `fightCraft`: it
+ * circles between blows, blocks a swing it sees coming, and throws the crimson heavy after two
+ * normal blows or at once against a held shield. A bandit also backs off once when badly hurt.
+ * A caster with `runeEvery` marks Ground Runes on some casts, and one with `blink` steps away
+ * from a target that gets within `BLINK.within`.
  * Fleeing and grabbing are errands, decided by `pickTarget`; a brain only fights.
  */
 export class FoeBrain {
@@ -242,22 +304,62 @@ export class FoeBrain {
   private cooldown: number;
   private fired = 0;
   private backoff = 0;
-  private readonly out: FoeIntent = { move: 'none', telegraph: 0, strike: false, shot: false, shotIndex: 0, launch: false, stunned: false };
+  /** A flinch or a reel (it may still get a block up), as opposed to a parry or a Guard Break. */
+  private soft = false;
+  /** Normal blows thrown since the last heavy. */
+  private normals = 0;
+  private strafeT = 0;
+  /** Seconds after its own blow in which it cannot block: the punish window. */
+  private open = 0;
+  private retreated = false;
+  private casts = 0;
+  private runeCast = false;
+  private blinkCd = 0;
+  private readonly guard = new BlockTimer();
+  private readonly circle: StrafeSide;
+  private readonly out: FoeIntent = {
+    move: 'none', strafeSide: 1, radial: 0, block: false, telegraph: 0, heavyTell: false, heavy: false, rune: false, blink: false,
+    strike: false, shot: false, shotIndex: 0, launch: false, stunned: false,
+  };
 
-  /** `phase` 0..1 staggers a party's first volleys. */
-  constructor(readonly stats: FoeStats, phase = 0) {
+  /** `phase` 0..1 staggers a party's first volleys; `id` picks the side a swordsman circles on. */
+  constructor(readonly stats: FoeStats, phase = 0, id = 0) {
     this.cooldown = stats.brain === 'caster' ? 0.5 + clamp01(phase) * stats.cooldown * 0.6 : 0;
+    this.circle = new StrafeSide(id);
   }
 
-  /** A parried blow or a heavy hit leaves it reeling; a wind-up in progress is lost. */
+  /** Mid wind-up of the heavy: a light hit does not stop it. */
+  get committed(): boolean {
+    return this.state === 'heavy';
+  }
+
+  /** A parried blow or a Guard Break leaves it wide open; a wind-up in progress is lost. */
   stagger(seconds: number): void {
     this.state = 'stagger';
+    this.soft = false;
     this.timer = Math.max(this.timer, seconds);
+    this.guard.drop();
+  }
+
+  /** A blow that got through: the wind-up is lost and it reels for `seconds` (it may still block). */
+  reel(seconds: number): void {
+    if (this.state === 'stagger' && !this.soft) return;
+    if (this.state === 'charge') return;
+    this.timer = this.state === 'stagger' ? Math.max(this.timer, seconds) : seconds;
+    this.state = 'stagger';
+    this.soft = true;
+  }
+
+  /** The blink found no free line: stand and fight, and try again soon. */
+  blinkFailed(): void {
+    if (this.state === 'blink') this.state = 'close';
+    this.blinkCd = 1.5;
   }
 
   /** Back to standing (it has turned to an errand). */
   reset(): void {
     if (this.state !== 'stagger') this.state = 'idle';
+    this.guard.drop();
   }
 
   /** The charge hit something, or ran out of ground. */
@@ -271,8 +373,24 @@ export class FoeBrain {
     const o = this.out, st = this.stats;
     o.move = 'none';
     o.telegraph = 0;
-    o.strike = o.shot = o.launch = o.stunned = false;
+    o.strike = o.shot = o.launch = o.stunned = o.block = o.heavy = o.heavyTell = o.rune = o.blink = false;
+    o.radial = 0;
+    o.strafeSide = this.circle.side;
     this.cooldown = Math.max(0, this.cooldown - s.dt);
+    this.open = Math.max(0, this.open - s.dt);
+    this.blinkCd = Math.max(0, this.blinkCd - s.dt);
+    if (st.craft) {
+      // The block: only with a target, on its level, never mid blow or wide open.
+      const q = this.state;
+      const free = s.hasTarget && this.open <= 0 && Math.abs(s.dy) < 1.9
+        && (q === 'close' || q === 'strafe' || q === 'block' || q === 'idle' || q === 'retreat' || (q === 'stagger' && this.soft));
+      if (this.guard.step(s.dt, free, s.swingAge ?? 99, s.dist <= CRAFT.blockReach)) {
+        this.state = 'block';
+        o.block = true;
+        return o;
+      }
+      if (this.state === 'block') this.state = 'close';
+    }
     if (this.state === 'stagger') {
       this.timer -= s.dt;
       if (this.timer > 0) {
@@ -292,6 +410,14 @@ export class FoeBrain {
 
   private melee(s: FoeSense, o: FoeIntent): FoeIntent {
     const st = this.stats;
+    const level = Math.abs(s.dy) < 1.9;
+    // Badly hurt: back off once, out of reach, and come again.
+    if (st.retreatOnce && !this.retreated && (s.hpFrac ?? 1) < CRAFT.retreatBelow
+      && (this.state === 'close' || this.state === 'strafe' || this.state === 'idle')) {
+      this.retreated = true;
+      this.state = 'retreat';
+      this.timer = CRAFT.retreatSeconds;
+    }
     switch (this.state) {
       case 'windup':
         this.timer -= s.dt;
@@ -300,18 +426,61 @@ export class FoeBrain {
           o.strike = true;
           o.telegraph = 0;
           this.state = 'recover';
-          this.timer = st.recover;
+          this.timer = this.open = st.recover;
+          this.normals++;
+        }
+        break;
+      case 'heavy':
+        this.timer -= s.dt;
+        o.heavyTell = true;
+        o.telegraph = Math.max(0.001, clamp01(1 - this.timer / CRAFT.heavyTelegraph));
+        if (this.timer <= 0) {
+          o.heavy = true;
+          o.heavyTell = false;
+          o.telegraph = 0;
+          this.state = 'recover';
+          this.timer = this.open = CRAFT.heavyRecover;
+          this.normals = 0;
         }
         break;
       case 'recover':
         this.timer -= s.dt;
+        if (this.timer > 0) break;
+        // Between blows a swordsman circles.
+        if (st.craft && level && s.visible && s.dist <= FOE_STRAFE.leash) {
+          this.state = 'strafe';
+          this.strafeT = FOE_STRAFE.seconds;
+          o.move = 'strafe';
+          o.radial = strafeRadial(s.dist);
+        } else this.state = 'close';
+        break;
+      case 'strafe':
+        this.strafeT -= s.dt;
+        if (this.strafeT <= 0 || !level || !s.visible || s.dist > FOE_STRAFE.leash) {
+          this.state = 'close';
+          o.move = s.dist > st.reach ? 'approach' : 'none';
+          break;
+        }
+        o.move = 'strafe';
+        o.strafeSide = this.circle.step(s.dt, !!s.strafeBlocked);
+        o.radial = strafeRadial(s.dist);
+        break;
+      case 'retreat':
+        this.timer -= s.dt;
         if (this.timer <= 0) this.state = 'close';
+        else if (s.dist < CRAFT.retreatTo) o.move = 'retreat';
         break;
       default:
         this.state = 'close';
-        if (s.dist <= st.reach && Math.abs(s.dy) < 1.9) {
-          this.state = 'windup';
-          this.timer = st.telegraph;
+        if (s.dist <= st.reach && level) {
+          if (st.craft && (st.heavy ?? 0) > 0 && wantsHeavy(this.normals, !!s.shielding)) {
+            this.state = 'heavy';
+            this.timer = CRAFT.heavyTelegraph;
+            o.heavyTell = true;
+          } else {
+            this.state = 'windup';
+            this.timer = st.telegraph;
+          }
           o.telegraph = 0.001;
         } else o.move = 'approach';
         break;
@@ -321,9 +490,23 @@ export class FoeBrain {
 
   private caster(s: FoeSense, o: FoeIntent): FoeIntent {
     const st = this.stats;
+    // A blade in its face: blink away instead of standing there (a volley already leaving is finished first).
+    if (this.state === 'blink') {
+      this.timer -= s.dt;
+      if (this.timer > 0) return o;
+      this.state = 'close';
+    } else if (st.blink && this.blinkCd <= 0 && s.dist < BLINK.within && Math.abs(s.dy) < 2.5 && this.state !== 'volley') {
+      if (this.state === 'windup') this.cooldown = Math.max(this.cooldown, 0.6);
+      this.state = 'blink';
+      this.timer = BLINK.seconds;
+      this.blinkCd = BLINK.cooldown;
+      o.blink = true;
+      return o;
+    }
     if (this.state === 'windup') {
       this.timer -= s.dt;
       o.telegraph = Math.max(0.001, clamp01(1 - this.timer / st.telegraph));
+      o.heavyTell = this.runeCast;
       if (this.timer <= 0) {
         this.state = 'volley';
         this.fired = 0;
@@ -333,14 +516,18 @@ export class FoeBrain {
     if (this.state === 'volley') {
       this.timer -= s.dt;
       o.telegraph = 1;
+      o.heavyTell = this.runeCast;
       if (this.timer <= 0) {
-        o.shot = true;
+        const count = this.runeCast ? Math.max(1, st.runes ?? 1) : st.volley;
+        if (this.runeCast) o.rune = true;
+        else o.shot = true;
         o.shotIndex = this.fired++;
-        this.timer = st.volleyGap;
-        if (this.fired >= st.volley) {
+        this.timer = this.runeCast ? RUNE.gap : st.volleyGap;
+        if (this.fired >= count) {
           this.state = 'close';
           this.cooldown = st.cooldown;
           o.telegraph = 0;
+          o.heavyTell = false;
         }
       }
       return o;
@@ -351,7 +538,11 @@ export class FoeBrain {
     if (this.cooldown <= 0 && s.visible && s.dist <= st.range && s.dist >= 3) {
       this.state = 'windup';
       this.timer = st.telegraph;
+      this.casts++;
+      const every = st.runeEvery ?? 0;
+      this.runeCast = every > 0 && this.casts % every === 0 && (s.runesLive ?? 0) < RUNE.max;
       o.telegraph = 0.001;
+      o.heavyTell = this.runeCast;
       o.move = 'none';
     }
     return o;
@@ -405,6 +596,86 @@ export class FoeBrain {
 
 /** Seconds a charger spends backing off for a run-up before it charges from where it stands. */
 const BACKOFF_MAX = 2.5;
+
+// ---------------------------------------------------------------------------- ground runes
+
+/**
+ * The Ground Rune (heavy): a crimson circle marked under the target that detonates `fuse` seconds
+ * later. Unblockable; walk out of it. It carves nothing (`crater` 0). At most `max` burn at once.
+ */
+export const RUNE = { radius: 2.6, fuse: 1.1, damage: 14, lift: 6, max: 3, gap: 0.45, crater: 0, reach: 2.2 } as const;
+
+/** One burning rune: centre, radius, when it was marked (`t0`, seconds) and how long it burns. */
+export interface RuneHazard {
+  x: number;
+  z: number;
+  r: number;
+  t0: number;
+  fuse: number;
+  /** Height of the ground it was marked on. */
+  y: number;
+}
+
+/** Mark a rune at (x, z) now. Null (and nothing added) when `RUNE.max` are already burning. */
+export function placeRune(live: RuneHazard[], x: number, y: number, z: number, now: number): RuneHazard | null {
+  if (live.length >= RUNE.max) return null;
+  const r: RuneHazard = { x, z, r: RUNE.radius, t0: now, fuse: RUNE.fuse, y };
+  live.push(r);
+  return r;
+}
+
+/** How far the fuse has burned, 0..1. */
+export function runeFrac(r: RuneHazard, now: number): number {
+  return clamp01((now - r.t0) / Math.max(1e-3, r.fuse));
+}
+
+/** The rune goes off at or after this moment. */
+export function runeDue(r: RuneHazard, now: number): boolean {
+  return now - r.t0 >= r.fuse;
+}
+
+/** Is a body at (x, y, z) caught when the rune goes off? (Feet within the circle, near its ground.) */
+export function inRune(r: RuneHazard, x: number, y: number, z: number): boolean {
+  return Math.hypot(x - r.x, z - r.z) <= r.r && Math.abs(y - r.y) <= RUNE.reach;
+}
+
+/** Remove and return the runes that go off at `now` (in the order they were marked). */
+export function dueRunes(live: RuneHazard[], now: number, out: RuneHazard[] = []): RuneHazard[] {
+  out.length = 0;
+  for (let i = 0; i < live.length; ) {
+    if (runeDue(live[i], now)) out.push(...live.splice(i, 1));
+    else i++;
+  }
+  return out;
+}
+
+const BLINK_TURNS = [0, 0.6, -0.6, 1.2, -1.2];
+
+/**
+ * Where a blink from (px, pz) away from (tx, tz) may land, best first: straight back, then
+ * swinging out to either side (`side` picks which side is tried first). The owner takes the
+ * first with a free line and ground to stand on.
+ */
+export function blinkSpots(px: number, pz: number, tx: number, tz: number, side: number, out: { x: number; z: number }[]): { x: number; z: number }[] {
+  let ux = px - tx, uz = pz - tz;
+  const d = Math.hypot(ux, uz);
+  if (d < 1e-4) {
+    ux = 1;
+    uz = 0;
+  } else {
+    ux /= d;
+    uz /= d;
+  }
+  for (let i = 0; i < BLINK_TURNS.length; i++) {
+    const a = BLINK_TURNS[i] * (side < 0 ? -1 : 1);
+    const c = Math.cos(a), sn = Math.sin(a);
+    const o = out[i] ?? (out[i] = { x: 0, z: 0 });
+    o.x = px + (ux * c - uz * sn) * BLINK.back;
+    o.z = pz + (ux * sn + uz * c) * BLINK.back;
+  }
+  out.length = BLINK_TURNS.length;
+  return out;
+}
 
 // ---------------------------------------------------------------------------- who goes for what
 
