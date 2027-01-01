@@ -34,6 +34,8 @@ import { adjustRegard, declareEmbargo, diplomacyOnEvent, liftEmbargo, sendGift, 
 import { planFirstMacros, planMacroFor, tickMacro, triggerMacro } from './macro';
 import { defaultRealmRules } from './rules';
 import { addCamp, relinkCamps, sellPack, threatsOnReport, tickThreats } from './threats';
+import { buyGoods, quoteBuy, quoteLook, quoteSell, quoteSpoils, sellGoods, sellSpoils, unlockLook, vendors } from './market';
+import type { CounterKind, GoodsQuote, LookQuote, TradeResult, Vendor } from './market';
 import { moveGoods, movePlayer, worldAudit, worldTransfer } from './ledger';
 import { cycleHand, emptyItems, mintStarter, moveItem, setLook } from './loadout';
 import type { Hand, LookSlot, SlotRef } from './loadout';
@@ -56,7 +58,8 @@ export { WORLD_SIZE, EMERALD_DEPLETED_VEINS, defaultCamps, defaultWorldSpec, eme
 export { defaultRealmRules } from './rules';
 export { activeMacro, famineAt, foodReserve, foodStock, hungry, playerIsChief } from './core';
 export { DIPLOMACY_AT, neighboursOf, settleRegard, temperOf } from './diplomacy';
-export { campJurisdiction, harasses, knownRobber } from './threats';
+export { campJurisdiction, freePack, harasses, knownRobber } from './threats';
+export * from './market';
 export { liveOnBoard } from './contracts';
 export {
   BORDER_HYSTERESIS, TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS, endS, jurisdictionAt, makeRoad, otherEnd, pointAt, polylineLength,
@@ -175,6 +178,22 @@ export interface WorldSim {
   setLook(slot: LookSlot, id: string | null): ActionResult;
   /** Primary -> Secondary -> Fists, passing over an empty slot. Returns what is now in hand. */
   cycleHand(): Hand;
+
+  // ---- the counters of the town the player stands in (`world/market.ts`): quote, then act on the quote ----
+  /** Every Inn, Forge and Market counter in the realm, with where it stands and what it trades. */
+  vendors(): Vendor[];
+  /** Goods for coin at the town's ask; only what it holds above its reserve, up to the pack's cap. */
+  quoteBuy(counter: CounterKind, good: Good, qty: number): GoodsQuote;
+  buyGoods(quote: GoodsQuote): TradeResult;
+  /** Goods out of the pack at the town's posted price, out of its coin above the treasury floor. */
+  quoteSell(counter: CounterKind, good: Good, qty: number): GoodsQuote;
+  sellGoods(quote: GoodsQuote): TradeResult;
+  /** Cave ore out of the loot pouch, to the Forge, at the posted price for ore. */
+  quoteSpoils(qty: number): GoodsQuote;
+  sellSpoils(quote: GoodsQuote): TradeResult;
+  /** A look, unlocked once at the Market for its fee. */
+  quoteLook(id: string): LookQuote;
+  unlockLook(quote: LookQuote): ActionResult & { coin: number };
 }
 
 function emptyTally(): TradeTally {
@@ -417,6 +436,15 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     moveItem: (from, to) => moveItem(core, from, to),
     setLook: (slot, id) => setLook(core, slot, id),
     cycleHand: () => cycleHand(core),
+    vendors: () => vendors(core),
+    quoteBuy: (counter, good, qty) => quoteBuy(core, counter, good, qty),
+    buyGoods: (q) => buyGoods(core, q),
+    quoteSell: (counter, good, qty) => quoteSell(core, counter, good, qty),
+    sellGoods: (q) => sellGoods(core, q),
+    quoteSpoils: (qty) => quoteSpoils(core, qty),
+    sellSpoils: (q) => sellSpoils(core, q),
+    quoteLook: (id) => quoteLook(core, id),
+    unlockLook: (q) => unlockLook(core, q),
   };
   return { world, core, addSettlement };
 }

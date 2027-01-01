@@ -447,8 +447,23 @@ export function knownRobber(core: WorldCore, s: SettlementId): boolean {
 }
 
 /**
+ * How much of a good in the pack is the player's to sell: everything but the lots carried for an
+ * accepted delivery, which belong to the town that is waiting for them.
+ */
+export function freePack(core: WorldCore, good: Good): number {
+  const S = core.state;
+  let free = S.player.pack[good] ?? 0;
+  for (let i = 0; i < S.contracts.length; i++) {
+    const k = S.contracts[i];
+    if (k.state === 'accepted' && k.kind === 'deliver' && k.good === good) free -= k.carried ?? 0;
+  }
+  return Math.max(0, free);
+}
+
+/**
  * The player sells goods out of their pack to the town they stand in, at its posted price and
- * out of its spare coin. Refused where word of a robbery has already arrived.
+ * out of its spare coin. Refused where word of a robbery has already arrived. Lots carried for a
+ * delivery are not for sale.
  */
 export function sellPack(core: WorldCore, good: Good, qty: number): ActionResult & { sold: number; paid: number } {
   const S = core.state, at = S.player.settlement, sim = core.sims[at];
@@ -457,8 +472,12 @@ export function sellPack(core: WorldCore, good: Good, qty: number): ActionResult
   if (knownRobber(core, at)) return fail(`${nameOf(core, at)} has heard whose goods these are`);
   const price = S.settlements[at].prices[good];
   const spare = Math.max(0, sim.state.treasury - treasuryFloor(core, at));
-  const want = Math.min(Number.isFinite(qty) ? Math.floor(qty) : 0, S.player.pack[good], price > 0 ? Math.floor(spare / price) : 0);
-  if (want <= 0) return fail(S.player.pack[good] <= 0 ? `No ${good} in your pack` : 'The steward has no coin to spare');
+  const free = freePack(core, good);
+  const want = Math.min(Number.isFinite(qty) ? Math.floor(qty) : 0, free, price > 0 ? Math.floor(spare / price) : 0);
+  if (want <= 0) {
+    if (S.player.pack[good] <= 0) return fail(`No ${good} in your pack`);
+    return fail(free <= 0 ? `That ${good} is promised to a delivery` : 'The steward has no coin to spare');
+  }
   const sold = moveGoods(core, PACK, townOf(at), good, want, 'sold from the pack');
   const paid = sim.transfer(TREASURY, PLAYER, sold * price, 'trade');
   const rec = S.settlements[at];

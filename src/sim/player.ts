@@ -363,17 +363,33 @@ export function playerTemper(sim: SimCore): TemperQuote {
   return q;
 }
 
+/**
+ * The `imported` door. Loot is outside the books; this is the one way it comes in: up to `qty` of
+ * the ore or shards in the pouch go into a bin of the town and are booked as imported. Returns
+ * what came in. (Cores are not a good: no town stocks them, so they never pass through here.)
+ */
+function bookLoot(sim: SimCore, good: 'ore' | 'shards', qty: number, place: 'barn' | 'forge'): number {
+  const S = sim.state, P = S.player;
+  const n = Math.min(Number.isFinite(qty) ? Math.max(0, Math.floor(qty)) : 0, Math.max(0, P.loot[good]));
+  if (n <= 0) return 0;
+  P.loot[good] -= n;
+  S.places[place].bin[good] += n;
+  S.audit.imported[good] += n;
+  return n;
+}
+
+/** Loot ore or shards from the pouch into the barn (a sale of spoils) or the forge bin (a commission). */
+export function importLoot(sim: SimCore, good: 'ore' | 'shards', qty: number, place: 'barn' | 'forge' = 'barn'): number {
+  const n = bookLoot(sim, good, qty, place);
+  if (n > 0) sim.emit({ type: 'stockChanged' });
+  return n;
+}
+
 /** Give the village every ore and shard in the pouch (cores are kept for the blade). */
 export function playerDonate(sim: SimCore): { ore: number; shards: number; standing: number } {
-  const S = sim.state, P = S.player, barn = S.places.barn.bin;
-  const ore = P.loot.ore, shards = P.loot.shards;
-  if (ore + shards <= 0) return { ore: 0, shards: 0, standing: 0 };
-  barn.ore += ore;
-  barn.shards += shards;
-  S.audit.imported.ore += ore;
-  S.audit.imported.shards += shards;
-  P.loot.ore = 0;
-  P.loot.shards = 0;
+  const S = sim.state, P = S.player;
+  if (P.loot.ore + P.loot.shards <= 0) return { ore: 0, shards: 0, standing: 0 };
+  const ore = bookLoot(sim, 'ore', P.loot.ore, 'barn'), shards = bookLoot(sim, 'shards', P.loot.shards, 'barn');
   const standing = ore + shards * 2;
   P.standing += standing;
   sim.emit({ type: 'stockChanged' });

@@ -27,7 +27,7 @@ import type { SlainInfo } from './cave';
 import { refreshWants } from './needs';
 import {
   createPlayer, jobOffers, playerBuyBread, playerCollectPay, playerDonate, playerLearnSkills, playerLoot, playerPatrolReached,
-  playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote,
+  playerRepaired, playerSpar, playerTakeJob, playerTemper, playerTurnInGoods, playerWork, temperQuote, importLoot,
 } from './player';
 import type { JobOffer, PlayerWorkResult, TemperQuote } from './player';
 import { checkSave, hashState, parseSave, saveFile, serializeSim } from './serialize';
@@ -158,6 +158,11 @@ export interface VillageSim {
   temperQuote(): TemperQuote;
   playerTemper(): TemperQuote;
   playerDonate(): { ore: number; shards: number; standing: number };
+  /**
+   * The `imported` door: up to `qty` ore or shards from the player's pouch enter the barn (or the
+   * forge bin) and are booked as imported. Returns what came in.
+   */
+  importLoot(good: 'ore' | 'shards', qty: number, place?: 'barn' | 'forge'): number;
 
   // ---- justice (Step 3)
   /** Move coin between purses (villager id, PLAYER, TREASURY). Closed loop: returns what actually moved. */
@@ -506,6 +511,7 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     temperQuote: () => temperQuote(core),
     playerTemper: () => playerTemper(core),
     playerDonate: () => playerDonate(core),
+    importLoot: (good, qty, place) => importLoot(core, good, qty, place),
     transfer: (from, to, amount, reason) => transfer(core, from, to, amount, reason),
     addHeat: (amount) => addHeat(core, amount),
     fileCase: (spec) => fileCase(core, spec),
