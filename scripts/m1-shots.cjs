@@ -80,6 +80,37 @@ const M1 = () => {
   H.doorDeg = (D) => Math.round((D.d.angle * 180) / Math.PI);
   /** How far the player stands out in front of a door's leaves (negative: inside). */
   H.side = (D) => { const p = ctx.player.state.position; return H.r1((p.x - D.c.x) * D.f.x + (p.z - D.c.z) * D.f.z); };
+  /**
+   * A loose prop of one kind, nearest the town's spawn, and the side to stand on: `{ p, at, s,
+   * stand(k), eye }`. With `fly` it is one with open floor behind it as well, so a kick from
+   * `stand()` sends it across the room instead of into the wall it was stacked against.
+   */
+  H.loose = (propId, fly = false) => {
+    const F = ctx.voxel.props, W = ctx.world, home = ctx.voxel.landmarks.spawn;
+    const run = (p, dx, dz) => {
+      let free = 0;
+      for (let k = 1; k <= 6; k++) {
+        const x = Math.floor(p.x + 0.5 + dx * k), z = Math.floor(p.z + 0.5 + dz * k);
+        if (W.isSolid(x, Math.floor(p.y), z) || W.isSolid(x, Math.floor(p.y) + 1, z) || !W.isSolid(x, Math.floor(p.y) - 1, z)) break;
+        free++;
+      }
+      return free;
+    };
+    const side = (p) => {
+      let best = { dx: 1, dz: 0, score: 0 };
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const stand = run(p, dx, dz), away = run(p, -dx, -dz);
+        const score = fly ? (stand >= 2 && away >= 4 ? stand + away : 0) : stand >= 4 ? stand : 0;
+        if (score > best.score) best = { dx, dz, score };
+      }
+      return best;
+    };
+    const r = F.props.filter((p) => p.propId === propId && !p.shattered && !p.away).map((p) => ({ p, o: side(p), d: Math.hypot(p.x - home.x, p.z - home.z) }))
+      .filter((q) => q.o.score > 0).sort((a, b) => a.d - b.d)[0];
+    if (!r) return null;
+    const at = H.V(r.p.x + 0.5, r.p.y, r.p.z + 0.5), s = H.V(r.o.dx, 0, r.o.dz);
+    return { p: r.p, at, s, stand: (k) => at.clone().addScaledVector(s, k), eye: at.clone().add(H.V(0, 0.5, 0)) };
+  };
   return true;
 };
 
@@ -455,6 +486,70 @@ const GATES = {
       while ((D.d.broken || ctx.game.hammerInRange) && swings < 80) { H.look(D.eye); ctx.combat.primaryFire(); H.run(0.4); swings++; }
       H.run(0.4);
       return { broken, swings, mended: !D.d.broken, deg: H.doorDeg(D), fail: broken && !D.d.broken ? undefined : 'the Repair Hammer did not hang the door again' };
+    },
+    'b19-loose-crates-and-barrels': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const L = ctx.voxel.loose, F = ctx.voxel.props;
+      const kinds = {};
+      for (const p of F.props) if (L.isLoose(p.id)) kinds[p.propId] = (kinds[p.propId] || 0) + 1;
+      const C = H.loose('wooden_crate');
+      if (!C) return { kinds, fail: 'no crate stands beside open ground' };
+      H.stand(C.stand(3.4), C.eye); H.run(0.5);
+      const total = Object.values(kinds).reduce((a, b) => a + b, 0);
+      return { kinds, total, fail: Object.keys(kinds).length === 4 && total >= 20 ? undefined : 'the towns are short of loose props' };
+    },
+    'b20-kick-sends-a-stool-flying': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const L = ctx.voxel.loose, C = H.loose('wooden_stool', true);
+      if (!C) return { fail: 'no stool has room to fly' };
+      H.stand(C.stand(1.4), C.eye); H.run(0.4);
+      const ok = ctx.combat.kick(); H.run(0.4);
+      const mid = C.p.away ? H.r1(Math.hypot(C.p.away.pos.x - C.at.x, C.p.away.pos.z - C.at.z)) : -1;
+      return { ok, mid, up: C.p.away ? H.r1(C.p.away.pos.y - C.p.y) : 0, awake: L.awakeCount, fail: ok && mid > 0.3 && L.awakeCount === 1 ? undefined : 'the kick did not lift the stool' };
+    },
+    'b21-stool-lies-where-it-landed': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const L = ctx.voxel.loose, C = H.loose('wooden_stool', true);
+      if (!C) return { fail: 'no stool has room to fly' };
+      const pf = ctx.voxel.prefabs.prefabAt(C.p.x, C.p.y, C.p.z), missing = pf ? pf.missingVoxels : -1;
+      H.stand(C.stand(1.4), C.eye); H.run(0.4);
+      ctx.combat.kick();
+      const t = H.until(() => C.p.away && L.awakeCount === 0, 12);
+      const pos = C.p.away && C.p.away.pos;
+      if (!pos) return { fail: 'the stool is not away' };
+      const far = H.r1(Math.hypot(pos.x - C.at.x, pos.z - C.at.z));
+      H.look(H.V(pos.x, pos.y + 0.4, pos.z)); H.run(0.2);
+      return { far, t: H.r1(t), saved: L.serialize(), building: pf && pf.name, fail: far > 1.5 && L.awakeCount === 0 ? undefined : 'the stool did not fly and come to rest' };
+    },
+    'b22-rocket-breaks-crates-throws-the-rest': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const L = ctx.voxel.loose, F = ctx.voxel.props, C = H.loose('wooden_crate');
+      const near = F.props.filter((p) => L.isLoose(p.id) && Math.hypot(p.x - C.p.x, p.z - C.p.z) < 6 && Math.abs(p.y - C.p.y) < 2);
+      const before = near.map((p) => p.propId);
+      H.stand(C.stand(6.5), C.eye); H.run(0.3);
+      ctx.voxel.explode(C.at.clone().add(H.V(0, 0.5, 0)).addScaledVector(C.s, 0.8), 3.2, { power: 60 });
+      H.run(0.3);
+      const broken = near.filter((p) => p.shattered).map((p) => p.propId), thrown = near.filter((p) => p.away).map((p) => p.propId);
+      return { before, broken, thrown, awake: L.awakeCount, fail: C.p.shattered ? undefined : 'the rocket did not break the crate' };
+    },
+    'b23-hammer-puts-the-stool-back': () => {
+      const { ctx } = __dao;
+      H.time(9 * 60);
+      const L = ctx.voxel.loose, C = H.loose('wooden_stool', true);
+      if (!C) return { fail: 'no stool has room to fly' };
+      H.stand(C.stand(1.4), C.eye); H.run(0.4);
+      ctx.combat.kick();
+      H.until(() => C.p.away && L.awakeCount === 0, 12);
+      const away = !!C.p.away;
+      ctx.combat.selectSlot(4); H.run(0.5);
+      let swings = 0;
+      while (C.p.away && swings < 60) { H.look(C.eye); ctx.combat.primaryFire(); H.run(0.4); swings++; }
+      H.run(0.3);
+      return { away, swings, home: !C.p.away && !C.p.shattered, saved: L.serialize().length, fail: away && !C.p.away ? undefined : 'the Repair Hammer did not put the stool back' };
     },
   },
   c: {},

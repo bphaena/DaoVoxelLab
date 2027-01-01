@@ -143,7 +143,7 @@ const CSS = /* css */ `
   transition:transform .12s cubic-bezier(.2,.9,.3,1.4),border-color .12s,color .12s,background-color .12s;overflow:hidden}
 .dv-slot-key{position:absolute;left:4px;top:2px;font-size:10px;font-weight:800;color:var(--dim)}
 .dv-slot-ico{position:absolute;left:13px;top:8px;width:22px;height:22px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.8))}
-.dv-slot-name{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-size:8px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.dv-slot-name{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-size:8px;font-weight:700;letter-spacing:.03em;white-space:nowrap;text-transform:uppercase}
 .dv-slot-cd{position:absolute;inset:0;--cd:0;opacity:0;
   background:conic-gradient(from 0deg,rgba(0,0,0,0) calc((1 - var(--cd)) * 360deg),rgba(0,0,0,.72) 0)}
 .dv-slot.is-cd .dv-slot-cd{opacity:1}
