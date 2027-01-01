@@ -26,6 +26,7 @@ import { GUARD, GuardBrain, type GuardSense } from './GuardBrain';
 import { strafeCell } from './guardPursuit';
 import type { VillageRuntime } from './VillageRuntime';
 import { VillagerAvatar, type AvatarPose } from './VillagerAvatar';
+import { DOJO_MASTER } from './wardrobe';
 
 const REACH = 3.6;
 /** His guard: the same Strain gauge the player has. Every point of damage dealt fills it by one. */
@@ -99,7 +100,7 @@ export class DojoMaster implements CombatTarget {
     this.spot = nearestStandable(ctx.world, Math.round(c.x) - 8, Math.round(c.y), Math.round(c.z) + 1, 4) ?? { x: Math.round(c.x) - 8, y: Math.round(c.y), z: Math.round(c.z) + 1 };
     this.body = new NpcBody(ctx.world, runtime.paths, { speed: 4.6 });
     this.body.placeAt(this.spot);
-    this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', tool: 'staff' });
+    this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', outfit: DOJO_MASTER });
     ctx.scene.add(this.avatar.root);
     this.marks = new GroundMarks(ctx.scene, 1);
     this.plate = new NamePlate('STRAIN', '#ffb24a');

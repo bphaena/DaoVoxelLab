@@ -11,6 +11,7 @@ import {
   type AvatarPart, type Outfit,
 } from '../src/npc/wardrobe';
 import { dressedParts } from '../src/npc/wardrobeParts';
+import { GEAR } from '../src/voxel/gear/catalog';
 import { EMERALD_HOLLOW_CAST } from '../src/sim/casts/emeraldHollow';
 import { REDSTONE_GORGE_CAST } from '../src/sim/casts/redstoneGorge';
 import type { Role } from '../src/sim/types';
@@ -25,7 +26,8 @@ const CASTS = [
 ];
 const PEOPLE = CASTS.flatMap(({ town, cast }) => cast.map((c) => ({ town, name: c.name, role: c.role })));
 const ROLES = Object.keys(ROLE_TOOL) as Role[];
-const WEARABLE_IDS = new Set(WEARABLES.map((w) => w.id));
+// Clothes come from the entity pack; a held weapon may come from the gear pack ('spear:iron').
+const WEARABLE_IDS = new Set([...WEARABLES.map((w) => w.id), ...GEAR.map((g) => g.id)]);
 
 /** Every outfit the table can hand out, with where it came from. */
 const OUTFITS: [string, Outfit][] = [
@@ -95,7 +97,7 @@ describe('wardrobe table', () => {
     for (const [where, outfit] of OUTFITS) {
       for (const id of ids(outfit)) {
         expect(WEARABLE_IDS.has(id), `${where}: ${id}`).toBe(true);
-        expect(getWearable(id).slot, `${where}: ${id}`).not.toBe('saddle');
+        if (!id.includes(':')) expect(getWearable(id).slot, `${where}: ${id}`).not.toBe('saddle');
       }
     }
   });
@@ -123,7 +125,7 @@ describe('wardrobe table', () => {
     // Someone without an entry, and the same name in another town, get the role outfit.
     expect(wardrobeFor('Redstone Gorge', 'guard', 'Tong Zhu')).toBe(role);
     expect(wardrobeFor('Emerald Hollow', 'guard', 'Captain Iron-Brow Shan')).toBe(wardrobeFor('Emerald Hollow', 'guard'));
-    expect(ids(wardrobeFor('Emerald Hollow', 'guard', 'Captain Yue Feng'))).toEqual(['sect_cloak']);
+    expect(ids(wardrobeFor('Emerald Hollow', 'guard', 'Captain Yue Feng'))).toEqual(['sect_cloak', 'spear:iron']);
     expect(ids(wardrobeFor('Redstone Gorge', 'chief', 'Forge-Matron Lei Hongyu'))).toEqual(['magistrate_coat', 'princess_crown']);
   });
 
@@ -143,7 +145,7 @@ describe('wardrobe table', () => {
     expect(worn('Emerald Hollow', 'chief')).toContain('magistrate_coat');
     expect(worn('Emerald Hollow', 'farmer')).toContain('bamboo_douli');
     for (const role of ['farmer', 'woodcutter', 'miner', 'builder'] as const) expect(worn('Emerald Hollow', role), role).toContain('peasant_linen');
-    expect(worn('Emerald Hollow', 'guard')).toEqual([]);
+    expect(worn('Emerald Hollow', 'guard')).toEqual(['spear:iron']);
 
     for (const g of REDSTONE_GORGE_CAST.filter((c) => c.role === 'guard')) {
       expect(worn('Redstone Gorge', 'guard', g.name), g.name).toEqual(expect.arrayContaining(['iron_guard_helm', 'halberd']));
@@ -244,8 +246,9 @@ describe('wearables on the villager avatar', () => {
     const a = dressedParts('guard', 0, 0, PLAIN);
     expect(dressedParts('guard', 0, 0, { wear: [] })).toBe(a);
     expect(a.tool).toBeNull();
-    const bare = new VillagerAvatar({ id: 15, name: 'Luo Gang', role: 'guard' });
-    const emerald = new VillagerAvatar({ id: 15, name: 'Luo Gang', role: 'guard', town: 'Emerald Hollow' });
+    // The Hollow's scribe wears and holds what scribes always have.
+    const bare = new VillagerAvatar({ id: 15, name: 'Luo Gang', role: 'scribe' });
+    const emerald = new VillagerAvatar({ id: 15, name: 'Luo Gang', role: 'scribe', town: 'Emerald Hollow' });
     const geos = (v: VillagerAvatar): THREE.BufferGeometry[] => meshesOf(v.root).map((m) => m.geometry);
     expect(geos(emerald)).toEqual(geos(bare));
   });
@@ -307,8 +310,9 @@ describe('wearables on the villager avatar', () => {
       const where = `${p.town}/${p.name}`;
       // A grounded halberd butt and a cloak hem may brush the paving.
       expect(box.min.y, where).toBeGreaterThan(-0.1);
-      // Hats and helm plumes stand above the 1.8 of the bare head; a halberd is taller still.
-      expect(box.max.y, where).toBeLessThan(2.9);
+      // Hats and helm plumes stand above the 1.8 of the bare head; a halberd is taller still, and
+      // the watch's Red-Tassel Spear, grounded, is the tallest thing anyone carries.
+      expect(box.max.y, where).toBeLessThan(3.3);
       expect(box.max.x - box.min.x, where).toBeLessThan(1.7);
     }
   });

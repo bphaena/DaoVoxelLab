@@ -14,6 +14,7 @@ import type { Role } from '../sim/types';
 import { SWATCHES, getWearable, type Swatch, type SwatchId } from '../voxel/entities/catalog';
 import { BACK_AT, HAND_AT, WAIST_Y } from '../voxel/entities/catalog/body';
 import * as P from '../voxel/entities/palette';
+import { gearWearable, getGear } from '../voxel/gear/catalog';
 import { FACES, type BoneDef, type Cell, type Sculpt, type SocketId, type Vec3, type WearableDef } from '../voxel/entities/schema';
 
 // ============================================================================ tints
@@ -150,6 +151,11 @@ const SOOT_CLOAK = dyed('sect_cloak', [[P.JADE_DARK, SOOT], [P.CREAM, P.IRON], [
 const OXBLOOD_CLOAK = dyed('sect_cloak', [[P.JADE_DARK, OXBLOOD], [P.CREAM, P.IRON_DARK], [P.JADE_LIGHT, P.STEEL], [P.GOLD, P.STEEL]]);
 const GORGE_WATCH: readonly Garment[] = [{ id: 'iron_guard_helm' }, { id: 'halberd' }];
 
+/** Weapons of the gear pack, held as a look: what a villager does with one is still their brain's. */
+const WATCH_SPEAR = 'spear:iron';
+/** Master Shen's Bo Staff. */
+export const DOJO_MASTER: Outfit = wear('staff:wood_bronze');
+
 // ---------------------------------------------------------------------------- the table
 
 /** What a role wears in a town with no entry of its own. */
@@ -172,10 +178,12 @@ export const WARDROBES: readonly TownWardrobe[] = [
       woodcutter: wear(RUSSET_LINEN),
       miner: wear(SLATE_LINEN),
       builder: wear(OCHRE_LINEN),
-      // Scribe, baker, innkeeper and the guards keep the costume they have always worn.
+      // The Hollow's watch carries the Forge's own work: a Forged Iron Red-Tassel Spear.
+      guard: wear(WATCH_SPEAR),
+      // Scribe, baker and innkeeper keep the costume they have always worn.
     },
     people: {
-      'Captain Yue Feng': wear('sect_cloak'),
+      'Captain Yue Feng': wear('sect_cloak', WATCH_SPEAR),
     },
   },
   {
@@ -240,7 +248,12 @@ export const AVATAR_SOCKETS: Readonly<Partial<Record<SocketId, { part: AvatarPar
   handR: { part: 'tool', at: [0, 0, 0] },
 };
 
-/** The outfit's wearables, recoloured, in wearing order. Throws on an id the pack does not have. */
+/** A garment id is an entity-pack wearable, or a weapon of the gear pack by its id ('spear:iron'). */
+function wearableOf(id: string): WearableDef {
+  return id.includes(':') ? gearWearable(getGear(id)) : getWearable(id);
+}
+
+/** The outfit's wearables, recoloured, in wearing order. Throws on an id neither pack has. */
 export function garmentsOf(outfit: Outfit): WearableDef[] {
-  return outfit.wear.map((g) => tintWearable(getWearable(g.id), g.tint));
+  return outfit.wear.map((g) => tintWearable(wearableOf(g.id), g.tint));
 }

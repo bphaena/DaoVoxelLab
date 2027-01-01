@@ -37,6 +37,7 @@ import { TRADE_GOODS, type Ambush, type Camp, type Caravan, type TradeGood, type
 import type { SocietyHud } from '../../societyTypes';
 import type { CompassMarker, DamageInfo, GameContext, VillageAlert, VillageHudState } from '../../types';
 import { CARGO_BONES, boneGeometry, createEntityMaterial, type PoseState } from '../../voxel/entities';
+import { getGear, wieldGear } from '../../voxel/gear';
 import type { WildSite } from '../../voxel/WildSites';
 import { BellSchedule, bellVolume, pickAlert, type AlertChoice } from '../alarmMath';
 import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
@@ -411,13 +412,19 @@ export class RoadFoes {
   prewarm(): void {
     for (const kind of Object.keys(FOES) as FoeKind[]) {
       const st = FOES[kind];
-      new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });
+      this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     }
+  }
+
+  /** A bandit carries a Wood & Bronze Ring-Guard Dao from the gear pack. A look: the blows are the brain's. */
+  private arm(kind: FoeKind, actor: EntityActor): EntityActor {
+    if (kind === 'bandit') wieldGear(actor.rig, getGear('dao'));
+    return actor;
   }
 
   private spawn(kind: FoeKind, camp: number, site: WildSite | null, cell: Cell): RoadFoe {
     const st = FOES[kind], ctx = this.ctx;
-    const actor = new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp });
+    const actor = this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     const body = new NpcBody(ctx.world, this.realm.paths, { speed: st.speed });
     body.agile = true;
     const foe = new RoadFoe(this.nextId++, kind, camp, site, actor, body, cell);
