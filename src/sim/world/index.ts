@@ -35,11 +35,13 @@ import { planFirstMacros, planMacroFor, tickMacro, triggerMacro } from './macro'
 import { defaultRealmRules } from './rules';
 import { addCamp, relinkCamps, sellPack, threatsOnReport, tickThreats } from './threats';
 import { moveGoods, movePlayer, worldAudit, worldTransfer } from './ledger';
+import { cycleHand, emptyItems, mintStarter, moveItem, setLook } from './loadout';
+import type { Hand, LookSlot, SlotRef } from './loadout';
 import { newsKnownAt, postNews } from './news';
 import type { NewsSpec } from './news';
 import { computePrices, defaultTradeConfig, refreshPrices, zeroPrices } from './prices';
 import { jurisdictionAt, makeRoad } from './road';
-import { hashWorld, parseWorldSave } from './serialize';
+import { hashWorld, migrateWorldState, parseWorldSave } from './serialize';
 import type { SavedSpec, WorldSave } from './serialize';
 import { realmSnapshot } from './snapshot';
 import { defaultWorldSpec } from './spec';
@@ -68,6 +70,12 @@ export { NEWS_CAP, NEWS_PER_CARRIER, asWord } from './news';
 export type { NewsSpec } from './news';
 export type { SavedSpec, WorldSave } from './serialize';
 export type { WorldCore } from './core';
+export * from '../items';
+export {
+  BAG_SLOTS, LAUNCHER, LOOKS, LOOK_IDS, PRIMARY, SECONDARY, STARTER_KIT, bagSlot, cloneLoadout, freeBagSlot, heldItems, inHand,
+  slotItem, slotRefusal, starterLoadout,
+} from './loadout';
+export type { Hand, LoadoutState, LookSlot, SlotRef } from './loadout';
 export { REDSTONE_GORGE_CAST } from '../casts/redstoneGorge';
 export * from '../layouts/redstoneGorge';
 
@@ -159,6 +167,14 @@ export interface WorldSim {
   sellPack(good: Good, qty: number): ActionResult & { sold: number; paid: number };
   /** Start a Famine or Feast by hand (tests, the playtest console). */
   triggerMacro(kind: MacroKind, s: SettlementId, days?: number): ActionResult & { id: number };
+
+  // ---- the loadout (`state.player.loadout`) ----
+  /** Move an item between the bag and the equipment slots, or swap two. Each must suit where it lands. */
+  moveItem(from: SlotRef, to: SlotRef): ActionResult;
+  /** Wear an unlocked look in its slot; `id` null takes it off. */
+  setLook(slot: LookSlot, id: string | null): ActionResult;
+  /** Primary -> Secondary -> Fists, passing over an empty slot. Returns what is now in hand. */
+  cycleHand(): Hand;
 }
 
 function emptyTally(): TradeTally {
@@ -242,6 +258,7 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
       today: emptyTally(), todayDay: dayOf(state.minute), total: emptyTally(),
       seen: { bankedDay: sim.state.bankedDay, raidId: 0, chief: sim.state.office.holder },
       nextMacro: null, sweepDay: 0, giftDay: 0, raidLossDay: 0,
+      shelf: [],
     };
     state.settlements.push(rec);
     rec.prices = computePrices(core, id);
@@ -397,6 +414,9 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     addCamp: (spec) => addCamp(core, spec),
     sellPack: (good, qty) => sellPack(core, good, qty),
     triggerMacro: (kind, s, days) => triggerMacro(core, kind, s, days),
+    moveItem: (from, to) => moveItem(core, from, to),
+    setLook: (slot, id) => setLook(core, slot, id),
+    cycleHand: () => cycleHand(core),
   };
   return { world, core, addSettlement };
 }
@@ -405,6 +425,7 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
   const seed = (opts.seed ?? 1) >>> 0;
   const spec = opts.spec ?? defaultWorldSpec();
   if (spec.settlements.length === 0) throw new Error('a realm needs at least one settlement');
+  const items = emptyItems();
   const state: WorldState = {
     version: 1,
     seed,
@@ -429,7 +450,9 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
     rules: mergeRules(defaultRealmRules(), spec.rules),
     news: [],
     nextNewsId: 1,
-    player: { settlement: 0, x: 0, z: 0, pack: emptyStock() },
+    // The starter kit: the one time items come from nothing.
+    player: { settlement: 0, x: 0, z: 0, pack: emptyStock(), loadout: mintStarter(items) },
+    items,
     stats: {
       trips: 0, limps: 0, forcedLegs: 0, lotsMoved: 0, coinMoved: 0, newsDelivered: 0, playerCrossings: 0,
       famines: 0, feasts: 0, ambushes: 0, ambushesLive: 0, robberies: 0, repelled: 0, harried: 0, sweeps: 0, campsCleared: 0,
@@ -456,5 +479,9 @@ export function restoreWorldSim(json: string): WorldSim {
   const save = parseWorldSave(json);
   const sims = save.sims.map((f) => restoreVillageSimFromSave(f));
   const specs: SettlementSpec[] = save.specs.map((s, i) => ({ ...s, layout: sims[i].layout }));
+  // A save from before loadouts: the sword it had tempered becomes the starter jian's material.
+  let swordTier = 0;
+  for (let i = 0; i < sims.length; i++) swordTier = Math.max(swordTier, sims[i].state.player.swordTier | 0);
+  migrateWorldState(save.state, swordTier);
   return build(save.state, sims, specs).world;
 }
