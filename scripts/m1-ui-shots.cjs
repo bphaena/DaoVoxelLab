@@ -61,7 +61,54 @@ const UI = () => {
     return b.balanced && b.items ? undefined : 'the books do not balance: ' + JSON.stringify(b);
   };
   /** Every coin in the realm (towns, caravans, escrow, stashes, the player), from the audit. */
-  H.coin = () => H.world().snapshot().audit.coin;
+  H.coin = () => H.world().audit().coinTotal;
+  /** Staging: coin into the purse out of the town's own treasury (a wage paid early), so no coin is made. */
+  H.pay = (n) => {
+    const S = dbg.realm.hereSim.state;
+    const k = Math.max(0, Math.min(n, S.treasury));
+    S.treasury -= k;
+    S.player.coin += k;
+    return k;
+  };
+  /** Stand on a counter's doorstep in either town at a time of day, and let the town wake around you. */
+  H.counter = (kind, town = 0, mod = 9 * 60, days = 0) => {
+    for (let i = 0; i < days; i++) dbg.skipTo(0);   // whole days of the realm's own ticking
+    H.time(mod);
+    const v = H.world().vendors().find((c) => c.kind === kind && c.settlement === town);
+    if (!v) throw new Error('no ' + kind + ' counter in town ' + town);
+    const view = dbg.view(town);
+    const step = view && view.manifest.places[kind] && view.manifest.places[kind].arrive;
+    const y = step ? step.y : view.runtime.ground(v.at.x, v.at.z).y;
+    H.stand(H.V(v.at.x + 0.5, y, v.at.z + 0.5));
+    H.run(1.5);
+    H.play();
+    return v;
+  };
+  H.prompt = () => ctx.village.hud.prompt;
+  /** A key as the keyboard sends it: down for one frame, then up. */
+  H.tap = (code) => { ctx.input.press(code); __dao.step(1 / 60); ctx.input.release(code); H.frames(2); };
+  /** A click on a button of a panel, as the mouse makes it. */
+  H.click = (sel) => {
+    const n = H.q(sel);
+    if (!n) throw new Error('nothing to click: ' + sel);
+    n.click();
+    H.frames(2);
+    return n;
+  };
+  H.counterHud = () => H.gear().hud.counter;
+  H.pack = () => H.world().state.player.pack;
+  /** Click a lot button and say what the counter answered. */
+  H.lot = (sel) => {
+    H.click(sel);
+    const c = H.counterHud();
+    return { ok: c.noteTone === 'good', note: c.note };
+  };
+  /** What a counter scene reports: the purse, the pack, the books, and that no coin was made or lost. */
+  H.tradeReport = (coin0) => {
+    const c = H.counterHud(), P = H.purse();
+    return { at: c.name, town: c.town, hours: c.hours, coin: P.coin, pack: { ...H.world().state.player.pack }, note: c.note, realmCoin: [coin0, H.coin()], ...H.books() };
+  };
+  H.tradeFail = (coin0) => (coin0 !== H.coin() ? 'coin was made or lost: ' + coin0 + ' -> ' + H.coin() : H.layoutFail('.dv-trade-panel') || H.booksFail());
   H.frames = (n = 3) => { for (let i = 0; i < n; i++) __dao.step(1 / 60); __dao.render(); };
   H.q = (sel) => document.querySelector(sel);
   H.qa = (sel) => [...document.querySelectorAll(sel)];
@@ -194,6 +241,135 @@ const SCENES = {
   'c04-wardrobe-douli-scabbard-jade-robes': wearing({ head: 'bamboo_douli', back: 'sword_scabbard', outfit: 'jade_sect_robes' }),
   'c05-wardrobe-guard-helm-cloak-apron': wearing({ head: 'iron_guard_helm', back: 'sect_cloak', outfit: 'blacksmith_apron' }, -1),
   'c06-wardrobe-crown-pack-brocade': wearing({ head: 'princess_crown', back: 'explorer_backpack', outfit: 'royal_brocade' }),
+  // ---------------------------------------------------------------- the counters
+  // Each opens after the realm has ticked a day or three (so the towns hold stock above their
+  // reserves), pays the player 30 to 60 coin out of the town's own treasury, and clicks the panel's buttons.
+  'c07-trade-inn-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('inn', 0, 12 * 60, 1);
+    H.pay(30);
+    ctx.player.state.hp = 55;                          // hurt, so the meal has something to mend
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const loaves = H.lot('[data-good="bread"] .dv-trade-btn.is-buy:nth-child(2)');     // +5 bread
+    const meal = H.lot('[data-service="meal"] .dv-trade-btn');
+    const hp = ctx.player.state.hp;
+    const back = H.lot('[data-good="bread"] .dv-trade-btn.is-sell');                   // one loaf back over the counter
+    const none = H.lot('[data-good="grain"] .dv-trade-btn.is-sell');                   // no grain to sell: the sim says so
+    H.holdToast();
+    return { prompt, opened, loaves, meal, hp, back, none, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the inn counter' : !opened ? 'E did not open the counter' : !loaves.ok || H.pack().bread !== 4 ? 'the loaves were not bought' : !meal.ok || hp !== 85 ? 'the meal did not restore 30 health'
+        : !back.ok ? 'the loaf was not bought back' : none.ok || !/grain/i.test(none.note) ? 'no reason for the refused sale' : H.tradeFail(coin0) };
+  })()`,
+  'c08-trade-forge-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 0, 10 * 60, 1);
+    H.pay(30);
+    const P = H.purse(); P.loot.ore += 7; P.loot.shards += 9;           // staging: what the cave dropped
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open, c0 = P.coin;
+    const scale = H.lot('[data-service="spoils"] .dv-trade-btn:nth-child(2)');         // all the cave ore onto the scale
+    const oreLeft = P.loot.ore, paid = P.coin - c0;
+    const tools = H.lot('[data-good="tools"] .dv-trade-btn.is-buy');                   // +1 tools
+    const ore = H.lot('[data-good="ore"] .dv-trade-btn.is-buy:nth-child(2)');          // +5 ore
+    const iron = H.lot('[data-good="iron"] .dv-trade-btn.is-buy');                     // the Hollow has no iron to spare
+    H.holdToast();
+    return { prompt, opened, scale, oreLeft, paid, tools, ore, iron, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the forge counter' : !opened ? 'E did not open the counter' : !scale.ok || oreLeft !== 0 || paid <= 0 ? 'the cave ore was not bought'
+        : !tools.ok || !ore.ok ? 'the forge sold nothing' : iron.ok || !iron.note ? 'no reason for the refused iron' : H.tradeFail(coin0) };
+  })()`,
+  'c09-trade-market-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('market', 0, 9 * 60, 1);
+    H.pay(40);
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const grain = H.lot('[data-good="grain"] .dv-trade-btn.is-buy:nth-child(2)');      // +5 grain
+    const wood = H.lot('[data-good="wood"] .dv-trade-btn.is-buy:nth-child(2)');        // +5 wood
+    const bread = H.lot('[data-good="bread"] .dv-trade-btn.is-buy');                   // +1 bread
+    const back = H.lot('[data-good="grain"] .dv-trade-btn.is-sell');                   // one sack back, at the bid
+    H.holdToast();
+    return { prompt, opened, grain, wood, bread, back, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the market' : !opened ? 'E did not open the counter' : !grain.ok || !wood.ok || !back.ok || H.pack().grain !== 4 || H.pack().wood !== 5 ? 'the pack does not hold what was bought' : H.tradeFail(coin0) };
+  })()`,
+  'c10-trade-market-looks': `(() => {
+    const { ctx } = __dao;
+    H.counter('market', 0, 15 * 60, 1);
+    H.pay(30);
+    const coin0 = H.coin();
+    H.tap('KeyE');
+    H.click('[data-tab="looks"]');
+    const douli = H.lot('[data-look="bamboo_douli"] .dv-trade-btn');                   // 6 coin
+    const robes = H.lot('[data-look="jade_sect_robes"] .dv-trade-btn');                // 12 coin
+    const crown = H.lot('[data-look="princess_crown"] .dv-trade-btn');                 // 20 coin: the purse is short
+    const L = H.L();
+    H.holdToast();
+    return { unlocked: L.unlocked, douli, robes, crown, ...H.tradeReport(coin0),
+      fail: !L.unlocked.includes('bamboo_douli') || !L.unlocked.includes('jade_sect_robes') ? 'the looks were not unlocked' : L.unlocked.includes('princess_crown') ? 'a look was given away'
+        : crown.ok || !/coin/.test(crown.note) ? 'no reason for the refused look' : H.purse().coin !== 12 ? 'the fees were not 6 and 12 coin' : H.tradeFail(coin0) };
+  })()`,
+  'c11-trade-inn-redstone': `(() => {
+    const { ctx } = __dao;
+    H.counter('inn', 1, 18 * 60, 3);
+    H.pay(30);
+    ctx.player.state.hp = 40;
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const meal = H.lot('[data-service="meal"] .dv-trade-btn');
+    const hp = ctx.player.state.hp;
+    const loaf = H.lot('[data-good="bread"] .dv-trade-btn.is-buy');                    // +1 bread, if the Gorge can spare it
+    H.holdToast();
+    return { prompt, opened, meal, hp, loaf, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the inn counter' : !opened ? 'E did not open the counter' : H.counterHud().town !== 'Redstone Gorge' ? 'not the Gorge counter'
+        : meal.ok !== (hp === 70) ? 'the meal and the health disagree' : !loaf.note ? 'the counter said nothing about the loaf' : H.tradeFail(coin0) };
+  })()`,
+  'c12-trade-forge-redstone': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 1, 11 * 60, 3);
+    H.pay(60);
+    const P = H.purse(); P.loot.ore += 5;                                // staging: what the cave dropped
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const scale = H.lot('[data-service="spoils"] .dv-trade-btn');                      // one cave ore onto the scale
+    const iron = H.lot('[data-good="iron"] .dv-trade-btn.is-buy');                     // +1 iron
+    const tools = H.lot('[data-good="tools"] .dv-trade-btn.is-buy');                   // +1 tools
+    const ore = H.lot('[data-good="ore"] .dv-trade-btn.is-buy:nth-child(2)');          // +5 ore
+    H.holdToast();
+    return { prompt, opened, scale, iron, tools, ore, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the forge counter' : !opened ? 'E did not open the counter' : H.counterHud().town !== 'Redstone Gorge' ? 'not the Gorge counter'
+        : !scale.ok ? 'the cave ore was not bought' : !(iron.ok || tools.ok || ore.ok) ? 'the forge sold nothing' : H.tradeFail(coin0) };
+  })()`,
+  'c13-trade-market-redstone': `(() => {
+    const { ctx } = __dao;
+    H.counter('market', 1, 13 * 60, 3);
+    H.pay(60);
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const grain = H.lot('[data-good="grain"] .dv-trade-btn.is-buy:nth-child(2)');      // +5 grain
+    const tools = H.lot('[data-good="tools"] .dv-trade-btn.is-buy');                   // +1 tools
+    const back = H.lot('[data-good="tools"] .dv-trade-btn.is-sell');                   // and sold back at the bid
+    const none = H.lot('[data-good="iron"] .dv-trade-btn.is-sell');                    // no iron to sell
+    H.holdToast();
+    return { prompt, opened, grain, tools, back, none, ...H.tradeReport(coin0),
+      fail: !prompt || prompt.key !== 'E' ? 'no E prompt at the market' : !opened ? 'E did not open the counter' : H.counterHud().town !== 'Redstone Gorge' ? 'not the Gorge counter'
+        : !(grain.ok || tools.ok) ? 'the market sold nothing' : none.ok || !/iron/.test(none.note) ? 'no reason for the refused sale' : H.tradeFail(coin0) };
+  })()`,
+  'c14-market-shut-at-night': `(() => {
+    const { ctx } = __dao;
+    H.counter('market', 0, 22 * 60, 1);
+    const prompt = H.prompt();
+    H.tap('KeyE');
+    const opened = H.counterHud().open;
+    const quote = H.world().quoteBuy('market', 'grain', 1);
+    return { prompt, opened, sim: quote.reason, ...H.books(),
+      fail: opened ? 'the shut market opened its counter' : !prompt || prompt.key === 'E' || !/shut/.test(prompt.text) ? 'no closed line at the shut market' : quote.ok ? 'the sim sold at night' : H.booksFail() };
+  })()`,
 };
 
 const main = async () => {

@@ -96,7 +96,7 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, Inn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse); **Trade** on the doorstep of a town's Inn, Forge or Market stalls, which opens that counter's panel (see [Inventory, Market and Forge](#inventory-market-and-forge)) — otherwise **Qi grappling hook** (quick-cast) |
 | `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods that belong to no delivery), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
 | `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
@@ -194,6 +194,46 @@ Every doorway in both towns hangs a two-leaf door. They are shut unless somebody
   half a kick (7 damage) and is thrown back. Doors open inwards, so a kick from the inside only rattles it.
 - A blast that reaches a door **shatters** it into its own planks; one that only comes near throws it open.
   A shattered door is repaired like any furniture, with the Repair Hammer or by the town's builders.
+
+### Inventory, Market and Forge
+
+**Inventory** (`I`). Three weapon slots (Primary, Secondary, Qi Launcher), three look slots (Hat, Back, Robe) and a
+24-slot weapon bag. You start with a Wood & Bronze Jian, a Bamboo Fire-Tube and the Peasant Linen robe. Whatever is
+in the Primary and Secondary slots is what `1` draws, and the Qi Launcher slot is what hotbar slot 4 fires. Looks
+change nothing but how you look. The panel also lists what else you carry: **Spoils** from the cave (ore, spirit
+shards, Guardian Cores), the **Pack** of trade goods (40 of each good at most) and the **Job satchel**.
+
+**Counters** (`E` on the doorstep). Each town has three, and each opens the same panel: the counter's stock on the
+left, your weapon bag in the middle, what you carry on the right.
+
+| Counter | Sells | Buys from your pack | Also | Hours |
+| --- | --- | --- | --- | --- |
+| **Inn** | bread | grain, bread | A meal: 2 coin, restores 30 health, for the hurt only | always open |
+| **Forge** | ore, iron, tools | ore, iron, wood | Buys cave ore out of your Spoils at its price for ore | always open |
+| **Market** | grain, bread, wood, tools | grain, bread, wood, ore, iron, tools | Sells looks | 06:00 to 20:00 |
+
+- The **bid** is the town's posted price; the **ask** is that plus 25%, rounded up, and never
+  less than 1 coin more. The two towns post different prices, so a pack bought in one can be sold in the other.
+- A town sells only the stock it holds **above its reserve** (the panel's *To spare* column) and pays only out of
+  the treasury coin **above its floor** (1.75 days of wages). Every coin you pay goes to that town's treasury.
+- Lots carried for a delivery contract are not for sale, and a town that has heard of a cart you robbed serves
+  you at no counter until the news goes stale.
+- A **look** is paid for once at a Market and kept for good; put it on from the Inventory's wardrobe row.
+
+| Look | Slot | Fee |
+| --- | --- | --- |
+| Bamboo Conical Hat (Douli) | Hat | 6 |
+| Scholar Topknot Cap | Hat | 12 |
+| Iron Guard Helm | Hat | 12 |
+| Princess Hairpin Crown | Hat | 20 |
+| Small Cloth Pack | Back | 6 |
+| Large Explorer Backpack | Back | 12 |
+| Flying-Sword Scabbard | Back | 12 |
+| Flowing Sect Cloak | Back | 20 |
+| Blacksmith Apron | Robe | 6 |
+| Jade Sect Robes | Robe | 12 |
+| Magistrate Crimson Coat | Robe | 20 |
+| Royal Gold Brocade | Robe | 20 |
 
 ### Training masters (in the Dojo courtyard)
 
@@ -482,7 +522,7 @@ What changed after Playtest Stop #2:
   | Repair Buildings | mend anything damaged with the Repair Hammer (`5` / `R`); collect at the Chief or Board | 1 coin per 30 blocks |
   | Patrol | walk the guard round, gold beacon to gold beacon; collect at the Chief or Board | 5 coin per loop |
 
-  Goods the Chief currently **wants** pay ×1.5. Bread at the Inn costs 2 coin and heals you.
+  Goods the Chief currently **wants** pay ×1.5. A meal at the Inn's counter costs 2 coin and restores 30 health.
 
 The economy lives in `src/sim/` as a pure, deterministic, headless simulation (no Three.js, no DOM, seeded RNG),
 soak-tested for 100 in-game days in well under a second; `src/npc/` embodies it with walking, pathfinding bodies.

@@ -100,6 +100,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     });
     views[town.id]!.jobs.pages = realmPlayer;
     views[town.id]!.society.realm = realm;
+    const view = views[town.id]!;
+    view.counters = () => gear.counter.prompt(view, hud);
   }
   for (const t of realm.towns) if (t) adopt(t);
   realm.onAdopt = adopt;

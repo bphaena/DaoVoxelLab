@@ -32,7 +32,6 @@ const REACH = 3.4;
 type Target =
   | { kind: 'chief' | 'board' }
   | { kind: 'turnIn' }
-  | { kind: 'bread' }
   | { kind: 'work'; work: PlayerWorkKind; id: number; x: number; y: number; z: number };
 
 /**
@@ -281,9 +280,7 @@ export class PlayerJobs {
     // 3. the board (the Elder's job list is an action inside his conversation: see society/Talk.ts)
     const b = M.board.center;
     if (Math.hypot(b.x + 0.5 - p.x, b.z + 0.5 - p.z) < 4 && Math.abs(p.y - M.board.stand.y) < 3) return { kind: 'board' };
-    // 4. bread at the inn
-    const inn = M.places.inn?.arrive;
-    if (inn && Math.hypot(inn.x + 0.5 - p.x, inn.z + 0.5 - p.z) < 3.5 && Math.abs(p.y - inn.y) < 3 && this.ctx.player.state.hp < 100) return { kind: 'bread' };
+    // (A meal at the inn is bought over its counter: the Trade panel, `npc/gear/CounterDesk`.)
     return null;
   }
 
@@ -302,8 +299,6 @@ export class PlayerJobs {
         const v = this.goodsValue();
         return { key: 'E', text: `Turn in goods at the ${this.barn}`, detail: `${v.text} → ${v.coins} coin` };
       }
-      case 'bread':
-        return { key: 'E', text: `Buy bread — ${cfg.breadPrice} coin`, detail: P.coin < cfg.breadPrice ? 'Not enough coin: take a town job' : 'Restores 30 health' };
       case 'work': {
         const w = P.work && P.work.kind === t.work && P.work.id === t.id ? P.work.progress : 0;
         const need = t.work === 'harvest' ? cfg.swingsHarvest : t.work === 'sow' ? cfg.swingsSow : t.work === 'mine' ? cfg.swingsMine
@@ -352,13 +347,6 @@ export class PlayerJobs {
         this.paid(r, `${what} delivered`);
         break;
       }
-      case 'bread':
-        if (this.sim.playerBuyBread()) {
-          ctx.player.heal(30);
-          ctx.hud.toast('BREAD · +30 HEALTH', '#9be7a8');
-          ctx.audio.play('repairPop', 0.6, 1.4);
-        } else ctx.hud.toast(this.sim.state.player.coin < this.sim.config.breadPrice ? 'NOT ENOUGH COIN' : 'THE INN IS OUT OF BREAD', '#ff9d88');
-        break;
       case 'work':
         break;
     }

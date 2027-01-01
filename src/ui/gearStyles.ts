@@ -52,6 +52,45 @@ export const GEAR_CSS = /* css */ `
 .dv-inv-card .dv-inv-note{margin-top:4px;color:var(--txt)}
 .dv-inv-foot .dv-chip.is-close{white-space:nowrap;flex:none}
 .dv-inv-ghost{position:absolute;z-index:5;transform:translate(-50%,-115%);padding:4px 9px;font-size:11px;font-weight:800;white-space:nowrap;color:#17130a;background:var(--gold);border-radius:3px;box-shadow:0 3px 10px rgba(0,0,0,.5);pointer-events:none}
+.dv-trade-panel{width:1236px}
+.dv-trade-tabs{display:flex;gap:6px;margin-left:auto}
+.dv-trade-left{width:452px;flex:none;display:flex;flex-direction:column;min-height:0}
+.dv-trade-row{display:grid;grid-template-columns:64px 60px 44px 44px 50px 1fr;align-items:center;gap:0 6px;padding:4px 0;font-size:12px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-trade-row.is-head{padding:0 0 3px;font-size:8.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);border-bottom-color:var(--line)}
+.dv-trade-row b{font-weight:700}
+.dv-trade-num{text-align:right;font-variant-numeric:tabular-nums}
+.dv-trade-num.is-ask{color:#ffc9a0}.dv-trade-num.is-bid{color:#b8e6c0}.dv-trade-num.is-zero{color:rgba(245,240,228,.4)}
+.dv-trade-row.is-head .dv-trade-num{color:var(--dim)}
+.dv-trade-btns{display:flex;justify-content:flex-end;gap:10px}
+.dv-trade-row.is-head .dv-trade-btns i{width:74px;font-style:normal;text-align:center}
+.dv-trade-pair{display:flex;gap:4px;width:74px;flex:none}
+.dv-trade-btn{font:inherit;width:35px;height:22px;flex:none;padding:0;font-size:11px;font-weight:800;line-height:1;color:#17130a;background:var(--gold);border:0;border-radius:3px;cursor:pointer;text-shadow:none}
+.dv-trade-btn.is-sell{background:#9be7a8}
+.dv-trade-btn.is-wide{width:74px}
+.dv-trade-btn:hover{filter:brightness(1.15)}
+.dv-trade-btn.is-off{color:rgba(245,240,228,.5);background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.dv-trade-service{display:flex;align-items:center;gap:10px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-trade-words{flex:1;min-width:0;display:flex;flex-direction:column}
+.dv-trade-words b{font-size:12px;font-weight:700}
+.dv-trade-words span{font-size:10px;line-height:1.25;color:var(--dim)}
+.dv-trade-price{flex:none;display:flex;align-items:baseline;gap:5px;font-size:10px;color:var(--dim)}
+.dv-trade-price b{font-size:13px;color:var(--gold)}
+.dv-trade-service .dv-trade-pair{justify-content:flex-end}
+.dv-trade-look{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 0;font-size:12px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-trade-look b{font-weight:600}
+.dv-trade-look.is-owned b{color:#e6b8ff}
+.dv-trade-look .dv-trade-btn{height:19px}
+.dv-trade-btn.is-fee{width:62px}
+.dv-trade-wide{width:973px;flex:none;min-height:300px;display:flex;flex-direction:column}
+.dv-trade-lookcols{display:grid;grid-template-columns:repeat(3,1fr);gap:0 26px}
+.dv-trade-lookcol .dv-ledger-cap{margin-top:9px}
+.dv-trade-look{min-height:26px}
+.dv-trade-tag{width:62px;text-align:center;font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#e6b8ff}
+.dv-trade-left .dv-ledger-cap:first-child{margin-top:9px}
+.dv-trade-says{flex:1;min-width:0;min-height:50px}
+.dv-trade-greeting{font-size:11.5px;line-height:1.35;font-style:italic;color:var(--txt)}
+.dv-trade-note{margin-top:4px;font-size:11.5px;font-weight:700;color:var(--dim)}
+.dv-trade-note.is-good{color:#9be7a8}.dv-trade-note.is-bad{color:#ff9d88}
 .dv-root.is-gear .dv-top{top:8px;z-index:6}
 .dv-root.is-gear .dv-vil{opacity:0}
 `;

@@ -11,6 +11,7 @@ import type { GearCmd, GearHud } from '../../gearTypes';
 import type { LoadoutState } from '../../sim/world';
 import { mousePanelsOf, type MousePanels } from '../../ui/mousePanels';
 import type { Realm } from '../realm/Realm';
+import { CounterDesk, isCounterCmd } from './CounterDesk';
 import { GearModel, type GearOutcome } from './gearModel';
 import { PlayerWardrobe } from './PlayerWardrobe';
 
@@ -21,6 +22,8 @@ export class GearHost {
   readonly model: GearModel;
   readonly hud: GearHud;
   readonly panels: MousePanels;
+  /** The Inn, Forge and Market counters: their prompt and the Trade panel. */
+  readonly counter: CounterDesk;
   private wardrobe: PlayerWardrobe | null = null;
   private world: Realm['world'];
   private pushed = '';
@@ -31,7 +34,8 @@ export class GearHost {
     this.world = realm.world;
     this.model = new GearModel(this.world);
     this.panels = mousePanelsOf(ctx);
-    this.hud = { inventory: this.model.hud, dispatch: (cmd) => this.dispatch(cmd) };
+    this.counter = new CounterDesk(ctx, realm, this.panels);
+    this.hud = { inventory: this.model.hud, counter: this.counter.model.hud, dispatch: (cmd) => this.dispatch(cmd) };
     // A blow closes the bag: the world does not wait while it is open.
     ctx.events.on('playerDamaged', () => this.setOpen(false));
     ctx.events.on('playerRespawn', () => this.setOpen(false));
@@ -49,6 +53,12 @@ export class GearHost {
   }
 
   dispatch(cmd: GearCmd): GearOutcome {
+    if (isCounterCmd(cmd)) {
+      const out = this.counter.dispatch(cmd);
+      this.model.refresh(true);
+      this.sync();
+      return out;
+    }
     if (cmd.type === 'open' || cmd.type === 'close') {
       this.setOpen(cmd.type === 'open');
       return { ok: true, text: '' };
@@ -101,9 +111,10 @@ export class GearHost {
     const { ctx } = this, input = ctx.input;
     if (this.open) {
       if (input.rawPressed('KeyI') || input.rawPressed('Escape')) this.setOpen(false);
-    } else if (!busy && !ctx.game.tunerOpen && input.pressed('KeyI')) this.setOpen(true);
+    } else if (!busy && !this.counter.open && !ctx.game.tunerOpen && input.pressed('KeyI')) this.setOpen(true);
+    this.counter.update();
     this.sync();
-    if (this.open) this.model.refresh();
+    if (this.open || this.counter.open) this.model.refresh();
     const v = ctx.player.state.velocity;
     this.wardrobe?.update(dt, ctx.game.time, Math.hypot(v.x, v.z));
   }

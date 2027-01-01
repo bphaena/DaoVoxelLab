@@ -24,7 +24,7 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['W A S D'], label: 'WASD', action: 'Move', group: 'move', hint: 'WASD move' },
   { keys: ['Space'], action: 'Jump · double jump · wall-run & wall-kick', group: 'move', hint: 'Space jump/double/wall-run' },
   { keys: ['Shift'], action: 'Dash <em>(1 pip · jump out to dash-jump)</em>', group: 'move', hint: 'Shift dash' },
-  { keys: ['E'], action: 'Talk to anyone / work when prompted · else Qi grapple <em>(Space to cancel-leap)</em>', group: 'move', hint: 'E grapple / talk' },
+  { keys: ['E'], action: 'Talk to anyone / work / trade at a counter when prompted · else Qi grapple <em>(Space to cancel-leap)</em>', group: 'move', hint: 'E grapple / talk' },
   { keys: ['F'], action: 'Flying sword <em>(Shift to Qi-boost)</em>', group: 'move', hint: 'F flying sword (Space up, Z down)' },
   // ---- fighting
   { keys: ['LMB'], action: 'Strike with the weapon in hand <em>(hold and release for its Heavy · click in a dash for its Dash art)</em>', group: 'fight', hint: 'LMB strike (hold: Heavy)' },

@@ -252,6 +252,9 @@ export class GearModel {
         const r = W.setLook(look.slot, L.looks[look.slot] === cmd.id ? null : cmd.id);
         return r.ok ? done() : refused(r.reason);
       }
+      default:
+        // A counter's command: not this model's.
+        return done();
     }
   }
 }

@@ -438,6 +438,9 @@ export class SettlementView {
     return { label: `Temper sword → Tier ${q.tier}`, detail: q.ok ? `×${q.mult} damage · costs ${cost}` : `Costs ${cost} — ${q.reason}`, enabled: q.ok };
   }
 
+  /** The counters' prompt pass (Inn, Forge, Market), set by the gear host: after the forge desk, before Talk. */
+  counters: (() => void) | null = null;
+
   /** Dojo Master and forge prompts, when the job layer has nothing nearer. */
   private mentors(): void {
     const { hud, ctx, dojo } = this;
@@ -448,6 +451,7 @@ export class SettlementView {
       return;
     }
     this.forgeDesk();
+    this.counters?.();
   }
 
   // ------------------------------------------------------------------ frame
