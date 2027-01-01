@@ -188,6 +188,26 @@ export class PropField {
     return true;
   }
 
+  /** Ids of the shattered props, ascending (the save file). */
+  serialize(): number[] {
+    const out: number[] = [];
+    for (const p of this.props) if (p.shattered) out.push(p.id);
+    return out;
+  }
+
+  /** Everything whole again, then the saved ids shattered (unknown ids are ignored). Returns how many broke. */
+  load(ids: readonly number[]): number {
+    this.reset();
+    let n = 0;
+    for (const id of ids) {
+      const p = this.props[id];
+      if (!p || p.shattered) continue;
+      this.setShattered(p, true);
+      n++;
+    }
+    return n;
+  }
+
   /** Restore up to `max` shattered props whose box is within `radius` of the point, nearest first (the hammer). */
   restoreNear(x: number, y: number, z: number, radius: number, max: number, avoid?: Avoid): FieldProp[] {
     return this.restoreSome(this.shatteredNear(x, y, z, radius), max, avoid);

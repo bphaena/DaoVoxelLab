@@ -184,6 +184,7 @@ export class ChiefDesk {
       return { ok: false, reason: err instanceof Error ? err.message : 'It will not fit there' };
     }
     const info = registerStamp(ctx.voxel.prefabs, world, stamp, entry.bp.name);
+    ctx.voxel.stamps.record({ blueprint: entry.bp.id, origin: [plot.x, y, plot.z], rot: plot.rotation, name: entry.bp.name });
     // The registry now knows the finished building. Take the blocks away again: what is left is a
     // staked lot, every voxel of it "missing" - exactly what a builder's hammer puts back.
     const layer = world.sizeX * world.sizeZ;

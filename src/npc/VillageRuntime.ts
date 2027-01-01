@@ -336,6 +336,25 @@ export class VillageRuntime {
     this.sim = sim;
   }
 
+  /**
+   * Draw every crop, tree and vein as the sim has it, whatever was drawn before (a loaded save:
+   * the sim is new and the voxels were laid without telling anyone). Works without bodies.
+   */
+  resyncNodes(): void {
+    this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
+    const S = this.sim.state;
+    for (let i = 0; i < S.plots.length; i++) this.syncNode('plot', i);
+    for (let i = 0; i < S.trees.length; i++) this.syncNode('tree', i);
+    for (let i = 0; i < S.veins.length; i++) this.syncNode('vein', i);
+    this.manifest.nodes.drainDamage();
+    // The registry may hold other commissions now: look at every prefab again, and take the
+    // damage that stands as known (the loaded sim has its jobs for it already).
+    this.mine.length = 0;
+    this.mineOf = -1;
+    const list = this.watchList();
+    for (let i = 0; i < list.length; i++) this.lastMissing[list[i].id] = this.missingOf(list[i]);
+  }
+
   /** Bring every build job that was open when the bodies left to where the sim has it now. */
   private catchUpBuilds(): void {
     if (this.awayJobs.size === 0) return;

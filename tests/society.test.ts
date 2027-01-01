@@ -12,6 +12,7 @@ import { EARSHOT, WITNESS, pickWitnesses, placeAt, type Onlooker } from '../src/
 import { VillageRuntime } from '../src/npc/VillageRuntime';
 import { DAY, PLAYER, coinTotal, createVillageSim, goodsBalanced, type SimEvent } from '../src/sim';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
+import { StampLog } from '../src/voxel/VoxelSave';
 import { generateRegion } from '../src/voxel/RegionGenerator';
 import { MEADOWS } from '../src/voxel/Terrain';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
@@ -201,9 +202,10 @@ function embodied(seed = 1) {
   manifest.nodes.watch();
   const rt = new VillageRuntime(world, prefabs, manifest, { seed, expansionsPerUpdate: 4000 });
   const bridge = new SocialBridge(rt.sim);
+  const stamps = new StampLog();
   const view = { open: false, serial: 0, title: '', subtitle: '', sections: [], footer: '' };
   const soc = {
-    ctx: { world, voxel: { prefabs, manifest }, audio: { play() {} }, input: { rawPressed: () => false, pressed: () => false }, player: { state: { position: { x: 0, y: 0, z: 0 } } } },
+    ctx: { world, voxel: { prefabs, manifest, stamps }, audio: { play() {} }, input: { rawPressed: () => false, pressed: () => false }, player: { state: { position: { x: 0, y: 0, z: 0 } } } },
     runtime: rt, bridge, hud: { desk: view, talk: { open: false } }, vhud: { board: { open: false }, prompt: null },
     setMouse() {}, placeAt: () => null,
   };

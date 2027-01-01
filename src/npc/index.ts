@@ -11,7 +11,10 @@
  *       N skip to dusk / dawn (the whole realm) · G restore the town you are in (combat owns the
  *       key) · Shift+G a new realm
  */
-import type { CompassMarker, GameContext, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
+import type { CompassMarker, GameContext, ISaveHost, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
+import { compose, saveFileName, validate, type SaveFile } from '../save/SaveGame';
+import { download, pickFile } from '../save/saveIO';
+import pkg from '../../package.json';
 import type { SocietyHud } from '../societyTypes';
 import { DAY, dayOf, clockString, martialLevel, minuteOfDay, xpForNext } from '../sim';
 
@@ -221,6 +224,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     voxel.resetTown();
     rerolling = false;
     realm.reroll(seed);
+    afterRealm();
+    ctx.hud?.toast('A NEW REALM', '#6ff2e0');
+  }
+
+  /** The realm's sims were replaced (a new realm, a loaded save): everything that showed the old ones starts over. */
+  function afterRealm(): void {
     foes.reset();
     caravans.reset();
     realmPlayer.reset();
@@ -241,8 +250,91 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     listSettlements();
     applyClock();
     lastDay = dayOf(realm.world.state.minute);
-    ctx.hud?.toast('A NEW REALM', '#6ff2e0');
   }
+
+  // ------------------------------------------------------------------ save and load
+  /** Why the game cannot be saved or loaded this moment, or null. A fight in the air is not in a save file. */
+  function saveBlocked(): string | null {
+    for (const v of views) {
+      if (!v || !v.hydrated) continue;
+      if (v.dojo?.sparring) return 'Finish the spar with Master Shen first';
+      if (v.society.duels.inBout) return 'Finish the duel first';
+      if (v.guards.engaged > 0) return 'Not while the watch has its blades out for you';
+      const raid = v.runtime.sim.state.cave.raid;
+      if (raid && raid.live) return 'Not while a raid on the cave is under way';
+    }
+    return null;
+  }
+
+  function composeSave(): SaveFile {
+    const P = player.state;
+    return compose({
+      app: pkg.version,
+      generator: voxel.fingerprint(),
+      realm: realm.save(),
+      player: { pos: [P.position.x, P.position.y, P.position.z], yaw: P.yaw, pitch: P.pitch, hp: P.hp, qi: P.qi, strain: P.strain, activeSlot: game.activeSlot },
+      voxel: voxel.exportSave(),
+    });
+  }
+
+  const savePos = player.state.position.clone();
+  /** Become what the file says. Throws if any part of it will not go in; `loadSave` puts the session back then. */
+  function applySave(file: SaveFile): void {
+    pickups.clear();
+    realm.load(file.realm); // restores the sims in full before it lets go of the running ones
+    voxel.importSave(file.voxel);
+    realm.resyncNodes();
+    afterRealm();
+    const P = file.player, S = player.state;
+    player.teleport(savePos.set(P.pos[0], P.pos[1], P.pos[2]), P.yaw, P.pitch);
+    player.unstuck();
+    S.hp = Math.max(1, Math.min(S.maxHp, P.hp));
+    S.qi = Math.max(0, Math.min(S.maxQi, P.qi));
+    S.strain = Math.max(0, Math.min(S.maxStrain - 1, P.strain));
+    game.activeSlot = Math.max(0, Math.min(game.slotCooldown.length - 1, Math.floor(P.activeSlot)));
+  }
+
+  /** Read a save file's text and load it. A refused or failed file leaves the session as it was. */
+  function loadSave(text: string): { ok: boolean; reason: string } {
+    const blocked = saveBlocked();
+    if (blocked) return { ok: false, reason: blocked };
+    const v = validate(text, voxel.fingerprint(), voxel.checkSave);
+    if (!v.ok) return v;
+    const before = composeSave();
+    try {
+      applySave(v.file);
+    } catch (err) {
+      const why = err instanceof Error ? err.message : 'unknown error';
+      try {
+        applySave(before);
+      } catch {
+        return { ok: false, reason: `Load failed (${why}) and the session could not be put back: press Shift+G for a new realm` };
+      }
+      return { ok: false, reason: `Load failed: ${why}. Nothing was changed` };
+    }
+    const day = dayOf(realm.world.state.minute);
+    return { ok: true, reason: `Loaded day ${day}` };
+  }
+
+  const save: ISaveHost = {
+    blocked: saveBlocked,
+    compose: composeSave,
+    load: loadSave,
+    exportFile(): { ok: boolean; reason: string } {
+      const blocked = saveBlocked();
+      if (blocked) return { ok: false, reason: blocked };
+      const name = saveFileName(dayOf(realm.world.state.minute));
+      download(JSON.stringify(composeSave()), name);
+      return { ok: true, reason: `Saved ${name}` };
+    },
+    async importFile(): Promise<{ ok: boolean; reason: string }> {
+      const blocked = saveBlocked();
+      if (blocked) return { ok: false, reason: blocked };
+      const text = await pickFile();
+      if (text === null) return { ok: false, reason: '' };
+      return loadSave(text);
+    },
+  };
 
   applyClock(true);
 
@@ -384,6 +476,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     hud,
     society: shud,
     resetBounds,
+    save,
     debug: {
       realm,
       views,

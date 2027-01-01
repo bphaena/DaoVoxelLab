@@ -19,6 +19,7 @@ import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
 import type { Durability } from './voxel/Durability';
 import type { DoorField } from './voxel/doors/field';
+import type { StampLog, VoxelSaveData, WorldFingerprint } from './voxel/VoxelSave';
 import type { ChipResult } from './voxel/blast';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
@@ -296,6 +297,19 @@ export interface IVoxelSystem {
   readonly durability: Durability;
   /** Every hinged door and how far each stands open (see `src/voxel/doors/field.ts`). */
   readonly doors: DoorField;
+  /** The buildings commissioned since generation, in order: whoever stamps one on the sealed world records it here. */
+  readonly stamps: StampLog;
+  /** The voxel half of a save file: what differs from the generated world (see `src/voxel/VoxelSave.ts`). */
+  exportSave(): VoxelSaveData;
+  /** Why this voxel save cannot be loaded here, or null. */
+  checkSave(data: unknown): string | null;
+  /**
+   * Make the world what the file says. `onReset` listeners are not told: the caller replaces the
+   * sims too. Run `checkSave` first.
+   */
+  importSave(data: VoxelSaveData): void;
+  /** Which generated world this is (a save from another is refused). */
+  fingerprint(): WorldFingerprint;
   /**
    * One melee blow of `power` (a `BLOCK_POWER` melee entry) on the voxel at integer coordinates.
    * Says what happened so the caller can spark; a block that breaks drops a few debris cubes.
@@ -665,6 +679,29 @@ export interface VillageHudState {
   perf: VillagePerf | null;
 }
 
+/** Result of a save or load: `reason` is the line to show ('' when the player just closed the file picker). */
+export interface SaveResult {
+  ok: boolean;
+  reason: string;
+}
+
+/**
+ * Save and load. A save is one JSON file the player keeps (`src/save/SaveGame.ts`): the realm's
+ * sims and societies, what differs from the generated world, and where the player stands.
+ */
+export interface ISaveHost {
+  /** Why the game cannot be saved or loaded right now (a spar, a duel, the watch, a raid), or null. */
+  blocked(): string | null;
+  /** The session as a save object (tests, tools). */
+  compose(): unknown;
+  /** Load a save file's text. A refused or failed file leaves the session as it was. */
+  load(text: string): SaveResult;
+  /** Download the session as `daovoxellab-day-N.json`. */
+  exportFile(): SaveResult;
+  /** Ask for a file and load it. */
+  importFile(): Promise<SaveResult>;
+}
+
 export interface IVillageSystem {
   update(dt: number): void;
   /**
@@ -672,6 +709,8 @@ export interface IVillageSystem {
    * wilds a patch around them (no settlement's sim hears of that).
    */
   resetBounds?(): ResetArea;
+  /** Save and load (absent in a build without the realm). */
+  readonly save?: ISaveHost;
   readonly hud: VillageHudState;
   /** The social layer's view models: conversation, speech bubbles, chronicle, the law, the Chief's Desk. */
   readonly society: SocietyHud;

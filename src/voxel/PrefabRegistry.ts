@@ -59,6 +59,10 @@ export class PrefabRegistry implements IPrefabRegistry {
   private readonly cx: number;
   private readonly cxz: number;
   private candidates: Candidate[] = [];
+  /** `mark()`: how many prefabs there were, their voxel totals, and the tables as they stood (copied on first write). */
+  private marked = -1;
+  private markedTotals: number[] = [];
+  private readonly markedTables = new Map<number, { own: Uint16Array | undefined; bp: Uint8Array | undefined }>();
 
   private wear: WearProbe | null = null;
 
@@ -125,6 +129,7 @@ export class PrefabRegistry implements IPrefabRegistry {
       const ax = Math.max(x0 - c.x0, 0), bx = Math.min(x1 - c.x0, 15);
       const ay = Math.max(y0 - c.y0, 0), by = Math.min(y1 - c.y0, 15);
       const az = Math.max(z0 - c.z0, 0), bz = Math.min(z1 - c.z0, 15);
+      this.keep(c.key);
       let own = this.owner[c.key], bp = this.blueprint[c.key];
       for (let ly = ay; ly <= by; ly++) {
         for (let lz = az; lz <= bz; lz++) {
@@ -160,14 +165,72 @@ export class PrefabRegistry implements IPrefabRegistry {
     return info;
   }
 
+  // ------------------------------------------------------------------ what generation built, and going back to it
+
+  /**
+   * Generation is done: everything registered from here on is "built since" (a commission).
+   * `truncate()` goes back to exactly this point, so the tables a later registration or release
+   * writes to are copied the first time they are touched.
+   */
+  mark(): void {
+    this.marked = this.prefabs.length;
+    this.markedTotals = this.prefabs.map((p) => p.totalVoxels);
+    this.markedTables.clear();
+  }
+
+  /** How many prefabs generation registered (`mark()`), or every prefab when it was never called. */
+  get generated(): number {
+    return this.marked < 0 ? this.prefabs.length : this.marked;
+  }
+
+  /** Before a chunk's tables change after `mark()`: keep them as they were. True when a copy was taken. */
+  private keep(ck: number): boolean {
+    if (this.marked < 0 || this.markedTables.has(ck)) return false;
+    const own = this.owner[ck], bp = this.blueprint[ck];
+    this.markedTables.set(ck, { own, bp });
+    // The live tables become the copies, so nobody holding the old arrays sees later writes.
+    if (own !== undefined) {
+      this.owner[ck] = own.slice();
+      this.blueprint[ck] = bp!.slice();
+    }
+    return own !== undefined;
+  }
+
+  /**
+   * Forget every prefab registered since `mark()` and give the generated ones back every voxel
+   * those took from them (a loaded save brings its own commissions). The voxels themselves are
+   * not touched: the caller restores the world and then calls `resync()`.
+   */
+  truncate(): void {
+    if (this.marked < 0) return;
+    for (const [ck, t] of this.markedTables) {
+      this.owner[ck] = t.own;
+      this.blueprint[ck] = t.bp;
+    }
+    this.markedTables.clear();
+    for (let id = this.prefabs.length - 1; id >= this.marked; id--) {
+      const set = this.missing[id];
+      if (set.size > 0) {
+        set.clear();
+        this.sync(id);
+      }
+      this.carved.delete(id);
+    }
+    this.prefabs.length = this.marked;
+    this.missing.length = this.marked;
+    for (let id = 0; id < this.marked; id++) this.prefabs[id].totalVoxels = this.markedTotals[id];
+  }
+
   /** Give up ownership of one voxel (resource nodes). The voxel stops counting as blueprint. */
   release(x: number, y: number, z: number): void {
     if (!this.world.inBounds(x, y, z)) return;
-    const own = this.owner[(x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz];
+    const ck = (x >> 4) + (z >> 4) * this.cx + (y >> 4) * this.cxz;
+    let own = this.owner[ck];
     if (own === undefined) return;
     const li = (x & 15) | ((z & 15) << 4) | ((y & 15) << 8);
     const o = own[li];
     if (o === 0) return;
+    if (this.keep(ck)) own = this.owner[ck]!;
     own[li] = 0;
     const i = x + z * this.sx + y * this.sxz;
     const p = this.prefabs[o - 1];

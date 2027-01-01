@@ -12,6 +12,7 @@ import { DEFAULT_BLAST_POWER, blast, chip as chipVoxel, type BlastStats, type Ch
 import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
 import { Durability } from './Durability';
+import { StampLog, checkVoxelSave, loadVoxels, saveVoxels, worldFingerprint, type VoxelParts, type VoxelSaveData } from './VoxelSave';
 import { castsVisibleShadow } from './ChunkCulling';
 import { CrackOverlay } from './cracks/CrackOverlay';
 import { MAX_CRACK_INSTANCES } from './cracks/pick';
@@ -119,6 +120,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   // `generateWorld` sealed the world: that is the pristine state `resetTown` restores. Any
   // prefab registered after this point was built during play (a Chief's commission).
   const generatedPrefabs = prefabs.prefabs.length;
+  prefabs.mark();
+  const stamps = new StampLog();
   const wholeWorld = { min: { x: 0, y: 0, z: 0 }, max: { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 } };
   for (const s of realm.settlements) s.nodes.watch();
   // Created after generation: the world it watches is the sealed one, every block pristine.
@@ -353,6 +356,21 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     for (const fn of resetListeners) fn(area);
   }
 
+  const saveParts = (): VoxelParts => ({ world, prefabs, durability, props, doors, stamps });
+
+  /**
+   * Make the world what a save file says (see `VoxelSave`). Listeners of `resetTown` are not
+   * told: the caller is replacing the sims as well and re-syncs its own bodies and nodes.
+   */
+  function importSave(data: VoxelSaveData): void {
+    loadVoxels(saveParts(), data);
+    env.lanterns.rescan();
+    fx.clear();
+    doorRenderer.invalidate();
+    ghosts.invalidate();
+    ctx.game.nearestDamagedPrefab = null;
+  }
+
   /** 0 outdoors .. 1 when the camera is inside the cave. */
   function caveAmount(p: THREE.Vector3): number {
     let best = 0;
@@ -374,6 +392,11 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     durability,
     chip,
     doors,
+    stamps,
+    exportSave: () => saveVoxels(saveParts()),
+    checkSave: (data: unknown) => checkVoxelSave(data, world),
+    importSave,
+    fingerprint: () => worldFingerprint(saveParts()),
 
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
