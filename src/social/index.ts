@@ -26,8 +26,8 @@ export {
   log, nameOf, overhearers, peekTie, person, placeOf, presentAt, recalls, remember, shiftMood, spouseOf, stanceOf, tieOf,
 } from './ties';
 export {
-  VERBS, addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, involves, isCrime, knownFactsOf, knows,
-  learnFact, livingKnowers, materializeClaim, partsText, pruneFacts, verifyClaim,
+  SLANDER_VERBS, VERBS, WHY_KINDS, addFact, believes, causeOf, describeFact, factOf, factText, findFact, focusOf, impersonal, instigatorOf,
+  involves, isCrime, isWhyKind, knownFactsOf, knows, learnFact, livingKnowers, materializeClaim, partsText, pruneFacts, verifyClaim,
 } from './facts';
 export type { Cause, FactSpec, Pov } from './facts';
 export { actOnCrime, addHeat, debunk, makeFriends, makeLovers, makePeace, makeRivals, onLearn, reconsider, roomForRival, tellFact, wed } from './react';
@@ -48,7 +48,7 @@ export {
 export { openCrimeOf, trustCap } from './crime';
 export { concernKey, concernsOf, hasAired, markAired, waryOf } from './context';
 export type { Concern, ConcernKind } from './context';
-export { duelReady, explain, finishDuel, followUps, relevantAskTopics, shareGate, speak, suggestBlocks } from './legoTalk';
+export { duelReady, explain, finishDuel, followUps, hasWhy, relevantAskTopics, shareGate, speak, suggestBlocks } from './legoTalk';
 export type { RelevantTopics, ShareGate } from './legoTalk';
 export {
   EXCLUSIVE, TRAIT_RULES, VILLAGE_CAST, VOICE_RULES, WANT_RULES, addPerson, createGhostScenario, createRandomVillage,
@@ -58,7 +58,9 @@ export type { FactSeed, GhostScenario, PersonSpec, SocietySpec, TieOp } from './
 export { EMERALD_HOLLOW_SOCIETY } from './casts/emeraldHollow';
 export { REDSTONE_GORGE_SOCIETY } from './casts/redstoneGorge';
 export { SOCIETIES, societyOf } from './casts/index';
-export { ALL_CARDS, actNpc, advanceDay, advanceDays, advancePhase, endOfDay, positionPeople, runPhase, scoreCards, supperPlace } from './brain';
+export { ALL_CARDS, actNpc, advanceDay, advanceDays, advancePhase, endOfDay, motiveOf, positionPeople, rootGrudge, runPhase, scoreCards, supperPlace } from './brain';
+export { REASONS, REASON_KEYS, clauseOf, inMouth, motiveClause, topKey, topReason } from './reasons';
+export type { ReasonKey } from './reasons';
 export type { CardId, CardOption } from './brain';
 export { applyWorldEvent, stakeholders } from './events';
 

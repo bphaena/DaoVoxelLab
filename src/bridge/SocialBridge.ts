@@ -116,6 +116,8 @@ export interface Tidings {
   carrier: string;
   /** Why it happened, as the realm has it (`NewsItem.cause`): told with the story, and the answer to "Why?". */
   cause?: string;
+  /** Who set it in motion, as a stranger would name them ("Lin Fu of Emerald Hollow"): who to ask, when no reason came with it. */
+  by?: string;
   /**
    * It happened in this town, or to it (its own famine, a gift to its own treasury): it is the
    * town's own knowledge, not word a carrier brought in. Default: carried (`Fact.afar`).
@@ -962,7 +964,7 @@ export class SocialBridge {
         f = addFact(soc, {
           verb: t.verb, subject: t.aboutPlayer ? me : teller, detail: t.detail, tpl: t.tpl, valence: t.valence, weight: t.weight,
           communal: t.aboutPlayer ? false : undefined, afar: !t.local, knowers: t.aboutPlayer ? [teller, me] : [teller],
-          cause: t.cause,
+          cause: t.cause, instigatorName: t.by,
         });
         heard[t.key] = f.id;
         if (t.heatPaid) {

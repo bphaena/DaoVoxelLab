@@ -202,8 +202,33 @@ export interface Fact {
    * keeps `since` at the newest thing that town has done to earn it.
    */
   against?: string;
-  /** What has kept an `against` grievance alive of late: a clause that reads after "since then,". */
+  /**
+   * What has kept an `against` grievance alive of late: a clause that reads after "since then,".
+   * On a `punished` fact: what moved whoever brought the charge (the charge itself is `aboutId`).
+   */
   since?: string;
+  /**
+   * Who set it in motion, when that is on record: whoever threw the insult, called for the duel,
+   * swore the feud, first told the story, passed the secret on or brought the charge. Not always
+   * the subject (the winner of a duel is not always the one who asked for it). See `instigatorOf`.
+   */
+  instigator?: PersonId;
+  /**
+   * The same, for word from another town: nobody there is a person of this town, so the carrier's
+   * words stand in ("Old Ma of Redstone Gorge").
+   */
+  instigatorName?: string;
+}
+
+/**
+ * Why a villager did a thing, as far as they would own to it: `cause` is what drove them (a clause
+ * that reads after "because"), and `causeId` is the wrong they hold against the other, when there
+ * is one on record as a fact of this town. A fact minted from a motive takes `causeId` where
+ * there is one and the clause otherwise (see `sparkOf`).
+ */
+export interface Motive {
+  cause: string;
+  causeId?: FactId;
 }
 
 export interface ClaimSpec {
@@ -217,6 +242,8 @@ export interface ClaimSpec {
 export interface Reason {
   label: string;
   delta: number;
+  /** A stable name for what the label says ('dislikes', 'hot_temper', 'duty', ...): see reasons.ts. Labels may be reworded; keys may not. */
+  key?: string;
 }
 
 export interface Verdict {
@@ -286,6 +313,8 @@ export interface SpeakCtx {
   card?: string;
   /** Skip the chronicle. */
   silent?: boolean;
+  /** What moved the speaker to it (an NPC playing a card): recorded on whatever fact the talk mints. */
+  motive?: Motive;
 }
 
 export interface Suggestion {

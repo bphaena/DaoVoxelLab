@@ -12,7 +12,7 @@ import { div } from './rng';
 import { countMemories, hasKin, nameIn, nameOf, peekTie, person, placeOf } from './ties';
 import {
   BELIEF_THRESHOLD, MAX_FACTS,
-  type ClaimSpec, type Fact, type FactId, type FactKind, type FactVerb, type Part, type PersonId,
+  type ClaimSpec, type Fact, type FactId, type FactKind, type FactVerb, type Motive, type Part, type PersonId,
   type PlaceId, type Reason, type SocialState, type Verdict,
 } from './types';
 
@@ -82,6 +82,10 @@ export interface FactSpec {
   cause?: string;
   causeId?: FactId;
   against?: string;
+  since?: string;
+  /** Who set it in motion (see `Fact.instigator`, `Fact.instigatorName`). */
+  instigator?: PersonId;
+  instigatorName?: string;
 }
 
 export function addFact(state: SocialState, spec: FactSpec): Fact {
@@ -111,6 +115,9 @@ export function addFact(state: SocialState, spec: FactSpec): Fact {
   if (spec.cause !== undefined && spec.cause !== '') f.cause = spec.cause;
   if (spec.causeId !== undefined) f.causeId = spec.causeId;
   if (spec.against !== undefined) f.against = spec.against;
+  if (spec.since !== undefined && spec.since !== '') f.since = spec.since;
+  if (spec.instigator !== undefined) f.instigator = spec.instigator;
+  if (spec.instigatorName !== undefined && spec.instigatorName !== '') f.instigatorName = spec.instigatorName;
   state.facts.push(f);
   const knowers = spec.knowers ?? [];
   for (let i = 0; i < knowers.length; i++) learnFact(state, knowers[i], f.id, spec.firsthand === false ? knowers[0] : -1);
@@ -221,6 +228,44 @@ export function causeOf(state: SocialState, f: Fact): Cause | null {
   return null;
 }
 
+/**
+ * The drama kinds: the things villagers do to one another out of feeling rather than need. Each
+ * is set in motion by somebody, for a reason that somebody knows, so "Why?" about one of these
+ * always has an honest answer (see `speak`): the reason, or who to ask for it.
+ */
+export const WHY_KINDS: readonly FactVerb[] = ['humiliated', 'bested', 'feud', 'confided', 'punished'];
+
+/** The crimes a slanderer invents: as a rumour, such a story is a drama kind too. */
+export const SLANDER_VERBS: readonly FactVerb[] = ['stole_from', 'skims'];
+
+/** Is this fact one of the drama kinds (`WHY_KINDS`, or a rumour of a crime a slanderer would invent)? */
+export function isWhyKind(f: Fact): boolean {
+  if (f.afar) return false;
+  return f.kind === 'rumor' ? SLANDER_VERBS.indexOf(f.verb) >= 0 : WHY_KINDS.indexOf(f.verb) >= 0;
+}
+
+/**
+ * Who set a fact in motion, as far as the record goes. A drama fact with nobody named (an old
+ * save, a sentence of the court) falls to whoever did the deed: a rumour's first teller, the one
+ * who mocked, swore, confided or fined. A duel with nobody named has no instigator: the winner
+ * need not be the one who asked for it.
+ */
+export function instigatorOf(state: SocialState, f: Fact): PersonId | null {
+  if (f.instigator !== undefined) return f.instigator >= 0 && f.instigator < state.people.length ? f.instigator : null;
+  if (!isWhyKind(f)) return null;
+  if (f.kind === 'rumor') return f.sourceId;
+  return f.verb === 'bested' ? null : f.subject;
+}
+
+/**
+ * What a fact minted from a motive records: the wrong on record when there is one (with the
+ * clause kept beside it, for whoever did it to fall back on), else the clause alone.
+ */
+export function sparkOf(motive: Motive | undefined): { cause?: string; causeId?: FactId } {
+  if (motive === undefined) return {};
+  return motive.causeId !== undefined ? { cause: motive.cause, causeId: motive.causeId } : { cause: motive.cause };
+}
+
 // ---------------------------------------------------------------- rendering
 
 export interface Pov {
@@ -307,7 +352,7 @@ export function factText(state: SocialState, f: Fact, pov: Pov = {}): string {
 // ---------------------------------------------------------------- claims
 
 /** Turn a composed claim into a Fact record (reusing an identical earlier claim). */
-export function materializeClaim(state: SocialState, speakerId: PersonId, spec: ClaimSpec, supportId: FactId | null): Fact {
+export function materializeClaim(state: SocialState, speakerId: PersonId, spec: ClaimSpec, supportId: FactId | null, motive?: Motive): Fact {
   const object = spec.object ?? null;
   const place = spec.place ?? null;
   const detail = spec.detail ?? null;
@@ -324,6 +369,8 @@ export function materializeClaim(state: SocialState, speakerId: PersonId, spec: 
     verb: spec.verb, subject: spec.subject, object, place, detail,
     kind: 'rumor', truth: real !== null && spec.verb !== 'saw_ghost', sourceId: speakerId,
     supportId, secret: false, knowers: [speakerId],
+    // Why they told it is their own affair: it is recorded, and never told along with the story.
+    ...sparkOf(motive), instigator: speakerId,
   });
 }
 

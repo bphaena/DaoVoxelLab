@@ -5,14 +5,15 @@
  */
 
 import { isVictim, trustCap, trustCeiling, trustCrater, holdsOffice } from './crime';
-import { addFact, believes, describeFact, factOf, factText, impersonal, isCrime, knows, learnFact, noteDoubt, partsText, verifyClaim } from './facts';
+import { addFact, believes, describeFact, factOf, factText, impersonal, isCrime, knows, learnFact, noteDoubt, partsText, sparkOf, verifyClaim } from './facts';
+import { clauseOf, whoIn } from './reasons';
 import { clamp, div } from './rng';
 import {
   addKin, adjustTie, badgeOf, emit, hasKin, isBloodKin, kinKinds, log, nameIn, nameOf, peekTie, person, placeOf, possOf,
   remember, removeKin, shiftMood, spouseOf, tieOf,
 } from './ties';
 import { MAX_RIVALS, MAX_RIVALS_PETTY } from './types';
-import type { Badge, Fact, FactId, PersonId, SocialState, TieDelta, Verdict } from './types';
+import type { Badge, Fact, FactId, Motive, PersonId, SocialState, TieDelta, Verdict } from './types';
 
 function closeness(state: SocialState, pid: PersonId, f: Fact): number {
   const L = person(state, pid);
@@ -328,26 +329,37 @@ export interface TellResult {
   badges: Badge[];
 }
 
-function recordConfidence(state: SocialState, fromId: PersonId, toId: PersonId, f: Fact, witnesses: PersonId[]): void {
+/** What moved a villager to do a thing, when they were playing no card of their own: the plain reason. */
+function plainMotive(state: SocialState, key: 'ought' | 'duty' | 'justice', actorId: PersonId, targetId: PersonId): Motive | undefined {
+  // The wanderer's reasons are their own: the town does not presume to know them.
+  if (person(state, actorId).isPlayer) return undefined;
+  return { cause: clauseOf(key, whoIn(state, actorId), whoIn(state, targetId)) };
+}
+
+function recordConfidence(state: SocialState, fromId: PersonId, toId: PersonId, f: Fact, witnesses: PersonId[], motive?: Motive): void {
   if (!f.secret || !f.truth || f.verb === 'confided') return;
   for (let i = 0; i < state.facts.length; i++) {
     const k = state.facts[i];
     if (k.verb === 'confided' && k.subject === fromId && k.object === toId && k.aboutId === f.id) return;
   }
-  addFact(state, { verb: 'confided', subject: fromId, object: toId, aboutId: f.id, knowers: [fromId, toId, ...witnesses] });
+  addFact(state, {
+    verb: 'confided', subject: fromId, object: toId, aboutId: f.id, knowers: [fromId, toId, ...witnesses],
+    ...sparkOf(motive ?? plainMotive(state, 'ought', fromId, toId)), instigator: fromId,
+  });
 }
 
 /**
  * The one channel through which knowledge moves between two people. `from` tells `to` fact
  * `f` (optionally backed by a supporting fact); the listener judges it with verifyClaim and,
  * if convinced, learns it and reacts. Anyone listed in `witnesses` overhears and judges too.
+ * `motive`: what moved the teller, recorded if the telling is itself worth a fact (a confidence).
  */
-export function tellFact(state: SocialState, fromId: PersonId, toId: PersonId, f: Fact, supportId: FactId | null, witnesses: PersonId[]): TellResult {
+export function tellFact(state: SocialState, fromId: PersonId, toId: PersonId, f: Fact, supportId: FactId | null, witnesses: PersonId[], motive?: Motive): TellResult {
   const L = person(state, toId);
   if (L.isPlayer) {
     // The player makes up their own mind; hearing it is enough to be able to use it.
     const fresh = learnFact(state, toId, f.id, fromId);
-    if (fresh) recordConfidence(state, fromId, toId, f, witnesses);
+    if (fresh) recordConfidence(state, fromId, toId, f, witnesses, motive);
     return { status: fresh ? 'believed' : 'known', verdict: null, badges: [] };
   }
   if (believes(state, toId, f.id)) return { status: 'known', verdict: null, badges: [] };
@@ -368,7 +380,7 @@ export function tellFact(state: SocialState, fromId: PersonId, toId: PersonId, f
     result = { status: 'caught', verdict, badges };
   } else if (verdict.believed) {
     learnFact(state, toId, f.id, fromId);
-    recordConfidence(state, fromId, toId, f, witnesses);
+    recordConfidence(state, fromId, toId, f, witnesses, motive);
     result = { status: 'believed', verdict, badges: onLearn(state, toId, f, fromId) };
   } else {
     noteDoubt(state, toId, f.id, fromId);
@@ -425,9 +437,10 @@ export function addHeat(state: SocialState, suspectId: PersonId, amount: number)
 
 /**
  * A guard who believes a crime acts on it: raises heat, briefs the rest of the watch and, for
- * a villager suspect, hauls them before the Chief. Returns the severity.
+ * a villager suspect, hauls them before the Chief. Returns the severity. `motive`: what moved
+ * whoever brought the charge (a guard acting on their own does their duty).
  */
-export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: PersonId, f: Fact): number {
+export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: PersonId, f: Fact, motive?: Motive): number {
   if (!isCrime(f)) return 0;
   const suspect = f.subject;
   const severity = clamp(div(-f.valence * 3, 4), 10, 100);
@@ -462,7 +475,12 @@ export function actOnCrime(state: SocialState, guardId: PersonId, reporterId: Pe
     shiftMood(state, suspect, -30);
     const everyone: PersonId[] = [];
     for (let i = 0; i < state.people.length; i++) if (state.people[i].alive) everyone.push(i);
-    const pf = addFact(state, { verb: 'punished', subject: guardId, object: suspect, aboutId: f.id, knowers: everyone });
+    // The charge is the reason for the fine; what moved whoever brought it is kept beside it.
+    const moved = motive ?? plainMotive(state, reporterId === guardId ? 'duty' : 'justice', reporterId, suspect);
+    const pf = addFact(state, {
+      verb: 'punished', subject: guardId, object: suspect, aboutId: f.id, knowers: everyone,
+      since: moved ? moved.cause : undefined, instigator: reporterId,
+    });
     f.secret = false;
     log(state, guardId, suspect, 'Justice', `${partsText(describeFact(state, pf))} (${fine} coin). The charge: ${factText(state, f)}.`, [], ['justice', 'crime']);
     for (let i = 0; i < everyone.length; i++) {
