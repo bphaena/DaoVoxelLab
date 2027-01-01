@@ -1082,7 +1082,7 @@ const PERF = () => {
   };
 };
 
-(async () => {
+const main = async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl'],
@@ -1130,4 +1130,8 @@ const PERF = () => {
   console.log(errors ? `${errors} error(s)` : 'no page errors');
   await browser.close();
   if (errors) process.exit(2);
-})().catch((e) => { console.error(e); process.exit(1); });
+};
+
+// (scripts/m1-shots.cjs stages its scenes with the same helpers.)
+module.exports = { HELPERS };
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

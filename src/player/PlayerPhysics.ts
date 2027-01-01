@@ -841,8 +841,9 @@ function subStep(
   state.qi = clamp(finiteOr(state.qi, 0), 0, state.maxQi);
 
   // ---- input basis
-  flatForward(state.yaw, _fwd);
-  flatRight(state.yaw, _right);
+  const basisYaw = state.moveYaw !== null && Number.isFinite(state.moveYaw) ? state.moveYaw : state.yaw;
+  flatForward(basisYaw, _fwd);
+  flatRight(basisYaw, _right);
   const mx = clamp(finiteOr(cmd.moveX, 0), -1, 1), my = clamp(finiteOr(cmd.moveY, 0), -1, 1);
   _wish.set(_fwd.x * my + _right.x * mx, 0, _fwd.z * my + _right.z * mx);
   let wishLen = Math.hypot(_wish.x, _wish.z);

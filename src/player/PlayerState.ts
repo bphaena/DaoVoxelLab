@@ -95,6 +95,12 @@ export class PlayerState {
   shieldLock = 0;
   /** A blow thrown with the body (the avatar poses it): which, seconds left, and its whole length. */
   strikePose: 'none' | 'punchR' | 'punchL' | 'palm' | 'kick' = 'none';
+  /**
+   * While locked on, the bearing WASD is measured from: feet to target, not the look yaw. The
+   * shoulder camera looks a few degrees across the line to the target, so strafing by the look
+   * would wind a circle into a spiral. Null when nothing is locked.
+   */
+  moveYaw: number | null = null;
   strikeTime = 0;
   strikeFor = 0.2;
 

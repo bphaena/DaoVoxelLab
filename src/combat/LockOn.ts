@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import type { CombatTarget } from '../types';
 import type { CombatKit } from './kit';
-import { LOCK, angleDelta, cycleTarget, pickTarget, shouldBreak, softAim, stepGlance, yawTo, type LockCandidate } from './lockMath';
+import { LOCK, angleDelta, cycleTarget, pickTarget, pitchTo, shouldBreak, softAim, stepGlance, yawTo, type LockCandidate } from './lockMath';
 import { lockLook } from '../player/cameraMath';
 
 const PITCH_LIMIT = 1.5;
@@ -26,6 +26,10 @@ export class LockOn {
   private glancePitch = 0;
   private wroteYaw = 0;
   private wrotePitch = 0;
+  // The target's bearing from the eye as last seen (for the feed-forward).
+  private tracked = false;
+  private seenYaw = 0;
+  private seenPitch = 0;
   // Soft aim: how much yaw the assist has added so far (taken back out when it ends).
   private assistTarget: CombatTarget | null = null;
   private assistTime = 0;
@@ -109,10 +113,12 @@ export class LockOn {
     this.baseYaw = this.wroteYaw = s.yaw;
     this.basePitch = this.wrotePitch = s.pitch;
     this.glanceYaw = this.glancePitch = 0;
+    this.tracked = false;
   }
 
   release(): void {
     this.target = null;
+    this.kit.ctx.player.state.moveYaw = null;
     this.kit.ctx.game.lockTarget = null;
     this.lostFor = 0;
   }
@@ -188,6 +194,18 @@ export class LockOn {
     // Whatever moved the look since the last write was the mouse: it becomes the glance.
     this.glanceYaw = stepGlance(this.glanceYaw, s.yaw - this.wroteYaw, dt);
     this.glancePitch = stepGlance(this.glancePitch, s.pitch - this.wrotePitch, dt);
+    // First carry the look by however far the target's bearing moved since last frame (you strafed,
+    // it stepped aside), so circling a foe does not leave the camera trailing and the circle opening
+    // into a spiral. The eased pull below then only has the leftover gap to close.
+    s.moveYaw = yawTo(s.position, p);
+    const wantYaw = yawTo(this.eye, p), wantPitch = pitchTo(this.eye, p);
+    if (this.tracked) {
+      this.baseYaw += angleDelta(this.seenYaw, wantYaw);
+      this.basePitch += wantPitch - this.seenPitch;
+    }
+    this.tracked = true;
+    this.seenYaw = wantYaw;
+    this.seenPitch = wantPitch;
     // The crosshair is the lens's centre, and the lens sits off the shoulder: aim from where it is,
     // so the target lands on the crosshair and not beside it (from the eye when it is on top of us).
     const lens = ctx.camera.position;
