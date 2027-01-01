@@ -24,7 +24,7 @@ import { NpcBody } from '../src/npc/NpcBody';
 import { PathService } from '../src/npc/Pathfinder';
 import { BlockId } from '../src/voxel/blocks';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
-import { CRATER, SLAM_KNOCK, slamKnock } from '../src/combat/combatMath';
+import { BLOCK_POWER, CRATER, SLAM_KNOCK, slamKnock } from '../src/combat/combatMath';
 
 const finite = (v: Vector3) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 
@@ -446,7 +446,11 @@ describe('destruction tiers', () => {
     for (const k of ['swordCombo', 'swordWave', 'slam', 'crescentWave', 'thunderPalm', 'guardBolt', 'masterFireball', 'masterSkyOrb'] as const) {
       expect(CRATER[k], k).toBe(0);
     }
-    expect(CRATER.guardianCharge).toBeGreaterThan(2);
+    // Demolition is a blast with real block power: the launchers and the Stone Guardian.
+    expect(BLOCK_POWER.guardianCharge.kind).toBe('blast');
+    expect(BLOCK_POWER.guardianCharge.radius).toBeGreaterThan(2);
+    expect(BLOCK_POWER.guardianCharge.power).toBeGreaterThan(120);
+    expect(CRATER.guardianCharge).toBe(BLOCK_POWER.guardianCharge.radius);
     expect(DEFAULT_TUNING.rocketBlastRadius).toBeGreaterThan(3);
     expect(GUARD.boltCrater).toBe(CRATER.guardBolt);
   });

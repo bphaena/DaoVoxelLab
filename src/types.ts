@@ -17,6 +17,8 @@ import type { SocietyHud } from './societyTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
+import type { Durability } from './voxel/Durability';
+import type { ChipResult } from './voxel/blast';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -281,10 +283,21 @@ export interface IVoxelSystem {
   setNight(night: boolean): void;
   toggleDayNight(): void;
   /**
-   * Explosion helper used by rockets/fireballs: carve a crater, record prefab damage,
-   * spawn debris + dust/embers + flash. Returns the removed voxels.
+   * Explosion helper used by rockets/fireballs: damage the blocks in a sphere, carve those
+   * that break, record prefab damage, spawn debris + dust/embers + flash. Returns the removed
+   * voxels. `opts.power` is the source's `BLOCK_POWER` (default 200: breaches Medium blocks).
    */
-  explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[];
+  explode(position: Vector3, radius: number, opts?: { color?: number; debrisForce?: number; power?: number }): VoxelRecord[];
+  /**
+   * What is left of every damaged block (see `src/voxel/Durability.ts`). Data tier: it outlives
+   * mesh streaming, and only a repair, a reset or the voxel itself changing removes an entry.
+   */
+  readonly durability: Durability;
+  /**
+   * One melee blow of `power` (a `BLOCK_POWER` melee entry) on the voxel at integer coordinates.
+   * Says what happened so the caller can spark; a block that breaks drops a few debris cubes.
+   */
+  chip(x: number, y: number, z: number, power: number): ChipResult;
   /** Force all pending chunk remeshes to finish now (screenshots / tests). */
   flushMeshes(): void;
   /**
@@ -431,9 +444,9 @@ export interface ProjectileSpec {
   gravity?: number;
   radius: number;
   damage: number;
-  /** What the blast does to hard blocks (see BLOCK_POWER); default: the Fire-Tube's. */
-  blockPower?: number;
   craterRadius: number;
+  /** Block power of the blast it carves with (a `BLOCK_POWER` entry's `power`; default: the voxel system's). */
+  blockPower?: number;
   /** Blast reach on impact for shots that carve nothing (default: 1.6 x the crater radius). */
   splashRadius?: number;
   color: number;

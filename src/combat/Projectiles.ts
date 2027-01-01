@@ -51,6 +51,8 @@ export class Projectile {
   radius = 0.3;
   damage = 0;
   craterRadius = 0;
+  /** Block power of its blast; undefined = the voxel system's default. */
+  blockPower: number | undefined = undefined;
   splashRadius = 0;
   color = 0xffffff;
   life = 0;
@@ -233,6 +235,7 @@ export class ProjectileSystem {
     p.radius = o.radius;
     p.damage = o.damage;
     p.craterRadius = o.craterRadius;
+    p.blockPower = o.blockPower;
     p.splashRadius = o.splashRadius ?? 0;
     p.color = o.color;
     p.life = o.life;
@@ -648,6 +651,7 @@ export class ProjectileSystem {
     const reflected = p.reflected;
     const splash = p.splashRadius;
     const size = p.radius;
+    const blockPower = p.blockPower;
     const back = this.burstBack.copy(p.velocity);
     if (back.lengthSq() > 1e-8) back.normalize().negate();
     else back.set(0, 1, 0);
@@ -655,7 +659,7 @@ export class ProjectileSystem {
 
     let removed = 0;
     if (radius > 0 && !(midAir && !isRocket)) {
-      removed = ctx.voxel.explode(pt, radius, { color, debrisForce: isRocket ? 15 : 8 }).length;
+      removed = ctx.voxel.explode(pt, radius, { color, debrisForce: isRocket ? 15 : 8, power: blockPower }).length;
     } else {
       // No crater (an air-burst, or a shot below the demolition tier): flash, ring and sparks only.
       ctx.voxel.fx.flash(pt, color, Math.max(1.4, radius * 1.3, size * 1.2), 0.22);

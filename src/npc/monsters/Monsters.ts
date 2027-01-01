@@ -12,7 +12,7 @@ import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx'
 import { IMPACT, type Outcome } from '../../combat/impact';
 import { bareHit } from '../fightCraft';
 import { GroundMarks } from '../GroundMarks';
-import { leadTarget, solveBallisticArc } from '../../combat/combatMath';
+import { BLOCK_POWER, leadTarget, solveBallisticArc } from '../../combat/combatMath';
 import { NpcBody } from '../NpcBody';
 import { isStandable, nearestStandable, type Cell } from '../Pathfinder';
 import type { Actor, RaidHost, VillageRuntime } from '../VillageRuntime';
@@ -35,7 +35,7 @@ const ORB_COLOR = 0xa890ff;
 const SLAM_COLOR = 0xff7a1a;
 const SLAM_RING = TELL_HEAVY; // the danger edge: crimson, like every blow no shield stops
 const SLAM_FILL = TELL_HEAVY; // the filling disc
-const BOULDER_CRATER = 2.2; // → BLOCK_POWER.guardianBoulder when the durability table lands
+const BOULDER = BLOCK_POWER.guardianBoulder;
 const SLAM_HIT_STOP = 0.1;
 const SHAKE_RANGE = 30; // a slam shakes the camera less the further off it lands
 
@@ -968,8 +968,8 @@ export class Monsters implements RaidHost {
       for (const h of [1.5, 2.6, 3.6]) {
         if (ctx.world.isSolidAt(p.x + d.x * 1.7, p.y + h, p.z + d.z * 1.7)) {
           const at = this.v1.set(p.x + d.x * 2.2, p.y + 2, p.z + d.z * 2.2);
-          const removed = ctx.voxel.explode(at, 2.9, { color: 0x9a96a0, debrisForce: 13 }).length;
-          ctx.events.emit('explosion', { position: at.clone(), radius: 2.9, removed, source: 'enemy' });
+          const removed = ctx.voxel.explode(at, BLOCK_POWER.guardianCharge.radius, { color: 0x9a96a0, debrisForce: 13, power: BLOCK_POWER.guardianCharge.power }).length;
+          ctx.events.emit('explosion', { position: at.clone(), radius: BLOCK_POWER.guardianCharge.radius, removed, source: 'enemy' });
           ctx.voxel.fx.shockwave(at, 0xd8d0c8, 6, 0.4);
           ctx.audio.play('explosion', 0.7, 0.7);
           ctx.player.addShake(0.45);
@@ -1045,7 +1045,7 @@ export class Monsters implements RaidHost {
       for (const side of [-1, 1]) {
         at.set(p.x + fx0 * 2.5 - fz0 * 1.5 * side, 0, p.z + fz0 * 2.5 + fx0 * 1.5 * side);
         at.y = this.floorUnder(at.x, p.y + 1.5, at.z) + 1.05;
-        removed += ctx.voxel.explode(at, it.slam.crater, { color: SLAM_COLOR, debrisForce: 10 }).length;
+        removed += ctx.voxel.explode(at, it.slam.crater, { color: SLAM_COLOR, debrisForce: 10, power: BLOCK_POWER.guardianSlam.power }).length;
         ctx.voxel.fx.burst({ position: at, color: 0x8a8690, count: 16, speed: 6, life: 0.7, size: 0.3, gravity: 0.5, glow: false });
       }
       at.set(p.x + fx0 * 2.5, p.y + 0.9, p.z + fz0 * 2.5);
@@ -1155,9 +1155,9 @@ export class Monsters implements RaidHost {
       b.mesh.removeFromParent();
       this.boulders.splice(i, 1);
       // It breaks on the floor: a shallow scar, a voxel deep (the blast is centred above the floor).
-      const at = this.v1.set(b.to.x, b.to.y + 1.05, b.to.z);
-      const removed = ctx.voxel.explode(at, BOULDER_CRATER).length;
-      ctx.events.emit('explosion', { position: at.clone(), radius: BOULDER_CRATER, removed, source: 'enemy' });
+      const at = this.v1.set(b.to.x, b.to.y + BOULDER.radius - 1.15, b.to.z);
+      const removed = ctx.voxel.explode(at, BOULDER.radius, { power: BOULDER.power }).length;
+      ctx.events.emit('explosion', { position: at.clone(), radius: BOULDER.radius, removed, source: 'enemy' });
       ctx.voxel.fx.shockwave(this.v2.set(b.to.x, b.to.y + 0.3, b.to.z), TELL_HEAVY, b.radius, 0.3);
       ctx.voxel.fx.burst({ position: at, color: 0x8a8690, count: 22, speed: 7, life: 0.7, size: 0.32, gravity: 0.5, glow: false });
       ctx.audio.play('explosion', 0.7, 0.8);

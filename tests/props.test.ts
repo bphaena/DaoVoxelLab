@@ -313,4 +313,20 @@ describe('headless purity', () => {
     expect(code).not.toMatch(/from\s+['"][^'"]*renderer['"]|from\s+['"]\.\.?['"]/);
     expect(code).not.toMatch(/\b(document|window|navigator|performance)\s*\.|Math\.random|Date\.now|new Date/);
   });
+
+  // The durability tier: what is left of each block, and how damage reaches it.
+  const DURABILITY = Object.entries(
+    import.meta.glob('../src/voxel/{hardness,Durability,blast}.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
+  );
+
+  it('scans the durability core', () => {
+    expect(DURABILITY.map(([path]) => path.split('/').pop()).sort()).toEqual(['Durability.ts', 'blast.ts', 'hardness.ts']);
+  });
+
+  it.each(DURABILITY)('%s uses no three.js, DOM, clock or random source', (_path, source) => {
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
+    expect(code).not.toMatch(/from\s+['"]three|import\s*\(|require\s*\(/);
+    expect(code).not.toMatch(/from\s+['"][^'"]*(renderer|Effects|Environment|ChunkRenderer|ChunkMaterial)['"]|from\s+['"]\.\.?['"]/);
+    expect(code).not.toMatch(/\b(document|window|navigator|performance)\s*\.|Math\.random|Date\.now|new Date/);
+  });
 });

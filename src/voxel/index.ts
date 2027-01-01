@@ -8,8 +8,10 @@
 import * as THREE from 'three';
 import type { GameContext, IVoxelSystem, ResetArea, TownLandmarks, VoxelRecord } from '../types';
 import { CHUNK_SIZE } from './VoxelWorld';
+import { DEFAULT_BLAST_POWER, blast, chip as chipVoxel, type BlastStats, type ChipResult } from './blast';
 import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
+import { Durability } from './Durability';
 import { castsVisibleShadow } from './ChunkCulling';
 import { ChunkRenderer, type CullView } from './ChunkRenderer';
 import { VIEW_RADIUS, clampViewRadius, curtainStart } from './ChunkStreamer';
@@ -106,6 +108,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const generatedPrefabs = prefabs.prefabs.length;
   const wholeWorld = { min: { x: 0, y: 0, z: 0 }, max: { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 } };
   for (const s of realm.settlements) s.nodes.watch();
+  // Created after generation: the world it watches is the sealed one, every block pristine.
+  const durability = new Durability(world);
   const resetListeners: ((area?: ResetArea) => void)[] = [];
 
   // ---- rendering
@@ -168,9 +172,14 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     ctx.audio.play('ui', 0.6, night ? 0.8 : 1.2);
   }
 
-  function explode(position: THREE.Vector3, radius: number, opts?: { color?: number; debrisForce?: number }): VoxelRecord[] {
+  const blastStats: BlastStats = { cracked: 0, resisted: 0, warded: 0 };
+  const chipOrigin = new THREE.Vector3();
+
+  function explode(position: THREE.Vector3, radius: number, opts?: { color?: number; debrisForce?: number; power?: number }): VoxelRecord[] {
     if (!(radius > 0) || !Number.isFinite(position.x + position.y + position.z + radius)) return [];
-    const removed = world.carveSphere(position.x, position.y, position.z, radius);
+    const removed = blast(world, durability, position, radius, opts?.power ?? DEFAULT_BLAST_POWER, blastStats);
+    // A ward that turned the blast away answers with a pale ripple (a pooled ring, no glow voxel).
+    if (blastStats.warded > 0) fx.shockwave(tmp.copy(position), WARD_RIPPLE, radius * 1.2, 0.35);
     const color = opts?.color ?? 0xffa24a;
     const force = opts?.debrisForce ?? 7 + radius * 2;
     // Furniture the blast touches flies apart whole. This is the only place props shatter.
@@ -216,6 +225,18 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     return removed;
   }
 
+  /** One melee blow on one voxel. A block that breaks drops three to five cubes of itself. */
+  function chip(x: number, y: number, z: number, power: number): ChipResult {
+    const hit = chipVoxel(world, durability, x, y, z, power);
+    if (hit.result === 'broken') {
+      const vx = Math.floor(x), vy = Math.floor(y), vz = Math.floor(z);
+      const record: VoxelRecord = { x: vx, y: vy, z: vz, id: hit.id };
+      const cubes = 3 + ((vx * 7 + vy * 13 + vz * 5) % 3 + 3) % 3;
+      fx.spawnDebris(Array<VoxelRecord>(cubes).fill(record), chipOrigin.set(vx + 0.5, vy + 0.2, vz + 0.5), 3.2);
+    }
+    return hit;
+  }
+
   /**
    * Put the generated world back. With `area` (voxel columns, inclusive) only the chunks that
    * area touches are restored: one settlement, while the rest of the realm keeps its scars.
@@ -223,6 +244,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   function resetTown(area?: ResetArea): void {
     if (!area) {
       world.restoreBox(wholeWorld.min, wholeWorld.max);
+      durability.clear();
       props.reset();
     } else {
       // Whole chunks are restored, so everything below works on the chunk-aligned box.
@@ -231,6 +253,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         x1: Math.min(world.sizeX, (Math.floor(area.x1 / CHUNK_SIZE) + 1) * CHUNK_SIZE) - 1, z1: Math.min(world.sizeZ, (Math.floor(area.z1 / CHUNK_SIZE) + 1) * CHUNK_SIZE) - 1,
       };
       world.restoreBox({ x: area.x0, y: 0, z: area.z0 }, { x: area.x1, y: world.sizeY - 1, z: area.z1 });
+      // `restoreBox` bypasses change events, so the store is cleared over the same box by hand.
+      durability.clearBox({ x: area.x0, y: 0, z: area.z0 }, { x: area.x1, y: world.sizeY - 1, z: area.z1 });
       props.resetIn(area.x0, area.z0, area.x1, area.z1);
     }
     prefabs.resync();
@@ -273,6 +297,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     manifest,
     realm,
     props,
+    durability,
+    chip,
 
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
@@ -390,3 +416,5 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 }
 
 const tmpGrey = new THREE.Color(0x9a9186);
+/** The pale jade of a ward turning a blow. */
+const WARD_RIPPLE = 0xd6f2e4;
