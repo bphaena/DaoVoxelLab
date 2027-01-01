@@ -15,7 +15,7 @@ import {
   type GuardianBand, type GuardianPattern, type Sense,
 } from '../src/npc/monsters/brains';
 import {
-  BLINK, DUELIST, FOES, FOE_STRAFE, FoeBrain, RUNE, blinkSpots, dueRunes, inRune, placeRune, runeFrac,
+  BLINK, DUELIST, FOES, FOE_STRAFE, FoeBrain, RUNE, blinkSpots, dueRunes, inRune, placeRune, runeFrac, runeSpot,
   type FoeSense, type RuneHazard,
 } from '../src/npc/realm/roadFoeMath';
 import { BOUT, boutVerdict } from '../src/npc/society/duelMath';
@@ -530,6 +530,27 @@ describe('cultists: Ground Rune', () => {
     expect(dueRunes(live, 1.2).map((r) => r.x)).toEqual([0]);
     expect(placeRune(live, 14, 0, 0, 1.2)).not.toBeNull();
     expect(live).toHaveLength(3);
+  });
+
+  it('a second rune is not stacked on the first: it goes beside it, left and right by turns', () => {
+    const live: RuneHazard[] = [];
+    // The caster stands 12 units north (-Z) of a player who does not move.
+    const mark = (x: number, z: number, now: number) => {
+      const at = runeSpot(live, x, z, 0, -12);
+      return placeRune(live, at.x, 0, at.z, now)!;
+    };
+    const a = mark(0, 0, 0), b = mark(0, 0, 0.45), c = mark(0, 0, 0.9);
+    expect([a.x, a.z]).toEqual([0, 0]);
+    expect(b.z).toBeCloseTo(0, 6);
+    expect(c.z).toBeCloseTo(0, 6);
+    expect(Math.abs(b.x)).toBeCloseTo(RUNE.radius * RUNE.beside, 6);
+    expect(c.x).toBeCloseTo(-b.x, 6);
+    // Standing still costs one rune, not three.
+    expect([a, b, c].filter((r) => inRune(r, 0, 0, 0))).toHaveLength(1);
+    // A target that has walked on is marked where it stands now.
+    const moved = runeSpot(live, 2, 2, 0, -12);
+    expect([moved.x, moved.z]).toEqual([2, 2]);
+    expect(runeSpot([], 5, 5, 0, 0)).toEqual({ x: 5, z: 5 });
   });
 
   const sense = (over: Partial<FoeSense> = {}): FoeSense => ({ dt: DT, hasTarget: true, dist: 12, dy: 0, visible: true, ...over });

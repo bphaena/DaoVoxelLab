@@ -21,6 +21,7 @@ import { NpcBody } from './NpcBody';
 import { nearestStandable, type Cell } from './Pathfinder';
 import { BLOCK_ARC_COS, CRAFT } from './fightCraft';
 import { showOutcome } from './foeFx';
+import { GroundMarks } from './GroundMarks';
 import { GUARD, GuardBrain, type GuardSense } from './GuardBrain';
 import { strafeCell } from './guardPursuit';
 import type { VillageRuntime } from './VillageRuntime';
@@ -84,6 +85,9 @@ export class DojoMaster implements CombatTarget {
   private facing = false;
   private readonly pose: AvatarPose = { x: 0, y: 0, z: 0, yaw: 0, walkSpeed: 0, onGround: true };
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: true, airborne: false, onGround: true };
+  /** The crimson ring of his overhead, held on the ground for the whole wind-up. */
+  private readonly marks: GroundMarks;
+  private heavyMark = 0;
   private readonly v1 = new THREE.Vector3();
   private readonly v2 = new THREE.Vector3();
   private readonly v3 = new THREE.Vector3();
@@ -97,7 +101,8 @@ export class DojoMaster implements CombatTarget {
     this.body.placeAt(this.spot);
     this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', tool: 'staff' });
     ctx.scene.add(this.avatar.root);
-    this.plate = new NamePlate('MASTER SHEN', '#ffb24a');
+    this.marks = new GroundMarks(ctx.scene, 1);
+    this.plate = new NamePlate('STRAIN', '#ffb24a');
     this.plate.sprite.visible = false;
     ctx.scene.add(this.plate.sprite);
     ctx.combat.registerTarget(this);
@@ -231,6 +236,8 @@ export class DojoMaster implements CombatTarget {
     this.sparring = false;
     this.facing = false;
     this.stance.reset();
+    this.marks.clear();
+    this.heavyMark = 0;
     this.plate.sprite.visible = false;
     this.avatar.setCombat('none');
     this.body.speedScale = 1;
@@ -337,8 +344,16 @@ export class DojoMaster implements CombatTarget {
     this.stance.facing = body.yaw;
     if (it.telegraph !== 'none' && !this.wasTelegraph) {
       const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
-      if (it.telegraph === 'heavy') telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
-      else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+      if (it.telegraph === 'heavy') {
+        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
+        this.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
+      } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+    }
+    // The crimson ring stays under him for the whole wind-up.
+    if (it.telegraph === 'heavy') this.marks.place(this.heavyMark, p.x, p.y, p.z);
+    else if (this.heavyMark && !it.heavy) {
+      this.marks.cancel(this.heavyMark);
+      this.heavyMark = 0;
     }
     this.wasTelegraph = it.telegraph !== 'none';
     this.avatar.setCombat(it.block ? 'block' : it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
@@ -424,6 +439,7 @@ export class DojoMaster implements CombatTarget {
     pose.onGround = body.onGround;
     this.avatar.setAction(body.moving && body.walkSpeed > 0.25 ? 'walk' : 'idle');
     this.avatar.update(dt, pose, ctx.camera, dist);
+    this.marks.update(dt);
     if (this.sparring) {
       this.plate.sprite.position.set(rp.x, rp.y + 2.45, rp.z);
       this.plate.view(dist);

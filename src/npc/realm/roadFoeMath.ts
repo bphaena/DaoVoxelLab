@@ -603,7 +603,12 @@ const BACKOFF_MAX = 2.5;
  * The Ground Rune (heavy): a crimson circle marked under the target that detonates `fuse` seconds
  * later. Unblockable; walk out of it. It carves nothing (`crater` 0). At most `max` burn at once.
  */
-export const RUNE = { radius: 2.6, fuse: 1.1, damage: 14, lift: 6, max: 3, gap: 0.45, crater: 0, reach: 2.2 } as const;
+export const RUNE = {
+  radius: 2.6, fuse: 1.1, damage: 14, lift: 6, max: 3, gap: 0.45, crater: 0, reach: 2.2,
+  /** A rune is not marked on top of one that burns already (centres nearer than this share of the radius): it goes beside it. */
+  stack: 0.5,
+  beside: 1.25,
+} as const;
 
 /** One burning rune: centre, radius, when it was marked (`t0`, seconds) and how long it burns. */
 export interface RuneHazard {
@@ -622,6 +627,30 @@ export function placeRune(live: RuneHazard[], x: number, y: number, z: number, n
   const r: RuneHazard = { x, z, r: RUNE.radius, t0: now, fuse: RUNE.fuse, y };
   live.push(r);
   return r;
+}
+
+/**
+ * Where the next rune is marked: at the target's feet (x, z), unless a rune already burns there
+ * (a target that has not moved). Then it goes beside that one, across the line from the caster
+ * at (fromX, fromZ), to one side and the other by turns: someone who stands still is caught
+ * once, not three times, and the way out of the first circle is not always the same.
+ */
+export function runeSpot(live: readonly RuneHazard[], x: number, z: number, fromX: number, fromZ: number, out: { x: number; z: number } = { x: 0, z: 0 }): { x: number; z: number } {
+  out.x = x;
+  out.z = z;
+  let under: RuneHazard | null = null;
+  for (let i = 0; i < live.length && !under; i++) {
+    if (Math.hypot(live[i].x - x, live[i].z - z) < live[i].r * RUNE.stack) under = live[i];
+  }
+  if (!under) return out;
+  let dx = x - fromX, dz = z - fromZ;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-3) (dx = 1), (dz = 0);
+  else (dx /= len), (dz /= len);
+  const side = live.length % 2 === 1 ? 1 : -1;
+  out.x = under.x - dz * side * under.r * RUNE.beside;
+  out.z = under.z + dx * side * under.r * RUNE.beside;
+  return out;
 }
 
 /** How far the fuse has burned, 0..1. */

@@ -18,10 +18,11 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../types';
 import { leadTarget } from '../combat/combatMath';
-import { TELL_HEAVY, makeGlowSprite, telegraph } from '../combat/gfx';
+import { NamePlate, TELL_HEAVY, makeGlowSprite, telegraph } from '../combat/gfx';
 import { IMPACT, Stance, hitOf } from '../combat/impact';
 import { BLOCK_ARC_COS, CRAFT } from './fightCraft';
 import { showOutcome, showParried } from './foeFx';
+import { GroundMarks } from './GroundMarks';
 import { GUARD, GuardBrain, type GuardMode, type GuardSense } from './GuardBrain';
 import { chaseStep, createPursuit, type PursuitState } from './guardPursuit';
 import type { Actor, VillageRuntime } from './VillageRuntime';
@@ -43,6 +44,8 @@ class VillagerTarget implements CombatTarget {
   bout: DuelView | null = null;
   /** After the player right now (a guard in a fight with them). */
   hostile = false;
+  /** Health and Strain over the name plate while the fight lasts (made the first time it is needed). */
+  bars: NamePlate | null = null;
 
   constructor(private readonly owner: Guards, readonly actor: Actor) {}
 
@@ -96,6 +99,8 @@ interface GuardRig {
   pursuit: PursuitState;
   wasTelegraph: boolean;
   fighting: boolean;
+  /** The crimson ring of his overhead, on the ground for the whole wind-up. */
+  heavyMark: number;
 }
 
 export class Guards {
@@ -113,6 +118,7 @@ export class Guards {
    */
   parley = false;
   private holdTimer = 0;
+  private readonly marks: GroundMarks;
   private readonly sense: GuardSense = { dt: 0, mode: 'calm', dist: 0, dy: 0, visible: false, airborne: false, onGround: true };
   private readonly v1 = new THREE.Vector3();
   private readonly v2 = new THREE.Vector3();
@@ -125,12 +131,22 @@ export class Guards {
     private readonly monsters: Monsters | null,
     private readonly avatars: () => VillagerAvatar[],
   ) {
+    this.marks = new GroundMarks(ctx.scene, 5);
     this.rebuild();
   }
 
   /** The town lost its bodies: nothing of it stays registered or in the scene. */
   clear(): void {
-    for (const t of this.targets) this.ctx.combat.unregisterTarget(t);
+    for (const t of this.targets) {
+      this.ctx.combat.unregisterTarget(t);
+      if (t.bars) {
+        this.ctx.scene.remove(t.bars.sprite);
+        t.bars.sprite.material.map?.dispose();
+        t.bars.sprite.material.dispose();
+        t.bars = null;
+      }
+    }
+    this.marks.clear();
     for (const r of this.rigs) {
       this.ctx.scene.remove(r.glow);
       r.glow.material.dispose();
@@ -153,7 +169,7 @@ export class Guards {
         glow.visible = false;
         this.ctx.scene.add(glow);
         t.stance = new Stance(GUARD.maxStrain, CRAFT.blockFrac, BLOCK_ARC_COS);
-        this.rigs.push({ actor, target: t, brain: new GuardBrain(actor.vid), stance: t.stance, glow, pursuit: createPursuit(), wasTelegraph: false, fighting: false });
+        this.rigs.push({ actor, target: t, brain: new GuardBrain(actor.vid), stance: t.stance, glow, pursuit: createPursuit(), wasTelegraph: false, fighting: false, heavyMark: 0 });
       }
     }
   }
@@ -172,6 +188,19 @@ export class Guards {
       t.bout = bout;
       t.hostile = bout !== null;
     }
+  }
+
+  /** The crimson ring of a bout's overhead, on the ground for the wind-up. Returns its id for `moveRing` / `dropRing`. */
+  heavyRing(x: number, y: number, z: number, radius: number, seconds: number): number {
+    return this.marks.add({ x, y, z, radius, seconds, color: TELL_HEAVY, mode: 'grow' });
+  }
+
+  moveRing(id: number, x: number, y: number, z: number): void {
+    this.marks.place(id, x, y, z);
+  }
+
+  dropRing(id: number): void {
+    this.marks.cancel(id);
   }
 
   /** A slash / skill / blast landed on a villager. */
@@ -258,6 +287,7 @@ export class Guards {
           body.agile = false;
           avatar?.setCombat('none');
           rig.glow.visible = false;
+          this.marks.cancel(rig.heavyMark);
         }
         continue;
       }
@@ -271,6 +301,7 @@ export class Guards {
         body.setGoal(null);
         rig.wasTelegraph = false;
         rig.glow.visible = false;
+        this.marks.cancel(rig.heavyMark);
         avatar?.setCombat('ready');
         continue;
       }
@@ -320,8 +351,16 @@ export class Guards {
       const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
       if (it.telegraph !== 'none' && !rig.wasTelegraph) {
         // White-gold at the weapon for what can be parried; crimson on the ground for the heavy.
-        if (it.telegraph === 'heavy') telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
-        else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+        if (it.telegraph === 'heavy') {
+          telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
+          rig.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
+        } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+      }
+      // The ring stays under him while the spear is up, and goes if the blow is knocked out of him.
+      if (it.telegraph === 'heavy') this.marks.place(rig.heavyMark, p.x, p.y, p.z);
+      else if (rig.heavyMark && !it.heavy) {
+        this.marks.cancel(rig.heavyMark);
+        rig.heavyMark = 0;
       }
       rig.wasTelegraph = it.telegraph !== 'none';
       avatar?.setCombat(it.block ? 'block' : it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
@@ -391,5 +430,33 @@ export class Guards {
       this.holdTimer = 1;
       sim.report({ type: 'crimeHold', minutes: 40 });
     }
+    this.marks.update(dt);
+    for (const t of this.targets) this.showBars(t, avatars[t.actor.vid]);
+  }
+
+  /**
+   * Health and Strain over the head of whoever is fighting the player (a guard after them, a
+   * villager in a bout): two thin bars that sit on top of the name plate and its emote bubble.
+   */
+  private showBars(t: VillagerTarget, avatar: VillagerAvatar | undefined): void {
+    const on = !!avatar && (t.bout !== null || t.hostile) && t.alive;
+    if (!on) {
+      if (t.bars) t.bars.sprite.visible = false;
+      return;
+    }
+    if (!t.bars) {
+      t.bars = new NamePlate('', '#e05a4a');
+      this.ctx.scene.add(t.bars.sprite);
+    }
+    const root = avatar.root, rp = root.position;
+    let top = 2.1;
+    for (const c of root.children) {
+      if ((c as THREE.Sprite).isSprite && c.visible) top = Math.max(top, c.position.y + c.scale.y * 0.5);
+    }
+    const bars = t.bars;
+    const max = t.maxStrain ?? 0;
+    bars.set(t.hp / Math.max(1, t.maxHp), max > 0 ? (t.strain ?? 0) / max : -1);
+    bars.sprite.position.set(rp.x, rp.y + top - 0.04, rp.z);
+    bars.view(this.ctx.voxel.viewPosition.distanceTo(bars.sprite.position));
   }
 }

@@ -47,6 +47,8 @@ interface Bout {
   brain: FoeBrain;
   stance: Stance;
   wasTell: boolean;
+  /** The crimson ring of his overhead while it winds up (a ground mark's id, 0 for none). */
+  ring: number;
   strafeFail: boolean;
   repath: number;
   /** The challenger is still on the way over (seconds spent walking). -1 = face to face. */
@@ -80,6 +82,7 @@ export class Duels {
   }
 
   private release(a: Actor): void {
+    if (this.bout && this.bout.actor === a) this.soc.deps.guards.dropRing(this.bout.ring);
     this.soc.deps.guards.duelist(a.vid, null);
     this.soc.runtime.setOverride(a, false);
     a.body.speedScale = 1;
@@ -187,7 +190,7 @@ export class Duels {
       vid, actor: a, hp: BOUT.hp, maxHp: BOUT.hp, t: 0, countdown: 2.5, repath: 0, approach: far ? 0 : -1,
       brain: new FoeBrain(DUELIST, 0, vid),
       stance: new Stance(DUELIST.maxStrain ?? 0, CRAFT.blockFrac, BLOCK_ARC_COS),
-      wasTell: false, strafeFail: false,
+      wasTell: false, strafeFail: false, ring: 0,
     };
     // The bout's own health and Strain show on his plate while it lasts.
     soc.deps.guards.duelist(vid, this.bout);
@@ -329,8 +332,16 @@ export class Duels {
     const chest = this.v2.set(p.x, p.y + 1.2, p.z);
     if (it.telegraph > 0 && !b.wasTell) {
       // White-gold for the strike you may block or parry, crimson for the overhead.
-      if (it.heavyTell) telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
-      else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 0.7, p.y + 1.3, p.z - Math.cos(body.yaw) * 0.7), 'normal');
+      if (it.heavyTell) {
+        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+        b.ring = soc.deps.guards.heavyRing(p.x, p.y, p.z, st.reach + 0.9, CRAFT.heavyTelegraph);
+      } else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 0.7, p.y + 1.3, p.z - Math.cos(body.yaw) * 0.7), 'normal');
+    }
+    // The crimson ring stays under him for the whole wind-up, and goes if the blow is knocked out of him.
+    if (it.telegraph > 0 && it.heavyTell) soc.deps.guards.moveRing(b.ring, p.x, p.y, p.z);
+    else if (b.ring && !it.heavy) {
+      soc.deps.guards.dropRing(b.ring);
+      b.ring = 0;
     }
     b.wasTell = it.telegraph > 0;
     avatar?.setCombat(it.block ? 'block' : it.telegraph > 0 ? (it.heavyTell ? 'heavy' : 'thrust') : 'ready', it.telegraph);

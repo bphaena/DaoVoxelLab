@@ -51,7 +51,7 @@ import type { CaravanPart, CaravanView, CaravanViews } from './CaravanViews';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
 import {
-  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeIntent, type RuneHazard, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
 } from './roadFoeMath';
@@ -249,6 +249,7 @@ export class RoadFoes {
   private readonly blown: RuneHazard[] = [];
   private readonly marks: GroundMarks;
   private readonly spots: { x: number; z: number }[] = [];
+  private readonly spot = { x: 0, z: 0 };
 
   // the alarm
   private readonly bell = new BellSchedule();
@@ -1161,6 +1162,8 @@ export class RoadFoes {
         if (foe.glow) foe.glow.material.color.setHex(it.heavyTell ? TELL_HEAVY : foe.kind === 'elder' ? ELDER_ORB : CULT_ORB);
       } else if (it.heavyTell) {
         telegraph(ctx, this.v1.set(bp.x, bp.y + 0.15, bp.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+        this.marks.cancel(foe.castMark);
+        foe.castMark = this.marks.add({ x: bp.x, y: bp.y, z: bp.z, radius: st.reach + 0.9, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
       } else {
         telegraph(ctx, this.v1.set(bp.x - fx * 0.7, bp.y + st.centreY + 0.25, bp.z - fz * 0.7), 'normal');
         if (foe.kind === 'boar') ctx.voxel.fx.burst({ position: this.v1.set(bp.x, bp.y + 0.2, bp.z), color: 0xb8b0a4, count: 10, speed: 3, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
@@ -1243,7 +1246,12 @@ export class RoadFoes {
   private mark(foe: RoadFoe, t: Vector3): void {
     const ctx = this.ctx;
     foe.sinceStrike = 0;
-    const r = placeRune(this.runes, t.x, t.y, t.z, this.time);
+    if (this.runes.length >= RUNE.max) return;
+    // At the target's feet, or beside a rune that burns there already; on whatever ground is there.
+    const bp = foe.body.position;
+    const at = runeSpot(this.runes, t.x, t.z, bp.x, bp.z, this.spot);
+    const cell = this.ground(at.x, t.y, at.z);
+    const r = placeRune(this.runes, at.x, cell ? cell.y : t.y, at.z, this.time);
     if (!r) return;
     this.marks.add({ x: r.x, y: r.y, z: r.z, radius: r.r, seconds: r.fuse, color: TELL_HEAVY, mode: 'fuse', glyph: true });
     telegraph(ctx, this.v1.set(r.x, r.y + 0.15, r.z), 'heavy', { radius: r.r, duration: r.fuse });
@@ -1432,6 +1440,7 @@ export class RoadFoes {
       }
       if (foe.facing && !body.hopping) this.face(foe, foe.faceX, foe.faceZ);
     }
+    if (foe.castMark && foe.heavyTell && foe.stats.brain !== 'caster') this.marks.place(foe.castMark, body.position.x, body.position.y, body.position.z);
     if (foe.telegraph <= 0 && foe.castMark) {
       // The cast is over, or was broken: its circle goes with it.
       this.marks.cancel(foe.castMark);

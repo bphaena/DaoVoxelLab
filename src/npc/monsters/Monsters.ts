@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../../types';
 import type { ChamberId, MonsterKind, PlaceId, SimEvent } from '../../sim';
-import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph, vertexLitMaterial } from '../../combat/gfx';
+import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
 import { IMPACT, type Outcome } from '../../combat/impact';
 import { bareHit } from '../fightCraft';
 import { GroundMarks } from '../GroundMarks';
@@ -242,7 +242,7 @@ export class Monsters implements RaidHost {
   private readonly boulders: Boulder[] = [];
   private readonly rings: StompRing[] = [];
   private readonly rockGeo = new THREE.BoxGeometry(1.5, 1.3, 1.5);
-  private readonly rockMat = vertexLitMaterial(0.2);
+  private readonly rockMat = new THREE.MeshLambertMaterial({ color: 0x8d8994, emissive: 0x2c2a31 });
   /** The rock held overhead through the boulder wind-up. */
   private readonly held: THREE.Mesh;
 
@@ -254,8 +254,6 @@ export class Monsters implements RaidHost {
     const m = this.cave.mouth;
     this.mouth = nearestStandable(ctx.world, m.x, m.y, m.z + 2, 5) ?? { x: m.x, y: m.y, z: m.z + 2 };
     this.marks = new GroundMarks(ctx.scene, 8);
-    this.rockMat.vertexColors = false;
-    this.rockMat.color.setHex(0x6c6972);
     this.held = new THREE.Mesh(this.rockGeo, this.rockMat);
     this.held.visible = false;
     ctx.scene.add(this.held);
