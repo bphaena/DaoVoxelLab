@@ -421,8 +421,8 @@ const SCENES = {
     try {
       const info = await page.evaluate(`(${scene.toString()})()`);
       await page.waitForTimeout(500);
-      const file = path.join(OUT, `${name}.png`);
-      await page.screenshot({ path: file, type: 'png', timeout: 300000 });
+      const file = path.join(OUT, `${name}.jpg`);
+      await page.screenshot({ path: file, type: "jpeg", quality: 86, timeout: 300000 });
       console.log('saved', path.relative(process.cwd(), file), JSON.stringify(info));
     } catch (e) {
       errors++;
