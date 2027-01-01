@@ -370,6 +370,8 @@ export class Skills {
       for (let dz = -R; dz <= R; dz++)
         if (dx * dx + dz * dz <= R * R && ctx.voxel.chip(fx0 + dx, fy0, fz0 + dz, BLOCK_POWER.slam.power).result === 'broken') removed++;
     ctx.events.emit('explosion', { position: at.clone(), radius: CRATER.slam, removed, source: 'player' });
+    // Loose props in the ring (stools, tables, crates, barrels) are thrown outwards; none breaks.
+    ctx.voxel.loose.slam(at, radius);
     const fx = ctx.voxel.fx;
     this.rollCracks(at, radius);
     this.slamRingRadius = radius;

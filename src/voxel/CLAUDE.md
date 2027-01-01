@@ -10,7 +10,7 @@
 - Generation is deterministic and ends with `world.seal()`. No world size literals: read the
   `WorldSpec` or `world.sizeX/Y/Z`. Every structure registers a uniquely named prefab.
 - `ChunkMesher`, `PrefabRegistry`, `hardness`, `Durability`, `blast`, `cracks/` (except
-  `CrackOverlay.ts`), `props/` (except `renderer.ts`) and `entities/` (except `rig.ts`,
+  `CrackOverlay.ts`), `props/` (except `renderer.ts`, `DynamicProps.ts`) and `entities/` (except `rig.ts`,
   `material.ts`) stay three.js-free and are tested in Node.
 - Cracks are one `InstancedMesh` (`cracks/CrackOverlay.ts`, cap `MAX_CRACK_INSTANCES`) picked from
   the durability buckets near the view; they are never baked into chunk geometry.
@@ -22,3 +22,6 @@
 - Doors (`doors/`, three.js-free except `DoorRenderer.ts`) write no voxel: a door is a `door`-tagged
   prop in the `PropField` plus a `DoorField` state (angle, broken). NPC bodies and the pathfinder
   never test them; a body near one holds it open. Only `explode()` shatters one.
+- Loose props (`props/loose.ts`): a `movable` prop knocked off its spot is `away` in the `PropField`
+  and a body in `LooseProps` (at most 48 awake). `PropField.breakLoose` is called only from there.
+  Away counts as damage to its building, and the save file holds where each one lies.

@@ -1,5 +1,5 @@
 /**
- * Micro-voxel props: the 24-piece catalog, the quarter-scale mesher, placement and shattering.
+ * Micro-voxel props: the 24-piece catalog (plus doors and loose props), the quarter-scale mesher, placement and shattering.
  */
 import { describe, expect, it } from 'vitest';
 import { PROPS, getProp } from '../src/voxel/props/catalog';
@@ -40,11 +40,13 @@ function volume(m: MicroMesh): number {
 }
 
 describe('prop catalog', () => {
-  it('holds exactly the 24 designed props, and the two doors the door field keeps its books with', () => {
+  it('holds exactly the 24 designed props, the two doors the door field keeps its books with, and the four loose props', () => {
     const DOORS = ['swing_door', 'swing_door_tall'];
-    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS].sort());
+    const LOOSE = ['small_table', 'storage_barrel', 'wooden_crate', 'wooden_stool'];
+    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS, ...LOOSE].sort());
     expect(PROPS.filter((p) => p.category === 'door').map((p) => p.id).sort()).toEqual(DOORS);
-    expect(new Set(PROPS.map((p) => p.name)).size).toBe(26);
+    expect(PROPS.filter((p) => p.category === 'loose').map((p) => p.id).sort()).toEqual(LOOSE);
+    expect(new Set(PROPS.map((p) => p.name)).size).toBe(30);
     expect(() => getProp('ikea_shelf')).toThrow(/unknown prop/);
   });
 
@@ -303,7 +305,7 @@ describe('shatterPropsInRadius', () => {
 
 describe('headless purity', () => {
   const RAW = import.meta.glob('../src/voxel/props/**/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-  const files = Object.entries(RAW).filter(([path]) => !/\/props\/(renderer|index)\.ts$/.test(path));
+  const files = Object.entries(RAW).filter(([path]) => !/\/props\/(renderer|index|DynamicProps)\.ts$/.test(path));
 
   it('scans the engine and the whole catalog', () => {
     const names = files.map(([path]) => path.split('/').pop());

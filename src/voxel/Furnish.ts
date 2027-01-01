@@ -12,7 +12,7 @@
  * Heights: the street is feet y 9; inside a building the plank floor is one step up, so indoor
  * props stand at y 10. The dojo yard and the Needs Board are outdoors (y 9).
  */
-import { BAKERY_RECT, BARRACKS_RECT, BUNKHOUSE_RECT, FARMSTEAD_RECT, FORGE_RECT, HALL_RECT, INN_RECT, LODGE_RECT } from '../sim/layouts/emeraldHollow';
+import { BAKERY_RECT, BARN_RECT, BARRACKS_RECT, BUNKHOUSE_RECT, FARMSTEAD_RECT, FORGE_RECT, HALL_RECT, INN_RECT, LODGE_RECT } from '../sim/layouts/emeraldHollow';
 import type { IPrefabRegistry, Vec3i } from '../types';
 import { BlockId as B, WALKABLE } from './blocks';
 import { getProp } from './props/catalog';
@@ -135,6 +135,8 @@ interface Room {
 }
 
 const lantern = (x: number, z: number): Item => ({ prop: 'hanging_paper_lantern', x, z, hang: CEILING });
+/** A stool in the middle of voxel (x, z). */
+const stool = (x: number, z: number): Item => ({ prop: 'wooden_stool', x: x + 0.125, z: z + 0.125 });
 
 // Room corners the furniture is measured from (the wall's own column; the floor starts one in).
 const HALL = HALL_RECT, INN = INN_RECT, BAKERY = BAKERY_RECT, FORGE = FORGE_RECT;
@@ -271,6 +273,32 @@ const ROOMS: Room[] = [
     // Guardian's Hall, east of the dais and outside the arena ring. No prefab: only the hammer mends it.
     place: null, prefab: null, y: 25,
     items: [{ prop: 'spirit_crystal_cluster', x: 229, z: 19, tag: 'spirit_crystal' }],
+  },
+  // Loose props (props/loose.ts). They come last, so the fixed furniture above keeps its ids.
+  {
+    // Stools at the inn's tea tables, a small table with its stool by the west wall, a barrel by the stores.
+    place: 'inn', prefab: 'Drunken Crane Inn', y: IN,
+    items: [
+      stool(INN.x0 + 17, INN.z0 + 2), stool(INN.x0 + 21, INN.z0 + 3),
+      stool(INN.x0 + 17, INN.z0 + 14), stool(INN.x0 + 21, INN.z0 + 13),
+      stool(INN.x0 + 6, INN.z0 + 12), stool(INN.x0 + 10, INN.z0 + 13),
+      { prop: 'small_table', x: INN.x0 + 4, z: INN.z0 + 4 }, stool(INN.x0 + 5, INN.z0 + 4),
+      { prop: 'storage_barrel', x: INN.x0 + 4, z: INN.z0 + 15 },
+    ],
+  },
+  {
+    place: 'teahouse', prefab: 'Plum Blossom Teahouse', y: IN,
+    items: [stool(87, 131), stool(91, 132), stool(87, 137), stool(91, 136)],
+  },
+  {
+    // Stock against the forge's west wall, clear of the anvil and the smelter.
+    place: 'forge', prefab: 'Iron Crane Forge', y: IN,
+    items: [{ prop: 'wooden_crate', x: FORGE.x0 + 1, z: FORGE.z0 + 5 }, { prop: 'storage_barrel', x: FORGE.x0 + 1, z: FORGE.z0 + 6 }],
+  },
+  {
+    // Against the barn's east wall.
+    place: 'barn', prefab: 'Harvest Barn', y: IN,
+    items: [{ prop: 'wooden_crate', x: BARN_RECT.x1 - 1, z: BARN_RECT.z0 + 3 }, { prop: 'storage_barrel', x: BARN_RECT.x1 - 1, z: BARN_RECT.z0 + 4 }],
   },
 ];
 

@@ -61,9 +61,16 @@ export function createCombat(ctx: GameContext): ICombat {
   const DOOR_KICK_HEIGHTS = [0, 0.9] as const;
   // No blow lands through a shut door.
   slash.screen = (from, to) => ctx.voxel.doors.segmentHit(from.x, from.y, from.z, to.x, to.y, to.z) !== null;
+  const KICK_PUNT = { forward: KICK.propForward, up: KICK.propUp };
   slash.onWorldStrike = (from, dir, reach, kind) => {
-    if (kind !== 'kick') return false;
     const doors = ctx.voxel.doors;
+    // Loose props first (stools, tables, crates, barrels): a kick throws them, a weapon's Heavy
+    // throws or breaks them, a light cut counts against a crate. Never through a shut door.
+    doorEnd.copy(from).addScaledVector(dir, reach);
+    const shut = doors.segmentHit(from.x, from.y, from.z, doorEnd.x, doorEnd.y, doorEnd.z);
+    const struck = ctx.voxel.loose.strike(from, dir, shut ? shut.t * reach : reach, kind, kind === 'kick' ? KICK_PUNT : undefined) > 0;
+    if (struck && kind !== 'blade') ctx.player.addShake(0.08);
+    if (kind !== 'kick') return struck;
     // At belt height, or else a step higher: a door often stands one step up from the street.
     let hit: ReturnType<typeof doors.segmentHit> = null;
     for (const up of DOOR_KICK_HEIGHTS) {
@@ -76,10 +83,10 @@ export function createCombat(ctx: GameContext): ICombat {
       hit = h;
       break;
     }
-    if (!hit) return false;
+    if (!hit) return struck;
     const door = doors.doors[hit.id], front = doors.inFront(hit.id, from.x, from.z);
     const result = doors.kick(hit.id, front);
-    if (!result) return false;
+    if (!result) return struck;
     doorEnd.set(hit.x, hit.y, hit.z);
     ctx.voxel.fx.burst({ position: doorEnd, color: 0xb8a890, count: result === 'burst' ? 10 : 4, speed: 2.4, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
     ctx.player.addShake(result === 'burst' ? 0.16 : 0.07);

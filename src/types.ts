@@ -21,6 +21,7 @@ import type { Weight } from './combat/impact';
 import type { Durability } from './voxel/Durability';
 import type { DoorField } from './voxel/doors/field';
 import type { StampLog, VoxelSaveData, WorldFingerprint } from './voxel/VoxelSave';
+import type { LooseProps } from './voxel/props/loose';
 import type { ChipResult } from './voxel/blast';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
@@ -311,6 +312,8 @@ export interface IVoxelSystem {
   importSave(data: VoxelSaveData): void;
   /** Which generated world this is (a save from another is refused). */
   fingerprint(): WorldFingerprint;
+  /** Loose props in motion: the stools, tables, crates and barrels a kick or a blast sends flying. Pure (no three.js). */
+  readonly loose: LooseProps;
   /**
    * One melee blow of `power` (a `BLOCK_POWER` melee entry) on the voxel at integer coordinates.
    * Says what happened so the caller can spark; a block that breaks drops a few debris cubes.

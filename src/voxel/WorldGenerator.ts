@@ -13,7 +13,7 @@ import { SOUTH_ROAD } from '../sim/layout';
 import type { RectXZ } from '../sim/layoutTypes';
 import { defaultWorldSpec } from '../sim/world/spec';
 import type { WorldSpec } from '../sim/world/types';
-import type { IPrefabRegistry, PrefabKind } from '../types';
+import type { IPrefabRegistry, PrefabKind, Vec3i } from '../types';
 import { BlockId as B } from './blocks';
 import { furnish, type FurnishExtra } from './Furnish';
 import type { PropField } from './props/field';
@@ -220,11 +220,12 @@ export function yardFurniture(yard: StampedSite, site: SettlementSite): FurnishE
   const bay = yard.spots['cart bay'];
   const reserved = [site.arrive, site.door, ...Object.values(site.spots)];
   if (!bay) return { reserved, requests: [] };
-  const at = [];
+  const at: Vec3i[] = [];
   for (let r = 1; r <= 3; r++)
     for (let dz = -r; dz <= r; dz++)
       for (let dx = -r; dx <= r; dx++) if (Math.max(Math.abs(dx), Math.abs(dz)) === r) at.push({ x: bay.x + dx, y: bay.y, z: bay.z + dz });
-  return { reserved, requests: [{ prop: 'crate_and_barrel_stack', at, place: null, prefab: site.name }] };
+  // The stack stands; the crate and the barrel beside it are loose (props/loose.ts).
+  return { reserved, requests: ['crate_and_barrel_stack', 'wooden_crate', 'storage_barrel'].map((prop) => ({ prop, at, place: null, prefab: site.name })) };
 }
 
 export { ROAD_HALF };

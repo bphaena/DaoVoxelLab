@@ -321,6 +321,8 @@ export function createPlayer(ctx: GameContext): IPlayer {
         before.copy(state.position);
         stepPlayer(state, cmd, ctx.world, ctx.tuning, dt, hooks);
         doorPass();
+        // A loose prop that lies where the body now stands is shoved aside (it has no collision of its own).
+        ctx.voxel?.loose.nudge(state.position.x, state.position.y, state.position.z, state.radius, state.height);
       }
 
       // ease out the stair-step visual offset

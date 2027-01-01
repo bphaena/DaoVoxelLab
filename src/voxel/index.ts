@@ -25,6 +25,8 @@ import { GhostVoxels } from './GhostVoxels';
 import { PrefabRegistry } from './PrefabRegistry';
 import type { FieldProp, PropField } from './props/field';
 import type { ShatterOptions } from './props/shatter';
+import { LooseProps } from './props/loose';
+import { DynamicProps } from './props/DynamicProps';
 import { DoorField } from './doors/field';
 import { BUILTIN_DOORS } from './doors/model';
 import { DoorRenderer } from './doors/DoorRenderer';
@@ -157,6 +159,9 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   chunks.onColumnUnload = (column) => {
     env.lanterns.setColumnLoaded(column, false);
     cracks.invalidate();
+    // A loose prop in flight over a column that loses its mesh lands and sleeps there.
+    const cx = column % world.chunksX;
+    loose.settleColumn(cx, (column - cx) / world.chunksX);
   };
   // Behind the fog curtain's opaque edge a halo adds nothing to the frame.
   chunks.onColumnVeil = (column, veiled) => env.lanterns.setColumnVeiled(column, veiled);
@@ -179,9 +184,18 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const propDebris = new MicroDebrisPool((x, y, z) => world.isSolidAt(x, y, z));
   scene.add(propDebris.mesh);
   // (A door's prop only keeps its books: the leaves are drawn by the door renderer.)
-  const showProps = (): void => propRenderer.setProps(props.props.filter((p) => !p.shattered && p.tag !== 'door'));
+  // (Nor does it draw a loose prop that is away from home: `looseRenderer` has that one.)
+  const showProps = (): void => propRenderer.setProps(props.props.filter((p) => !p.shattered && !p.away && p.tag !== 'door'));
   showProps();
   props.onChange(showProps);
+  // ---- loose props: at home they are furniture like the rest; knocked off it they are bodies.
+  const loose = new LooseProps(world, props);
+  const looseRenderer = new DynamicProps(loose, propRenderer.material);
+  scene.add(looseRenderer.group);
+  loose.onDebris = (pieces) => {
+    propDebris.spawn(pieces);
+    ctx.audio.play('hit', 0.7, 0.8);
+  };
 
   // ---- doors: the field is the truth here too. No voxel and no Barrier cell stands for a door.
   const doorPack = PACK.doors();
@@ -259,6 +273,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     blastAt = position;
     const broken = props.shatterInSphere(position, radius, doorPieces);
     if (broken.debris.length > 0) propDebris.spawn(broken.debris);
+    // The loose props it did not break are thrown.
+    loose.blast(position, radius);
 
     if (removed.length > 0) {
       fx.spawnDebris(removed, position, force);
@@ -321,6 +337,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       durability.clear();
       props.reset();
       doors.reset();
+      loose.forgetCuts();
     } else {
       // Whole chunks are restored, so everything below works on the chunk-aligned box.
       area = {
@@ -332,6 +349,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       durability.clearBox({ x: area.x0, y: 0, z: area.z0 }, { x: area.x1, y: world.sizeY - 1, z: area.z1 });
       props.resetIn(area.x0, area.z0, area.x1, area.z1);
       doors.resetIn(area.x0, area.z0, area.x1, area.z1);
+      loose.forgetCuts();
     }
     prefabs.resync();
     // The pristine world predates every commission, so stand those buildings back up from
@@ -356,7 +374,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     for (const fn of resetListeners) fn(area);
   }
 
-  const saveParts = (): VoxelParts => ({ world, prefabs, durability, props, doors, stamps });
+  const saveParts = (): VoxelParts => ({ world, prefabs, durability, props, doors, stamps, loose });
 
   /**
    * Make the world what a save file says (see `VoxelSave`). Listeners of `resetTown` are not
@@ -397,6 +415,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
     checkSave: (data: unknown) => checkVoxelSave(data, world),
     importSave,
     fingerprint: () => worldFingerprint(saveParts()),
+    loose,
 
     update(dt: number): void {
       // With a village the clock owns day and night (N skips ahead there).
@@ -417,6 +436,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       cracks.update(dt, env.viewPosition);
       propRenderer.update(dt, env.viewPosition);
       propDebris.update(dt);
+      loose.step(dt);
+      looseRenderer.update();
       doors.step(dt);
       doorRenderer.update(dt, env.viewPosition);
     },

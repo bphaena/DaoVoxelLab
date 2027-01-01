@@ -105,7 +105,7 @@ Requires Node 20+.
 | `1`–`5` / scroll | Hotbar (the wheel moves a lock-on instead while one is held). Pressing `1` again while the weapon slot is out draws the next weapon: **Primary → Secondary → Fists** |
 | `LMB` | Use the active slot. On the weapon slot: a tap is one hit of the combo (the last hit is the finisher), **hold and release** (0.35 s) throws the weapon's **Heavy** (8 Qi), and a click in the first 0.3 s of a dash throws its **Dash art** (10 Qi) |
 | `MMB` / `` ` `` | **Lock-on**: holds the camera on the target nearest the crosshair (a foe before a bystander; failing that the nearest within 12). The mouse can still glance up to 25° off it, `A` / `D` circle it, and the **wheel** moves the lock to the next target left or right. Press again to let go; it also lets go when the target falls, gets more than 40 away, stays out of sight for 1.5 s, or you mount the flying sword or open a panel |
-| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip). It also bursts a shut door open from the front and chips Light blocks |
+| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip). It also bursts a shut door open from the front, sends a loose prop flying and chips Light blocks |
 | `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
 | `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
@@ -194,6 +194,22 @@ Every doorway in both towns hangs a two-leaf door. They are shut unless somebody
   half a kick (7 damage) and is thrown back. Doors open inwards, so a kick from the inside only rattles it.
 - A blast that reaches a door **shatters** it into its own planks; one that only comes near throws it open.
   A shattered door is repaired like any furniture, with the Repair Hammer or by the town's builders.
+
+### Loose props
+
+Stools, small tables, crates and barrels are not nailed down. Stools stand at the inn and teahouse tables;
+crates and barrels at the barns, forges, market stalls and caravan yards.
+
+- **Kick** (`X`, or a kicking Dash art) one and it flies: a stool furthest, then a crate, a barrel, a small table.
+- A weapon's **Heavy** breaks a small table or a barrel and throws a stool or a crate. **Three hits** of a weapon
+  break a crate. Fists break none of them.
+- A **blast** that reaches a table, crate or barrel breaks it; a stool breaks only in the inner 70 % of the
+  blast. Whatever it does not break, out to 1.6 times its radius, is thrown outwards.
+- The **Shockwave Slam** throws every loose prop in its ring and breaks none.
+- A thrown prop bounces off walls and floors and lies where it comes to rest; it hurts nobody. Walk into one
+  that lies out of place, or let a villager do it, and it is shoved aside.
+- A prop that is broken or away from its spot counts as damage to its building: the Repair Hammer or the
+  town's builders put it back where it stood.
 
 ### Inventory, Market and Forge
 
@@ -629,7 +645,8 @@ src/
                      Trade Road, the wilds, the caravan yard, Redstone Gorge and the wilderness
                      sites), resource nodes, prefab blueprints +
                      hammer repair, ghost voxels, lighting / sky / fog / lanterns, debris + particles,
-                     props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore)
+                     props/ (micro-voxel furniture: schema, catalog, placement, shatter + restore;
+                     loose props that fly, rest, break and come home)
   player/            movement physics (dash, dash-jump, wall-run, grapple, flying sword), voxel AABB
                      collision with step-up, third-person camera, avatar
   combat/            hotbar, slash, Qi shield + parry gate, rocket, hammer, projectiles, Qi skills,

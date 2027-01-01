@@ -27,6 +27,7 @@ import { RealmPlayer } from './society/RealmPlayer';
 import { Realm, rectDistance, type RealmTown } from './realm/Realm';
 import { CaravanViews } from './realm/CaravanViews';
 import { DoorHands } from './DoorHands';
+import { NPC_HEIGHT, NPC_RADIUS } from './NpcBody';
 import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
 import { GearHost } from './gear/GearHost';
@@ -572,7 +573,11 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       for (let i = 0; i < views.length; i++) {
         const v = views[i];
         if (!v || !v.hydrated) continue;
-        for (const a of v.runtime.actors) doorHands.hold(a.body.position.x, a.body.position.y, a.body.position.z, a.body.moving);
+        for (const a of v.runtime.actors) {
+          doorHands.hold(a.body.position.x, a.body.position.y, a.body.position.z, a.body.moving);
+          // A loose prop lying in a villager's way gets a small shove (bodies and paths know nothing of props).
+          if (a.body.moving) voxel.loose.nudge(a.body.position.x, a.body.position.y, a.body.position.z, NPC_RADIUS, NPC_HEIGHT);
+        }
       }
       doorHands.interact(dt, hud.board.open || shud.mouse);
       realmPlayer.frame(dt);

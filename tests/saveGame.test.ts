@@ -18,6 +18,7 @@ import { Durability } from '../src/voxel/Durability';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { ALL_PREFABS, registerStamp, rotatedDims, stampBlueprint, surfaceOriginY } from '../src/voxel/prefabs';
 import { MEADOWS } from '../src/voxel/Terrain';
+import { LooseProps } from '../src/voxel/props/loose';
 import {
   StampLog, checkVoxelSave, fingerprintMismatch, fromBase64, loadVoxels, saveVoxels, toBase64, worldFingerprint, type VoxelParts, type VoxelSaveData,
 } from '../src/voxel/VoxelSave';
@@ -147,6 +148,7 @@ describe('going back to what generation registered', () => {
 // ------------------------------------------------------------------ one whole session
 
 interface Session {
+  loose: LooseProps;
   world: VoxelWorld;
   prefabs: PrefabRegistry;
   parts: VoxelParts;
@@ -164,9 +166,10 @@ function session(): Session {
     const d = prop.tag === 'door' ? doors.byProp(prop.id) : null;
     if (d) doors.setBroken(d.id, shattered);
   });
-  const parts: VoxelParts = { world: r.world, prefabs: r.prefabs, durability, props: r.m.props, doors, stamps: new StampLog() };
+  const loose = new LooseProps(r.world, r.m.props);
+  const parts: VoxelParts = { world: r.world, prefabs: r.prefabs, durability, props: r.m.props, doors, stamps: new StampLog(), loose };
   const realm = new Realm(r.world, r.prefabs, r.m.settlements, r.m.props, { seed: 1, expansionsPerUpdate: 4000, durability });
-  return { world: r.world, prefabs: r.prefabs, parts, realm, manifest: r.m };
+  return { loose, world: r.world, prefabs: r.prefabs, parts, realm, manifest: r.m };
 }
 
 function run(realm: Realm, minutes: number): void {
@@ -196,6 +199,8 @@ function stateOf(s: Session) {
     world: s.world.hash(),
     durability: s.parts.durability.serialize(),
     shattered: s.parts.props.serialize(),
+    loose: s.loose.serialize(),
+    away: s.parts.props.props.filter((p) => p.away).map((p) => p.id),
     doors: s.parts.doors.serialize(),
     broken: s.parts.doors.doors.filter((d) => d.broken).map((d) => d.id),
     stamps: s.parts.stamps.serialize(),
@@ -208,7 +213,7 @@ function stateOf(s: Session) {
 describe('a session, saved and loaded', () => {
   let A: Session, B: Session;
   let file: SaveFile, text: string;
-  let lotId = -1, doorId = -1, brokenDoor = -1;
+  let lotId = -1, doorId = -1, brokenDoor = -1, kicked = -1, smashed = -1;
   let saved: ReturnType<typeof stateOf>;
 
   beforeAll(() => {
@@ -232,6 +237,15 @@ describe('a session, saved and loaded', () => {
     parts.props.shatter(parts.doors.doors[brokenDoor].prop);
     const table = parts.props.props.find((p) => p.tag !== 'door' && !p.shattered && p.cells.length > 0 && p.x > town.layout.bounds!.x0 && p.x < town.layout.bounds!.x1)!;
     parts.props.shatter(table.id);
+    // A crate kicked across the yard and left where it came to rest, and another kicked and then broken.
+    const crates = parts.props.props.filter((p) => A.loose.isLoose(p.id) && !p.shattered && p.id !== table.id);
+    kicked = crates[0].id;
+    smashed = crates[1].id;
+    expect(A.loose.launch(kicked, 5, 4, 3)).toBe(true);
+    expect(A.loose.launch(smashed, -4, 4, 2)).toBe(true);
+    for (let i = 0; i < 1200 && A.loose.awakeCount > 0; i++) A.loose.step(1 / 60);
+    expect(A.loose.awakeCount).toBe(0);
+    expect(parts.props.breakLoose(smashed)).not.toBeNull();
     // The Chief (the player, here) orders a house on the North Meadow: a staked lot for the builders.
     sim.abdicate(PLAYER);
     const bp = ALL_PREFABS.filter((p) => p.placement !== 'underground' && p.category === 'home').sort((p, q) => p.dims.x * p.dims.z - q.dims.x * q.dims.z)[0];
@@ -263,7 +277,8 @@ describe('a session, saved and loaded', () => {
     expect(file.voxel.chunks.length).toBeGreaterThan(4);
     expect(file.voxel.durability.length).toBeGreaterThan(0);
     expect(file.voxel.stamps.length).toBe(1);
-    expect(file.voxel.props.shattered.length).toBe(2);
+    expect(file.voxel.props.shattered.length).toBe(3);
+    expect(file.voxel.props.loose.length).toBe(1);
     expect(file.voxel.doors.some(([id]) => id === doorId)).toBe(true);
     const sim = A.realm.town(EMERALD)!.runtime.sim;
     expect(sim.state.jobs.some((j) => j.prefabId === lotId && j.mode === 'construct')).toBe(true);
@@ -295,6 +310,13 @@ describe('a session, saved and loaded', () => {
     expect(B.realm.live.length).toBe(0); // bodies come back with the next stream
     expect(B.prefabs.prefabs[lotId].missingVoxels).toBeGreaterThan(0);
     expect(B.parts.doors.doors[brokenDoor].broken).toBe(true);
+    // The kicked crate lies where it came to rest, off its home spot; the broken one is in pieces.
+    const crate = B.parts.props.props[kicked], home = A.parts.props.props[kicked];
+    for (const k of ['x', 'y', 'z'] as const) expect(crate.away!.pos[k]).toBeCloseTo(home.away!.pos[k], 2);
+    expect(Math.hypot(crate.away!.pos.x - crate.x, crate.away!.pos.z - crate.z)).toBeGreaterThan(0.5);
+    expect(file.voxel.props.loose.map((r) => r[0])).toEqual([kicked]);
+    expect(B.parts.props.props[smashed].shattered).toBe(true);
+    expect(file.voxel.props.shattered).toContain(smashed);
     // Saving it again writes the same file.
     const again = composeOf(B);
     expect(again.realm).toEqual(file.realm);
@@ -330,6 +352,12 @@ describe('a session, saved and loaded', () => {
     registerStamp(prefabs, world, stampBlueprint(world, bp, { x: at.x, y, z: at.z }, 0), `${bp.name} II`);
     parts.stamps.record({ blueprint: bp.id, origin: [at.x, y, at.z], rot: 0, name: `${bp.name} II` });
     blast(world, parts.durability, { x: 128, y: 10, z: 150 }, 5, 420);
+    // The crate is kicked on, a third is kicked for the first time, and the broken one is mended.
+    const third = parts.props.props.find((p) => B.loose.isLoose(p.id) && !p.shattered && !p.away)!;
+    B.loose.launch(kicked, -3, 4, -3);
+    B.loose.launch(third.id, 3, 4, 0);
+    for (let i = 0; i < 1200 && B.loose.awakeCount > 0; i++) B.loose.step(1 / 60);
+    parts.props.restore(smashed);
     expect(prefabs.prefabs.length).toBe(prefabs.generated + 2);
     load(B, file);
     expect(prefabs.prefabs.length).toBe(prefabs.generated + 1);

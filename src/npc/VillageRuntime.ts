@@ -269,7 +269,8 @@ export class VillageRuntime {
       this.watch.add(prop.prefabId);
       for (const c of prop.cells) {
         const k = world.index(c.x, c.y, c.z);
-        if (shattered) this.propGaps.add(k);
+        // (A loose prop knocked off its spot leaves the same gap as one in pieces.)
+        if (shattered || prop.away) this.propGaps.add(k);
         else this.propGaps.delete(k);
       }
     });

@@ -24,6 +24,7 @@ import { registerStamp, stampBlueprint } from './prefabs/place';
 import type { Rotation } from './prefabs/schema';
 import type { PropField } from './props/field';
 import type { VoxelWorld } from './VoxelWorld';
+import type { LooseRow } from './props/loose';
 
 /** One building stamped on the sealed world (a commission). */
 export interface StampRecord {
@@ -56,8 +57,7 @@ export class StampLog {
   }
 }
 
-/** A loose prop away from home: `[id, x, y, z, yaw]`. */
-export type LooseRow = number[];
+export type { LooseRow };
 
 /** Loose props that can be saved (`props/loose.ts`); absent in a build without them. */
 export interface LooseStore {

@@ -310,8 +310,10 @@ describe('stat card: every number is the combat table\'s', () => {
   it('the panel text names no stat the game does not have', () => {
     for (const [path, src] of Object.entries(SOURCES)) expect(src, path).not.toMatch(/poise/i);
     expect(SOURCES['../src/ui/Inventory.ts']).toContain(LOOKS_NOTE);
-    // No save buttons here: that is another commit's door.
-    expect(SOURCES['../src/ui/Inventory.ts']).not.toMatch(/Export save|Import save/);
+    // The save buttons send commands like every other control; the panel does no file work itself.
+    expect(SOURCES['../src/ui/Inventory.ts']).toMatch(/type: 'exportSave'/);
+    expect(SOURCES['../src/ui/Inventory.ts']).toMatch(/type: 'importSave'/);
+    expect(SOURCES['../src/ui/Inventory.ts']).not.toMatch(/saveIO|Blob|FileReader|localStorage/);
   });
 });
 

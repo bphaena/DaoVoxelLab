@@ -14,6 +14,12 @@
  * fortress-stone footing with a marker stele behind it: 146 voxels at x 183..207, y 8..16,
  * z 146..147, and nothing else; four more prefabs, 140 -> 144).
  * Before the yard: 994952505 / 1510529681 / 3985222958.
+ *
+ * Re-recorded for loose props (GOLDEN_WORLD and GOLDEN_EMERALD_CORE only): the small table and
+ * the barrel in the inn, and the crate and barrel in the forge and in the barn, each lay one
+ * Barrier voxel where they stand (six voxels at y 10: 76,102 / 76,113 / 159,172 / 159,173 /
+ * 120,170 / 120,171). With those six voxels cleared the hashes are the ones before. The stools
+ * lay none, and the pre-nodes hash is untouched. Before: 2235203363 / 3269772735.
  */
 import { describe, expect, it } from 'vitest';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
@@ -23,9 +29,9 @@ import { buildRealm } from './helpers/realmWorld';
 import { hashBox, hashBytes, hashWorld } from './helpers/worldHash';
 
 /** FNV-1a of every voxel of the 256 x 64 x 256 region, in y, z, x order. */
-const GOLDEN_WORLD = 2235203363;
+const GOLDEN_WORLD = 1889062483;
 /** The Emerald Hollow core: the box x 0..236, y 0..63, z 0..240. */
-const GOLDEN_EMERALD_CORE = 3269772735;
+const GOLDEN_EMERALD_CORE = 909318783;
 /** The same box before resource nodes (ore, crystal, crops) and furniture were written. */
 const GOLDEN_EMERALD_CORE_PRE_NODES = 2245048744;
 

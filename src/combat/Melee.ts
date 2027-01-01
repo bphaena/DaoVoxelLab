@@ -99,8 +99,11 @@ export class Melee {
   /** The camera follows a soft-aimed art part of the way for `time` seconds, then lets go. */
   onAssist: ((target: CombatTarget, time: number) => void) | null = null;
   onAssistEnd: (() => void) | null = null;
-  /** What a kick or a blade does to the world beyond voxels (doors, loose props). Returns true if it struck something. */
-  onWorldStrike: ((from: THREE.Vector3, dir: THREE.Vector3, reach: number, kind: 'kick' | 'blade', power: number) => boolean) | null = null;
+  /**
+   * What a kick or a weapon does to the world beyond voxels (doors, loose props): `'blade'` is one
+   * light hit of a weapon, `'heavy'` its Heavy. Returns true if it struck something.
+   */
+  onWorldStrike: ((from: THREE.Vector3, dir: THREE.Vector3, reach: number, kind: 'kick' | 'blade' | 'heavy', power: number) => boolean) | null = null;
   /** Something that is not a voxel stands between the two points and stops a blow (a shut door). */
   screen: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
   /** While > 0 the live arc keeps cutting projectiles that fly into it. */
@@ -314,7 +317,9 @@ export class Melee {
       this.cutRange = st.reach;
       this.cutCos = cosHalf(st.cone);
     }
-    this.strikeWall(big, big ? Math.PI / 2 - 0.2 : side * 0.62, st.reach * 0.75, fists ? 'fist' : pokes ? 'point' : 'edge', st.blockPower);
+    // A weapon's cut lands on a loose prop before it lands on the wall behind it.
+    const world = !fists && (this.onWorldStrike?.(this.chest, this.dir, st.reach * 0.75, 'blade', st.blockPower) ?? false);
+    if (!world) this.strikeWall(big, big ? Math.PI / 2 - 0.2 : side * 0.62, st.reach * 0.75, fists ? 'fist' : pokes ? 'point' : 'edge', st.blockPower);
     void hits;
 
     if (finisher && f.wave) this.launchWave(st);
@@ -564,7 +569,9 @@ export class Melee {
     const hits = this.strike(o, st.cls !== 'unarmed' && !ring);
     ctx.player.addShake(IMPACT.shake[art.weight] * 0.8);
     if (!ring) {
-      const world = art.swing === 'kick' ? (this.onWorldStrike?.(this.chest, this.dir, art.reach, 'kick', o.blockPower) ?? false) : false;
+      // A kicking art is a kick; a weapon's Heavy is a Heavy and its Dash art one more cut.
+      const blow = art.swing === 'kick' ? 'kick' : st.cls === 'unarmed' ? null : p.kind === 'heavy' ? 'heavy' : 'blade';
+      const world = blow ? (this.onWorldStrike?.(this.chest, this.dir, art.reach, blow, o.blockPower) ?? false) : false;
       if (!hits && !world) this.strikeWall(true, Math.PI / 2 - 0.2, art.reach * 0.8, st.cls === 'unarmed' || art.swing === 'kick' ? 'fist' : 'edge', o.blockPower, art.swing === 'kick');
     }
   }
