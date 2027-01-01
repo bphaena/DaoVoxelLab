@@ -116,7 +116,7 @@ export class SettlementView {
     this.dojo?.setPresent(false);
     this.society = new Society({
       ctx, runtime, vhud: hud, hud: deps.society, avatars: this.avatarsRef, jobs: this.jobs, guards: this.guards,
-      forge: { temperLabel: () => this.temperLabel(), temper: () => this.doTemper(), donate: () => this.doDonate() },
+      forge: { donate: () => this.doDonate() },
       bridge: () => this.bridge,
     });
     this.society.active = false;
@@ -372,7 +372,10 @@ export class SettlementView {
 
   // ------------------------------------------------------------------ the forge desk
 
-  /** The forge desk: T tempers the sword with the town's own iron, Y donates the pouch. */
+  /**
+   * The forge desk: T opens the smith's book (commission, reforge, the shelf: the gear host's
+   * panel), Y donates the pouch while the smith is at work.
+   */
   private forgeDesk(): void {
     const { ctx, hud } = this, sim = this.runtime.sim, S = sim.state, P = S.player;
     const f = this.manifest.places.forge?.arrive;
@@ -382,40 +385,13 @@ export class SettlementView {
     if (!smith) return;
     const working = smith.koMinutes === 0 && phaseOf(sim.config, smith.shift, S.minute) === 'work';
     if (!working) {
-      hud.prompt = { key: '·', text: 'The forge is cold', detail: `${smith.name} tempers blades during working hours` };
-      return;
+      hud.prompt = { key: 'T', text: 'The forge is cold: see the shelf', detail: `${smith.name} makes and reforges weapons during working hours` };
+    } else {
+      const pouch = P.loot.ore + P.loot.shards > 0 ? `[Y] Donate ${P.loot.ore} ore + ${P.loot.shards} shards to ${this.name}` : `${smith.name} is at the anvil`;
+      hud.prompt = { key: 'T', text: 'Commission or reforge a weapon', detail: pouch };
+      if (ctx.input.pressed('KeyY')) this.doDonate();
     }
-    const q = sim.temperQuote();
-    const pouch = P.loot.ore + P.loot.shards > 0 ? `[Y] Donate ${P.loot.ore} ore + ${P.loot.shards} shards to ${this.name}` : 'Bring ore and spirit shards from the cave';
-    if (q.tier === 0) hud.prompt = { key: 'Y', text: 'Your sword is fully tempered', detail: pouch };
-    else {
-      hud.prompt = {
-        key: 'T', text: `Temper sword → Tier ${q.tier}  (×${q.mult} damage)`,
-        detail: `${q.ok ? `Costs ${this.temperCost(q)}` : `Costs ${this.temperCost(q)} — ${q.reason}`} · ${pouch}`,
-      };
-    }
-    if (ctx.input.pressed('KeyT') && q.tier > 0) this.doTemper();
-    if (ctx.input.pressed('KeyY')) this.doDonate();
-  }
-
-  private temperCost(q: { shards: number; iron: number; cores: number }): string {
-    return `${q.shards} shards + ${q.iron} of the town's iron${q.cores ? ` + ${q.cores} Guardian Core` : ''}`;
-  }
-
-  private doTemper(): string {
-    const ctx = this.ctx, sim = this.runtime.sim, p = ctx.player.state.position;
-    const r = sim.playerTemper();
-    this.runtime.pump();
-    if (r.ok) {
-      ctx.hud?.toast(`SWORD TEMPERED · TIER ${r.tier} · ×${r.mult} DAMAGE`, '#ffd36b');
-      ctx.audio.play('repairComplete', 0.9, 0.9);
-      ctx.audio.play('hit', 0.7, 1.6);
-      ctx.voxel.fx.flash(v3.set(p.x, p.y + 1.2, p.z), 0xffa24a, 3, 0.4);
-      ctx.voxel.fx.burst({ position: v3, color: 0xffa24a, count: 24, speed: 5, life: 0.6, size: 0.1, gravity: 0.6, glow: true });
-      return `The blade comes off the anvil: Tier ${r.tier}, ×${r.mult} damage.`;
-    }
-    ctx.hud?.toast(`CANNOT TEMPER — ${r.reason}`, '#ff9d88');
-    return `Cannot temper: ${r.reason}.`;
+    if (ctx.input.pressed('KeyT')) this.forgeBook?.();
   }
 
   private doDonate(): string {
@@ -431,15 +407,10 @@ export class SettlementView {
     return 'Your pouch is empty.';
   }
 
-  private temperLabel(): { label: string; detail: string; enabled: boolean } {
-    const q = this.runtime.sim.temperQuote();
-    if (q.tier === 0) return { label: 'Temper sword', detail: 'Your sword is fully tempered', enabled: false };
-    const cost = this.temperCost(q);
-    return { label: `Temper sword → Tier ${q.tier}`, detail: q.ok ? `×${q.mult} damage · costs ${cost}` : `Costs ${cost} — ${q.reason}`, enabled: q.ok };
-  }
-
   /** The counters' prompt pass (Inn, Forge, Market), set by the gear host: after the forge desk, before Talk. */
   counters: (() => void) | null = null;
+  /** `T` at the forge: the gear host opens the smith's book (Commission, Reforge, Shelf). */
+  forgeBook: (() => void) | null = null;
 
   /** Dojo Master and forge prompts, when the job layer has nothing nearer. */
   private mentors(): void {

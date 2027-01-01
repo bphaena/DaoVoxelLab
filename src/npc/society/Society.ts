@@ -35,7 +35,7 @@ export interface SocietyDeps {
   jobs: PlayerJobs;
   guards: Guards;
   /** The forge desk, shared with the T / Y quick keys. Each returns the line to show. */
-  forge: { temperLabel(): { label: string; detail: string; enabled: boolean }; temper(): string; donate(): string };
+  forge: { donate(): string };
   /**
    * Realm mode: this town's bridge, kept by the `WorldBridge` (asked for again after a reroll).
    * Left out, the society makes its own (the standalone village).

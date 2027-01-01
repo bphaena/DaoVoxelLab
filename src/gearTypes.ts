@@ -82,7 +82,7 @@ export interface InventoryHudState {
 // ---------------------------------------------------------------------------- the counters
 
 export type CounterKindId = 'inn' | 'forge' | 'market';
-export type CounterTabId = 'counter' | 'looks';
+export type CounterTabId = 'counter' | 'looks' | 'commission' | 'reforge' | 'shelf';
 
 /** One thing a click at a counter can do, already quoted by the sim. */
 export interface TradeButton {
@@ -137,6 +137,89 @@ export interface LookRow {
   why: string;
 }
 
+// ---------------------------------------------------------------------------- the forge's work
+
+/** One input of a piece of forge work, as the sim quoted it. */
+export interface WorkLineView {
+  good: string;
+  label: string;
+  need: number;
+  /** Handed in by the player: the pouch first, then the pack. */
+  yours: number;
+  /** Supplied by the town (a commission) or by the smith (a reforge's iron). */
+  town: number;
+  /** What the town's part costs at its ask (0: a reforge's iron is the smith's own). */
+  coin: number;
+  /** Only the player can supply it (spirit shards, Guardian Cores). */
+  ownOnly: boolean;
+  /** The player is short of it and nobody else supplies it. */
+  short: boolean;
+}
+
+/** The quote for the selected recipe or piece: every line, the labour, the total and the sim's verdict. */
+export interface WorkCard {
+  kind: 'commission' | 'reforge';
+  /** What the button sends back: the recipe's item key, or the loadout slot. */
+  id: string;
+  title: string;
+  sub: string;
+  lines: WorkLineView[];
+  /** Coin to the smith. */
+  labour: number;
+  /** Everything the player pays. */
+  total: number;
+  ok: boolean;
+  /** The sim's own refusal ('' when it would do the work). */
+  why: string;
+  /** The button's words. */
+  action: string;
+  /** A plain sentence under the total. */
+  note: string;
+}
+
+/** A recipe in the commission grid: its name and what it would cost the player right now. */
+export interface RecipeCell {
+  key: string;
+  name: string;
+  total: number;
+  ok: boolean;
+  why: string;
+  selected: boolean;
+}
+
+/** One weapon class across the materials a forge makes from scratch. */
+export interface RecipeRow {
+  label: string;
+  cells: (RecipeCell | null)[];
+}
+
+/** A melee weapon the player holds, as a candidate for reforging. */
+export interface PieceRow {
+  slot: GearSlotId;
+  /** "Primary", "Bag 3". */
+  where: string;
+  item: ItemView;
+  /** What it becomes ('' when it can take no more). */
+  to: string;
+  labour: number;
+  ok: boolean;
+  why: string;
+  selected: boolean;
+}
+
+/** A piece on the forge's shelf, or one of the player's the forge would buy. */
+export interface ShelfRow {
+  /** Its place on the shelf (buying), or -1. */
+  index: number;
+  /** The loadout slot it is in (selling), or null. */
+  slot: GearSlotId | null;
+  where: string;
+  item: ItemView;
+  price: number;
+  ok: boolean;
+  why: string;
+}
+
 export interface CounterHudState {
   open: boolean;
   serial: number;
@@ -155,6 +238,21 @@ export interface CounterHudState {
   looks: LookRow[];
   /** The most of one good the pack holds. */
   packCap: number;
+  // --- the Forge only
+  /** "Tie Dachui is at the anvil", or why no work can be done now. */
+  smith: string;
+  smithAtWork: boolean;
+  /** The materials a forge makes from scratch, as the grid's column heads. */
+  tiers: string[];
+  recipes: RecipeRow[];
+  launchers: RecipeCell[];
+  /** The player's melee weapons, for the Reforge tab. */
+  pieces: PieceRow[];
+  /** The quote of the selected recipe (Commission) or piece (Reforge); null when nothing is selected. */
+  work: WorkCard | null;
+  /** What is on the shelf, and what of the player's the forge would buy. */
+  shelf: ShelfRow[];
+  sellable: ShelfRow[];
   /** The last thing that happened here ("Bought 5 bread for 15 coin", a refusal). */
   note: string;
   noteTone: 'good' | 'bad' | '';
@@ -178,7 +276,17 @@ export type GearCmd =
   | { type: 'meal' }
   | { type: 'spoils'; qty: number }
   /** Pay a look's one-time fee at the Market. */
-  | { type: 'unlock'; id: string };
+  | { type: 'unlock'; id: string }
+  // --- at the Forge
+  /** Show a recipe's quote / have it made. */
+  | { type: 'recipe'; key: string }
+  | { type: 'commission'; key: string }
+  /** Show a piece's reforge quote / have it reforged one material step. */
+  | { type: 'piece'; slot: GearSlotId }
+  | { type: 'reforge'; slot: GearSlotId }
+  /** Buy a piece off the shelf / sell one of the player's onto it. */
+  | { type: 'shelfBuy'; index: number }
+  | { type: 'sellItem'; slot: GearSlotId };
 
 /** What the host hands the HUD. */
 export interface GearHud {

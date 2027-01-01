@@ -111,7 +111,7 @@ Requires Node 20+.
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
 | `I` | **Inventory** — a mouse panel: your six equipment slots (Primary, Secondary, Qi Launcher, Hat, Back, Robe), the 24-slot weapon bag, and what else you carry (Spoils, Pack, Job satchel, coin). **Drag** a weapon onto a slot or **double-click** it to equip it or put it away; click an item to read its numbers. The world keeps running while it is open, and a blow closes it. `I` or `Esc` closes |
-| `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
+| `T` / `Y` | At a town's forge: open the smith's book to **commission** a weapon, **reforge** one or trade at the **shelf** / while the smith is working, **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
 | `L` | **Ledger** — one **Books** tab per town (stock, coin, trade, wants, repair jobs, and what every villager is doing), **Caravans & Region** (every caravan's cargo, purse and arrival, and the realm's books) and, for the town you are in, **Chronicle & Web**; `←` / `→` switch tabs (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |
 | `[` / `]` | Village time slower / faster (pause, ×1, ×2, ×4, ×8) |
@@ -234,6 +234,52 @@ left, your weapon bag in the middle, what you carry on the right.
 | Jade Sect Robes | Robe | 12 |
 | Magistrate Crimson Coat | Robe | 20 |
 | Royal Gold Brocade | Robe | 20 |
+
+**The Forge** (`T` at a forge, or the tabs of its counter). The smith's book has three pages, and every line on
+them is the forge's own quote: what the work needs, what you hand in, what the town supplies and at what price, the
+smith's labour, the total, and the reason when it cannot be done.
+
+- **Commission**: have a weapon made. What you carry goes in first (ore and spirit shards from your Spoils, then
+  ore, iron and wood from your Pack); the town supplies the rest of the ore, iron and wood from its stock above the
+  reserve, at its **ask**. Spirit shards and Guardian Cores are yours alone to bring: no town stocks them. When the
+  store cannot spare what a piece takes, the quote says how much it can; what you carry yourself is worked all the
+  same. The labour is paid to the smith, and the piece lands in your weapon bag. The smith must be at work.
+
+| Piece | Ore | Iron | Wood | Spirit shards | Guardian Cores | Labour | Worth | Made at |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wood & Bronze Jian | 2 | – | 1 | – | – | 4 | 9 | either forge |
+| Forged Iron Jian | – | 3 | 1 | 6 | – | 8 | 30 | either forge |
+| Wood & Bronze Twin Spirit Daggers | 2 | – | 1 | – | – | 4 | 9 | either forge |
+| Forged Iron Twin Spirit Daggers | – | 3 | 1 | 6 | – | 8 | 30 | either forge |
+| Wood & Bronze Ring-Guard Dao | 3 | – | 1 | – | – | 5 | 12 | either forge |
+| Forged Iron Ring-Guard Dao | – | 4 | 1 | 6 | – | 10 | 37 | either forge |
+| Wood & Bronze Zhanmadao | 5 | – | 2 | – | – | 7 | 19 | either forge |
+| Forged Iron Zhanmadao | – | 7 | 2 | 6 | – | 14 | 57 | either forge |
+| Wood & Bronze Red-Tassel Spear | 1 | – | 3 | – | – | 4 | 9 | either forge |
+| Forged Iron Red-Tassel Spear | – | 2 | 3 | 6 | – | 8 | 27 | either forge |
+| Wood & Bronze Bo Staff | – | – | 4 | – | – | 3 | 7 | either forge |
+| Forged Iron Bo Staff | – | 1 | 4 | 6 | – | 7 | 22 | either forge |
+| Bamboo Fire-Tube | – | 4 | 2 | 8 | – | 12 | 42 | either forge |
+| Bronze Qi Cannon | – | 8 | 2 | 20 | 1 | 24 | 116 | either forge |
+| Dragon-Maw Siege Launcher | – | 14 | 4 | 40 | 3 | 40 | 244 | Great Redstone Forge only |
+
+- **Reforge**: take a melee weapon one material step up, where it lies (in a slot or in the bag). You bring the
+  spirit shards and Guardian Cores, the town's iron goes into it at no charge, and the labour is all the coin it
+  costs. Spirit Steel and Jade & Gold are reached only this way. A launcher cannot be reforged.
+
+| Reforge to | Spirit shards | Town iron | Guardian Cores | Labour |
+| --- | --- | --- | --- | --- |
+| Forged Iron | 6 | 3 | – | 6 |
+| Spirit Steel | 14 | 6 | 1 | 12 |
+| Jade & Gold | 30 | 10 | 2 | 20 |
+
+- **Shelf**: the forge buys any weapon you hold for **half its worth** (rounded down, out of the treasury coin
+  above its floor) and puts it on its shelf, where it sells for its **full worth**. A piece's worth is its inputs
+  (ore 2, iron 5, wood 1, a spirit shard 1, a Guardian Core 30) plus the labour; a Spirit Steel piece is worth its
+  Forged Iron worth plus 86, and a Jade & Gold piece 160 more than that. The shelf trades whether or not the smith
+  is in.
+- `Y` at the forge, while the smith is at work, **donates** the ore and spirit shards in your Spoils to the town
+  for Standing.
 
 ### Training masters (in the Dojo courtyard)
 
@@ -393,8 +439,8 @@ One loop, closed end to end: **act → be seen → be talked about → court →
   a secret behind it is guarded like any other secret, and someone who never learned the cause is not offered the
   chip. What you say is heard by whoever
   is standing there, remembered, believed or doubted, and repeated. Lies can be caught. Village business lives in the
-  same panel: the Elder's **Village jobs** board, the blacksmith's **Temper sword** / **Donate your pouch** (the `T` /
-  `Y` quick keys still work), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /
+  same panel: the Elder's **Village jobs** board, the blacksmith's **Donate your pouch** (the `Y` quick key at the forge
+  still works), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /
   **Press a succession vote**.
 - **The village talks without you.** All 17 villagers live in both the economy and the social engine (same names,
   roles, places, wallets, day phases). They chat, gossip, flatter, borrow, court and feud on their own; near enough to
@@ -462,9 +508,10 @@ Scenes and the perf probe are regenerated by `scripts/society-shots.cjs` (`docs/
   rises — the Slam at once, the Crescent Wave at level 2, the Thunder Palm at level 3. XP comes from sparring, cave
   kills and raid defence. The Feel Tuner's **Unlock All Skills** switch skips the grind for sandbox testing.
 - **Drops and the forge.** Monsters drop voxel pickups — iron ore, spirit shards, the Guardian's Core. Take them to
-  the Iron Crane Forge while Tie Dachui is at work: `T` **tempers** your sword (three tiers, ×1.25 / ×1.5 / ×1.8
-  damage) using your shards and **real iron bars from the village store**, `Y` **donates** your ore and shards to the
-  village for Standing.
+  the Iron Crane Forge while Tie Dachui is at work: `T` opens the smith's book, where your shards, your cores and
+  **real iron bars from the village store** are **reforged** into your weapon (three steps, ×1.25 / ×1.5 / ×1.8
+  damage) or go into a **commission**; `Y` **donates** your ore and shards to the village for Standing. See
+  [Inventory, Market and Forge](#inventory-market-and-forge).
 
 Scenes and the combat perf probe are regenerated by `scripts/combat-shots.cjs` (`docs/screenshots/combat/`). With
 monsters, guards and a live raid in play the whole game step still averages about **0.15 ms** (p95 0.4 ms, worst

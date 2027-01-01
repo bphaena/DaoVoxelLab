@@ -6,6 +6,7 @@
  * when it is open all come from there. This only decides whether the player is standing at one,
  * words the prompt for the venue and the town, and passes the panel's clicks to the model.
  */
+import { Vector3 } from 'three';
 import type { GameContext, VillageHudState } from '../../types';
 import type { CounterKindId, CounterTabId, GearCmd } from '../../gearTypes';
 import { vendorOpen, type Vendor } from '../../sim/world';
@@ -14,8 +15,12 @@ import type { Realm } from '../realm/Realm';
 import { counterPrompt, shutPrompt } from './counterLines';
 import { CounterModel, type CounterOutcome } from './counterModel';
 
+const spark = new Vector3();
+
 /** How near a counter's standing point the player must be for its prompt. */
 export const COUNTER_REACH: Readonly<Record<CounterKindId, number>> = { inn: 3.5, forge: 4.5, market: 4.5 };
+/** How near the forge `T` opens the smith's book (the forge desk's own reach: its `T` / `Y` prompt). */
+export const FORGE_BOOK_REACH = 7.5;
 /** Walking this much further than the reach shuts the panel. */
 const LEAVE_EXTRA = 2.5;
 /** A villager this close, and closer than the counter, keeps `E` for talking. */
@@ -31,8 +36,10 @@ export interface CounterSite {
   };
 }
 
-export const isCounterCmd = (cmd: GearCmd): boolean =>
-  cmd.type === 'leave' || cmd.type === 'tab' || cmd.type === 'buy' || cmd.type === 'sell' || cmd.type === 'meal' || cmd.type === 'spoils' || cmd.type === 'unlock';
+const COUNTER_CMDS: ReadonlySet<GearCmd['type']> = new Set<GearCmd['type']>([
+  'leave', 'tab', 'buy', 'sell', 'meal', 'spoils', 'unlock', 'recipe', 'commission', 'piece', 'reforge', 'shelfBuy', 'sellItem',
+]);
+export const isCounterCmd = (cmd: GearCmd): boolean => COUNTER_CMDS.has(cmd.type);
 
 export class CounterDesk {
   readonly model: CounterModel;
@@ -103,8 +110,17 @@ export class CounterDesk {
       return;
     }
     const own = counterPrompt(town, v.kind, v.name);
-    hud.prompt = prior && prior.key !== '·' ? { ...own, detail: `[${prior.key}] ${prior.text}` } : own;
+    // Another key's prompt (the forge desk's T) rides along, with its own second key if it names one.
+    const also = prior?.detail?.startsWith('[') ? ` · ${prior.detail}` : '';
+    hud.prompt = prior && prior.key !== '·' ? { ...own, detail: `[${prior.key}] ${prior.text}${also}` } : own;
     if (ctx.input.pressed('KeyE')) this.openAt(v, site);
+  }
+
+  /** `T` at the forge: the smith's book, open at the Commission tab. */
+  openForge(site: CounterSite): void {
+    if (this.open || this.panels.any || site.id !== this.realm.here) return;
+    const v = this.realm.world.vendors().find((x) => x.settlement === site.id && x.smith);
+    if (v && this.dist(v) <= FORGE_BOOK_REACH + LEAVE_EXTRA) this.openAt(v, site, 'commission');
   }
 
   openAt(v: Vendor, site: CounterSite, tab: CounterTabId = 'counter'): void {
@@ -150,9 +166,21 @@ export class CounterDesk {
       ctx.audio.play('ui', 0.5, 0.7);
     } else if (out.ok && out.text) {
       ctx.hud?.toast(out.text, out.heal > 0 ? '#9be7a8' : '#ffd36b');
-      ctx.audio.play(out.heal > 0 ? 'repairPop' : 'repairComplete', 0.6, 1.25);
-    } else if (cmd.type === 'tab') ctx.audio.play('slot', 0.5, 1.1);
+      ctx.audio.play(out.heal > 0 ? 'repairPop' : 'repairComplete', 0.6, out.forged ? 0.9 : 1.25);
+      if (out.forged) this.sparks();
+    } else if (cmd.type === 'tab' || cmd.type === 'recipe' || cmd.type === 'piece') ctx.audio.play('slot', 0.5, 1.1);
     return out;
+  }
+
+  /** A piece comes off the anvil: the hammer rings and the sparks fly. */
+  private sparks(): void {
+    const { ctx } = this, p = ctx.player.state.position;
+    ctx.audio.play('hit', 0.7, 1.6);
+    const fx = ctx.voxel?.fx;
+    if (!fx) return;
+    spark.set(p.x, p.y + 1.2, p.z);
+    fx.flash(spark, 0xffa24a, 3, 0.4);
+    fx.burst({ position: spark, color: 0xffa24a, count: 24, speed: 5, life: 0.6, size: 0.1, gravity: 0.6, glow: true });
   }
 
   /** Keys and the walk-away check while the panel is open. */
@@ -171,7 +199,7 @@ export class CounterDesk {
       return;
     }
     const v = model.vendor;
-    if (!v || v.settlement !== realm.here || this.dist(v) > COUNTER_REACH[v.kind] + LEAVE_EXTRA) {
+    if (!v || v.settlement !== realm.here || this.dist(v) > (v.smith ? FORGE_BOOK_REACH : COUNTER_REACH[v.kind]) + LEAVE_EXTRA) {
       this.close();
       return;
     }

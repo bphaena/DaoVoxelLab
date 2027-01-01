@@ -109,6 +109,20 @@ const UI = () => {
     return { at: c.name, town: c.town, hours: c.hours, coin: P.coin, pack: { ...H.world().state.player.pack }, note: c.note, realmCoin: [coin0, H.coin()], ...H.books() };
   };
   H.tradeFail = (coin0) => (coin0 !== H.coin() ? 'coin was made or lost: ' + coin0 + ' -> ' + H.coin() : H.layoutFail('.dv-trade-panel') || H.booksFail());
+  /** Staging: what the cave dropped, through the town's own loot door. */
+  H.loot = (drop) => dbg.realm.hereSim.playerLoot(drop);
+  /** Stand at a town's forge and open the smith's book with T. */
+  H.book = (town = 0, mod = 10 * 60, days = 1) => {
+    H.counter('forge', town, mod, days);
+    const prompt = H.prompt();
+    H.tap('KeyT');
+    return { prompt, opened: H.counterHud().open, tab: H.counterHud().tab };
+  };
+  /** The T prompt at a forge: on its own, or beside the counter's E. */
+  H.bookPrompt = (p, words) => !!p && ((p.key === 'T' && words.test(p.text)) || (p.key === 'E' && words.test(p.detail || '')));
+  H.card = () => { const w = H.counterHud().work; return w && { id: w.id, title: w.title, ok: w.ok, why: w.why, labour: w.labour, total: w.total, lines: w.lines.map((l) => [l.good, l.need, l.yours, l.town, l.coin]) }; };
+  H.minted = (key) => H.world().state.items.minted[key];
+  H.weapons = () => { const L = H.L(); return [L.primary, L.secondary, L.launcher, ...L.bag].filter(Boolean); };
   H.frames = (n = 3) => { for (let i = 0; i < n; i++) __dao.step(1 / 60); __dao.render(); };
   H.q = (sel) => document.querySelector(sel);
   H.qa = (sel) => [...document.querySelectorAll(sel)];
@@ -182,6 +196,51 @@ const wearing = (looks, side = 1) => `(() => {
 })()`;
 
 const MIXED = ['dao:iron', 'spear:wood_bronze', 'greatsword:spirit_steel', 'qi_launcher_t2', 'twin_daggers:jade_gold', 'staff:iron', 'jian:spirit_steel', 'qi_launcher_t3'];
+
+/**
+ * The Dragon-Maw Siege Launcher at the Great Redstone Forge. The Gorge never has fourteen bars to
+ * spare at once, so the iron is the player's own: bought at the forge's counter over two mornings
+ * and carried in the pack. \`make\` commissions it and turns to the Shelf tab to show it in the bag.
+ */
+const siege = (make) => `(() => {
+  const { ctx } = __dao;
+  const bought = [];
+  for (let day = 0; day < 6 && H.pack().iron < 14; day++) {
+    H.counter('forge', 1, 10 * 60, 1);
+    H.pay(Math.max(0, 40 - H.purse().coin));      // staging: a morning's wage, enough for the day's bars
+    H.tap('KeyE');
+    let n = 0;
+    while (H.pack().iron < 14 && n < 14) {
+      const five = 14 - H.pack().iron >= 5 && H.lot('[data-good="iron"] .dv-trade-btn.is-buy:nth-child(2)').ok;
+      if (!five && !H.lot('[data-good="iron"] .dv-trade-btn.is-buy').ok) break;
+      n++;
+    }
+    bought.push(H.pack().iron);
+    H.tap('Escape');
+  }
+  H.pay(Math.max(0, 60 - H.purse().coin));
+  H.loot({ shards: 40, cores: 3 });                    // staging: three Stone Guardians' worth of spoils
+  const coin0 = H.coin(), prompt = H.prompt();
+  H.tap('KeyT');
+  const opened = H.counterHud().open;
+  H.click('[data-recipe="qi_launcher_t3"]');
+  const card = H.card(), made0 = H.minted('qi_launcher_t3'), c0 = H.purse().coin;
+  let made = null, paid = 0, sell = null;
+  if (${make}) {
+    made = H.lot('[data-act="commission"]');
+    paid = c0 - H.purse().coin;
+    H.click('[data-tab="shelf"]');
+    sell = H.counterHud().sellable.find((r) => r.item.key === 'qi_launcher_t3');
+    H.holdToast();
+  }
+  const line = (g) => card && card.lines.find((l) => l[0] === g);
+  return { bought, prompt, opened, at: H.counterHud().name, card, made, paid, sell: sell && [sell.where, sell.price], minted: [made0, H.minted('qi_launcher_t3')], loot: { ...H.purse().loot }, ...H.tradeReport(coin0),
+    fail: H.pack().iron + (${make} ? 14 : 0) < 14 ? 'the Gorge sold fewer than 14 iron in six mornings: ' + bought : !opened || H.counterHud().name !== 'Great Redstone Forge' ? 'T did not open the Great Redstone Forge'
+      : !card || !card.ok ? 'the siege launcher was refused: ' + (card && card.why) : !line('iron') || line('iron')[2] !== 14 || line('shards')[2] !== 40 || line('cores')[2] !== 3 ? 'the quote does not take the iron, shards and cores the player carries'
+      : ${make} && (!made.ok || paid !== card.total || H.minted('qi_launcher_t3') !== made0 + 1 || !H.L().bag.includes('qi_launcher_t3')) ? 'the siege launcher was not made for its quote'
+      : ${make} && (H.purse().loot.shards !== 0 || H.purse().loot.cores !== 0 || H.pack().iron !== 0) ? 'the inputs were not used up'
+      : ${make} && (!sell || sell.price !== 122) ? 'the made launcher is not in the sell list at half its worth' : H.tradeFail(coin0) };
+})()`;
 
 const SCENES = {
   // ---------------------------------------------------------------- inventory
@@ -370,7 +429,121 @@ const SCENES = {
     return { prompt, opened, sim: quote.reason, ...H.books(),
       fail: opened ? 'the shut market opened its counter' : !prompt || prompt.key === 'E' || !/shut/.test(prompt.text) ? 'no closed line at the shut market' : quote.ok ? 'the sim sold at night' : H.booksFail() };
   })()`,
+  // ---------------------------------------------------------------- the forge
+  'c15-forge-commission-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 0, 10 * 60, 1);
+    H.pay(40);
+    H.loot({ ore: 5 });                                   // staging: cave ore on the belt
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyT');
+    const opened = H.counterHud().open, tab = H.counterHud().tab;
+    H.click('[data-recipe="dao:wood_bronze"]');
+    const first = H.card(), made0 = H.minted('dao:wood_bronze'), c0 = H.purse().coin;
+    const made = H.lot('[data-act="commission"]');
+    const paid = c0 - H.purse().coin, next = H.card();   // two ore left on the belt: the town supplies the third
+    const inBag = H.L().bag.includes('dao:wood_bronze');
+    H.holdToast();
+    return { prompt, opened, tab, first, made, paid, next, inBag, minted: [made0, H.minted('dao:wood_bronze')], ...H.tradeReport(coin0),
+      fail: !H.bookPrompt(prompt, /Commission or reforge/) ? 'no T prompt at the forge' : !opened || tab !== 'commission' ? 'T did not open the book at Commission'
+        : !first || !first.ok ? 'the first quote was refused: ' + (first && first.why) : !made.ok || paid !== first.total ? 'the commission was not made for its quote'
+        : H.minted('dao:wood_bronze') !== made0 + 1 || !inBag ? 'no item was minted into the bag'
+        : !next || !next.lines.some((l) => l[2] > 0 && l[3] > 0) ? 'the second quote is not a mix of the player and the town' : H.tradeFail(coin0) };
+  })()`,
+  'c16-forge-reforge-redstone': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 1, 10 * 60, 1);
+    H.give('spear:iron', 'dao:jade_gold');
+    H.pay(20);
+    H.loot({ shards: 8 });
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyT');
+    H.click('[data-tab="reforge"]');
+    const rows = H.counterHud().pieces.map((p) => [p.where, p.item.name, p.to, p.labour, p.ok]);
+    const first = H.card(), c0 = H.purse().coin;
+    const done = H.lot('[data-act="reforge"]');                                   // the Jian in the Primary slot, one step
+    const paid = c0 - H.purse().coin, primary = H.L().primary;
+    H.click('[data-piece="bag:0"]');                                              // the spear wants more shards than are left
+    const refused = H.card();
+    const no = H.lot('[data-act="reforge"]');
+    H.holdToast();
+    return { prompt, rows, first, done, paid, primary, refused, no, holds: H.combatHolds(), ...H.tradeReport(coin0),
+      fail: H.counterHud().name !== 'Great Redstone Forge' ? 'not the Great Redstone Forge' : !first || !first.ok ? 'the first reforge was refused: ' + (first && first.why)
+        : !done.ok || paid !== first.labour || primary !== 'jian:iron' ? 'the Jian was not reforged for its labour' : !H.combatHolds() || ctx.combat.loadout.primary !== 'jian:iron' ? 'combat does not hold the reforged blade'
+        : !refused || refused.ok || !/spirit shards/.test(refused.why) ? 'no reason for the refused reforge' : no.ok || H.L().bag[0] !== 'spear:iron' ? 'a refused reforge changed the piece' : H.tradeFail(coin0) };
+  })()`,
+  'c17-forge-siege-launcher-redstone': siege(false),
+  'c18-forge-siege-launcher-made': siege(true),
+  'c19-forge-siege-launcher-refused-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 0, 10 * 60, 1);
+    H.pay(40);
+    H.loot({ shards: 40, cores: 3 });
+    const coin0 = H.coin();
+    H.tap('KeyT');
+    H.click('[data-recipe="qi_launcher_t3"]');
+    const card = H.card(), made0 = H.minted('qi_launcher_t3');
+    const no = H.lot('[data-act="commission"]');
+    H.holdToast();
+    return { card, no, minted: [made0, H.minted('qi_launcher_t3')], loot: { ...H.purse().loot }, ...H.tradeReport(coin0),
+      fail: H.counterHud().name !== 'Iron Crane Forge' ? 'not the Iron Crane Forge' : !card || card.ok || card.why !== 'Only the Great Redstone Forge can make that' ? 'the Iron Crane Forge did not refuse the siege launcher'
+        : no.ok || H.minted('qi_launcher_t3') !== made0 || H.purse().loot.cores !== 3 ? 'a refused commission took something' : H.tradeFail(coin0) };
+  })()`,
+  'c20-forge-shelf-emerald': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 0, 10 * 60, 1);
+    H.give('greatsword:iron', 'spear:wood_bronze');
+    const coin0 = H.coin(), items0 = H.weapons().length;
+    H.tap('KeyT');
+    H.click('[data-tab="shelf"]');
+    const c0 = H.purse().coin;
+    const sword = H.lot('[data-sell="bag:0"] .dv-trade-btn');                     // the Zhanmadao, for half its worth
+    const spear = H.lot('[data-sell="bag:1"] .dv-trade-btn');
+    const got = H.purse().coin - c0;
+    const dear = H.lot('[data-shelf="0"] .dv-trade-btn');                         // its full worth is more than the forge just paid
+    const back = H.lot('[data-shelf="1"] .dv-trade-btn');                         // the spear comes back off the shelf
+    const shelf = H.world().state.settlements[0].shelf.slice();
+    H.holdToast();
+    return { sword, spear, got, dear, back, shelf, bag: H.L().bag.filter(Boolean), ...H.tradeReport(coin0),
+      fail: !sword.ok || !spear.ok || got !== 28 + 4 ? 'the forge did not pay half the worth of each piece' : dear.ok || !/You need 57 coin/.test(dear.note) ? 'no reason for the refused buy-back'
+        : !back.ok || shelf.join() !== 'greatsword:iron' || !H.L().bag.includes('spear:wood_bronze') ? 'the spear did not come back off the shelf'
+        : H.weapons().length + shelf.length !== items0 ? 'a weapon was made or lost' : H.tradeFail(coin0) };
+  })()`,
+  'c21-forge-cold-at-night': `(() => {
+    const { ctx } = __dao;
+    H.counter('forge', 0, 21 * 60, 1);
+    H.pay(40);
+    const coin0 = H.coin(), prompt = H.prompt();
+    H.tap('KeyT');
+    const opened = H.counterHud().open, c = H.counterHud();
+    H.click('[data-recipe="staff:wood_bronze"]');
+    const card = H.card(), made0 = H.minted('staff:wood_bronze');
+    const no = H.lot('[data-act="commission"]');
+    H.holdToast();
+    return { prompt, opened, smith: c.smith, atWork: c.smithAtWork, card, no, ...H.tradeReport(coin0),
+      fail: !H.bookPrompt(prompt, /The forge is cold/) ? 'no cold-forge line on the T prompt' : !opened ? 'T did not open the book after hours' : c.smithAtWork || !/away from the anvil/.test(c.smith) ? 'the smith is not shown away'
+        : !card || card.ok || card.why !== 'The smith is not at the forge' ? 'the quote was not refused for the absent smith' : no.ok || H.minted('staff:wood_bronze') !== made0 ? 'work was done without the smith' : H.tradeFail(coin0) };
+  })()`,
+  // ---------------------------------------------------------------- the inventory on a large screen
+  'c22-inventory-1920x1080': `(() => {
+    const { ctx } = __dao;
+    H.yard();
+    H.give(...${JSON.stringify(MIXED)});
+    H.own('bamboo_douli', 'sword_scabbard', 'jade_sect_robes');
+    const p = H.purse(); p.loot.ore += 3; p.loot.shards += 14; // spoils on the belt (staging: monster drops)
+    const g = H.gear();
+    g.dispatch({ type: 'open' });
+    g.dispatch({ type: 'use', slot: 'bag:0' });
+    g.dispatch({ type: 'select', slot: 'bag:2' });
+    H.frames();
+    const k = getComputedStyle(H.q('.dv-hud')).getPropertyValue('--dv-k');
+    return { open: g.open, window: [innerWidth, innerHeight], k, holds: H.combatHolds(), ...H.books(),
+      fail: !g.open ? 'the inventory did not open' : innerWidth !== 1920 ? 'not a 1920 window' : !H.combatHolds() ? 'combat does not hold the loadout' : H.layoutFail('.dv-inv-panel') || H.booksFail() };
+  })()`,
 };
+
+/** Scenes shot in a window other than 1280 x 720. */
+const VIEW = { 'c22-inventory-1920x1080': { width: 1920, height: 1080 } };
 
 const main = async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -378,7 +551,7 @@ const main = async () => {
   let errors = 0;
   for (const [name, scene] of Object.entries(SCENES)) {
     if (ONLY && !ONLY.some((o) => name.startsWith(o))) continue;
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
+    const page = await browser.newPage({ viewport: VIEW[name] || { width: 1280, height: 720 }, deviceScaleFactor: 2 });
     page.setDefaultTimeout(600000);
     page.on('console', (m) => { if (m.type() === 'error') { errors++; console.log('[console.error]', m.text()); } });
     page.on('pageerror', (e) => { errors++; console.log('[pageerror]', e.message); });

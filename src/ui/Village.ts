@@ -91,7 +91,7 @@ export class VillagePlate {
     if (this.xpBar.style.width !== w) this.xpBar.style.width = w;
     setText(
       this.gear,
-      `Sword T${g.swordTier} · Ore ${g.ore} · Shards ${g.shards}${g.cores ? ` · Core ${g.cores}` : ''} · Standing ${g.standing}`,
+      `Ore ${g.ore} · Shards ${g.shards}${g.cores ? ` · Core ${g.cores}` : ''} · Standing ${g.standing}`,
     );
     const key = h.settlement + h.wants.map((w) => w.severity + w.text).join('|');
     if (key !== this.wantsKey) {

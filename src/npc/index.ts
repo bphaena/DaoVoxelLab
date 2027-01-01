@@ -7,7 +7,7 @@
  * border), hydrates and dehydrates towns by distance, runs the clock keys, and fills the HUD from
  * the town the player is in: clock, coin, wants, prompts, the job board, the law, the Ledger.
  *
- * Keys: E interact / work · I inventory · T temper / Y donate at a forge · L Ledger (← → tabs) ·
+ * Keys: E interact / work · I inventory · T the smith's book / Y donate at a forge · L Ledger (← → tabs) ·
  *       [ ] sim speed · N skip to dusk / dawn (the whole realm) · G restore the town you are in
  *       (combat owns the key) · Shift+G a new realm
  */
@@ -102,6 +102,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     views[town.id]!.society.realm = realm;
     const view = views[town.id]!;
     view.counters = () => gear.counter.prompt(view, hud);
+    view.forgeBook = () => gear.counter.openForge(view);
   }
   for (const t of realm.towns) if (t) adopt(t);
   realm.onAdopt = adopt;

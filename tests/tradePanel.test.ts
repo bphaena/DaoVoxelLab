@@ -106,7 +106,7 @@ describe('trade panel: every row is the sim\'s vendor table and the sim\'s price
           }
         }
         expect(H.services.map((s) => s.id)).toEqual(kind === 'inn' ? ['meal'] : kind === 'forge' ? ['spoils'] : []);
-        expect(H.tabs.map((t) => t.id)).toEqual(kind === 'market' ? ['counter', 'looks'] : ['counter']);
+        expect(H.tabs.map((t) => t.id)).toEqual(kind === 'market' ? ['counter', 'looks'] : kind === 'forge' ? ['counter', 'commission', 'reforge', 'shelf'] : ['counter']);
         expect(H.looks.map((l) => l.id).sort()).toEqual(kind === 'market' ? [...LOOK_IDS].sort() : []);
         expect(H.packCap).toBe(sim.config.playerCarryCap);
       }

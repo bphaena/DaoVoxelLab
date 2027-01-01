@@ -47,7 +47,7 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['G'], action: 'Restore the town you are in <em>(Shift+G: a new realm)</em>', group: 'system', strip: 'Reset Town' },
   { keys: ['Shift+G'], action: 'A new realm', group: 'system', strip: 'New Realm' },
   { keys: ['I'], action: 'Inventory: weapons, equipment and looks <em>(drag, or double-click)</em>', group: 'system' },
-  { keys: ['T', 'Y'], action: 'At a forge: temper your blade / donate ore and shards', group: 'system', hint: 'Forge: T temper, Y donate' },
+  { keys: ['T', 'Y'], action: 'At a forge: commission, reforge or the shelf / donate ore and shards', group: 'system', hint: 'Forge: T commission / reforge, Y donate' },
 ];
 
 export const controlLabel = (c: Control): string => c.label ?? c.keys.join(' / ');

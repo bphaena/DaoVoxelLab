@@ -8,7 +8,7 @@
  * out. Every number was quoted by the sim; a button the sim would refuse stays clickable and says
  * the sim's own reason (as a tooltip, in the footer and as a toast).
  */
-import type { CounterHudState, GearCmd, GearHud, LookRow, ServiceRow, StockRow, TradeButton } from '../gearTypes';
+import type { CounterHudState, GearCmd, GearHud, ItemView, LookRow, RecipeCell, ServiceRow, ShelfRow, StockRow, TradeButton, WorkCard } from '../gearTypes';
 import { el } from './dom';
 import { bagGrid, carryColumn, stopPanelEvents } from './Inventory';
 
@@ -94,6 +94,154 @@ function lookColumns(parent: HTMLElement, looks: readonly LookRow[], send: (cmd:
   }
 }
 
+// ---------------------------------------------------------------------------- the Forge's work tabs
+
+const coin = (n: number): string => `${n} coin`;
+
+/** A small tier-tinted tile beside a weapon's name. */
+function glyph(parent: HTMLElement, item: ItemView): HTMLElement {
+  return el('i', `dv-forge-glyph is-${item.kind} is-t${item.tier}`, parent, item.glyph);
+}
+
+/** A recipe in the commission grid: its price for the player right now. Click shows its quote. */
+function recipeButton(parent: HTMLElement, c: RecipeCell, send: (cmd: GearCmd) => void): void {
+  const btn = el('button', `dv-forge-cell${c.ok ? '' : ' is-off'}${c.selected ? ' is-sel' : ''}`, parent, coin(c.total));
+  btn.type = 'button';
+  btn.dataset.recipe = c.key;
+  btn.title = c.ok ? `${c.name}: ${coin(c.total)} as you stand` : `${c.name}: ${c.why}`;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    send({ type: 'recipe', key: c.key });
+  });
+}
+
+function commissionList(parent: HTMLElement, c: CounterHudState, send: (cmd: GearCmd) => void): void {
+  el('div', 'dv-ledger-cap', parent, 'MADE TO ORDER');
+  const head = el('div', 'dv-forge-grid is-head', parent);
+  el('span', '', head, 'Weapon');
+  for (const t of c.tiers) el('span', '', head, t);
+  for (const r of c.recipes) {
+    const row = el('div', 'dv-forge-grid', parent);
+    el('b', '', row, r.label);
+    for (const cell of r.cells) {
+      if (cell) recipeButton(row, cell, send);
+      else el('span', '', row);
+    }
+  }
+  el('div', 'dv-ledger-cap', parent, 'QI LAUNCHERS');
+  for (const l of c.launchers) {
+    const row = el('div', 'dv-forge-grid is-launcher', parent);
+    el('b', '', row, l.name);
+    recipeButton(row, l, send);
+  }
+}
+
+function reforgeList(parent: HTMLElement, c: CounterHudState, send: (cmd: GearCmd) => void): void {
+  el('div', 'dv-ledger-cap', parent, 'YOUR BLADES');
+  const list = el('div', 'dv-forge-scroll', parent);
+  if (!c.pieces.length) el('div', 'dv-inv-none', list, 'You hold no blade or staff to reforge.');
+  for (const p of c.pieces) {
+    const row = el('button', `dv-forge-piece${p.selected ? ' is-sel' : ''}${p.ok ? '' : ' is-off'}`, list) as HTMLButtonElement;
+    row.type = 'button';
+    row.dataset.piece = p.slot;
+    row.title = p.ok ? `${coin(p.labour)} of labour` : p.why;
+    glyph(row, p.item);
+    const words = el('span', 'dv-forge-words', row);
+    el('b', '', words, p.item.name);
+    el('span', '', words, p.to ? `${p.where} · to ${p.to}` : `${p.where} · ${p.why}`);
+    el('em', '', row, p.to ? coin(p.labour) : '–');
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      send({ type: 'piece', slot: p.slot });
+    });
+  }
+  el('div', 'dv-inv-note', parent, 'One material step at a time: Wood & Bronze, Forged Iron, Spirit Steel, Jade & Gold. A launcher cannot be reforged.');
+}
+
+/** The quote of the selected recipe or piece: every line, the labour, the total, and the verdict. */
+function workCard(parent: HTMLElement, w: WorkCard | null, none: string, send: (cmd: GearCmd) => void): void {
+  const card = el('div', 'dv-forge-card', parent);
+  if (!w) {
+    el('div', 'dv-inv-none', card, none);
+    return;
+  }
+  card.dataset.work = w.id;
+  el('div', 'dv-forge-title', card, w.title);
+  el('div', 'dv-forge-sub', card, w.sub);
+  const head = el('div', 'dv-forge-line is-head', card);
+  el('span', '', head, 'Input');
+  num(head, 'Needs');
+  num(head, 'Yours');
+  num(head, 'Town\'s');
+  num(head, 'Coin');
+  for (const l of w.lines) {
+    const row = el('div', `dv-forge-line${l.short ? ' is-short' : ''}`, card);
+    row.dataset.input = l.good;
+    el('b', '', row, l.label);
+    num(row, String(l.need));
+    num(row, String(l.yours), l.short ? 'is-bad' : l.yours > 0 ? '' : 'is-zero');
+    num(row, l.ownOnly ? '–' : String(l.town), l.ownOnly || l.town <= 0 ? 'is-zero' : '');
+    num(row, l.coin > 0 ? String(l.coin) : '–', l.coin > 0 ? 'is-ask' : 'is-zero');
+  }
+  const labour = el('div', 'dv-forge-line is-sum', card);
+  labour.dataset.input = 'labour';
+  el('b', '', labour, 'Labour, to the smith');
+  num(labour, String(w.labour), 'is-ask');
+  const total = el('div', 'dv-forge-line is-sum is-total', card);
+  total.dataset.input = 'total';
+  el('b', '', total, 'You pay');
+  num(total, coin(w.total));
+  const foot = el('div', 'dv-forge-foot', card);
+  el('div', `dv-forge-verdict${w.ok ? '' : ' is-bad'}`, foot, w.ok ? w.note : w.why);
+  const btn = el('button', `dv-trade-btn is-buy is-work${w.ok ? '' : ' is-off'}`, foot, w.action);
+  btn.type = 'button';
+  btn.dataset.act = w.kind;
+  btn.title = w.ok ? w.note : w.why;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    send(w.kind === 'commission' ? { type: 'commission', key: w.id } : { type: 'reforge', slot: w.id as WorkCardSlot });
+  });
+}
+
+type WorkCardSlot = Extract<GearCmd, { type: 'reforge' }>['slot'];
+
+function shelfRow(parent: HTMLElement, r: ShelfRow, side: 'buy' | 'sell', send: (cmd: GearCmd) => void): void {
+  const row = el('div', 'dv-forge-shelf', parent);
+  if (side === 'buy') row.dataset.shelf = String(r.index);
+  else row.dataset.sell = r.slot ?? '';
+  glyph(row, r.item);
+  const words = el('span', 'dv-forge-words', row);
+  el('b', '', words, r.item.name);
+  // A refused row says why where it can be read, not only on hover.
+  if (side === 'sell') el('span', r.ok ? '' : 'is-why', words, r.ok ? r.where : `${r.where} · ${r.why}`);
+  else if (!r.ok) el('span', 'is-why', words, r.why);
+  const btn = el('button', `dv-trade-btn is-${side} is-shelf${r.ok ? '' : ' is-off'}`, row, `${side === 'buy' ? 'Buy' : 'Sell'} · ${coin(r.price)}`);
+  btn.type = 'button';
+  btn.title = r.ok ? (side === 'buy' ? `Buy it for ${coin(r.price)}: it goes into your weapon bag` : `Sell it for ${coin(r.price)}: it goes onto the shelf`) : r.why;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (side === 'buy') send({ type: 'shelfBuy', index: r.index });
+    else if (r.slot) send({ type: 'sellItem', slot: r.slot });
+  });
+}
+
+function shelfLists(parent: HTMLElement, c: CounterHudState, send: (cmd: GearCmd) => void): void {
+  const list = el('div', 'dv-forge-scroll is-tall', parent);
+  el('div', 'dv-ledger-cap', list, 'ON THE SHELF');
+  if (!c.shelf.length) el('div', 'dv-inv-none', list, 'The shelf is bare: what is sold to the forge is put here.');
+  for (const r of c.shelf) shelfRow(list, r, 'buy', send);
+  el('div', 'dv-ledger-cap', list, 'YOURS TO SELL');
+  if (!c.sellable.length) el('div', 'dv-inv-none', list, 'You hold no weapon.');
+  for (const r of c.sellable) shelfRow(list, r, 'sell', send);
+  el('div', 'dv-inv-note', parent, 'The forge pays half a piece\'s worth and sells it from the shelf at its full worth.');
+}
+
+const FOOT_NOTE: Readonly<Record<string, string>> = {
+  commission: 'Pick a piece to see what it takes. Every line is the forge\'s own quote.',
+  reforge: 'Pick one of your blades to see what one more step takes.',
+  shelf: 'The shelf trades whether or not the smith is in.',
+};
+
 export class TradePanel {
   private readonly root: HTMLElement;
   private readonly title: HTMLElement;
@@ -154,8 +302,24 @@ export class TradePanel {
       }
     }
 
+    // A long list keeps its place when the rows are redrawn.
+    const scrolled = (this.body.querySelector('.dv-forge-scroll') as HTMLElement | null)?.scrollTop ?? 0;
+    const sameTab = this.root.dataset.tab === c.tab;
+    this.root.dataset.tab = c.tab;
     this.body.textContent = '';
-    if (c.tab === 'looks') {
+    if (c.tab === 'commission' || c.tab === 'reforge') {
+      const left = el('div', 'dv-trade-left', this.body);
+      if (c.tab === 'commission') commissionList(left, c, send);
+      else reforgeList(left, c, send);
+      el('div', `dv-forge-smith${c.smithAtWork ? '' : ' is-away'}`, left, c.smith);
+      workCard(this.body, c.work, c.tab === 'commission' ? 'Pick a piece.' : 'Nothing to reforge.', send);
+    } else if (c.tab === 'shelf') {
+      const left = el('div', 'dv-trade-left', this.body);
+      shelfLists(left, c, send);
+      const mid = el('div', 'dv-inv-mid', this.body);
+      el('div', 'dv-ledger-cap', mid, 'WEAPON BAG');
+      bagGrid(mid, h);
+    } else if (c.tab === 'looks') {
       // Looks are not weapons: the bag makes way for the three racks.
       const wide = el('div', 'dv-trade-wide', this.body);
       lookColumns(wide, c.looks, send);
@@ -172,11 +336,13 @@ export class TradePanel {
       bagGrid(mid, h);
     }
     carryColumn(this.body, h);
+    const list = this.body.querySelector('.dv-forge-scroll') as HTMLElement | null;
+    if (list && sameTab) list.scrollTop = scrolled;
 
     this.foot.textContent = '';
     const says = el('div', 'dv-trade-says', this.foot);
     el('div', 'dv-trade-greeting', says, c.greeting);
-    el('div', `dv-trade-note${c.noteTone ? ` is-${c.noteTone}` : ''}`, says, c.note || 'Every price here is the town\'s own: the ask to buy, the bid when you sell.');
+    el('div', `dv-trade-note${c.noteTone ? ` is-${c.noteTone}` : ''}`, says, c.note || FOOT_NOTE[c.tab] || 'Every price here is the town\'s own: the ask to buy, the bid when you sell.');
     const close = el('button', 'dv-chip is-close', this.foot, 'Leave  ·  E / Esc');
     close.type = 'button';
     close.addEventListener('click', (e) => {

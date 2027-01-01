@@ -87,6 +87,56 @@ export const GEAR_CSS = /* css */ `
 .dv-trade-look{min-height:26px}
 .dv-trade-tag{width:62px;text-align:center;font-size:9.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#e6b8ff}
 .dv-trade-left .dv-ledger-cap:first-child{margin-top:9px}
+.dv-forge-grid{display:grid;grid-template-columns:1fr 106px 106px;align-items:center;gap:0 8px;padding:2px 0;font-size:12px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-forge-grid.is-head{padding:0 0 3px;font-size:8.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);border-bottom-color:var(--line)}
+.dv-forge-grid.is-head span+span{text-align:center}
+.dv-forge-grid.is-launcher{grid-template-columns:1fr 106px}
+.dv-forge-grid b{font-weight:700}
+.dv-forge-cell{font:inherit;height:20px;padding:0;font-size:11px;font-weight:800;line-height:1;color:#17130a;background:var(--gold);border:0;border-radius:3px;cursor:pointer;text-shadow:none}
+.dv-forge-cell:hover{filter:brightness(1.15)}
+.dv-forge-cell.is-off{color:rgba(245,240,228,.55);background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.dv-forge-cell.is-sel{box-shadow:0 0 0 2px #fff}
+.dv-forge-cell.is-off.is-sel{box-shadow:0 0 0 2px rgba(255,255,255,.85)}
+.dv-forge-smith{margin-top:auto;padding-top:7px;font-size:10.5px;line-height:1.35;color:#9be7a8}
+.dv-forge-smith.is-away{color:#ffc9a0}
+.dv-forge-scroll{min-height:0;max-height:212px;overflow-y:auto;padding-right:4px}
+.dv-forge-scroll.is-tall{max-height:262px}
+.dv-forge-scroll.is-tall .dv-ledger-cap:first-child{margin-top:9px}
+.dv-forge-piece{font:inherit;color:inherit;text-align:left;width:100%;display:flex;align-items:center;gap:8px;padding:3px 6px 3px 3px;background:none;border:0;border-bottom:1px solid rgba(255,255,255,.06);cursor:pointer;text-shadow:none}
+.dv-forge-piece:hover{background:rgba(255,255,255,.05)}
+.dv-forge-piece.is-sel{background:rgba(255,211,107,.12);box-shadow:inset 2px 0 0 var(--gold)}
+.dv-forge-piece em{flex:none;font-style:normal;font-size:11px;font-weight:800;color:var(--gold)}
+.dv-forge-piece.is-off em{color:rgba(245,240,228,.5)}
+.dv-forge-shelf{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-forge-words{flex:1;min-width:0;display:flex;flex-direction:column}
+.dv-forge-words b{font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dv-forge-words span{font-size:10px;line-height:1.25;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dv-forge-words span.is-why{color:#ffc9a0}
+.dv-forge-glyph{flex:none;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:800;border-radius:3px;background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.dv-forge-glyph.is-t0{color:#d9a066;box-shadow:inset 0 -2px 0 #a8743c,inset 0 0 0 1px rgba(255,255,255,.16)}
+.dv-forge-glyph.is-t1{color:#cfd6e2;box-shadow:inset 0 -2px 0 #9aa3b2,inset 0 0 0 1px rgba(255,255,255,.16)}
+.dv-forge-glyph.is-t2{color:var(--qi);box-shadow:inset 0 -2px 0 var(--qi),inset 0 0 0 1px rgba(255,255,255,.16)}
+.dv-forge-glyph.is-t3{color:var(--gold);box-shadow:inset 0 -2px 0 var(--gold),inset 0 0 0 1px rgba(255,255,255,.16)}
+.dv-forge-card{width:505px;flex:none;display:flex;flex-direction:column;min-height:300px;padding:9px 0 0}
+.dv-forge-title{font-size:15px;font-weight:800;line-height:1.2}
+.dv-forge-sub{margin:1px 0 7px;font-size:10.5px;line-height:1.35;color:var(--dim)}
+.dv-forge-line{display:grid;grid-template-columns:1fr 64px 64px 64px 64px;align-items:center;gap:0 6px;padding:4px 0;font-size:12px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-forge-line.is-head{padding:0 0 3px;font-size:8.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);border-bottom-color:var(--line)}
+.dv-forge-line.is-head .dv-trade-num{color:var(--dim)}
+.dv-forge-line b{font-weight:700}
+.dv-forge-line.is-short b{color:#ff9d88}
+.dv-forge-line .dv-trade-num.is-bad{color:#ff9d88;font-weight:800}
+.dv-forge-line.is-sum{grid-template-columns:1fr auto}
+.dv-forge-line.is-sum b{font-weight:600;color:var(--dim)}
+.dv-forge-line.is-total{border-bottom:0}
+.dv-forge-line.is-total b{font-weight:800;color:var(--txt)}
+.dv-forge-line.is-total .dv-trade-num{font-size:14px;font-weight:800;color:var(--gold)}
+.dv-forge-foot{margin-top:auto;display:flex;align-items:flex-end;gap:12px;padding-top:6px}
+.dv-forge-verdict{flex:1;min-width:0;font-size:10.5px;line-height:1.35;color:var(--dim)}
+.dv-forge-verdict.is-bad{font-size:12px;font-weight:700;color:#ff9d88}
+.dv-trade-btn.is-shelf{width:104px;white-space:nowrap}
+.dv-trade-btn.is-work{width:auto;height:26px;padding:0 14px;font-size:12px;white-space:nowrap}
+.dv-trade-tabs .dv-chip{white-space:nowrap}
 .dv-trade-says{flex:1;min-width:0;min-height:50px}
 .dv-trade-greeting{font-size:11.5px;line-height:1.35;font-style:italic;color:var(--txt)}
 .dv-trade-note{margin-top:4px;font-size:11.5px;font-weight:700;color:var(--dim)}
