@@ -4,6 +4,7 @@
  * canvas-text label sprite for master name plates.
  */
 import * as THREE from 'three';
+import type { GameContext } from '../types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export const QI_CYAN = 0x6ff2e0;
@@ -15,6 +16,35 @@ export const SKY_AZURE = 0x8fd0ff;
 export const FIREBALL_COLOR = 0xff5416;
 export const SKY_ORB_COLOR = 0x4aa8ff;
 export const WHITE_HOT = 0xfff6e0;
+/**
+ * The telegraph language, one rule for every enemy: a NORMAL attack (parryable) shows a white-gold
+ * glint; a HEAVY attack (the Qi Shield does not stop it) shows CRIMSON. Crimson is never used for
+ * anything that can be parried, and gold belongs to the player's Perfect Parry.
+ */
+export const TELL_NORMAL = 0xfff0c4;
+export const TELL_HEAVY = 0xe81c34;
+/** Shortest wind-up each kind of attack may have (seconds). */
+export const TELL_MIN = { normal: 0.4, heavy: 0.7 } as const;
+
+/**
+ * Announce an attack's wind-up. `at` is the weapon or casting hand for a normal attack, the
+ * attacker's feet for a heavy one; a heavy area attack passes the `radius` of its shape and the
+ * wind-up `duration`, and a crimson ring grows on the ground to exactly that size.
+ */
+export function telegraph(
+  ctx: Pick<GameContext, 'voxel' | 'audio'>,
+  at: THREE.Vector3,
+  kind: 'normal' | 'heavy',
+  opts?: { radius?: number; duration?: number; quiet?: boolean },
+): void {
+  const fx = ctx.voxel.fx;
+  if (kind === 'normal') fx.flash(at, TELL_NORMAL, 0.7, 0.14);
+  else {
+    fx.flash(at, TELL_HEAVY, 1.5, 0.22);
+    fx.shockwave(at, TELL_HEAVY, opts?.radius ?? 2.2, opts?.duration ?? TELL_MIN.heavy);
+  }
+  if (!opts?.quiet) ctx.audio.play('telegraph', kind === 'heavy' ? 0.6 : 0.45, kind === 'heavy' ? 0.7 : 1.3);
+}
 
 /** Colour pushed above 1.0 so it reads as emissive (and feeds bloom when the renderer has it). */
 export function hdr(hex: number, mult: number, out = new THREE.Color()): THREE.Color {
@@ -215,8 +245,9 @@ const PLATE_REF_DIST = 14;
 const PLATE_AT = new THREE.Vector3();
 
 /**
- * Billboarded name + HP bar plate (canvas texture). The canvas is only redrawn when the
- * displayed hp fraction changes, so it costs nothing per frame.
+ * Billboarded name + HP bar plate (canvas texture), with a thin Strain bar under it for a
+ * fighter that has a guard. The canvas is only redrawn when a displayed fraction changes, so it
+ * costs nothing per frame.
  */
 export class NamePlate {
   readonly sprite: THREE.Sprite;
@@ -224,6 +255,7 @@ export class NamePlate {
   private g: CanvasRenderingContext2D | null;
   private texture: THREE.CanvasTexture;
   private lastFrac = -1;
+  private lastStrain = -2;
   private readonly sight = new LabelSight();
 
   constructor(
@@ -261,10 +293,13 @@ export class NamePlate {
     this.sprite.visible = fade > 0.01;
   }
 
-  set(frac: number): void {
+  /** `frac` = the main bar, 0..1. `strain` = the guard's Strain 0..1 (omit for a fighter without a gauge). */
+  set(frac: number, strain = -1): void {
     const f = Math.round(Math.max(0, Math.min(1, frac)) * 100) / 100;
-    if (f === this.lastFrac) return;
+    const st = strain < 0 ? -1 : Math.round(Math.min(1, strain) * 50) / 50;
+    if (f === this.lastFrac && st === this.lastStrain) return;
     this.lastFrac = f;
+    this.lastStrain = st;
     const g = this.g;
     if (!g) return;
     const W = PLATE_CANVAS_W;
@@ -272,14 +307,23 @@ export class NamePlate {
     drawPlateName(g, this.label, W, 18);
     // HP bar: ink frame, dark trough, coloured fill, gold end caps.
     const x0 = 14, bw = W - 28;
+    const gauge = st >= 0;
+    const h = gauge ? 7 : 10;
     g.fillStyle = 'rgba(12,8,6,0.88)';
     g.fillRect(x0 - 3, 36, bw + 6, 16);
     g.fillStyle = 'rgba(70,52,40,0.9)';
-    g.fillRect(x0, 39, bw, 10);
+    g.fillRect(x0, 39, bw, h);
     g.fillStyle = this.barColor;
-    g.fillRect(x0, 39, bw * f, 10);
+    g.fillRect(x0, 39, bw * f, h);
     g.fillStyle = 'rgba(255,255,255,0.35)';
     g.fillRect(x0, 39, bw * f, 3);
+    if (gauge) {
+      // Strain: a thin amber line under the health that fills toward a Guard Break.
+      g.fillStyle = 'rgba(40,30,24,0.95)';
+      g.fillRect(x0, 47, bw, 3);
+      g.fillStyle = '#ffb24a';
+      g.fillRect(x0, 47, bw * st, 3);
+    }
     g.fillStyle = '#ffd36b';
     g.fillRect(x0 - 5, 34, 4, 20);
     g.fillRect(x0 + bw + 1, 34, 4, 20);

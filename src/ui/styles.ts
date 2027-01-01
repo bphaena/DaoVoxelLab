@@ -116,6 +116,11 @@ const CSS = /* css */ `
 .dv-qi .dv-bar-fill{background:linear-gradient(90deg,#39c9c0,#6ff2e0)}
 .dv-qi.is-shield{border-color:var(--gold)}
 .dv-qi.is-shield .dv-bar-fill{background:linear-gradient(90deg,#e2b04a,#ffd36b)}
+.dv-strain{height:5px}
+.dv-strain .dv-bar-fill{background:linear-gradient(90deg,#c98a2c,#ffb24a 70%,#ff7a5a)}
+.dv-strain.is-broken{border-color:#ff7a5a}
+.dv-strain.is-broken .dv-bar-fill{background:#ff7a5a}
+.dv-strain-part.is-off{display:none}
 .dv-vital-num{font-size:13px;font-weight:700;text-align:right;line-height:1}
 .dv-vital-num.qi{font-size:10px;color:var(--qi);font-weight:600}
 

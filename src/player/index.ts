@@ -238,6 +238,9 @@ export function createPlayer(ctx: GameContext): IPlayer {
     state.qi = state.maxQi;
     state.stamina = Math.max(1, Math.round(ctx.tuning.staminaPips));
     state.hurtTimer = 1.2; // brief spawn protection
+    state.strain = 0;
+    state.stagger = 0;
+    state.shieldLock = 0;
     snapVisuals();
     fx().flash(state.centerPosition(v2), QI_CYAN, 3, 0.4);
     fx().shockwave(feetPos(), QI_CYAN, 3, 0.5);

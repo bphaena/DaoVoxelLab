@@ -1,10 +1,14 @@
 /**
  * Qi Shield (hold RMB on any slot). A translucent cyan fresnel sphere with rotating rune
- * rings around the player. Drains qi while held. An enemy projectile that touches it is
- * either
- *   - GOLD PARRIED — the shield was raised within `tuning.parryWindow` seconds: the shot is
- *     reflected straight back at the master that fired it (gold, faster, homing), or
- *   - blocked — it fizzles on the shield for a small qi cost.
+ * rings around the player. Drains qi while held. One defense loop, for blades and Qi shots alike:
+ *   - PERFECT PARRY (gold) — the shield came up within `tuning.parryWindow` seconds of a normal
+ *     hit: no damage, Strain eases, a little Qi comes back. A melee attacker is staggered and a Qi
+ *     shot flies straight back at whoever fired it (gold, faster, homing).
+ *   - ABSORB — the shield was simply held: no health lost, but the blow's weight goes onto the
+ *     guard as Strain, for a small Qi cost.
+ *   - GUARD BREAK — Strain fills, or Qi runs dry while holding: the shield shatters, the player
+ *     staggers and cannot raise it again for a moment.
+ * A heavy (crimson) attack ignores the shield altogether; holding it up into one only adds Strain.
  *
  * Anti-mash: lowering the shield starts `tuning.parryCooldown`; a raise before it runs out is a
  * normal Qi-draining block that cannot GOLD parry (see ParryGate).
@@ -17,10 +21,14 @@ import type { CombatKit } from './kit';
 import { SHIELD_RADIUS, type Projectile, type ShieldVerdict } from './Projectiles';
 import { ParryGate, isGoldParry } from './combatMath';
 import { QI_CYAN, QI_GOLD } from './gfx';
+import { IMPACT, resolveHit, stepStrain, type Outcome, type Weight } from './impact';
 
 const QI_DRAIN = 10; // per second
 const BLOCK_COST = 5;
 const PARRY_REFUND = 15;
+/** Guard Break on the player: how long the stagger lasts, and how long the shield stays down. */
+export const PLAYER_BREAK_STAGGER = 0.9;
+export const SHIELD_LOCK = 1.5;
 const RADIUS = SHIELD_RADIUS;
 
 const SPHERE_VERT = /* glsl */ `
@@ -188,23 +196,49 @@ export class Shield {
   }
 
   /** Called by the projectile system when an enemy shot touches the raised shield. */
-  private onProjectile(_p: Projectile | null, point: THREE.Vector3): ShieldVerdict {
+  private onProjectile(p: Projectile | null, point: THREE.Vector3): ShieldVerdict {
+    if (this.canParry()) {
+      this.parry(point);
+      return 'parry';
+    }
+    const damage = p ? p.damage : 0;
+    this.absorb(point, { damage, strain: damage, knock: 0, lift: 0, weight: 'medium', from: point });
+    return 'block';
+  }
+
+  /** PERFECT PARRY: gold flash, Strain eased, Qi back. (The caller staggers or reflects the attacker.) */
+  parry(point: THREE.Vector3): void {
     const { ctx, projectiles } = this.kit;
     const state = ctx.player.state;
     const fx = ctx.voxel.fx;
-    if (this.canParry()) {
-      state.parryFlash = 0.35;
-      state.qi = Math.min(state.maxQi, state.qi + PARRY_REFUND);
-      ctx.events.emit('parry', { position: point.clone() });
-      ctx.audio.play('parry');
-      ctx.hud.toast('GOLD PARRY!', '#ffd36b');
-      ctx.player.addShake(0.5);
-      ctx.game.crosshair.hitMarker = 0.15;
-      fx.flash(point, QI_GOLD, 2.2, 0.14);
-      fx.shockwave(state.centerPosition(this.tmp), QI_GOLD, 3.4, 0.4);
-      projectiles.emitBurst(point, QI_GOLD, 30, 10, 0.5, 0.2, 0.1, null, 1);
-      return 'parry';
-    }
+    state.parryFlash = 0.35;
+    state.qi = Math.min(state.maxQi, state.qi + PARRY_REFUND);
+    state.strain = Math.max(0, state.strain - IMPACT.parryRelief);
+    ctx.events.emit('parry', { position: point.clone() });
+    ctx.audio.play('parry');
+    ctx.hud.toast('PERFECT PARRY!', '#ffd36b');
+    ctx.player.addShake(IMPACT.shake.parry * 2);
+    ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop.parry * ctx.tuning.hitStopScale);
+    ctx.game.crosshair.hitMarker = 0.15;
+    fx.flash(point, QI_GOLD, 2.2, 0.14);
+    fx.shockwave(state.centerPosition(this.tmp), QI_GOLD, 3.4, 0.4);
+    projectiles.emitBurst(point, QI_GOLD, 30, 10, 0.5, 0.2, 0.1, null, 1);
+  }
+
+  /**
+   * ABSORB a normal hit on the held shield: no health lost, its Strain goes onto the guard for a
+   * small Qi cost. A full gauge breaks the guard. Returns what the impact model made of it.
+   */
+  absorb(point: THREE.Vector3, hit: { damage: number; strain: number; knock: number; lift: number; weight: Weight; from: THREE.Vector3 }): Outcome {
+    const { ctx, projectiles } = this.kit;
+    const state = ctx.player.state;
+    const fx = ctx.voxel.fx;
+    const o = resolveHit(hit, {
+      strain: state.strain, maxStrain: state.maxStrain, blocking: true, facing: state.yaw,
+      committed: false, staggered: 0, blockFrac: 0, breakTime: PLAYER_BREAK_STAGGER,
+    }, state.position);
+    state.strain = o.strainAfter;
+    state.strainIdle = 0;
     state.qi = Math.max(0, state.qi - BLOCK_COST);
     state.qiRegenCooldown = 0.8;
     this.ripple = 1;
@@ -216,7 +250,39 @@ export class Shield {
     else out.set(0, 1, 0);
     projectiles.emitBurst(point, QI_CYAN, 14, 5, 0.4, 0.14, 0.1, out, 0.8);
     fx.shockwave(point, QI_CYAN, 1.5, 0.25);
-    return 'block';
+    if (o.react === 'guardBreak') this.guardBreak();
+    return o;
+  }
+
+  /** The guard gives way: the shield shatters, the player staggers, and it stays down for a moment. */
+  guardBreak(): void {
+    const { ctx, projectiles } = this.kit;
+    const state = ctx.player.state;
+    const fx = ctx.voxel.fx;
+    state.shieldActive = false;
+    this.broken = true;
+    this.forced = false;
+    state.stagger = Math.max(state.stagger, PLAYER_BREAK_STAGGER);
+    state.shieldLock = SHIELD_LOCK;
+    state.strain = state.maxStrain * IMPACT.breakReset;
+    state.strainIdle = 0;
+    ctx.audio.play('shieldBlock', 0.9, 0.55);
+    ctx.hud.toast('GUARD BREAK', '#ff7a5a');
+    ctx.player.addShake(IMPACT.shake.guardBreak);
+    ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop.guardBreak * ctx.tuning.hitStopScale);
+    const c = state.centerPosition(this.center);
+    projectiles.emitBurst(c, QI_CYAN, 34, 9, 0.55, 0.16, 0.5, null, 1);
+    fx.shockwave(c, QI_CYAN, 3.2, 0.35);
+    fx.flash(c, QI_CYAN, 2, 0.12);
+  }
+
+  /** Strain a heavy attack adds when the shield was held up into it. */
+  strainFromHeavy(): void {
+    const state = this.kit.ctx.player.state;
+    if (!state.shieldActive) return;
+    state.strain = Math.min(state.maxStrain, state.strain + IMPACT.unblockableStrain);
+    state.strainIdle = 0;
+    if (state.strain >= state.maxStrain) this.guardBreak();
   }
 
   /** The raised shield would GOLD parry something touching it right now. */
@@ -225,20 +291,15 @@ export class Shield {
     return isGoldParry(state.shieldActive, state.shieldTime, ctx.tuning.parryWindow, this.gate.armed);
   }
 
-  /**
-   * A melee blow lands on the raised shield: GOLD parry inside the window, else a block that
-   * costs qi. Returns null when the shield is down (the blow lands).
-   */
-  onMelee(point: THREE.Vector3): ShieldVerdict | null {
-    if (!this.kit.ctx.player.state.shieldActive) return null;
-    return this.onProjectile(null, point);
-  }
 
   /** `held` = RMB is physically down this frame. */
   update(dt: number, held: boolean): void {
     const ctx = this.kit.ctx;
     const state = ctx.player.state;
-    const want = (held || this.forced) && state.hp > 0;
+    state.shieldLock = Math.max(0, state.shieldLock - dt);
+    state.strainIdle += dt;
+    if (state.stagger <= 0) state.strain = stepStrain(state.strain, state.strainIdle, dt);
+    const want = (held || this.forced) && state.hp > 0 && state.stagger <= 0 && state.shieldLock <= 0;
     if (!held && !this.forced) this.broken = false;
 
     if (want && !state.shieldActive && !this.broken && state.qi > 1) {
@@ -252,13 +313,8 @@ export class Shield {
         state.shieldTime += dt;
         state.qi = Math.max(0, state.qi - QI_DRAIN * dt);
         state.qiRegenCooldown = 0.8;
-        if (state.qi <= 0) {
-          // Out of qi: the shield shatters and must be re-raised.
-          state.shieldActive = false;
-          this.broken = true;
-          this.forced = false;
-          ctx.audio.play('shieldBlock', 0.7, 0.6);
-        }
+        // Out of qi while holding: the guard breaks.
+        if (state.qi <= 0) this.guardBreak();
       }
     }
     if (!state.shieldActive) state.shieldTime = 0;

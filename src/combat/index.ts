@@ -9,12 +9,13 @@
  * Everything also works when driven programmatically (selectSlot / primaryFire / setShield /
  * masters[i].forceAttack) — screenshots are staged that way, with no pointer lock.
  */
-import type { CombatTarget, GameContext, ICombat, ProjectileSpec } from '../types';
+import type { CombatTarget, GameContext, ICombat, ProjectileSpec, StrikeOptions } from '../types';
 import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
 import { Hammer } from './Hammer';
 import { setLabelSight } from './gfx';
 import { HeldItems } from './HeldItems';
+import { IMPACT } from './impact';
 import { Hotbar, SLOT_FLY, SLOT_GRAPPLE, SLOT_HAMMER, SLOT_ROCKET, SLOT_SWORD } from './Hotbar';
 import { MasterManager } from './Masters';
 import { ProjectileSystem } from './Projectiles';
@@ -96,6 +97,9 @@ export function createCombat(ctx: GameContext): ICombat {
     const state = ctx.player.state;
     ctx.player.heal(state.maxHp);
     state.qi = state.maxQi;
+    state.strain = 0;
+    state.stagger = 0;
+    state.shieldLock = 0;
     ctx.player.unstuck();
     ctx.events.emit('townReset', {});
     ctx.audio.play('reset');
@@ -123,6 +127,8 @@ export function createCombat(ctx: GameContext): ICombat {
     if (input.down('KeyR') && ctx.game.activeSlot === SLOT_HAMMER) hammer.trySwing();
 
     // --- LMB: edge-triggered action; sword / rocket / hammer auto-repeat while held.
+    // (Staggered by a Guard Break: nothing answers.)
+    if (ctx.player.state.stagger > 0) return;
     if (input.mousePressed(0)) primary(false);
     else if (input.mouseDown(0)) primary(true);
   }
@@ -135,7 +141,7 @@ export function createCombat(ctx: GameContext): ICombat {
     slash.update(dt);
     rocket.update(dt);
     hammer.update(dt);
-    skills.update(dt, !game.tunerOpen);
+    skills.update(dt, !game.tunerOpen && ctx.player.state.stagger <= 0);
     masters.update(dt);
     projectiles.update(dt);
     kit.arcs.update(dt, ctx.player.state.position);
@@ -152,20 +158,36 @@ export function createCombat(ctx: GameContext): ICombat {
   // A fresh life should not start inside a barrage that was already in the air.
   ctx.events.on('playerRespawn', () => projectiles.clear());
 
-  /** A melee blow at the player: the raised shield blocks or GOLD-parries it. */
-  function strikePlayer(damage: number, from: Vector3, opts?: { unblockable?: boolean; knock?: number }): 'hit' | 'block' | 'parry' | 'miss' {
+  /**
+   * A melee blow at the player. A normal blow meets the raised shield: a Perfect Parry inside the
+   * window, else it is absorbed as Strain (and a full gauge breaks the guard). A heavy blow
+   * (`unblockable`) ignores the shield; holding it up into one only adds Strain.
+   */
+  function strikePlayer(damage: number, from: Vector3, opts?: StrikeOptions): 'hit' | 'block' | 'parry' | 'miss' {
     const state = ctx.player.state;
     if (state.hp <= 0) return 'miss';
-    if (!opts?.unblockable) {
-      const verdict = shield.onMelee(from);
-      if (verdict) return verdict;
+    const heavy = !!opts?.unblockable;
+    const weight = opts?.weight ?? (heavy ? 'heavy' : 'medium');
+    const push = (opts?.knock ?? 0) * ctx.tuning.knockScale;
+    const lift = opts?.lift ?? push * 0.45;
+    if (!heavy && state.shieldActive) {
+      if (shield.canParry()) {
+        shield.parry(from);
+        return 'parry';
+      }
+      const o = shield.absorb(from, { damage, strain: opts?.strain ?? damage, knock: push, lift: 0, weight, from });
+      if (state.hp > 0) ctx.player.applyImpulse(knock.set(o.knock.x, 0, o.knock.z));
+      return 'block';
     }
     if (state.hurtTimer > 0) return 'miss';
+    if (heavy) shield.strainFromHeavy();
     ctx.player.damage(damage, from);
-    if (opts?.knock && state.hp > 0) {
+    ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop[weight] * ctx.tuning.hitStopScale);
+    ctx.player.addShake(IMPACT.shake[weight]);
+    if (push && state.hp > 0) {
       const dx = state.position.x - from.x, dz = state.position.z - from.z;
       const l = Math.hypot(dx, dz) || 1;
-      knock.set((dx / l) * opts.knock, opts.knock * 0.45, (dz / l) * opts.knock);
+      knock.set((dx / l) * push, lift, (dz / l) * push);
       ctx.player.applyImpulse(knock);
     }
     return 'hit';

@@ -14,6 +14,7 @@ import { aimQuaternion, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
 import { CRATER, inCone } from './combatMath';
 import { QI_CYAN, WHITE_HOT } from './gfx';
+import { IMPACT } from './impact';
 
 const CADENCE = 0.28;
 const COMBO_RESET = 0.9;
@@ -176,7 +177,7 @@ export class Slash {
       this.fwd.copy(this.dir).setY(0);
       if (this.fwd.lengthSq() > 1e-6) this.fwd.normalize();
       this.fwd.multiplyScalar(finisher ? 8 : 4.5).setY(finisher ? 4.5 : 2.2);
-      m.takeDamage(dmg, { crit: finisher, from: this.chest, impulse: this.fwd, source: 'player' });
+      m.takeDamage(dmg, { crit: finisher, from: this.chest, impulse: this.fwd, source: 'player', weight: finisher ? 'finisher' : 'medium', strain: finisher ? 22 : 14, side });
       ctx.voxel.fx.flash(m.position, WHITE_HOT, 1.4, 0.12);
       hits++;
     }
@@ -184,7 +185,10 @@ export class Slash {
     hits += projectiles.destroyEnemyInCone(this.chest, this.dir, RANGE, COS_HALF_CONE);
     this.cutTimer = ARC_TIME;
     this.cutDir.copy(this.dir);
-    if (hits > 0) this.onHit(finisher);
+    if (hits > 0) {
+      this.onHit(finisher);
+      ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop[finisher ? 'finisher' : 'medium'] * ctx.tuning.hitStopScale);
+    }
     this.strikeWall(finisher, finisher ? Math.PI / 2 - 0.2 : side * 0.62);
 
     if (finisher) this.launchWave();

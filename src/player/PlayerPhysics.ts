@@ -36,6 +36,8 @@ export const MAX_AIR_JUMPS = 1;
 /** Extra gravity while rising from a jump with Space released (light variable jump height). */
 const JUMP_CUT_GRAVITY_MULT = 1.9;
 const TERMINAL_FALL_SPEED = 70;
+/** Ground speed kept while staggered by a Guard Break. */
+const STAGGER_MOVE = 0.4;
 /** Per-second exponential decay of the speed ABOVE run speed while airborne (gentle). */
 const AIR_EXCESS_DRAG = 0.32;
 /** Ground bleed of speed above run speed: base (u/s^2) + proportional (1/s). */
@@ -422,7 +424,7 @@ export function resetMotion(state: PlayerState): void {
 
 function tryDash(state: PlayerState, m: PlayerMotion, t: Tuning, wishLen: number, hooks?: PlayerHooks): boolean {
   if (state.flying) return false; // Shift is the Qi boost while flying
-  if (state.dashTimer > 0 || m.dashCooldown > 0) return false;
+  if (state.dashTimer > 0 || m.dashCooldown > 0 || state.stagger > 0) return false;
   if (state.stamina < 1 - 1e-6) {
     emit(hooks, 'dashRefused');
     return false;
@@ -595,7 +597,8 @@ function handleJump(state: PlayerState, m: PlayerMotion, world: VoxelWorld, t: T
 
 function tickGroundAir(state: PlayerState, m: PlayerMotion, cmd: PlayerCommand, t: Tuning, wishLen: number, h: number): void {
   const v = state.velocity;
-  const run = Math.max(0.1, t.runSpeed);
+  // Staggered by a Guard Break: the legs barely answer.
+  const run = Math.max(0.1, t.runSpeed) * (state.stagger > 0 ? STAGGER_MOVE : 1);
   const accel = Math.max(0, t.groundAccel);
   const speed = Math.hypot(v.x, v.z);
   const wx = wishLen > 1e-3 ? _wish.x / wishLen : 0;
@@ -826,6 +829,7 @@ function subStep(
   if (m.dashCooldown > 0) m.dashCooldown -= h;
   if (m.grappleCooldown > 0) m.grappleCooldown -= h;
   if (state.hurtTimer > 0) state.hurtTimer = Math.max(0, state.hurtTimer - h);
+  if (state.stagger > 0) state.stagger = Math.max(0, state.stagger - h);
 
   const pips = Math.max(1, Math.round(finiteOr(t.staminaPips, 3)));
   if (state.staminaRegenCooldown > 0) state.staminaRegenCooldown -= h;

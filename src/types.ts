@@ -16,6 +16,7 @@ import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
+import type { Weight } from './combat/impact';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -94,6 +95,12 @@ export interface GameState {
   skills: { unlocked: boolean[]; cooldown: number[] };
   /** Seconds of hit-stop left: the main loop crawls while this is > 0. (combat) */
   hitStop: number;
+  /** What the fighter has in hand, for the hotbar's first slot ("Fists", a weapon's name). (combat) */
+  handWeapon: string;
+  /** The launcher on the fourth slot, or '' with none equipped. (combat) */
+  handLauncher: string;
+  /** The target the camera is locked on, or null. (combat) */
+  lockTarget: CombatTarget | null;
 }
 
 // ============================================================================
@@ -368,6 +375,14 @@ export interface DamageInfo {
   /** Knockback velocity to add to the victim (voxels / second). */
   impulse?: Vector3;
   source?: DamageSource;
+  /** How heavy the blow is: hit-stop, shake and the victim's reaction (default: from the damage). */
+  weight?: Weight;
+  /** Strain the blow loads onto the victim's guard (default: half the damage). */
+  strain?: number;
+  /** Goes through a block stance (kicks, class Heavies). */
+  unblockable?: boolean;
+  /** Which way the swing travels, -1 .. +1: turns the knock sideways. */
+  side?: number;
 }
 
 /** Anything a slash, skill or projectile can hurt: masters, villagers, guards, monsters. */
@@ -382,6 +397,15 @@ export interface CombatTarget {
    * villager ever goes for them.
    */
   readonly faction?: 'master' | 'villager' | 'monster' | 'caravan';
+  /** Out to hurt the player right now: lock-on picks these before anyone peaceful. */
+  readonly hostile?: boolean;
+  /** What a lock-on plate calls it. */
+  readonly label?: string;
+  /** Health and Strain as the lock-on plate shows them (a gauge-less target has no Strain). */
+  readonly hp?: number;
+  readonly maxHp?: number;
+  readonly strain?: number;
+  readonly maxStrain?: number;
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 
@@ -418,6 +442,20 @@ export interface ProjectileSpec {
   onReflect?: () => void;
 }
 
+/** How a melee blow at the player lands. */
+export interface StrikeOptions {
+  /** A heavy (crimson) attack: the Qi Shield does not stop it. */
+  unblockable?: boolean;
+  /** Horizontal knock speed. */
+  knock?: number;
+  /** Upward part of the knock (default: 0.45 x the knock). */
+  lift?: number;
+  /** Default: 'medium', or 'heavy' when unblockable. */
+  weight?: Weight;
+  /** Strain loaded onto the player's guard (default: the damage). */
+  strain?: number;
+}
+
 export interface ICombat {
   readonly masters: readonly IMaster[];
   /** Live list of everything that can be hit. */
@@ -428,9 +466,10 @@ export interface ICombat {
   spawnProjectile(spec: ProjectileSpec): unknown;
   /**
    * A melee blow aimed at the player. With the shield up it is blocked (or GOLD-parried inside the
-   * parry window) and no damage lands; otherwise the player takes `damage`. `unblockable` skips the shield.
+   * parry window) and no damage lands: an absorbed blow loads Strain onto the guard instead, and a
+   * full gauge is a Guard Break. Otherwise the player takes `damage`. `unblockable` skips the shield.
    */
-  strikePlayer(damage: number, from: Vector3, opts?: { unblockable?: boolean; knock?: number }): 'hit' | 'block' | 'parry' | 'miss';
+  strikePlayer(damage: number, from: Vector3, opts?: StrikeOptions): 'hit' | 'block' | 'parry' | 'miss';
   /** Sword tempering multiplier applied to slash / wave / skill damage. */
   swordMult: number;
   /** Stand the dojo's ranged masters down (sparring, lesson panel). */

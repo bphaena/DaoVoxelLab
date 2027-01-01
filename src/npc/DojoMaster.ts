@@ -4,7 +4,7 @@
  * He stands in the dojo courtyard. [E] opens his lesson board:
  *   1  Spar — a friendly bout. His staff thrusts are telegraphed and parryable (a GOLD parry
  *      staggers him), his qi bolts can be reflected, and he will leap to wherever you stand.
- *      Nobody is hurt for real: four touches and the bout is his, break his poise and it is yours.
+ *      Nobody is hurt for real: four touches and the bout is his, fill his Strain and it is yours.
  *   Skills — he teaches each Qi skill the moment the player's Combat Level allows it.
  * The ranged dojo masters stand down while the board is open or a bout is on.
  */
@@ -21,7 +21,8 @@ import type { VillageRuntime } from './VillageRuntime';
 import { VillagerAvatar, type AvatarPose } from './VillagerAvatar';
 
 const REACH = 3.6;
-const POISE = 220;
+/** His guard: the same Strain gauge the player has. Every point of damage dealt fills it by one. */
+const MAX_STRAIN = 220;
 const TOUCHES = 4;
 const RING = 24; // step this far from the courtyard centre and the bout is forfeit
 const SKILL_KEY = ['C', 'V', 'Q'];
@@ -36,6 +37,11 @@ export class DojoMaster implements CombatTarget {
   readonly position = new THREE.Vector3();
   readonly hitRadius = 0.8;
   readonly faction = 'master' as const;
+  readonly label = 'Master Shen';
+  readonly maxStrain = MAX_STRAIN;
+  get hostile(): boolean {
+    return this.sparring;
+  }
   /** Only a sparring partner can be struck. */
   get alive(): boolean {
     return this.sparring;
@@ -44,7 +50,7 @@ export class DojoMaster implements CombatTarget {
   /** True while his board is open (PlayerJobs leaves the shared board alone). */
   panelOpen = false;
   sparring = false;
-  private poise = POISE;
+  strain = 0;
   private touches = 0;
   private hpSeen = 100;
   private hpBefore = 100;
@@ -71,7 +77,7 @@ export class DojoMaster implements CombatTarget {
     this.body.placeAt(this.spot);
     this.avatar = new VillagerAvatar({ id: 99, name: 'Master Shen', role: 'scribe', title: 'Dojo Master', tool: 'staff' });
     ctx.scene.add(this.avatar.root);
-    this.plate = new NamePlate('POISE', '#ffd76a');
+    this.plate = new NamePlate('MASTER SHEN', '#ffb24a');
     this.plate.sprite.visible = false;
     ctx.scene.add(this.plate.sprite);
     ctx.combat.registerTarget(this);
@@ -150,7 +156,7 @@ export class DojoMaster implements CombatTarget {
     b.subtitle = `"Show me your form." Combat Level ${level} · ${P.xp} XP${next > 0 ? ` (next level at ${next})` : ''} — earned by sparring, clearing the cave and defending the village.`;
     const options: VillageJobOption[] = [{
       key: '1', id: 'spar', title: 'Spar with Master Shen',
-      detail: 'Parry his staff (tap RMB as it lands), reflect his bolts, break his poise. Four touches and the bout is his. Nobody is hurt.',
+      detail: 'Fill his Strain to break his guard. Parry the staff, reflect the bolts. Four clean touches and the bout is his. Nobody is hurt.',
       pay: `${P.sparWinDay === day ? '—' : `+${cfg.xpSparWin} XP`} win · ${P.sparLossDay === day ? '—' : `+${cfg.xpSparLoss} XP`} lesson`,
       wanted: false, active: false,
     }];
@@ -187,14 +193,14 @@ export class DojoMaster implements CombatTarget {
     if (this.sparring) return;
     const ctx = this.ctx;
     this.sparring = true;
-    this.poise = POISE;
+    this.strain = 0;
     this.touches = 0;
     this.countdown = 1.4;
     this.hpBefore = ctx.player.state.hp;
     this.brain.reset();
-    this.plate.set(1);
+    this.plate.set(0);
     ctx.combat.setMastersPassive(true);
-    ctx.hud.toast('SPAR · break his poise — parry the staff, reflect the bolts', '#ffd76a');
+    ctx.hud.toast('SPAR · fill his Strain — parry the staff, reflect the bolts', '#ffd76a');
     ctx.audio.play('swordSummon', 0.7, 0.9);
   }
 
@@ -226,15 +232,15 @@ export class DojoMaster implements CombatTarget {
   takeDamage(amount: number, info?: DamageInfo): void {
     if (!this.sparring || !(amount > 0) || this.countdown > 0) return;
     const dealt = Math.round(amount);
-    this.poise = Math.max(0, this.poise - dealt);
-    this.plate.set(this.poise / POISE);
+    this.strain = Math.min(MAX_STRAIN, this.strain + dealt);
+    this.plate.set(this.strain / MAX_STRAIN);
     const p = this.v3.copy(this.position);
     p.y += 1;
     this.ctx.hud.spawnDamageNumber(p, dealt, { crit: !!info?.crit });
     const imp = info?.impulse;
     if (imp) this.body.impulse(imp.x * 0.6, Math.min(5, imp.y * 0.6), imp.z * 0.6);
     if (dealt >= 30) this.brain.stagger(0.5);
-    if (this.poise <= 0) this.endSpar(true);
+    if (this.strain >= MAX_STRAIN) this.endSpar(true);
   }
 
   private touch(): void {

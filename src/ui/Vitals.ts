@@ -1,5 +1,5 @@
 /**
- * Bottom-left HP + Qi bars. The white "damage chip" trail is pure CSS: chip and fill get the same
+ * Bottom-left HP + Qi bars, and the Strain bar under them (hidden while the guard is fresh). The white "damage chip" trail is pure CSS: chip and fill get the same
  * scaleX, the chip just transitions later and slower, so no per-frame bookkeeping is needed.
  */
 import type { PlayerState } from '../player/PlayerState';
@@ -13,6 +13,9 @@ export class Vitals {
   private readonly qiBar: HTMLElement;
   private readonly qiFill: HTMLElement;
   private readonly qiNum: HTMLElement;
+  private readonly strainParts: HTMLElement[];
+  private readonly strainBar: HTMLElement;
+  private readonly strainFill: HTMLElement;
 
   private lastHpFrac = -1;
   private lastHpText = '';
@@ -20,6 +23,8 @@ export class Vitals {
   private lastQiText = '';
   private lastLow = false;
   private lastShield = false;
+  private lastStrainFrac = -1;
+  private lastBroken = false;
 
   constructor(parent: HTMLElement) {
     const root = el('div', 'dv-vitals dv-plate', parent);
@@ -32,6 +37,11 @@ export class Vitals {
     this.qiBar = el('div', 'dv-bar dv-qi', root);
     this.qiFill = el('i', 'dv-bar-fill', this.qiBar);
     this.qiNum = el('div', 'dv-vital-num qi', root, '100');
+    const strainLabel = el('label', 'dv-strain-part', root, 'STRAIN');
+    this.strainBar = el('div', 'dv-bar dv-strain dv-strain-part', root);
+    this.strainFill = el('i', 'dv-bar-fill', this.strainBar);
+    this.strainParts = [strainLabel, this.strainBar, el('div', 'dv-vital-num dv-strain-part', root)];
+    for (const p of this.strainParts) p.classList.add('is-off');
   }
 
   update(state: PlayerState): void {
@@ -69,6 +79,20 @@ export class Vitals {
     if (shield !== this.lastShield) {
       this.lastShield = shield;
       this.qiBar.classList.toggle('is-shield', shield);
+    }
+
+    const strain = Math.max(0, finite(state.strain));
+    const strainFrac = Math.round(clamp01(strain / Math.max(1, finite(state.maxStrain, 100))) * 200) / 200;
+    if (strainFrac !== this.lastStrainFrac) {
+      const was = this.lastStrainFrac > 0, now = strainFrac > 0;
+      this.lastStrainFrac = strainFrac;
+      this.strainFill.style.transform = `scaleX(${strainFrac})`;
+      if (was !== now) for (const p of this.strainParts) p.classList.toggle('is-off', !now);
+    }
+    const broken = finite(state.stagger) > 0;
+    if (broken !== this.lastBroken) {
+      this.lastBroken = broken;
+      this.strainBar.classList.toggle('is-broken', broken);
     }
   }
 

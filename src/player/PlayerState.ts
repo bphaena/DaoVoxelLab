@@ -83,6 +83,17 @@ export class PlayerState {
   /** > 0 for a short moment after a successful GOLD parry (visual flash). */
   parryFlash = 0;
 
+  // --- guard (owned by combat)
+  /** Strain on the guard, 0..maxStrain: absorbed hits fill it, a full gauge is a Guard Break. */
+  strain = 0;
+  maxStrain = 100;
+  /** Seconds since Strain last rose (it drains after a quiet spell). */
+  strainIdle = 99;
+  /** > 0 while staggered by a Guard Break: no attack, no shield, slowed. (player physics counts it down) */
+  stagger = 0;
+  /** > 0 while the shield cannot be raised again after it broke. */
+  shieldLock = 0;
+
   /** World-space eye position (aim origin before camera offset). */
   eyePosition(out = new Vector3()): Vector3 {
     return out.set(this.position.x, this.position.y + PLAYER_EYE_HEIGHT, this.position.z);
