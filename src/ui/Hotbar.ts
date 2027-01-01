@@ -17,6 +17,7 @@ export class Hotbar {
   private readonly hintText: Text;
   private readonly slots: Slot[] = [];
   private lastActive = -1;
+  private lastHint = '';
   private readonly skills: { root: HTMLElement; cd: HTMLElement; locked: boolean | null; lastCd: number }[] = [];
 
   constructor(parent: HTMLElement) {
@@ -55,9 +56,15 @@ export class Hotbar {
       if (this.lastActive >= 0) this.slots[this.lastActive].root.classList.remove('is-active');
       this.slots[active].root.classList.add('is-active');
       this.lastActive = active;
-      const def = HOTBAR_SLOTS[active];
-      this.hintName.textContent = def.name;
-      this.hintText.data = def.hint;
+      this.lastHint = '';
+    }
+    // Slots 1 and 4 name what is actually in the hand: the weapon out, the launcher equipped.
+    const def = HOTBAR_SLOTS[active];
+    const name = active === 0 ? game.handWeapon || def.name : active === 3 ? game.handLauncher || 'No launcher' : def.name;
+    if (name !== this.lastHint) {
+      this.lastHint = name;
+      this.hintName.textContent = name;
+      this.hintText.data = active === 3 && !game.handLauncher ? 'equip one in the Inventory (I)' : def.hint;
     }
 
     const cds = game.slotCooldown;

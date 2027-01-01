@@ -2,14 +2,15 @@
  * Module 3 — destruction toys, combat and the training masters.
  *
  * createCombat wires the hotbar + input to the five toys:
- *   1 sword slash (LMB) + Qi shield (RMB, on every slot)   2 grapple   3 flying sword
- *   4 qi rocket launcher                                    5 repair hammer (LMB / R)
+ *   1 the weapon in hand (LMB; press 1 again to cycle Primary, Secondary, Fists)
+ *     + Qi shield (RMB, on every slot) + kick (X, on every slot)
+ *   2 grapple   3 flying sword   4 the Qi launcher   5 repair hammer (LMB / R)
  * and owns the pooled projectile system and the three training masters in the dojo.
  *
  * Everything also works when driven programmatically (selectSlot / primaryFire / setShield /
  * masters[i].forceAttack) — screenshots are staged that way, with no pointer lock.
  */
-import type { CombatTarget, GameContext, ICombat, ProjectileSpec, StrikeOptions } from '../types';
+import type { CombatLoadout, CombatTarget, GameContext, ICombat, ProjectileSpec, StrikeOptions } from '../types';
 import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
 import { Hammer } from './Hammer';
@@ -22,7 +23,8 @@ import { ProjectileSystem } from './Projectiles';
 import { Rocket } from './Rocket';
 import { Shield } from './Shield';
 import { Skills } from './Skills';
-import { Slash } from './Slash';
+import { Melee } from './Melee';
+import { LAUNCHER_STATS, gearName, isLauncher, parseWeapon, statsOf } from './weapons/classes';
 import type { CombatKit } from './kit';
 
 export function createCombat(ctx: GameContext): ICombat {
@@ -43,9 +45,11 @@ export function createCombat(ctx: GameContext): ICombat {
     arcs: new ArcFx(ctx.scene),
     held: new HeldItems(ctx),
     swordMult: 1,
+    hand: null,
+    launcher: null,
   };
   const hotbar = new Hotbar(ctx);
-  const slash = new Slash(kit);
+  const slash = new Melee(kit);
   const shield = new Shield(kit);
   const rocket = new Rocket(kit);
   const hammer = new Hammer(kit);
@@ -61,7 +65,7 @@ export function createCombat(ctx: GameContext): ICombat {
   function primary(held: boolean): void {
     switch (ctx.game.activeSlot) {
       case SLOT_SWORD:
-        slash.tryFire();
+        if (!held) slash.tryFire();
         break;
       case SLOT_GRAPPLE:
         if (!held) grapplePrimary();
@@ -81,6 +85,56 @@ export function createCombat(ctx: GameContext): ICombat {
   function selectSlot(slot: number): void {
     if (hotbar.select(slot)) hammer.refreshRange();
   }
+
+  // ---- what the fighter carries: two weapons and a launcher; `hand` says which weapon is out.
+  const loadout: CombatLoadout = { primary: null, secondary: null, launcher: null, hand: 'primary' };
+  let onHand: ((hand: CombatLoadout['hand']) => void) | null = null;
+
+  function applyLoadout(): void {
+    const key = loadout.hand === 'primary' ? loadout.primary : loadout.hand === 'secondary' ? loadout.secondary : null;
+    kit.hand = parseWeapon(key) ? key : null;
+    kit.launcher = isLauncher(loadout.launcher) ? loadout.launcher : null;
+    kit.swordMult = statsOf(kit.hand).mult;
+    kit.held.setHand(kit.hand);
+    kit.held.setLauncher(kit.launcher);
+    ctx.game.handWeapon = gearName(kit.hand);
+    ctx.game.handLauncher = kit.launcher ? LAUNCHER_STATS[kit.launcher as keyof typeof LAUNCHER_STATS].name : '';
+  }
+
+  function setLoadout(next: Partial<CombatLoadout>): void {
+    const p = next.primary === undefined ? loadout.primary : next.primary;
+    const s = next.secondary === undefined ? loadout.secondary : next.secondary;
+    const l = next.launcher === undefined ? loadout.launcher : next.launcher;
+    let h = next.hand ?? loadout.hand;
+    // An empty hand slot cannot be drawn: fall through to what there is.
+    if (h === 'primary' && !p) h = s ? 'secondary' : 'fists';
+    else if (h === 'secondary' && !s) h = p ? 'primary' : 'fists';
+    if (p === loadout.primary && s === loadout.secondary && l === loadout.launcher && h === loadout.hand) return;
+    loadout.primary = p;
+    loadout.secondary = s;
+    loadout.launcher = l;
+    loadout.hand = h;
+    slash.reset();
+    applyLoadout();
+  }
+
+  /** `1` again: Primary -> Secondary -> Fists -> Primary, skipping an empty slot. */
+  function cycleHand(): void {
+    const order: CombatLoadout['hand'][] = ['primary', 'secondary', 'fists'];
+    let i = order.indexOf(loadout.hand);
+    for (let n = 0; n < 3; n++) {
+      i = (i + 1) % 3;
+      const h = order[i];
+      if (h === 'fists' || (h === 'primary' ? loadout.primary : loadout.secondary)) break;
+    }
+    if (order[i] === loadout.hand) return;
+    setLoadout({ hand: order[i] });
+    ctx.audio.play('slot', 1, 1.2);
+    ctx.hud.toast(ctx.game.handWeapon, '#ffe9b0');
+    onHand?.(loadout.hand);
+  }
+  setLoadout({ primary: 'jian:wood_bronze', launcher: 'qi_launcher_t1' });
+  applyLoadout();
 
   /** G: put the settlement the player stands in back as it was generated (everything else keeps its scars). */
   function resetTown(): void {
@@ -111,6 +165,8 @@ export function createCombat(ctx: GameContext): ICombat {
     // --- hotbar: digits select (2 and 3 also quick-cast), wheel cycles.
     const digit = hotbar.digitPressed();
     if (digit >= 0) {
+      // `1` while the weapon slot is already out: draw the next weapon.
+      if (digit === SLOT_SWORD && ctx.game.activeSlot === SLOT_SWORD) cycleHand();
       selectSlot(digit);
       if (digit === SLOT_GRAPPLE) grapplePrimary();
       else if (digit === SLOT_FLY) ctx.player.toggleFlyingSword();
@@ -129,6 +185,10 @@ export function createCombat(ctx: GameContext): ICombat {
     // --- LMB: edge-triggered action; sword / rocket / hammer auto-repeat while held.
     // (Staggered by a Guard Break: nothing answers.)
     if (ctx.player.state.stagger > 0) return;
+    // --- X: kick (any slot).
+    if (input.pressed('KeyX')) slash.tryKick();
+    // The weapon slot reads the button itself: tap, hold to charge a Heavy, a click in a dash.
+    if (ctx.game.activeSlot === SLOT_SWORD) return;
     if (input.mousePressed(0)) primary(false);
     else if (input.mouseDown(0)) primary(true);
   }
@@ -139,6 +199,8 @@ export function createCombat(ctx: GameContext): ICombat {
 
     ctx.game.swingAge = Math.min(99, ctx.game.swingAge + dt);
     shield.update(dt, ctx.input.mouseDown(2));
+    const armed = !game.tunerOpen && game.activeSlot === SLOT_SWORD;
+    slash.input(armed && ctx.input.mousePressed(0), armed && ctx.input.mouseDown(0), dt);
     slash.update(dt);
     rocket.update(dt);
     hammer.update(dt);
@@ -171,6 +233,20 @@ export function createCombat(ctx: GameContext): ICombat {
     const weight = opts?.weight ?? (heavy ? 'heavy' : 'medium');
     const push = (opts?.knock ?? 0) * ctx.tuning.knockScale;
     const lift = opts?.lift ?? push * 0.45;
+    // The player's own strike went active as this one did: the blades meet and both are thrown back.
+    if (!heavy && slash.clashes(from)) {
+      const dx = state.position.x - from.x, dz = state.position.z - from.z;
+      const l = Math.hypot(dx, dz) || 1;
+      ctx.player.applyImpulse(knock.set((dx / l) * IMPACT.clashPush, 0, (dz / l) * IMPACT.clashPush));
+      state.strain = Math.min(state.maxStrain - 1, state.strain + IMPACT.clashStrain);
+      state.strainIdle = 0;
+      ctx.voxel.fx.flash(knock.set((from.x + state.position.x) / 2, from.y, (from.z + state.position.z) / 2), 0xffffff, 1.6, 0.1);
+      projectiles.emitBurst(knock, 0xffffff, 18, 9, 0.3, 0.12, 0.4, null, 1);
+      ctx.audio.play('parry', 0.6, 1.5);
+      ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop.medium * ctx.tuning.hitStopScale);
+      ctx.hud.toast('CLASH', '#ffffff');
+      return 'block';
+    }
     if (!heavy && state.shieldActive) {
       if (shield.canParry()) {
         shield.parry(from);
@@ -205,9 +281,16 @@ export function createCombat(ctx: GameContext): ICombat {
     get swordMult() {
       return kit.swordMult;
     },
-    set swordMult(v: number) {
-      kit.swordMult = Number.isFinite(v) && v > 0 ? v : 1;
+    get loadout() {
+      return loadout;
     },
+    setLoadout,
+    cycleHand,
+    set onHandChange(fn: ((hand: CombatLoadout['hand']) => void) | null) {
+      onHand = fn;
+    },
+    kick: () => slash.tryKick(),
+    heavy: () => slash.tryHeavy(),
     setMastersPassive: (on: boolean) => masters.setPassive(on),
     castSkill: (i: number) => skills.cast(i),
     update,

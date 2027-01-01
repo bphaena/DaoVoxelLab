@@ -452,7 +452,7 @@ describe('destruction tiers', () => {
   });
 
   it('the sources of the sword and the three skills never call a voxel-removing function', () => {
-    const raw = import.meta.glob('../src/combat/{Slash,Skills}.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const raw = import.meta.glob('../src/combat/{Melee,Skills}.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     expect(Object.keys(raw)).toHaveLength(2);
     for (const [file, src] of Object.entries(raw)) {
       expect(/\.explode\(|carveSphere\(|setBlock\(/.test(src), file).toBe(false);

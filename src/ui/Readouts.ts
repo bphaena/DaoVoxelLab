@@ -4,6 +4,7 @@
  */
 import type { GameState } from '../types';
 import type { PlayerState } from '../player/PlayerState';
+import { hintLine, stripKeys } from './controls';
 import { clamp01, el, finite } from './dom';
 import { ICON_HAMMER, ICON_MOON, ICON_SUN } from './icons';
 
@@ -101,15 +102,8 @@ export class ControlsHint {
   constructor(parent: HTMLElement) {
     const root = el('div', 'dv-hint', parent);
     const row = el('div', 'dv-hint-row', root);
-    const keys: [string, string][] = [
-      // The strip is as wide as the move lines under it; "Tuner" and a 4px gap make room for Shift+G.
-      ['[Tab]', 'Tuner'],
-      ['[L]', 'Ledger'],
-      ['[B]', 'Labels'],
-      ['[N]', 'Skip to Dusk/Dawn'],
-      ['[G]', 'Reset Town'],
-      ['[Shift+G]', 'New Realm'],
-    ];
+    // The strip is as wide as the move lines under it; "Tuner" and a 4px gap make room for Shift+G.
+    const keys = stripKeys();
     keys.forEach(([key, label], i) => {
       if (i > 0) el('span', 'dv-hint-sep', row, '·');
       el('span', 'dv-key', row, key);
@@ -121,13 +115,19 @@ export class ControlsHint {
       'div',
       'dv-hint-moves',
       root,
-      'WASD move · Space jump/double/wall-run · Shift dash · E grapple / talk · F flying sword (Space up, Z down) · RMB shield',
+      hintLine('move'),
     );
     el(
       'div',
       'dv-hint-moves',
       root,
-      'Qi skills: C Shockwave Slam · V Crescent Wave · Q Thunder Palm (learn from Master Shen at the Dojo) · Forge: T temper, Y donate',
+      `${hintLine('fight', ['LMB', 'RMB', 'X', '`1`–`5` / scroll'])}`,
+    );
+    el(
+      'div',
+      'dv-hint-moves',
+      root,
+      `Qi skills: ${hintLine('fight', ['C', 'V', 'Q'])} (learn from Master Shen at the Dojo) · ${hintLine('system')}`,
     );
   }
 

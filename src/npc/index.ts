@@ -13,7 +13,10 @@
  */
 import type { CompassMarker, GameContext, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
 import type { SocietyHud } from '../societyTypes';
-import { DAY, dayOf, clockString, martialLevel, minuteOfDay, swordMult, xpForNext } from '../sim';
+import { DAY, dayOf, clockString, martialLevel, minuteOfDay, xpForNext } from '../sim';
+
+/** The material a temper tier gives the blade. */
+const SWORD_MATERIALS = ['wood_bronze', 'iron', 'spirit_steel', 'jade_gold'] as const;
 import type { WorldEvent } from '../sim/world';
 import { SPEEDS } from './VillageRuntime';
 import { lanternLit } from '../voxel/entities/material';
@@ -271,6 +274,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   // ------------------------------------------------------------------ frame
   let ledgerTimer = 0;
   let hudTimer = 0;
+  let pushedTier = -1;
   let chronicleTimer = 0;
   let filter = 0;
 
@@ -325,7 +329,11 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     g.xpNext = xpForNext(cfg, P.xp);
     // The sim is the source of truth for what has been taught and how the blade is tempered.
     for (let i = 0; i < 3; i++) game.skills.unlocked[i] = !!P.skills[i];
-    ctx.combat.swordMult = swordMult(cfg, P.swordTier);
+    // (Until the pack holds the loadout: a newly tempered blade is the Jian in the next material.)
+    if (P.swordTier !== pushedTier) {
+      pushedTier = P.swordTier;
+      ctx.combat.setLoadout({ primary: `jian:${SWORD_MATERIALS[Math.max(0, Math.min(3, P.swordTier))]}` });
+    }
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.5;

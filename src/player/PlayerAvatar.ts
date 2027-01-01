@@ -400,9 +400,24 @@ export class PlayerAvatar {
       aRz = aRz * (1 - gb);
       aLx = aLx * (1 - gb) + gb * -0.7;
     }
-    this.armL.rotation.x = damp(this.armL.rotation.x, aLx, 20, dt);
+    // A blow thrown with the body: the fist (or the boot) snaps out and comes back.
+    let snap = 20;
+    if (s.strikePose !== 'none' && s.strikeTime > 0) {
+      const k = 1 - s.strikeTime / Math.max(0.05, s.strikeFor); // 0 -> 1 through the blow
+      const out = Math.sin(Math.min(1, k * 1.35) * Math.PI); // out fast, back slower
+      snap = 60;
+      if (s.strikePose === 'punchR') { aRx = 0.5 + 1.1 * out; aRz = -0.1 * out; aLx = 0.55; aLz = 0.1; }
+      else if (s.strikePose === 'punchL') { aLx = 0.5 + 1.1 * out; aLz = 0.1 * out; aRx = 0.55; }
+      else if (s.strikePose === 'palm') { aRx = 0.3 + 1.3 * out; aLx = 0.3 + 1.3 * out; aRz = -0.18; aLz = 0.18; }
+      else { // kick: the right leg drives out level, arms fly back for balance
+        this.legR.rotation.x = 1.45 * out;
+        this.legL.rotation.x = -0.25 * out;
+        aLx = -0.7 * out; aRx = 0.3 - 0.6 * out; aLz = -0.5 * out;
+      }
+    }
+    this.armL.rotation.x = damp(this.armL.rotation.x, aLx, snap, dt);
     this.armL.rotation.z = damp(this.armL.rotation.z, aLz, 20, dt);
-    this.armR.rotation.x = damp(this.armR.rotation.x, aRx, 24, dt);
+    this.armR.rotation.x = damp(this.armR.rotation.x, aRx, snap + 4, dt);
     this.armR.rotation.z = damp(this.armR.rotation.z, aRz, 20, dt);
 
     // ---- cloth: skirt sway, coat tails + scarf streaming with speed

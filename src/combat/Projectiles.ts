@@ -263,7 +263,7 @@ export class ProjectileSystem {
   }
 
   private styleVisual(p: Projectile): void {
-    // The crescent wave brings its own mesh (Slash.ts); it only keeps a soft halo here.
+    // The crescent wave brings its own mesh (Melee.ts); it only keeps a soft halo here.
     const ball = p.kind !== 'wave';
     setQiBallColor(p.core.material, p.color);
     (p.aura.material as THREE.SpriteMaterial).color.setHex(p.color);

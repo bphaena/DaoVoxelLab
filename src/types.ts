@@ -48,10 +48,10 @@ export function flatRight(yaw: number, out: Vector3): Vector3 {
 // ============================================================================
 
 export const HOTBAR_SLOTS = [
-  { key: '1', name: 'Sword & Qi Shield', short: 'Sword', hint: 'LMB slash · RMB shield' },
+  { key: '1', name: 'Weapon & Qi Shield', short: 'Weapon', hint: 'LMB strike · hold for a Heavy · 1 again to change weapon · X kick · RMB shield' },
   { key: '2', name: 'Qi Grappling Hook', short: 'Grapple', hint: 'LMB / E fire · Space cancel' },
   { key: '3', name: 'Flying Sword', short: 'Fly', hint: 'LMB / F toggle · Shift boost' },
-  { key: '4', name: 'Qi Rocket', short: 'Rocket', hint: 'LMB fire · aim down to rocket-jump' },
+  { key: '4', name: 'Qi Launcher', short: 'Launcher', hint: 'LMB fire · aim down to rocket-jump' },
   { key: '5', name: 'Repair Hammer', short: 'Hammer', hint: 'LMB / R repair ghost voxels' },
 ] as const;
 
@@ -408,6 +408,8 @@ export interface CombatTarget {
   readonly maxHp?: number;
   readonly strain?: number;
   readonly maxStrain?: number;
+  /** Body yaw (yaw 0 faces -Z), for a blow in the back. */
+  readonly yaw?: number;
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 
@@ -427,6 +429,8 @@ export interface ProjectileSpec {
   gravity?: number;
   radius: number;
   damage: number;
+  /** What the blast does to hard blocks (see BLOCK_POWER); default: the Fire-Tube's. */
+  blockPower?: number;
   craterRadius: number;
   /** Blast reach on impact for shots that carve nothing (default: 1.6 x the crater radius). */
   splashRadius?: number;
@@ -442,6 +446,14 @@ export interface ProjectileSpec {
   pierce?: boolean;
   /** Called once when the player GOLD-parries this shot. */
   onReflect?: () => void;
+}
+
+/** The fighter's weapons by item key ('dao:iron', 'qi_launcher_t2'); null = an empty slot. */
+export interface CombatLoadout {
+  primary: string | null;
+  secondary: string | null;
+  launcher: string | null;
+  hand: 'primary' | 'secondary' | 'fists';
 }
 
 /** How a melee blow at the player lands. */
@@ -472,8 +484,20 @@ export interface ICombat {
    * full gauge is a Guard Break. Otherwise the player takes `damage`. `unblockable` skips the shield.
    */
   strikePlayer(damage: number, from: Vector3, opts?: StrikeOptions): 'hit' | 'block' | 'parry' | 'miss';
-  /** Sword tempering multiplier applied to slash / wave / skill damage. */
-  swordMult: number;
+  /** Material multiplier of the weapon in hand (fists 1), applied to its own damage and to the Qi skills. */
+  readonly swordMult: number;
+  /** What the fighter carries and which weapon is out. */
+  readonly loadout: Readonly<CombatLoadout>;
+  /** Change any part of the loadout (the sim's loadout is pushed in through this). */
+  setLoadout(next: Partial<CombatLoadout>): void;
+  /** Draw the next weapon: Primary, Secondary, Fists (the `1` key on the weapon slot). */
+  cycleHand(): void;
+  /** Called when the player changes hand with the `1` key. */
+  onHandChange: ((hand: CombatLoadout['hand']) => void) | null;
+  /** Kick (the `X` key). Returns true if one started. */
+  kick(): boolean;
+  /** Throw the class Heavy of the weapon in hand (hold and release LMB). */
+  heavy(): boolean;
   /** Stand the dojo's ranged masters down (sparring, lesson panel). */
   setMastersPassive(on: boolean): void;
   /** Cast Qi skill 0 (C Slam) / 1 (V Crescent Wave) / 2 (Q Thunder Palm) as if its key was pressed. */

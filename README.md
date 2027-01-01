@@ -102,8 +102,9 @@ Requires Node 20+.
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
 | `P` / `K` | While WANTED, beside a guard or inside the town's hall (the Jade Cloud Pavilion, Red Anvil Hall): **pay the fine** / **surrender**. In the cell `P` pays your way out |
 | `F` | **Flying sword** on/off (quick-cast) — `W` flies where you look, `Space` rises, `Z` sinks (`Ctrl` sinks too, but `Ctrl`+`W` is the browser's close-tab shortcut, so the game asks before leaving) |
-| `1`–`5` / scroll | Hotbar |
-| `LMB` | Use the active slot |
+| `1`–`5` / scroll | Hotbar. Pressing `1` again while the weapon slot is out draws the next weapon: **Primary → Secondary → Fists** |
+| `LMB` | Use the active slot. On the weapon slot: a tap is one hit of the combo (the last hit is the finisher), **hold and release** (0.35 s) throws the weapon's **Heavy** (8 Qi), and a click in the first 0.3 s of a dash throws its **Dash art** (10 Qi) |
+| `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip) |
 | `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
 | `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, a shallow crater (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
@@ -119,11 +120,32 @@ Requires Node 20+.
 
 ### Hotbar
 
-1. **Sword** — `LMB` three-hit slash combo, `RMB` Qi Shield
+1. **Weapon** — the weapon in hand (`LMB` combo, hold for its Heavy, `RMB` Qi Shield). Press `1` again to change between your Primary, your Secondary and your Fists
 2. **Qi Grappling Hook** — latch any voxel surface, reel + swing, jump-cancel for huge air
 3. **Flying Sword** — sword-surf flight with banking and a boost trail
-4. **Qi Rocket** — carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet
+4. **Qi Launcher** — the launcher you have equipped; its rocket carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet
 5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
+
+### Weapons
+
+Six weapon classes and your fists share one combo driver; each has its own reach, arc, rhythm, **Heavy** (hold and
+release `LMB`, 8 Qi) and **Dash art** (click in the first 0.3 s of a dash, 10 Qi). The last hit of a combo is the
+finisher. You start with a Wood & Bronze Jian.
+
+| Weapon | Combo | Reach | Arc | Damage a hit | What it is for | Heavy | Dash art |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Fists** | 4 hits, 0.20 s | 2.4 | 90° | 9 | Always there; the third hit is a kick | Palm Strike | Flying Kick |
+| **Jian** | 3 hits, 0.28 s | 4.8 | 110° | 28 | The all-rounder; its finisher throws a Qi wave | Piercing Thrust | Dash-and-Slash |
+| **Twin Spirit Daggers** | 5 hits, 0.17 s | 3.2 | 100° | 13 | The fastest hands, the shortest reach | Cross Cut (two cuts) | Shadow Step (×1.5 from behind) |
+| **Ring-Guard Dao** | 3 hits, 0.36 s | 4.4 | 130° | 36 | Wide cuts for a crowd | Rising Cleave (launches) | Dash-and-Slash |
+| **Zhanmadao** | 2 hits, 0.62 s | 5.2 | 140° | 62 | Slow, heavy: every hit staggers | Overhead Cleave | none: too heavy to dash with |
+| **Red-Tassel Spear** | 3 hits, 0.40 s | 6.4 | 50° | 32 | The longest reach, the narrowest arc | Sweeping Arc (160°) | Lunge (9 reach) |
+| **Bo Staff** | 4 hits, 0.32 s | 5.4 | 150° | 20 | Loads a guard with Strain faster than any blade | Ground Pound (a ring around you) | Vault Kick |
+
+A weapon's **material** multiplies its damage: Wood & Bronze ×1, Forged Iron ×1.25, Spirit Steel ×1.5,
+Jade & Gold ×1.8 (and adds a little Strain and knockback). Fists take no material.
+
+The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 Strain that a block stance cannot stop.
 
 ### Gauges
 

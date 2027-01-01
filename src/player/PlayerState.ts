@@ -93,6 +93,10 @@ export class PlayerState {
   stagger = 0;
   /** > 0 while the shield cannot be raised again after it broke. */
   shieldLock = 0;
+  /** A blow thrown with the body (the avatar poses it): which, seconds left, and its whole length. */
+  strikePose: 'none' | 'punchR' | 'punchL' | 'palm' | 'kick' = 'none';
+  strikeTime = 0;
+  strikeFor = 0.2;
 
   /** World-space eye position (aim origin before camera offset). */
   eyePosition(out = new Vector3()): Vector3 {
