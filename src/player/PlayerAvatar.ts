@@ -57,6 +57,8 @@ export interface AvatarFrame {
   fade: number;
   /** Player is attacking / blocking: face the look direction. */
   facingLook: boolean;
+  /** A yaw the body holds regardless of the look (null: none). */
+  facingYaw?: number | null;
   /** The player is steering (move input held): only then does the body turn to face its velocity. */
   steering: boolean;
   /** Camera bank, so the rider leans with the turn. */
@@ -267,7 +269,10 @@ export class PlayerAvatar {
     // ------------------------------------------------------------ body yaw
     let yawTarget = this.bodyYaw;
     let yawRate = 14;
-    if (s.flying || f.facingLook) {
+    if (!s.flying && f.facingYaw != null) {
+      yawTarget = f.facingYaw;
+      yawRate = 30;
+    } else if (s.flying || f.facingLook) {
       yawTarget = s.yaw;
       yawRate = s.flying ? 9 : 22;
     } else if (s.mode === 'grapple') {

@@ -121,7 +121,7 @@ export class ControlsHint {
       'div',
       'dv-hint-moves',
       root,
-      `${hintLine('fight', ['LMB', 'RMB', 'X', '`1`–`5` / scroll'])}`,
+      `${hintLine('fight', ['LMB', 'RMB', 'X', 'MMB', '`1`–`5` / scroll'])}`,
     );
     el(
       'div',

@@ -24,6 +24,7 @@ import { Rocket } from './Rocket';
 import { Shield } from './Shield';
 import { Skills } from './Skills';
 import { Melee } from './Melee';
+import { LockOn } from './LockOn';
 import { LAUNCHER_STATS, gearName, isLauncher, parseWeapon, statsOf } from './weapons/classes';
 import type { CombatKit } from './kit';
 
@@ -50,6 +51,10 @@ export function createCombat(ctx: GameContext): ICombat {
   };
   const hotbar = new Hotbar(ctx);
   const slash = new Melee(kit);
+  const lock = new LockOn(kit);
+  slash.softAim = (reach) => lock.soft(reach);
+  slash.onAssist = (target, time) => lock.assist(target, time);
+  slash.onAssistEnd = () => lock.endAssist();
   const shield = new Shield(kit);
   const rocket = new Rocket(kit);
   const hammer = new Hammer(kit);
@@ -65,7 +70,7 @@ export function createCombat(ctx: GameContext): ICombat {
   function primary(held: boolean): void {
     switch (ctx.game.activeSlot) {
       case SLOT_SWORD:
-        if (!held) slash.tryFire();
+        if (!held) slash.press();
         break;
       case SLOT_GRAPPLE:
         if (!held) grapplePrimary();
@@ -143,6 +148,7 @@ export function createCombat(ctx: GameContext): ICombat {
     projectiles.clear();
     kit.arcs.clear();
     slash.reset();
+    lock.reset();
     rocket.reset();
     hammer.reset();
     skills.reset();
@@ -172,7 +178,11 @@ export function createCombat(ctx: GameContext): ICombat {
       else if (digit === SLOT_FLY) ctx.player.toggleFlyingSword();
     }
     const before = ctx.game.activeSlot;
-    hotbar.applyWheel();
+    // --- MMB / `: lock-on. While a lock is held the wheel moves it; otherwise it turns the hotbar.
+    if (input.mousePressed(1) || input.pressed('Backquote')) lock.toggle();
+    if (lock.target) {
+      if (input.wheelSteps !== 0) lock.cycle(input.wheelSteps > 0 ? 1 : -1);
+    } else hotbar.applyWheel();
     if (ctx.game.activeSlot !== before) hammer.refreshRange();
 
     // Shift+G is the realm's (a new realm restores the whole world itself).
@@ -202,6 +212,7 @@ export function createCombat(ctx: GameContext): ICombat {
     const armed = !game.tunerOpen && game.activeSlot === SLOT_SWORD;
     slash.input(armed && ctx.input.mousePressed(0), armed && ctx.input.mouseDown(0), dt);
     slash.update(dt);
+    lock.update(dt);
     rocket.update(dt);
     hammer.update(dt);
     skills.update(dt, !game.tunerOpen && ctx.player.state.stagger <= 0);
@@ -289,6 +300,8 @@ export function createCombat(ctx: GameContext): ICombat {
     set onHandChange(fn: ((hand: CombatLoadout['hand']) => void) | null) {
       onHand = fn;
     },
+    lockOn: () => lock.toggle(),
+    lockCycle: (dir: 1 | -1) => lock.cycle(dir),
     kick: () => slash.tryKick(),
     heavy: () => slash.tryHeavy(),
     setMastersPassive: (on: boolean) => masters.setPassive(on),

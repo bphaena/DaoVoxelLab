@@ -44,6 +44,8 @@ export interface Tuning {
   unlockAllSkills: number; // 0 / 1 sandbox toggle: C / V / Q skills usable without the Dojo Master
   // --- impact
   hitStopScale: number; // multiplier on every hit-stop (0 = none)
+  lockHalfLife: number; // seconds for the lock-on camera to close half the gap to its target
+  autoLockAssist: number; // 0..1: how much a Dash art steers and turns the camera at a foe (0 = off)
   // --- weapons (base damage per class at Wood & Bronze; the jian's is slashDamage)
   fistDamage: number;
   daggerDamage: number;
@@ -100,6 +102,8 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   parryCooldown: 0.45,
   unlockAllSkills: 0,
   hitStopScale: 1,
+  lockHalfLife: 0.12,
+  autoLockAssist: 1,
   fistDamage: 9,
   daggerDamage: 13,
   daoDamage: 36,
@@ -171,6 +175,8 @@ export const TUNING_SLIDERS: readonly TuningSliderMeta[] = [
   { key: 'kickDamage', label: 'Kick Damage', min: 0, max: 80, step: 1, group: 'Weapons' },
   { key: 'kickKnock', label: 'Kick Knockback', min: 0, max: 30, step: 0.5, group: 'Weapons' },
   { key: 'hitStopScale', label: 'Hit-Stop Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
+  { key: 'lockHalfLife', label: 'Lock Camera Half-Life', min: 0.02, max: 0.5, step: 0.01, group: 'Lock-on' },
+  { key: 'autoLockAssist', label: 'Dash-Art Auto-Aim', min: 0, max: 1, step: 0.05, group: 'Lock-on' },
   { key: 'knockScale', label: 'Knockback Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
   { key: 'fovBase', label: 'Field of View', min: 60, max: 100, step: 1, group: 'Camera' },
   { key: 'fovKick', label: 'FOV Kick', min: 0, max: 30, step: 0.5, group: 'Camera' },

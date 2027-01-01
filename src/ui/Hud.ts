@@ -16,6 +16,7 @@ import { injectStyles } from './styles';
 import { Crosshair } from './Crosshair';
 import { StaminaPips } from './StaminaPips';
 import { Vitals } from './Vitals';
+import { LockReticle } from './LockReticle';
 import { Hotbar } from './Hotbar';
 import { ControlsHint, RepairPlate, Speedometer } from './Readouts';
 import { Toasts } from './Toasts';
@@ -50,6 +51,7 @@ export class Hud implements IHud {
   private readonly vilLedger: Ledger;
   private readonly perf: PerfPlate;
   private readonly bubbles: Bubbles;
+  private readonly lock: LockReticle;
   private readonly law: LawPlateView;
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
@@ -71,6 +73,7 @@ export class Hud implements IHud {
     this.fx = new ScreenFx(root, ctx);
     this.numbers = new DamageNumbers(root, ctx);
     this.bubbles = new Bubbles(root, ctx);
+    this.lock = new LockReticle(root, ctx);
     this.pointer = new AlarmPointer(root, ctx);
     // Names over the buildings, from the region's own data (a second town is more list entries).
     this.labels = new BuildingLabels(ctx);
@@ -141,6 +144,7 @@ export class Hud implements IHud {
     this.root.style.setProperty('--dv-k', String(k));
     this.numbers.setViewport(w, h, k);
     this.bubbles.setViewport(w, h, k);
+    this.lock.setViewport(w, h, k);
     this.pointer.setViewport(w, h, k);
   }
 
@@ -161,6 +165,7 @@ export class Hud implements IHud {
       this.hint.update(step, game);
       this.fx.update(state, this.vitals.isLow);
       this.numbers.update(step);
+      this.lock.update();
       this.overlay.update();
       this.tuner.update(step);
       const vil = ctx.village?.hud;

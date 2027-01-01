@@ -67,6 +67,8 @@ export class Input {
     });
 
     element.addEventListener('mousedown', (e) => {
+      // Middle button is lock-on: stop the browser starting its autoscroll.
+      if (e.button === 1) e.preventDefault();
       if (!this.pointerLocked) {
         if (this.canLock()) this.requestLock();
         return; // the click that grabs the pointer is not a gameplay click

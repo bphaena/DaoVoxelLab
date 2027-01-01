@@ -30,6 +30,7 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['LMB'], action: 'Strike with the weapon in hand <em>(hold and release for its Heavy · click in a dash for its Dash art)</em>', group: 'fight', hint: 'LMB strike (hold: Heavy)' },
   { keys: ['RMB'], action: 'Qi shield <em>(raise it late for a Perfect Parry · held, hits become Strain)</em>', group: 'fight', hint: 'RMB shield' },
   { keys: ['X'], action: 'Kick <em>(1 pip · goes through a block, bursts doors)</em>', group: 'fight', hint: 'X kick' },
+  { keys: ['MMB', '`'], label: 'MMB / `', action: 'Lock on to the target nearest the crosshair <em>(again to let go · wheel: next target)</em>', group: 'fight', hint: 'MMB lock-on' },
   { keys: ['`1`–`5` / scroll'], label: '1 again', action: 'Change weapon: Primary, Secondary, Fists', group: 'fight', hint: '1 again: change weapon' },
   { keys: ['C'], action: 'Qi Shockwave Slam', group: 'fight', hint: 'C Shockwave Slam' },
   { keys: ['V'], action: 'Crescent Sword Wave', group: 'fight', hint: 'V Crescent Wave' },

@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { flatForward, lookDirection } from '../types';
 import type { CombatTarget } from '../types';
+import { LOCK, steerYaw, yawTo } from './lockMath';
 import type { CombatKit } from './kit';
 import { aimQuaternion, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
@@ -95,6 +96,9 @@ export class Melee {
   private lastCadence = 0.28;
   /** Picks a target for a Dash art to steer at (set by the lock-on module). */
   softAim: ((reach: number) => CombatTarget | null) | null = null;
+  /** The camera follows a soft-aimed art part of the way for `time` seconds, then lets go. */
+  onAssist: ((target: CombatTarget, time: number) => void) | null = null;
+  onAssistEnd: (() => void) | null = null;
   /** What a kick or a blade does to the world beyond voxels (doors, loose props). Returns true if it struck something. */
   onWorldStrike: ((from: THREE.Vector3, dir: THREE.Vector3, reach: number, kind: 'kick' | 'blade', power: number) => boolean) | null = null;
   /** While > 0 the live arc keeps cutting projectiles that fly into it. */
@@ -191,19 +195,24 @@ export class Melee {
    * holding past the charge time and letting go throws the class's Heavy; a click in the first
    * moments of a dash throws the Dash art.
    */
+  /** A click: the Dash art inside a dash, else the next hit of the combo (buffered if a swing is still out). */
+  press(): void {
+    const state = this.kit.ctx.player.state;
+    if (!this.busy()) {
+      const art = this.stats().dashArt;
+      if (art && (state.mode === 'dash' || state.timeSinceDash < DASH_ART_WINDOW) && !state.flying) {
+        if (this.tryDashArt(art)) return;
+      }
+    }
+    if (!this.tryFire()) this.buffered = BUFFER;
+  }
+
   input(pressed: boolean, down: boolean, dt: number): void {
     const { ctx } = this.kit;
-    const state = ctx.player.state;
     const chargeTime = Math.max(0.12, ctx.tuning.heavyChargeTime);
     if (pressed) {
       this.holdTime = 0;
-      if (!this.busy()) {
-        const art = this.stats().dashArt;
-        if (art && (state.mode === 'dash' || state.timeSinceDash < DASH_ART_WINDOW) && !state.flying) {
-          if (this.tryDashArt(art)) return;
-        }
-      }
-      if (!this.tryFire()) this.buffered = BUFFER;
+      this.press();
       return;
     }
     if (down) {
@@ -450,21 +459,23 @@ export class Melee {
     // Steer at a target ahead if there is one; else go where the dash was going.
     const travel = art.travel ?? 5;
     const target = this.softAim?.(Math.max(art.reach, travel) * 1.5) ?? null;
-    if (target) {
-      const dx = target.position.x - state.position.x, dz = target.position.z - state.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d > 1e-3) {
-        ctx.player.setLook(Math.atan2(-dx, -dz), state.pitch * 0.5);
-        state.dashDirection.set(dx / d, 0, dz / d);
-      }
-    } else flatForward(state.yaw, state.dashDirection);
+    // (The body turns to it, capped, in update(); the camera follows part of the way and is handed back.)
+    flatForward(state.yaw, state.dashDirection);
+    this.softTarget = target;
     const time = 0.2;
+    if (target) this.onAssist?.(target, time + 0.13 * ((art.hits ?? 1) - 1) + 0.05);
     // Shadow Step ends on the far side of its target; the rest stop in front of it.
     const past = art.backstab && target ? Math.hypot(target.position.x - state.position.x, target.position.z - state.position.z) + target.hitRadius + 1.1 : travel;
-    const go = Math.min(travel * 1.4, Math.max(2, past));
+    let go = Math.min(travel * 1.4, Math.max(2, past));
+    // A soft-aimed art pulls up in front of its target instead of running through it.
+    if (target && !art.backstab) {
+      const gap = Math.hypot(target.position.x - state.position.x, target.position.z - state.position.z) - target.hitRadius - Math.min(1.6, art.reach * 0.45);
+      go = Math.max(0.5, Math.min(go, gap));
+    }
     state.velocity.set(state.dashDirection.x * (go / time), Math.max(0, state.velocity.y), state.dashDirection.z * (go / time));
     state.dashTimer = Math.max(state.dashTimer, time);
     state.mode = 'dash';
+    this.steer(1);
     this.pending = { t: time, kind: 'art', art, hitsLeft: art.hits ?? 1 };
     this.cooldown = time + ART_RECOVERY * 0.7;
     this.lastCadence = this.cooldown;
@@ -480,6 +491,27 @@ export class Melee {
     return true;
   }
   private artTarget: CombatTarget | null = null;
+  /** The one a Dash art is steering at (soft aim), until its strike resolves. */
+  private softTarget: CombatTarget | null = null;
+
+  /** Turn the dash toward the soft-aim target: all the way (`frac` 1) or at the capped turn rate. */
+  private steer(frac: number, dt = 0): void {
+    const t = this.softTarget;
+    const { ctx } = this.kit;
+    const state = ctx.player.state;
+    if (!t || !t.alive) return;
+    const d = state.dashDirection;
+    const have = Math.atan2(-d.x, -d.z);
+    const want = yawTo(state.position, t.position);
+    const yaw = frac >= 1 ? steerYaw(have, want, LOCK.softTurn, LOCK.softTime * 0.25) : steerYaw(have, want, LOCK.softTurn, dt);
+    const speed = Math.hypot(state.velocity.x, state.velocity.z);
+    d.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    if (state.mode === 'dash' && speed > 0.5) {
+      state.velocity.x = d.x * speed;
+      state.velocity.z = d.z * speed;
+    }
+    ctx.player.faceYaw(yaw, 0.35);
+  }
 
   private landArt(p: Pending): void {
     const { ctx, arcs, projectiles } = this.kit;
@@ -495,6 +527,16 @@ export class Melee {
     }
     this.artTarget = null;
     this.aim();
+    // Soft aim: the strike goes at the one the art steered for, wherever the camera is looking.
+    const soft = this.softTarget;
+    if (soft && soft.alive) {
+      this.v.set(soft.position.x - this.chest.x, Math.max(-1.5, Math.min(1.5, soft.position.y - this.chest.y)), soft.position.z - this.chest.z);
+      if (this.v.lengthSq() > 1e-4) this.dir.copy(this.v).normalize();
+    }
+    if (p.hitsLeft <= 1) {
+      this.softTarget = null;
+      this.onAssistEnd?.();
+    }
     const ring = art.shape === 'ring';
     const side: 1 | -1 = (art.hits ?? 1) - p.hitsLeft === 1 ? -1 : 1;
     const color = st.cls === 'unarmed' ? FIST_COLOR : QI_CYAN;
@@ -627,8 +669,12 @@ export class Melee {
     }
     const p = this.pending;
     if (p) {
-      if (state.hp <= 0 || state.stagger > 0) this.pending = null;
-      else if ((p.t -= dt) <= 0) {
+      if (p.kind === 'art' && this.softTarget) this.steer(0, dt);
+      if (state.hp <= 0 || state.stagger > 0) {
+        this.pending = null;
+        this.softTarget = null;
+        this.onAssistEnd?.();
+      } else if ((p.t -= dt) <= 0) {
         if (p.kind === 'kick') this.landKick();
         else this.landArt(p);
         if (--p.hitsLeft > 0) p.t = 0.13;

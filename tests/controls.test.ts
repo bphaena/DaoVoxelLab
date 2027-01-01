@@ -12,7 +12,7 @@ function readmeKeys(): { cells: string[]; tokens: Set<string> } {
   expect(to).toBeGreaterThan(from);
   const cells = README.slice(from, to).split('\n').filter((l) => l.startsWith('| `')).map((l) => l.split(' | ')[0].slice(2).trim());
   const tokens = new Set<string>();
-  for (const c of cells) for (const m of c.matchAll(/`([^`]+)`/g)) tokens.add(m[1]);
+  for (const c of cells) for (const m of c.matchAll(/`` (.+?) ``|`([^`]+)`/g)) tokens.add(m[1] ?? m[2]);
   return { cells, tokens };
 }
 
@@ -22,7 +22,7 @@ describe('controls: one table for the overlay, the corner strip and the README',
     expect(cells.length).toBeGreaterThan(20);
     for (const c of CONTROLS) {
       for (const k of c.keys) {
-        if (k.startsWith('`')) expect(cells, k).toContain(k);
+        if (k.length > 1 && k.startsWith('`')) expect(cells, k).toContain(k);
         else expect(tokens.has(k), `README Controls has no \`${k}\` (${c.action})`).toBe(true);
       }
     }
@@ -30,7 +30,7 @@ describe('controls: one table for the overlay, the corner strip and the README',
 
   it('the new fighting keys are bound once each and documented', () => {
     const { tokens } = readmeKeys();
-    for (const k of ['LMB', 'RMB', 'X']) {
+    for (const k of ['LMB', 'RMB', 'X', 'MMB', '`']) {
       expect(CONTROLS.filter((c) => c.group !== 'system' && c.keys.includes(k)), k).toHaveLength(1);
       expect(tokens.has(k)).toBe(true);
     }
@@ -50,7 +50,7 @@ describe('controls: one table for the overlay, the corner strip and the README',
 
   it('the overlay and the strip render from it', () => {
     expect(overlayRows('move').map((r) => r[0])).toEqual(['WASD', 'Space', 'Shift', 'E', 'F']);
-    expect(overlayRows('fight').map((r) => r[0])).toEqual(['LMB', 'RMB', 'X', '1 again']);
+    expect(overlayRows('fight').map((r) => r[0])).toEqual(['LMB', 'RMB', 'X', 'MMB / `', '1 again']);
     expect(overlayRows('system').map((r) => r[0])).toEqual(['R', 'Tab', 'L', '1-4', 'P / K', '[ ]', 'B', 'N', 'G']);
     expect(stripKeys()).toEqual([['[Tab]', 'Tuner'], ['[L]', 'Ledger'], ['[B]', 'Labels'], ['[N]', 'Skip to Dusk/Dawn'], ['[G]', 'Reset Town'], ['[Shift+G]', 'New Realm']]);
     expect(hintLine('move')).toBe('WASD move · Space jump/double/wall-run · Shift dash · E grapple / talk · F flying sword (Space up, Z down)');

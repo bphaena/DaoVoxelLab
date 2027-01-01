@@ -339,6 +339,8 @@ export interface IPlayer {
   setLook(yaw: number, pitch: number): void;
   /** Turn the body to the look direction for a moment (an attack or cast that is not a mouse button). */
   faceLook(seconds?: number): void;
+  /** Turn the body to a yaw of its own for a moment, whatever the camera looks at (a soft-aimed art). */
+  faceYaw(yaw: number, seconds?: number): void;
   /** Fire the Qi grapple along the aim ray. Returns true if it latched. */
   fireGrapple(): boolean;
   releaseGrapple(): void;
@@ -498,6 +500,10 @@ export interface ICombat {
   kick(): boolean;
   /** Throw the class Heavy of the weapon in hand (hold and release LMB). */
   heavy(): boolean;
+  /** Toggle lock-on (MMB / `). Returns true if a target is now held. */
+  lockOn(): boolean;
+  /** Move a held lock to the next target right (+1) or left (-1), as the wheel does. */
+  lockCycle(dir: 1 | -1): void;
   /** Stand the dojo's ranged masters down (sparring, lesson panel). */
   setMastersPassive(on: boolean): void;
   /** Cast Qi skill 0 (C Slam) / 1 (V Crescent Wave) / 2 (Q Thunder Palm) as if its key was pressed. */

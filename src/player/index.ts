@@ -59,6 +59,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
   const feet = new Vector3();
   const up = new Vector3(0, 1, 0);
 
+  let faceYawTo = 0, faceYawFor = 0; // a body yaw of its own (soft-aimed arts), and how long it holds
   let attackFacing = 0; // seconds the body keeps facing the look direction after an attack input
   let wallFxTimer = 0;
   let runDustTimer = 0;
@@ -284,12 +285,14 @@ export function createPlayer(ctx: GameContext): IPlayer {
       rig.update(dt, motion.visualYOffset);
       if (input.mouseDown(0) || input.mouseDown(2)) attackFacing = 0.45;
       else attackFacing = Math.max(0, attackFacing - dt);
+      faceYawFor = Math.max(0, faceYawFor - dt);
       const time = ctx.game.time;
       avatar.update({
         dt, time,
         visualYOffset: motion.visualYOffset,
         fade: rig.avatarFade,
         facingLook: state.shieldActive || attackFacing > 0,
+        facingYaw: faceYawFor > 0 ? faceYawTo : null,
         steering: cmd.moveX !== 0 || cmd.moveY !== 0,
         cameraRoll: rig.roll,
       });
@@ -347,6 +350,12 @@ export function createPlayer(ctx: GameContext): IPlayer {
 
     faceLook(seconds = 0.45): void {
       attackFacing = Math.max(attackFacing, seconds);
+    },
+
+    faceYaw(yaw: number, seconds = 0.3): void {
+      if (!Number.isFinite(yaw)) return;
+      faceYawTo = yaw;
+      faceYawFor = Math.max(faceYawFor, seconds);
     },
 
     setLook(yaw: number, pitch: number): void {
