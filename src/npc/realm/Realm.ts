@@ -45,6 +45,8 @@ export interface RealmOptions {
   spec?: () => WorldSpec;
   /** Box the builders must not fill (the player). */
   avoid?: RuntimeOptions['avoid'];
+  /** Block durability, so a finished repair also mends the prefab's cracks. */
+  durability?: RuntimeOptions['durability'];
   /** Deterministic pathfinding (tests / headless runs). */
   expansionsPerUpdate?: number;
   /** The voxels of a settlement that is not in the generated list (one founded at runtime). */
@@ -170,6 +172,7 @@ export class Realm {
         field: this.field,
         clock: this.clock,
         avoid: this.opts.avoid,
+        durability: this.opts.durability,
         dormant: true,
         embody: (on) => this.world.setEmbodied(id, on),
         ingest: (events: SimEvent[]) => this.wb.ingestTown(id, events),

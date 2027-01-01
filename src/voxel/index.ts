@@ -13,6 +13,8 @@ import { BLOCKS } from './blocks';
 import { createChunkMaterials } from './ChunkMaterial';
 import { Durability } from './Durability';
 import { castsVisibleShadow } from './ChunkCulling';
+import { CrackOverlay } from './cracks/CrackOverlay';
+import { MAX_CRACK_INSTANCES } from './cracks/pick';
 import { ChunkRenderer, type CullView } from './ChunkRenderer';
 import { VIEW_RADIUS, clampViewRadius, curtainStart } from './ChunkStreamer';
 import { Effects } from './Effects';
@@ -33,8 +35,8 @@ export interface VoxelSystem extends IVoxelSystem {
   debugCamera(pos: THREE.Vector3 | null, target?: THREE.Vector3): void;
   /** Skip the remaining day/night blend. */
   finishDayNightTransition(): void;
-  /** Draw calls / triangles of the last frame, chunk quad count, lanterns, ghosts. */
-  debugStats(): { calls: number; triangles: number; quads: number; lanterns: number; ghosts: number; prefabs: number };
+  /** Draw calls / triangles of the last frame, chunk quad count, lanterns, ghosts, crack instances. */
+  debugStats(): { calls: number; triangles: number; quads: number; lanterns: number; ghosts: number; prefabs: number; cracks: number };
   /** The mesh streamer: what is loaded around the view and how the last frames went. */
   streamStats(): StreamStats;
   /** Forget the worst-case stream figures (`streamMsMax`, `backlogMax`). */
@@ -79,6 +81,12 @@ export interface StreamStats {
   halos: number;
   halosDropped: number;
   lightRebakes: number;
+  /** Damaged blocks on record, crack instances drawn, their cap, and the overlay's rebuilds (count, last ms). */
+  damagedBlocks: number;
+  cracks: number;
+  crackCap: number;
+  crackRebuilds: number;
+  crackRebuildMs: number;
 }
 
 /** Furniture further than this from the camera is not drawn. */
@@ -124,8 +132,24 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   scene.add(chunks.group);
   const env = new Environment(ctx, materials, { home: landmarks.spawn, streamed: true });
   env.setViewRadius(chunks.viewRadius);
-  chunks.onColumnLoad = (column) => env.lanterns.setColumnLoaded(column, true);
-  chunks.onColumnUnload = (column) => env.lanterns.setColumnLoaded(column, false);
+  // A prefab that is whole but cracked still reads as damaged to whoever asks for the nearest one.
+  const wearMin = { x: 0, y: 0, z: 0 }, wearMax = { x: 0, y: 0, z: 0 };
+  prefabs.setWear((x, y, z, maxDist, visit) => {
+    wearMin.x = x - maxDist, wearMin.y = y - maxDist, wearMin.z = z - maxDist;
+    wearMax.x = x + maxDist, wearMax.y = y + maxDist, wearMax.z = z + maxDist;
+    durability.eachInBox(wearMin, wearMax, visit);
+  });
+  // Cracks are drawn for loaded columns only; the overlay re-picks when the set changes.
+  const cracks = new CrackOverlay(world, durability, (cx, cz) => chunks.isColumnLoaded(cx, cz));
+  scene.add(cracks.mesh);
+  chunks.onColumnLoad = (column) => {
+    env.lanterns.setColumnLoaded(column, true);
+    cracks.invalidate();
+  };
+  chunks.onColumnUnload = (column) => {
+    env.lanterns.setColumnLoaded(column, false);
+    cracks.invalidate();
+  };
   // Behind the fog curtain's opaque edge a halo adds nothing to the frame.
   chunks.onColumnVeil = (column, veiled) => env.lanterns.setColumnVeiled(column, veiled);
   /** The frame about to be drawn, as the last `onCull` described it (figures cull by it too). */
@@ -316,6 +340,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
       fx.setDustBrightness(1 - 0.6 * env.darkness);
       fx.update(dt);
       ghosts.update(dt);
+      cracks.update(dt, env.viewPosition);
       propRenderer.update(dt, env.viewPosition);
       propDebris.update(dt);
     },
@@ -347,6 +372,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
 
     flushMeshes(): void {
       chunks.flush(env.viewPosition);
+      cracks.flush(env.viewPosition);
     },
 
     entityUniforms: materials.uniforms,
@@ -380,6 +406,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         lanterns: env.lanterns.count,
         ghosts: ghosts.count,
         prefabs: prefabs.prefabs.length,
+        cracks: cracks.count,
       };
     },
     streamStats() {
@@ -404,6 +431,11 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         halos: env.lanterns.haloCount,
         halosDropped: env.lanterns.halosDropped,
         lightRebakes: env.lanterns.rebakes,
+        damagedBlocks: durability.size,
+        cracks: cracks.count,
+        crackCap: MAX_CRACK_INSTANCES,
+        crackRebuilds: cracks.rebuilds,
+        crackRebuildMs: cracks.lastRebuildMs,
       };
     },
     resetStreamStats(): void {

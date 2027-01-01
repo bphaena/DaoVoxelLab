@@ -32,6 +32,9 @@ interface Candidate {
   score: number;
 }
 
+/** Visits every worn (damaged but standing) block within `maxDist` of a point. See `setWear`. */
+export type WearProbe = (x: number, y: number, z: number, maxDist: number, visit: (x: number, y: number, z: number) => void) => void;
+
 export class PrefabRegistry implements IPrefabRegistry {
   readonly prefabs: PrefabInfo[] = [];
 
@@ -56,6 +59,8 @@ export class PrefabRegistry implements IPrefabRegistry {
   private readonly cx: number;
   private readonly cxz: number;
   private candidates: Candidate[] = [];
+
+  private wear: WearProbe | null = null;
 
   constructor(private readonly world: VoxelWorld) {
     this.sx = world.sizeX;
@@ -464,7 +469,29 @@ export class PrefabRegistry implements IPrefabRegistry {
         }
       }
     }
+    // Nothing is missing nearby: a prefab whose blocks are only cracked is the one to mend.
+    if (!best && this.wear) {
+      this.wear(x, y, z, maxDist, (vx, vy, vz) => {
+        const dx = vx + 0.5 - x, dy = vy + 0.5 - y, dz = vz + 0.5 - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > bestD2) return;
+        const owner = this.prefabAt(vx, vy, vz);
+        if (!owner) return;
+        bestD2 = d2;
+        best = owner;
+      });
+    }
     return best;
+  }
+
+  /**
+   * Where worn blocks are, for `nearestDamaged`: a probe that visits every damaged-but-standing
+   * block within `maxDist` of a point (the voxel system passes the durability store's). With
+   * it, a prefab that is whole but cracked counts as damaged when nothing nearer is missing
+   * blocks. The registry keeps no durability of its own. `null` removes the probe.
+   */
+  setWear(probe: WearProbe | null): void {
+    this.wear = probe;
   }
 
   /**

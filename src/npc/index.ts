@@ -41,6 +41,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const playerBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const realm = new Realm(ctx.world, voxel.prefabs, voxel.realm.settlements, voxel.props, {
     seed: Number(params.get('seed')) || 1,
+    durability: voxel.durability,
     avoid: () => {
       const p = player.state.position;
       playerBox.minX = p.x - 0.45;

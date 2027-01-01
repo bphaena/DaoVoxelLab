@@ -314,13 +314,13 @@ describe('headless purity', () => {
     expect(code).not.toMatch(/\b(document|window|navigator|performance)\s*\.|Math\.random|Date\.now|new Date/);
   });
 
-  // The durability tier: what is left of each block, and how damage reaches it.
+  // The durability tier: what is left of each block, how damage reaches it, and which cracks are drawn.
   const DURABILITY = Object.entries(
-    import.meta.glob('../src/voxel/{hardness,Durability,blast}.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
+    import.meta.glob(['../src/voxel/{hardness,Durability,blast}.ts', '../src/voxel/cracks/{pick,atlas}.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>,
   );
 
   it('scans the durability core', () => {
-    expect(DURABILITY.map(([path]) => path.split('/').pop()).sort()).toEqual(['Durability.ts', 'blast.ts', 'hardness.ts']);
+    expect(DURABILITY.map(([path]) => path.split('/').pop()).sort()).toEqual(['Durability.ts', 'atlas.ts', 'blast.ts', 'hardness.ts', 'pick.ts']);
   });
 
   it.each(DURABILITY)('%s uses no three.js, DOM, clock or random source', (_path, source) => {

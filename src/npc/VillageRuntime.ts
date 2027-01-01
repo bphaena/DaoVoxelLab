@@ -89,6 +89,8 @@ export interface RuntimeOptions {
   clock?: RuntimeClock;
   /** Start without bodies: `hydrate()` puts the town on its feet. */
   dormant?: boolean;
+  /** Block durability: a finished repair also makes the prefab's cracked blocks whole (no repair credit). */
+  durability?: { healBox(min: Vec3i, max: Vec3i): number };
   /**
    * Realm mode: every batch of this town's sim events, as the runtime drains them, for whoever
    * keeps its society (`WorldBridge.ingestTown`). Also handed the events found queued when the
@@ -346,6 +348,7 @@ export class VillageRuntime {
       this.stats.voxelsPlaced += placed;
       const owed = have - want - placed;
       if (want === 0) this.field.restoreForPrefab(p.id, Infinity, avoid);
+      if (want === 0) this.opts.durability?.healBox(p.min, p.max);
       else if (owed >= PROP_COST && p.missingVoxels === 0) this.field.restoreForPrefab(p.id, Math.floor(owed / PROP_COST), avoid);
     }
     this.awayJobs.clear();
@@ -612,6 +615,7 @@ export class VillageRuntime {
           // their own bodies; a prop the player stands in stays down and is reported again.)
           if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined);
           if (p) {
+            this.opts.durability?.healBox(p.min, p.max); // the cracks go with the last of the holes
             this.lastMissing[p.id] = p.missingVoxels;
             this.watch.add(p.id); // shattered furniture left standing is reported again
           }
@@ -718,7 +722,8 @@ export class VillageRuntime {
         const p =
           this.prefabs.nearestDamaged(e.at.x + 0.5, e.at.y + 0.5, e.at.z + 0.5, 20) ??
           this.prefabs.nearestDamaged(e.goal.x + 0.5, e.goal.y + 0.5, e.goal.z + 0.5, 20);
-        if (p && p.kind !== 'wild' && !e.trapped) {
+        // (A prefab that is only cracked blocks nobody: it needs no job.)
+        if (p && p.kind !== 'wild' && !e.trapped && p.missingVoxels > 0) {
           const m = this.prefabs.nearestMissing(p.id, e.at.x, e.at.y, e.at.z);
           this.sim.report({ type: 'pathBlocked', vid: a.vid, prefabId: p.id, name: p.name, x: m?.x ?? e.at.x, z: m?.z ?? e.at.z });
         } else {

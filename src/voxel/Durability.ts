@@ -175,6 +175,11 @@ export class Durability {
     return n;
   }
 
+  /** Visit every damaged block in the inclusive box (cost follows the damage there, not the box). */
+  eachInBox(min: Cell, max: Cell, fn: (x: number, y: number, z: number) => void): void {
+    if (this.count > 0) this.forEachIn(min, max, fn);
+  }
+
   /** The damaged blocks of one chunk: local index `x | z << 4 | y << 8` -> hp in tenths (overlay, save). */
   inChunk(chunkKey: number): ReadonlyMap<number, number> | undefined {
     return this.chunks.get(chunkKey);
