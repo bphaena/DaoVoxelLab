@@ -51,7 +51,7 @@ describe('controls: one table for the overlay, the corner strip and the README',
   it('the overlay and the strip render from it', () => {
     expect(overlayRows('move').map((r) => r[0])).toEqual(['WASD', 'Space', 'Shift', 'E', 'F']);
     expect(overlayRows('fight').map((r) => r[0])).toEqual(['LMB', 'RMB', 'X', 'MMB / `', '1 again']);
-    expect(overlayRows('system').map((r) => r[0])).toEqual(['R', 'Tab', 'L', '1-4', 'P / K', '[ ]', 'B', 'N', 'G']);
+    expect(overlayRows('system').map((r) => r[0])).toEqual(['R', 'Tab', 'L', '1-4', 'P / K', '[ ]', 'B', 'N', 'G', 'I']);
     expect(stripKeys()).toEqual([['[Tab]', 'Tuner'], ['[L]', 'Ledger'], ['[B]', 'Labels'], ['[N]', 'Skip to Dusk/Dawn'], ['[G]', 'Reset Town'], ['[Shift+G]', 'New Realm']]);
     expect(hintLine('move')).toBe('WASD move · Space jump/double/wall-run · Shift dash · E grapple / talk · F flying sword (Space up, Z down)');
     expect(hintLine('fight', ['C', 'V', 'Q'])).toBe('C Shockwave Slam · V Crescent Wave · Q Thunder Palm');

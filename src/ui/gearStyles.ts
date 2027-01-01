@@ -1,0 +1,57 @@
+/**
+ * CSS of the Inventory, Trade and Forge panels, appended to the HUD stylesheet (`styles.ts`).
+ * Same language as the rest: ink plates, gold for what is yours, cyan for Qi. Everything sits
+ * inside `.dv-hud`, so it scales with `--dv-k` like the rest of the HUD.
+ */
+export const GEAR_CSS = /* css */ `
+.dv-inv{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(6,8,12,.22),rgba(6,8,12,.5));pointer-events:auto}
+.dv-inv.is-on{display:flex}
+.dv-inv.is-dragging,.dv-inv.is-dragging *{cursor:grabbing}
+.dv-inv-panel{width:1090px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);display:flex;flex-direction:column;padding:12px 16px 12px;background:rgba(12,14,20,.985);border-top:2px solid var(--gold);text-shadow:none}
+.dv-inv-head{display:flex;align-items:baseline;gap:14px}
+.dv-inv-sub{font-size:12px;color:var(--dim)}
+.dv-inv-body{display:flex;gap:16px;margin-top:2px;min-height:0}
+.dv-inv-left{width:300px;flex:none;display:flex;flex-direction:column;min-height:0}
+.dv-inv-mid{flex:none}
+.dv-inv-right{flex:1;min-width:0;padding-left:14px;border-left:1px solid var(--line)}
+.dv-inv-equip{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}
+.dv-inv-bag{display:grid;grid-template-columns:repeat(6,80px);grid-auto-rows:66px;gap:5px}
+.dv-inv-cell{position:relative;height:66px;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:3px 3px 2px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:3px;overflow:hidden;cursor:pointer;touch-action:none}
+.dv-inv-equip .dv-inv-cell{height:76px;padding-top:13px}
+.dv-inv-cell.is-empty{cursor:default;background:rgba(0,0,0,.22)}
+.dv-inv-cell:not(.is-empty):hover{background:rgba(255,211,107,.12)}
+.dv-inv-cell.is-sel{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold)}
+.dv-inv-cell.is-over{border-color:var(--qi);background:rgba(111,242,224,.14)}
+.dv-inv-cell.is-t0 .dv-inv-glyph{color:#d9a066}.dv-inv-cell.is-t1 .dv-inv-glyph{color:#cfd6e2}
+.dv-inv-cell.is-t2 .dv-inv-glyph{color:var(--qi)}.dv-inv-cell.is-t3 .dv-inv-glyph{color:var(--gold)}
+.dv-inv-cell.is-look .dv-inv-glyph{color:#e6b8ff}
+.dv-inv-cell.is-t0{border-bottom-color:#a8743c}.dv-inv-cell.is-t1{border-bottom-color:#9aa3b2}
+.dv-inv-cell.is-t2{border-bottom-color:var(--qi)}.dv-inv-cell.is-t3{border-bottom-color:var(--gold)}
+.dv-inv-glyph{font-size:15px;font-weight:900;line-height:1.05;margin-bottom:2px}
+.dv-inv-name{max-width:100%;font-size:8.5px;line-height:1.12;text-align:center;color:var(--txt);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dv-inv-none{font-size:10px;color:rgba(245,240,228,.42)}
+.dv-inv-slotcap{position:absolute;left:4px;top:2px;font-size:8px;font-style:normal;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+.dv-inv-handcap{position:absolute;right:4px;top:2px;font-size:8px;font-style:normal;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold)}
+.dv-inv-looks{display:flex;flex-wrap:wrap;gap:4px;max-height:84px;overflow-y:auto}
+.dv-inv-looks .dv-chip{font-size:10.5px;padding:3px 8px}
+.dv-inv-note{margin-top:6px;font-size:10.5px;line-height:1.35;color:var(--dim)}
+.dv-inv-coin{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:var(--dim)}
+.dv-inv-coin b{font-size:16px;color:var(--gold)}
+.dv-inv-carry{display:flex;justify-content:space-between;gap:10px;padding:1.5px 0;font-size:11.5px}
+.dv-inv-carry b{font-weight:700}
+.dv-inv-carry.is-zero{color:rgba(245,240,228,.4)}.dv-inv-carry.is-none{font-style:italic;color:var(--dim)}
+.dv-inv-foot{display:flex;align-items:flex-end;gap:14px;margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}
+.dv-inv-card{flex:1;min-width:0;min-height:96px}
+.dv-inv-cardnone{padding-top:36px;font-size:11.5px;font-style:italic;color:var(--dim)}
+.dv-inv-cardhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.dv-inv-cardhead b{font-size:14px;font-weight:800;color:#fff3d0}
+.dv-inv-cardhead span{font-size:10.5px;color:var(--dim)}
+.dv-inv-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px 16px;margin-top:5px}
+.dv-inv-stat{display:flex;justify-content:space-between;gap:8px;font-size:11px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dv-inv-stat span{color:var(--dim)}.dv-inv-stat b{font-weight:700}
+.dv-inv-card .dv-inv-note{margin-top:4px;color:var(--txt)}
+.dv-inv-foot .dv-chip.is-close{white-space:nowrap;flex:none}
+.dv-inv-ghost{position:absolute;z-index:5;transform:translate(-50%,-115%);padding:4px 9px;font-size:11px;font-weight:800;white-space:nowrap;color:#17130a;background:var(--gold);border-radius:3px;box-shadow:0 3px 10px rgba(0,0,0,.5);pointer-events:none}
+.dv-root.is-gear .dv-top{top:8px;z-index:6}
+.dv-root.is-gear .dv-vil{opacity:0}
+`;

@@ -25,6 +25,7 @@ import { ScreenFx } from './ScreenFx';
 import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
 import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
+import { InventoryPanel } from './Inventory';
 import { ContractTracker, JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 import { BuildingLabels } from './BuildingLabels';
 import { AlarmPointer, Compass } from './Compass';
@@ -55,6 +56,7 @@ export class Hud implements IHud {
   private readonly law: LawPlateView;
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
+  private readonly inventory: InventoryPanel;
   private readonly compass: Compass;
   private readonly pointer: AlarmPointer;
   /** Public extra: the floating building names (B toggles them; `setLabels` takes any list). */
@@ -117,6 +119,7 @@ export class Hud implements IHud {
     this.law = new LawPlateView(hud);
     this.talk = new TalkPanel(hud);
     this.desk = new DeskPanel(hud);
+    this.inventory = new InventoryPanel(hud);
 
     this.overlay = new Overlay(root, ctx);
     this.tuner = new Tuner(root, ctx, (open) => root.classList.toggle('is-tuner', open));
@@ -184,6 +187,11 @@ export class Hud implements IHud {
           this.law.update(soc, vil.ledgerOpen || soc.mouse || vil.board.open);
           this.talk.update(soc);
           this.desk.update(soc);
+        }
+        const gear = ctx.village?.gear;
+        if (gear) {
+          this.root.classList.toggle('is-gear', gear.inventory.open);
+          this.inventory.update(gear);
         }
         this.perf.update(step, vil.perf, game.perfMode);
         const modal = vil.board.open || !!soc?.mouse;

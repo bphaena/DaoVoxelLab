@@ -110,6 +110,7 @@ Requires Node 20+.
 | `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
 | `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
+| `I` | **Inventory** — a mouse panel: your six equipment slots (Primary, Secondary, Qi Launcher, Hat, Back, Robe), the 24-slot weapon bag, and what else you carry (Spoils, Pack, Job satchel, coin). **Drag** a weapon onto a slot or **double-click** it to equip it or put it away; click an item to read its numbers. The world keeps running while it is open, and a blow closes it. `I` or `Esc` closes |
 | `T` / `Y` | At the Iron Crane Forge while the smith is working: **temper** your sword / **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
 | `L` | **Ledger** — one **Books** tab per town (stock, coin, trade, wants, repair jobs, and what every villager is doing), **Caravans & Region** (every caravan's cargo, purse and arrival, and the realm's books) and, for the town you are in, **Chronicle & Web**; `←` / `→` switch tabs (`↑` / `↓` filter: Drama · Involving You · Everything); as Chief, `O` opens the Chief's Desk from here |

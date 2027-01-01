@@ -7,9 +7,9 @@
  * border), hydrates and dehydrates towns by distance, runs the clock keys, and fills the HUD from
  * the town the player is in: clock, coin, wants, prompts, the job board, the law, the Ledger.
  *
- * Keys: E interact / work · T temper / Y donate at a forge · L Ledger (← → tabs) · [ ] sim speed ·
- *       N skip to dusk / dawn (the whole realm) · G restore the town you are in (combat owns the
- *       key) · Shift+G a new realm
+ * Keys: E interact / work · I inventory · T temper / Y donate at a forge · L Ledger (← → tabs) ·
+ *       [ ] sim speed · N skip to dusk / dawn (the whole realm) · G restore the town you are in
+ *       (combat owns the key) · Shift+G a new realm
  */
 import type { CompassMarker, GameContext, ISaveHost, IVillageSystem, LedgerTab, ResetArea, VillageHudState } from '../types';
 import { compose, saveFileName, validate, type SaveFile } from '../save/SaveGame';
@@ -17,9 +17,6 @@ import { download, pickFile } from '../save/saveIO';
 import pkg from '../../package.json';
 import type { SocietyHud } from '../societyTypes';
 import { DAY, dayOf, clockString, martialLevel, minuteOfDay, xpForNext } from '../sim';
-
-/** The material a temper tier gives the blade. */
-const SWORD_MATERIALS = ['wood_bronze', 'iron', 'spirit_steel', 'jade_gold'] as const;
 import type { WorldEvent } from '../sim/world';
 import { SPEEDS } from './VillageRuntime';
 import { lanternLit } from '../voxel/entities/material';
@@ -32,6 +29,7 @@ import { CaravanViews } from './realm/CaravanViews';
 import { DoorHands } from './DoorHands';
 import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
+import { GearHost } from './gear/GearHost';
 
 const DAWN = 5 * 60 + 30;
 const DUSK = 19 * 60 + 15;
@@ -77,6 +75,9 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     mouse: false,
     dispatch: (cmd) => activeView()?.society.dispatch(cmd),
   };
+
+  /** The player's gear: the Inventory panel, the sim loadout pushed into combat, the worn looks. */
+  const gear = new GearHost(ctx, realm);
 
   const pickups = new Pickups(ctx);
   // Before any body is built: villagers are culled as whole figures, by the frame the voxel system draws.
@@ -369,7 +370,6 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   // ------------------------------------------------------------------ frame
   let ledgerTimer = 0;
   let hudTimer = 0;
-  let pushedTier = -1;
   let chronicleTimer = 0;
   let filter = 0;
 
@@ -422,13 +422,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     g.level = martialLevel(cfg, P.xp);
     g.xp = P.xp;
     g.xpNext = xpForNext(cfg, P.xp);
-    // The sim is the source of truth for what has been taught and how the blade is tempered.
+    // The sim is the source of truth for what has been taught (and, through `gear`, for what is carried).
     for (let i = 0; i < 3; i++) game.skills.unlocked[i] = !!P.skills[i];
-    // (Until the pack holds the loadout: a newly tempered blade is the Jian in the next material.)
-    if (P.swordTier !== pushedTier) {
-      pushedTier = P.swordTier;
-      ctx.combat.setLoadout({ primary: `jian:${SWORD_MATERIALS[Math.max(0, Math.min(3, P.swordTier))]}` });
-    }
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.5;
@@ -475,10 +470,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   return {
     hud,
     society: shud,
+    gear: gear.hud,
     resetBounds,
     save,
     debug: {
       realm,
+      gear,
       views,
       caravans,
       foes,
@@ -576,6 +573,9 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       }
       doorHands.interact(dt, hud.board.open || shud.mouse);
       realmPlayer.frame(dt);
+      // The Inventory opens anywhere, unless another panel has the keys.
+      gear.update(dt, hud.board.open || gear.panels.isOpen('talk') || gear.panels.isOpen('desk') || !!here?.dojo?.panelOpen);
+      shud.mouse = gear.panels.any;
       ledgerKeys(dt);
       refreshHud(dt);
       game.modal = hud.board.open || shud.mouse;

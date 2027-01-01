@@ -46,6 +46,7 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['N'], action: 'Skip to dusk / dawn, realm-wide <em>(during a raid: settles it without you)</em>', group: 'system', strip: 'Skip to Dusk/Dawn' },
   { keys: ['G'], action: 'Restore the town you are in <em>(Shift+G: a new realm)</em>', group: 'system', strip: 'Reset Town' },
   { keys: ['Shift+G'], action: 'A new realm', group: 'system', strip: 'New Realm' },
+  { keys: ['I'], action: 'Inventory: weapons, equipment and looks <em>(drag, or double-click)</em>', group: 'system' },
   { keys: ['T', 'Y'], action: 'At a forge: temper your blade / donate ore and shards', group: 'system', hint: 'Forge: T temper, Y donate' },
 ];
 

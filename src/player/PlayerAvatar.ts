@@ -83,6 +83,14 @@ export class PlayerAvatar {
   private readonly tails: Group[] = [];
   private readonly scarf: Group[] = [];
   private readonly handR = new Object3D();
+  /** The feet-space group everything of the body hangs in. */
+  private readonly body = new Group();
+  /** Own parts a worn look replaces: the bun under a hat, the scarf's trail under a back piece, the robe's skirt and trim under an outfit. */
+  private readonly ownHat: Object3D[] = [];
+  private readonly ownBack: Object3D[] = [];
+  private readonly ownRobe: Object3D[] = [];
+  /** Looks other modules hang on the joints: they leave with the body when the camera closes in. */
+  readonly worn: Object3D[] = [];
   private readonly materials: MeshStandardMaterial[] = [];
   private readonly baseEmissive: Color[] = [];
   private readonly tint = new Color();
@@ -130,7 +138,7 @@ export class PlayerAvatar {
     this.lean.position.y = LEAN_PIVOT_Y;
     this.lean.add(this.stance);
     // everything under `stance` is authored in feet-space; shift down by the lean pivot
-    const body = new Group();
+    const body = this.body;
     body.position.y = -LEAN_PIVOT_Y;
     this.stance.add(body);
 
@@ -158,6 +166,7 @@ export class PlayerAvatar {
     hem.position.y = -0.3;
     hem.castShadow = true;
     this.skirt.add(hem);
+    this.ownRobe.push(this.skirt);
 
     // coat tails hanging from the back of the waist (they stream out behind at speed)
     for (const x of [-0.13, 0.13]) {
@@ -167,23 +176,26 @@ export class PlayerAvatar {
       this.box(tail, jade, 0.2, 0.05, 0.045, 0, -0.6, 0);
       body.add(tail);
       this.tails.push(tail);
+      this.ownRobe.push(tail);
     }
 
     // ---- torso
     this.torso.position.set(0, 0.93, 0);
     body.add(this.torso);
     this.box(this.torso, robe, 0.46, 0.5, 0.27, 0, 0.25, 0);
-    this.box(this.torso, jade, 0.11, 0.5, 0.03, 0.03, 0.25, -0.14); // lapel stripe
-    this.box(this.torso, sash, 0.49, 0.11, 0.3, 0, 0.03, 0); // sash
-    this.box(this.torso, gold, 0.09, 0.09, 0.04, -0.08, 0.03, -0.16); // knot
-    this.box(this.torso, sash, 0.07, 0.3, 0.03, -0.08, -0.14, -0.16); // sash tassel
+    this.ownRobe.push(
+      this.box(this.torso, jade, 0.11, 0.5, 0.03, 0.03, 0.25, -0.14), // lapel stripe
+      this.box(this.torso, sash, 0.49, 0.11, 0.3, 0, 0.03, 0), // sash
+      this.box(this.torso, gold, 0.09, 0.09, 0.04, -0.08, 0.03, -0.16), // knot
+      this.box(this.torso, sash, 0.07, 0.3, 0.03, -0.08, -0.14, -0.16), // sash tassel
+    );
 
     // ---- arms (pivot at the shoulders), wide flowing sleeves
     for (const [arm, x] of [[this.armL, -0.3], [this.armR, 0.3]] as const) {
       arm.position.set(x, SHOULDER_Y, 0);
       this.box(arm, robe, 0.15, 0.34, 0.17, 0, -0.14, 0);
-      this.box(arm, robeShade, 0.19, 0.24, 0.23, 0, -0.38, 0.01);
-      this.box(arm, jade, 0.195, 0.04, 0.235, 0, -0.5, 0.01);
+      // (the wide sleeve and its cuff give way to a worn outfit's own sleeve)
+      this.ownRobe.push(this.box(arm, robeShade, 0.19, 0.24, 0.23, 0, -0.38, 0.01), this.box(arm, jade, 0.195, 0.04, 0.235, 0, -0.5, 0.01));
       this.box(arm, skin, 0.1, 0.1, 0.1, 0, -0.56, 0);
       body.add(arm);
     }
@@ -198,8 +210,10 @@ export class PlayerAvatar {
     this.box(this.head, hair, 0.34, 0.34, 0.09, 0, 0.17, 0.14); // back hair
     this.box(this.head, hair, 0.05, 0.22, 0.2, -0.165, 0.2, 0.06); // side locks
     this.box(this.head, hair, 0.05, 0.22, 0.2, 0.165, 0.2, 0.06);
-    this.box(this.head, hair, 0.14, 0.13, 0.14, 0, 0.43, 0.03); // bun
-    this.box(this.head, jade, 0.34, 0.035, 0.035, 0, 0.43, 0.03); // jade hairpin
+    this.ownHat.push(
+      this.box(this.head, hair, 0.14, 0.13, 0.14, 0, 0.43, 0.03), // bun
+      this.box(this.head, jade, 0.34, 0.035, 0.035, 0, 0.43, 0.03), // jade hairpin
+    );
     this.box(this.head, hair, 0.05, 0.035, 0.02, -0.075, 0.19, -0.155); // eyes
     this.box(this.head, hair, 0.05, 0.035, 0.02, 0.075, 0.19, -0.155);
 
@@ -215,6 +229,7 @@ export class PlayerAvatar {
       parent.add(seg);
       parent = seg;
       this.scarf.push(seg);
+      if (i === 0) this.ownBack.push(seg);
     }
 
     // ---- dash afterimage ghosts (additive qi silhouettes left behind)
@@ -248,6 +263,21 @@ export class PlayerAvatar {
     m.castShadow = true;
     parent.add(m);
     return m;
+  }
+
+  /**
+   * The joints worn looks hang on, in the shape the entity pack's `socketsFromHinges` takes: the
+   * neck, the waist, the shoulders, the hips, and the feet-space body that carries them.
+   */
+  get hinges(): { head: Object3D; waist: Object3D; armL: Object3D; armR: Object3D; legL: Object3D; legR: Object3D; lift: Object3D } {
+    return { head: this.head, waist: this.torso, armL: this.armL, armR: this.armR, legL: this.legL, legR: this.legR, lift: this.body };
+  }
+
+  /** Which of the avatar's own parts a worn look stands in for (a hat for the bun, and so on). */
+  dress(on: { hat: boolean; back: boolean; robe: boolean }): void {
+    for (const o of this.ownHat) o.visible = !on.hat;
+    for (const o of this.ownBack) o.visible = !on.back;
+    for (const o of this.ownRobe) o.visible = !on.robe;
   }
 
   /** Snap facing (spawn / teleport). */
@@ -463,6 +493,9 @@ export class PlayerAvatar {
     const attachmentsVisible = this.fadeNow > 0.3;
     const kids = this.root.children;
     for (let i = 0; i < kids.length; i++) if (kids[i] !== this.lift) kids[i].visible = attachmentsVisible;
+    // (worn looks are not in the fading materials: they leave a little before the body turns to glass)
+    const wornVisible = this.fadeNow > 0.62;
+    for (let i = 0; i < this.worn.length; i++) this.worn[i].visible = wornVisible;
     const hurt = clamp(s.hurtTimer * 2.2, 0, 1);
     const parry = clamp(s.parryFlash * 3, 0, 1);
     for (let i = 0; i < this.materials.length; i++) {

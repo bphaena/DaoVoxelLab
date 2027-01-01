@@ -14,6 +14,7 @@ import type { EventBus } from './core/Events';
 import type { RegionManifest } from './voxel/RegionGenerator';
 import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
+import type { GearHud } from './gearTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
@@ -340,8 +341,20 @@ export interface AimRay {
   direction: Vector3;
 }
 
+/** The avatar's joints and own clothes, for whoever dresses it (the wardrobe's worn looks). */
+export interface PlayerWardrobeSeam {
+  /** Pivots at the neck, waist, shoulders and hips, and the feet-space body that carries them. */
+  readonly hinges: { head: Object3D; waist: Object3D; armL: Object3D; armR: Object3D; legL: Object3D; legR: Object3D; lift: Object3D };
+  /** Objects hung on the hinges: the avatar hides them with itself when the camera closes in. */
+  readonly worn: Object3D[];
+  /** Which of the avatar's own parts a worn look stands in for. */
+  dress(on: { hat: boolean; back: boolean; robe: boolean }): void;
+}
+
 export interface IPlayer {
   readonly state: PlayerState;
+  /** Where worn looks are hung (cosmetic). */
+  readonly wardrobe?: PlayerWardrobeSeam;
   /**
    * Root visual object of the player avatar. Contract: its position is the feet position
    * and its ONLY rotation is rotation.y = body facing yaw (avatar faces local -Z). Banking /
@@ -714,6 +727,8 @@ export interface IVillageSystem {
   readonly hud: VillageHudState;
   /** The social layer's view models: conversation, speech bubbles, chronicle, the law, the Chief's Desk. */
   readonly society: SocietyHud;
+  /** The Inventory's view model and its commands. */
+  readonly gear?: GearHud;
   /** Debug / screenshot / test handle (sim, runtime, avatars). */
   readonly debug: Record<string, unknown>;
 }
