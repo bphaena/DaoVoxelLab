@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { loadRealm, saveRealm, checkRealmSave } from '../src/bridge/realmSave';
 import { WorldBridge } from '../src/bridge/WorldBridge';
 import { Realm } from '../src/npc/realm/Realm';
-import { SAVE_FORMAT, SAVE_VERSION, compose, migrate, notPlain, saveFileName, validate, type SaveFile } from '../src/save/SaveGame';
+import { PLAYER_LIMITS, SAVE_FORMAT, SAVE_VERSION, checkPlayer, compose, migrate, notPlain, saveFileName, validate, type SaveFile } from '../src/save/SaveGame';
 import { DAY, PLAYER } from '../src/sim';
 import { createWorldSim } from '../src/sim/world';
 import { blast } from '../src/voxel/blast';
@@ -388,10 +388,57 @@ describe('a session, saved and loaded', () => {
     expect(reason(edit((f) => { f.voxel.stamps[0].blueprint = 'no_such_plan'; }))).toMatch(/no plan called 'no_such_plan'/);
     expect(reason(edit((f) => { (f.voxel as Partial<VoxelSaveData>).doors = undefined; }))).toMatch(/incomplete/);
     expect(reason(edit((f) => { (f.player as { pos: unknown }).pos = [1, 2]; }))).toMatch(/position/);
+    expect(reason(edit((f) => { (f.player as { hp: unknown }).hp = 'full'; }))).toMatch(/lost a vital/);
     expect(reason(edit((f) => { (f.realm as { world: unknown }).world = null; }))).toMatch(/no world/);
     expect(reason(text)).toBe('ok');
     expect(fingerprintMismatch(null, now)).toMatch(/does not say/);
     expect(checkRealmSave({ world: {}, bridge: { state: {}, towns: [] }, host: { seed: 1, acc: 1.5 } })).toMatch(/clock/);
+  });
+
+  it('a player outside the world, with a vital out of range or on no hotbar slot is refused with its own reason', () => {
+    const now = worldFingerprint(B.parts), [sx, sy, sz] = now.size;
+    const before = stateOf(B);
+    const reason = (fn: (p: SaveFile['player']) => void): string => {
+      const f = JSON.parse(text) as SaveFile;
+      fn(f.player);
+      const v = validate(JSON.stringify(f), now, (d) => checkVoxelSave(d, B.world));
+      return v.ok ? 'ok' : v.reason;
+    };
+    // Position: 0 <= x < sizeX, 0 <= y < sizeY, 0 <= z < sizeZ.
+    expect(reason((p) => { p.pos[0] = -0.5; })).toMatch(/outside the world \(x = -0\.5.*under 768\).*Nothing was changed/);
+    expect(reason((p) => { p.pos[0] = sx; })).toMatch(/outside the world \(x = 768/);
+    expect(reason((p) => { p.pos[1] = -1; })).toMatch(/outside the world \(y = -1/);
+    expect(reason((p) => { p.pos[1] = sy; })).toMatch(/outside the world \(y = 64.*under 64\)/);
+    expect(reason((p) => { p.pos[2] = sz + 100; })).toMatch(/outside the world \(z = 484/);
+    expect(reason((p) => { p.pos[2] = -3; })).toMatch(/outside the world \(z = -3/);
+    expect(reason((p) => { p.pos = [0, 0, 0]; })).toBe('ok');
+    expect(reason((p) => { p.pos = [sx - 0.01, sy - 0.01, sz - 0.01]; })).toBe('ok');
+    // Vitals: 0 .. max.
+    expect(reason((p) => { p.hp = -1; })).toMatch(/HP is negative \(-1\)/);
+    expect(reason((p) => { p.hp = 100.5; })).toMatch(/HP is above its maximum \(100\.5 of 100\)/);
+    expect(reason((p) => { p.qi = -0.25; })).toMatch(/Qi is negative/);
+    expect(reason((p) => { p.qi = 1e6; })).toMatch(/Qi is above its maximum \(1000000 of 100\)/);
+    expect(reason((p) => { p.strain = -2; })).toMatch(/Strain is negative/);
+    expect(reason((p) => { p.strain = 101; })).toMatch(/Strain is above its maximum \(101 of 100\)/);
+    expect(reason((p) => { p.hp = 0; p.qi = 0; p.strain = 0; })).toBe('ok');
+    expect(reason((p) => { p.hp = 100; p.qi = 100; p.strain = 100; })).toBe('ok');
+    // The active slot: an integer slot of the hotbar.
+    expect(reason((p) => { p.activeSlot = 2.5; })).toMatch(/active slot is not a slot of the hotbar \(2\.5; the slots are 0 to 4\)/);
+    expect(reason((p) => { p.activeSlot = -1; })).toMatch(/active slot is not a slot/);
+    expect(reason((p) => { p.activeSlot = 5; })).toMatch(/active slot is not a slot/);
+    expect(reason((p) => { p.activeSlot = 0; })).toBe('ok');
+    expect(reason((p) => { p.activeSlot = 4; })).toBe('ok');
+    // The limits are the running build's: a longer hotbar or a larger pool is the caller's to say.
+    const roomy = { ...PLAYER_LIMITS, maxHp: 250, slots: 8 };
+    const f = JSON.parse(text) as SaveFile;
+    f.player.hp = 240;
+    f.player.activeSlot = 7;
+    expect(validate(JSON.stringify(f), now, (d) => checkVoxelSave(d, B.world)).ok).toBe(false);
+    expect(validate(JSON.stringify(f), now, (d) => checkVoxelSave(d, B.world), roomy).ok).toBe(true);
+    expect(checkPlayer({ ...f.player, pos: [1, 2, 3] }, [4, 4, 4], roomy)).toBeNull();
+    expect(checkPlayer({ ...f.player, pos: [1, 2, 4] }, [4, 4, 4], roomy)).toMatch(/z = 4/);
+    // Refusing is all it did.
+    expect(stateOf(B)).toEqual(before);
   });
 
   it('a realm that cannot be restored throws before the running one is let go', () => {

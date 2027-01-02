@@ -95,20 +95,45 @@ export function notPlain(v: unknown, path = 'save'): string | null {
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-function checkPlayer(p: unknown): string | null {
+/** What the running build's player can be: the most of each vital and how many hotbar slots there are. */
+export interface PlayerLimits {
+  maxHp: number;
+  maxQi: number;
+  maxStrain: number;
+  slots: number;
+}
+/** The limits of a fresh player (`PlayerState`'s own maxima and the five hotbar slots). */
+export const PLAYER_LIMITS: PlayerLimits = { maxHp: 100, maxQi: 100, maxStrain: 100, slots: 5 };
+
+/**
+ * Why `p` cannot be this world's player, or null. Every number must be finite; the position must lie
+ * inside the world (`0 <= x < sizeX`, `0 <= y < sizeY`, `0 <= z < sizeZ`); HP, Qi and Strain must be
+ * within `0 .. max`; the active slot must be a whole slot of the hotbar. Checks only: nothing is applied.
+ */
+export function checkPlayer(p: unknown, size: readonly [number, number, number], limits: PlayerLimits = PLAYER_LIMITS): string | null {
   const q = p as Partial<PlayerSave> | null;
   if (!q || typeof q !== 'object') return 'the file does not say where the player stands';
   if (!Array.isArray(q.pos) || q.pos.length !== 3 || !q.pos.every(num)) return 'the player has no position';
   if (!num(q.yaw) || !num(q.pitch) || !num(q.hp) || !num(q.qi) || !num(q.strain) || !num(q.activeSlot)) return 'the player has lost a vital';
+  const axes = ['x', 'y', 'z'] as const;
+  for (let i = 0; i < 3; i++) {
+    if (q.pos[i] < 0 || q.pos[i] >= size[i]) return `the player stands outside the world (${axes[i]} = ${q.pos[i]}; it must be at least 0 and under ${size[i]})`;
+  }
+  const vitals: [string, number, number][] = [['HP', q.hp, limits.maxHp], ['Qi', q.qi, limits.maxQi], ['Strain', q.strain, limits.maxStrain]];
+  for (const [name, value, max] of vitals) {
+    if (value < 0) return `the player's ${name} is negative (${value})`;
+    if (value > max) return `the player's ${name} is above its maximum (${value} of ${max})`;
+  }
+  if (!Number.isInteger(q.activeSlot) || q.activeSlot < 0 || q.activeSlot >= limits.slots) return `the player's active slot is not a slot of the hotbar (${q.activeSlot}; the slots are 0 to ${limits.slots - 1})`;
   return null;
 }
 
 /**
  * Read a save file's text. `now` is the running build's world; `checkVoxel` is the world's own
- * check of the voxel section (it decodes every chunk). A file that passes can be applied
- * without a half-way failure of its own making.
+ * check of the voxel section (it decodes every chunk); `limits` is what the running player can be.
+ * A file that passes can be applied without a half-way failure of its own making.
  */
-export function validate(text: string, now: WorldFingerprint, checkVoxel: (voxel: unknown) => string | null): Validation {
+export function validate(text: string, now: WorldFingerprint, checkVoxel: (voxel: unknown) => string | null, limits: PlayerLimits = PLAYER_LIMITS): Validation {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -126,7 +151,7 @@ export function validate(text: string, now: WorldFingerprint, checkVoxel: (voxel
   const app = typeof file.app === 'string' ? ` (written by build ${file.app})` : '';
   const world = fingerprintMismatch(file.generator, now);
   if (world) return { ok: false, reason: `Save refused: ${world}${app}. Nothing was changed` };
-  const why = checkRealmSave(file.realm) ?? checkPlayer(file.player) ?? checkVoxel(file.voxel);
+  const why = checkRealmSave(file.realm) ?? checkPlayer(file.player, now.size, limits) ?? checkVoxel(file.voxel);
   if (why) return { ok: false, reason: `Save refused: ${why}${app}. Nothing was changed` };
   return { ok: true, file: file as unknown as SaveFile };
 }

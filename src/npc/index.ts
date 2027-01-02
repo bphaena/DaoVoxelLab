@@ -272,12 +272,15 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   }
 
   function composeSave(): SaveFile {
-    const P = player.state;
+    const P = player.state, generator = voxel.fingerprint();
+    // A file only ever holds a player inside the world (`validate` refuses any other): the flying
+    // sword climbs above the top voxel layer, so a save made up there sets the player just under it.
+    const y = Math.min(P.position.y, generator.size[1] - 0.01);
     return compose({
       app: pkg.version,
-      generator: voxel.fingerprint(),
+      generator,
       realm: realm.save(),
-      player: { pos: [P.position.x, P.position.y, P.position.z], yaw: P.yaw, pitch: P.pitch, hp: P.hp, qi: P.qi, strain: P.strain, activeSlot: game.activeSlot },
+      player: { pos: [P.position.x, y, P.position.z], yaw: P.yaw, pitch: P.pitch, hp: P.hp, qi: P.qi, strain: P.strain, activeSlot: game.activeSlot },
       voxel: voxel.exportSave(),
     });
   }
@@ -303,7 +306,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   function loadSave(text: string): { ok: boolean; reason: string } {
     const blocked = saveBlocked();
     if (blocked) return { ok: false, reason: blocked };
-    const v = validate(text, voxel.fingerprint(), voxel.checkSave);
+    const S = player.state;
+    const v = validate(text, voxel.fingerprint(), voxel.checkSave, { maxHp: S.maxHp, maxQi: S.maxQi, maxStrain: S.maxStrain, slots: game.slotCooldown.length });
     if (!v.ok) return v;
     const before = composeSave();
     try {
