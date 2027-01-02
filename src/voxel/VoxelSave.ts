@@ -6,7 +6,8 @@
  *   chunks      every chunk that differs from the sealed world, run-length coded, base64
  *   durability  what is left of each cracked block (`Durability.serialize`)
  *   stamps      the buildings commissioned since generation, in the order they were registered
- *               (so each gets the prefab id the sim's build jobs know it by)
+ *               (so each gets the prefab id the sim's build jobs know it by), each with the
+ *               palette theme of the town that ordered it
  *   props       ids of the shattered micro-props, and the loose ones that lie away from home
  *   doors       the doors that stand open
  *
@@ -20,6 +21,7 @@ import type { DoorField } from './doors/field';
 import type { Durability } from './Durability';
 import type { PrefabRegistry } from './PrefabRegistry';
 import { getAnyPrefab } from './prefabs/catalog';
+import { isPaletteThemeId } from './prefabs/palette';
 import { registerStamp, stampBlueprint } from './prefabs/place';
 import type { Rotation } from './prefabs/schema';
 import type { PropField } from './props/field';
@@ -35,18 +37,26 @@ export interface StampRecord {
   rot: number;
   /** The name it is registered under. */
   name: string;
+  /** The palette theme it was stamped in (`PALETTE_THEMES` id). Absent = as the catalog draws it. */
+  remap?: string;
 }
+
+const copyStamp = (r: StampRecord): StampRecord => {
+  const out: StampRecord = { blueprint: r.blueprint, origin: [r.origin[0], r.origin[1], r.origin[2]], rot: r.rot, name: r.name };
+  if (r.remap !== undefined) out.remap = r.remap;
+  return out;
+};
 
 /** The commissions of this session, in registration order. */
 export class StampLog {
   private readonly list: StampRecord[] = [];
 
   record(r: StampRecord): void {
-    this.list.push({ blueprint: r.blueprint, origin: [r.origin[0], r.origin[1], r.origin[2]], rot: r.rot, name: r.name });
+    this.list.push(copyStamp(r));
   }
 
   serialize(): StampRecord[] {
-    return this.list.map((r) => ({ blueprint: r.blueprint, origin: [r.origin[0], r.origin[1], r.origin[2]], rot: r.rot, name: r.name }));
+    return this.list.map(copyStamp);
   }
 
   clear(): void {
@@ -203,6 +213,7 @@ export function checkVoxelSave(data: unknown, world: VoxelWorld): string | null 
   for (const s of d.stamps) {
     if (!s || typeof s.blueprint !== 'string' || typeof s.name !== 'string' || !Array.isArray(s.origin) || s.origin.length !== 3 || !s.origin.every(isInt)) return 'a commissioned building is malformed';
     if (s.rot !== 0 && s.rot !== 1 && s.rot !== 2 && s.rot !== 3) return `${s.name}: a building cannot be turned ${String(s.rot)}`;
+    if (s.remap !== undefined && !isPaletteThemeId(s.remap)) return `${s.name}: this build has no palette called '${String(s.remap)}'`;
     try {
       getAnyPrefab(s.blueprint);
     } catch {
@@ -253,7 +264,8 @@ export function loadVoxels(p: VoxelParts, data: VoxelSaveData): void {
   const written: { min: Vec3i; max: Vec3i }[] = [];
   for (const s of data.stamps) {
     const bp = getAnyPrefab(s.blueprint);
-    const stamp = stampBlueprint(world, bp, { x: s.origin[0], y: s.origin[1], z: s.origin[2] }, s.rot as Rotation);
+    const remap = isPaletteThemeId(s.remap) ? s.remap : undefined;
+    const stamp = stampBlueprint(world, bp, { x: s.origin[0], y: s.origin[1], z: s.origin[2] }, s.rot as Rotation, remap ? { remap } : {});
     registerStamp(prefabs, world, stamp, s.name);
     p.stamps.record(s);
     const box = changedBox(world, stamp.previous.keys());

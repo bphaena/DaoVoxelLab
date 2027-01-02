@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadRealm, saveRealm, checkRealmSave } from '../src/bridge/realmSave';
 import { WorldBridge } from '../src/bridge/WorldBridge';
 import { Realm } from '../src/npc/realm/Realm';
+import { ChiefDesk } from '../src/npc/society/Desk';
 import { PLAYER_LIMITS, SAVE_FORMAT, SAVE_VERSION, checkPlayer, compose, migrate, notPlain, saveFileName, validate, type SaveFile } from '../src/save/SaveGame';
 import { DAY, PLAYER } from '../src/sim';
 import { createWorldSim } from '../src/sim/world';
@@ -486,6 +487,108 @@ describe('a session, saved and loaded', () => {
 });
 
 // ------------------------------------------------------------------ the realm alone, far ahead
+
+// ------------------------------------------------------------------ a commission keeps its town's look
+
+describe("a commission keeps its town's palette", () => {
+  const REDSTONE = 1;
+
+  /** An FNV-1a hash of every voxel in a box. */
+  function boxHash(world: VoxelWorld, min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }): number {
+    let h = 0x811c9dc5;
+    for (let y = min.y; y <= max.y; y++)
+      for (let z = min.z; z <= max.z; z++)
+        for (let x = min.x; x <= max.x; x++) h = Math.imul(h ^ world.getBlock(x, y, z), 0x01000193) >>> 0;
+    return h;
+  }
+
+  /** The first stretch of dead flat Gorge floor with nothing built on it. */
+  function openGround(s: Session, side: number): { x0: number; z0: number; x1: number; z1: number } {
+    const b = s.manifest.settlements[REDSTONE].layout.bounds!;
+    for (let z = b.z0; z + side <= b.z1; z += 2)
+      for (let x = b.x0; x + side <= b.x1; x += 2) {
+        const y0 = s.world.surfaceY(x, z);
+        let free = true;
+        for (let dz = 0; dz < side && free; dz++)
+          for (let dx = 0; dx < side && free; dx++) {
+            const at = s.prefabs.prefabAt(x + dx, y0 - 1, z + dz);
+            if (s.world.surfaceY(x + dx, z + dz) !== y0 || (at && at.kind !== 'ground')) free = false;
+          }
+        if (free) return { x0: x, z0: z, x1: x + side - 1, z1: z + side - 1 };
+      }
+    throw new Error('Redstone Gorge has no open ground left');
+  }
+
+  it('a house ordered in Redstone Gorge is raised in redstone, saved with its theme and loaded in it', () => {
+    const A = session(), B = session();
+    const town = A.manifest.settlements[REDSTONE], rt = A.realm.town(REDSTONE)!.runtime, sim = rt.sim;
+    expect(town.name).toBe('Redstone Gorge');
+    expect(town.palette).toBe('redstone_slate');
+    expect(A.manifest.settlements[EMERALD].palette).toBeUndefined();
+    A.realm.hydrate(REDSTONE);
+    sim.abdicate(PLAYER);
+    const view = { open: false, serial: 0, title: '', subtitle: '', sections: [], footer: '' };
+    const soc = {
+      ctx: { world: A.world, voxel: { prefabs: A.prefabs, manifest: town, stamps: A.parts.stamps }, audio: { play() {} }, input: { rawPressed: () => false, pressed: () => false }, player: { state: { position: { x: 0, y: 0, z: 0 } } } },
+      runtime: rt, hud: { desk: view, talk: { open: false } }, vhud: { board: { open: false }, prompt: null },
+      setMouse() {}, placeAt: () => null,
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const desk = new ChiefDesk(soc as any);
+    // The Gorge has no meadow of its own yet (its Chief is told "no open ground"): give the desk a
+    // stretch of the open floor to build on. That floor is registered as the town's ground tiles,
+    // which a meadow never is, so the desk's keep-clear list is emptied for this one order.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (desk as any).sites.push({ name: 'North Terrace', ...openGround(A, 28) });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (desk as any).taken = () => [];
+
+    const before = A.prefabs.prefabs.length;
+    const order = desk.commission('peasant_cottage_rect', 0);
+    expect(order.ok, order.reason).toBe(true);
+    const lot = A.prefabs.prefabs[before];
+    const record = A.parts.stamps.serialize()[0];
+    expect(record.remap).toBe('redstone_slate');
+    // The builders raise it (here: every block at once, as the registry remembers it).
+    A.prefabs.repairPrefab(lot.id, Infinity);
+    expect(lot.missingVoxels).toBe(0);
+    const built = boxHash(A.world, lot.min, lot.max);
+
+    // The same plan as the catalog draws it, on the same spot of an untouched world, is another building.
+    const C = session();
+    const bp = ALL_PREFABS.find((p) => p.id === record.blueprint)!;
+    const origin = { x: record.origin[0], y: record.origin[1], z: record.origin[2] };
+    registerStamp(C.prefabs, C.world, stampBlueprint(C.world, bp, origin, record.rot as 0 | 1 | 2 | 3), bp.name);
+    C.parts.stamps.record({ blueprint: bp.id, origin: record.origin, rot: record.rot, name: bp.name });
+    const drawn = boxHash(C.world, lot.min, lot.max);
+    expect(drawn).not.toBe(built);
+
+    // Saved and loaded into a fresh world, it is the redstone one, block for block.
+    const file = composeOf(A);
+    const v = validate(JSON.stringify(file), worldFingerprint(B.parts), (d) => checkVoxelSave(d, B.world));
+    if (!v.ok) throw new Error(v.reason);
+    expect(v.file.voxel.stamps[0].remap).toBe('redstone_slate');
+    load(B, v.file);
+    expect(boxHash(B.world, lot.min, lot.max)).toBe(built);
+    expect(B.prefabs.prefabs[lot.id].missingVoxels).toBe(0);
+    expect(composeOf(B).voxel.stamps).toEqual(file.voxel.stamps);
+
+    // A record without a theme (every save written before this) loads as drawn, as it always did.
+    const old = composeOf(C);
+    expect(old.voxel.stamps).toEqual([{ blueprint: bp.id, origin: record.origin, rot: record.rot, name: bp.name }]);
+    expect('remap' in old.voxel.stamps[0]).toBe(false);
+    expect(checkVoxelSave(old.voxel, B.world)).toBeNull();
+    const D = session();
+    load(D, old);
+    expect(boxHash(D.world, lot.min, lot.max)).toBe(drawn);
+    C.realm.resyncNodes(); // crops and trees are drawn from the sim, as a loaded session draws them
+    expect(D.world.hash()).toBe(C.world.hash());
+    // And a theme this build has never heard of is refused before anything is written.
+    const odd = structuredClone(file);
+    odd.voxel.stamps[0].remap = 'lapis_court';
+    expect(checkVoxelSave(odd.voxel, C.world)).toMatch(/no palette called 'lapis_court'/);
+  }, 120_000);
+});
 
 describe('the realm half, headless', () => {
   it('a realm restored from day 12 is on the same hash at day 40 as the one that never stopped', () => {

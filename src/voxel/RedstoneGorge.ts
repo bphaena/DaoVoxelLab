@@ -771,6 +771,7 @@ export function redstoneManifest(
     sites,
     caravanYard: sites.find((s) => s.name === layout.caravanYard?.name) ?? null,
     lanterns: lanternsIn(world, layout.bounds),
+    palette: FORGE_TOWN,
   };
 }
 

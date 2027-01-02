@@ -38,6 +38,7 @@ import type { IPrefabRegistry, PrefabKind, TownLandmarks, Vec3i } from '../types
 import { BlockId as B, SOLID, WALKABLE } from './blocks';
 import { generateCave, type CaveManifest } from './CaveGenerator';
 import { buildJailCell, courtSite, furnish, inJail, jailSite } from './Furnish';
+import type { PaletteThemeId } from './prefabs/palette';
 import type { PropField } from './props/field';
 import { ResourceNodes } from './ResourceNodes';
 import { buildSiegeYard, siegeYardRect, type SiegeYardSpec } from './SiegeYard';
@@ -128,6 +129,11 @@ export interface SettlementManifest {
   caravanYard: SettlementSite | null;
   /** Every lantern and fire voxel inside the settlement's bounds, for light and night dressing. */
   lanterns: Vec3i[];
+  /**
+   * The palette theme this town's catalog buildings were stamped in, and the one a building
+   * commissioned here is stamped in. Absent = as the catalog draws them (Emerald Hollow).
+   */
+  palette?: PaletteThemeId;
 }
 
 /**

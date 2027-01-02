@@ -177,14 +177,16 @@ export class ChiefDesk {
     const plot = this.plotFor(entry.bp, site);
     if (!plot) return { ok: false, reason: this.sites[site] ? `No room left on the ${this.sites[site].name}` : 'This town has no open ground to build on' };
     const y = surfaceOriginY(world, entry.bp, plot.x, plot.z, plot.rotation);
+    // A commission is built in its town's own materials, like every building generation gave it.
+    const palette = runtime.manifest.palette;
     let stamp;
     try {
-      stamp = stampBlueprint(world, entry.bp, { x: plot.x, y, z: plot.z }, plot.rotation);
+      stamp = stampBlueprint(world, entry.bp, { x: plot.x, y, z: plot.z }, plot.rotation, palette ? { remap: palette } : {});
     } catch (err) {
       return { ok: false, reason: err instanceof Error ? err.message : 'It will not fit there' };
     }
     const info = registerStamp(ctx.voxel.prefabs, world, stamp, entry.bp.name);
-    ctx.voxel.stamps.record({ blueprint: entry.bp.id, origin: [plot.x, y, plot.z], rot: plot.rotation, name: entry.bp.name });
+    ctx.voxel.stamps.record({ blueprint: entry.bp.id, origin: [plot.x, y, plot.z], rot: plot.rotation, name: entry.bp.name, ...(palette ? { remap: palette } : {}) });
     // The registry now knows the finished building. Take the blocks away again: what is left is a
     // staked lot, every voxel of it "missing" - exactly what a builder's hammer puts back.
     const layer = world.sizeX * world.sizeZ;
