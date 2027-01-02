@@ -11,6 +11,9 @@ import type { CastSpec } from '../villagers';
 import type { VillageSim } from '../index';
 import type { ItemKey } from '../items';
 import type { LoadoutState } from './loadout';
+import type { SchoolsState } from './schools';
+import type { TechniquesState } from './techniques';
+import type { PackState } from './trailPacks';
 
 export type SettlementId = number;
 export type RoadId = number;
@@ -536,9 +539,15 @@ export interface WorldState {
     pack: Stock;
     /** Weapons, launcher and looks: they travel with the player. */
     loadout: LoadoutState;
+    /** Runes and forms known, and what is set in the C / V / Q slots. */
+    techniques: TechniquesState;
+    /** The schools the player has joined, by school id. */
+    schools: SchoolsState;
   };
   /** How many of each weapon and launcher exist. */
   items: ItemsState;
+  /** The wilds between the towns: when each beast pack on the dojo trail was last cleared. */
+  wilds: { packs: PackState[] };
   stats: WorldStats;
 }
 

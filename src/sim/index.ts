@@ -68,7 +68,7 @@ export { computeWants, isWanted } from './needs';
 export { describeAction, describeLocation } from './snapshot';
 export { repairRate } from './repair';
 export { keeperOf, staffed, untidyAt } from './tidy';
-export { PAY_UNIT, martialLevel, skillsAvailable, swordMult, xpForNext } from './player';
+export { PAY_UNIT, SKILL_FORMS, martialLevel, skillForms, skillsAvailable, swordMult, xpForNext } from './player';
 export type { CaseSpec, FineQuote } from './justice';
 export type { CommissionSpec } from './chief';
 export { fineFor, jailFor } from './justice';

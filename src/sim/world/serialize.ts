@@ -4,6 +4,9 @@ import type { ItemKey } from '../items';
 import type { SaveFile } from '../serialize';
 import { emptyItems, mintStarter } from './loadout';
 import type { LoadoutState } from './loadout';
+import { cleanSchools } from './schools';
+import { cleanTechniques, emptyTechniques } from './techniques';
+import { cleanPacks, freshPacks } from './trailPacks';
 import type { ItemsState, SettlementSpec, WorldState } from './types';
 
 /** A settlement's spec without its layout (the layout rides in the settlement's own save). */
@@ -45,7 +48,19 @@ export function migrateWorldState(state: WorldState, swordTier: number): void {
     // Whatever a half-written save had on a shelf was never counted.
     for (let i = 0; i < state.settlements.length; i++) state.settlements[i].shelf = [];
   }
+  // A save from before techniques, schools and trail packs starts with none of them; one that has
+  // them is read through the same door, so a hand-edited file cannot carry a rune nobody taught.
+  state.player.techniques = cleanTechniques(state.player.techniques);
+  state.player.schools = cleanSchools(state.player.schools);
+  state.wilds = { packs: cleanPacks(state.wilds?.packs) };
 }
+
+/** Everything techniques added to the realm's state: what the player knows, their schools, the trail packs. */
+function artsJson(state: WorldState): string {
+  return JSON.stringify({ techniques: state.player.techniques, schools: state.player.schools, wilds: state.wilds });
+}
+
+const PRISTINE_ARTS = JSON.stringify({ techniques: emptyTechniques(), schools: {}, wilds: { packs: freshPacks() } });
 
 /**
  * One fingerprint for the whole realm: the world state and every town's state hash.
@@ -54,10 +69,13 @@ export function migrateWorldState(state: WorldState, swordTier: number): void {
  * they differ from a new realm's (the untouched starter kit, empty shelves). So a realm whose
  * player has never touched their gear hashes exactly as it did before gear existed, and any two
  * realms that differ in gear still hash differently.
+ *
+ * Techniques, schools and the trail packs are hashed the same way: apart, and only once the
+ * player has learned, joined or cleared something.
  */
 export function hashWorld(state: WorldState, simHashes: readonly string[]): string {
-  const { items, ...rest } = state;
-  const { loadout, ...player } = state.player;
+  const { items, wilds: _wilds, ...rest } = state;
+  const { loadout, techniques: _techniques, schools: _schools, ...player } = state.player;
   const shelves: ItemKey[][] = [];
   const settlements = state.settlements.map((rec) => {
     const { shelf, ...r } = rec;
@@ -68,5 +86,6 @@ export function hashWorld(state: WorldState, simHashes: readonly string[]): stri
   const gear = gearJson(loadout, items, shelves);
   const fresh = emptyItems();
   const pristine = gearJson(mintStarter(fresh), fresh, shelves.map(() => []));
-  return hashString(gear === pristine ? base : base + '|' + gear);
+  const arts = artsJson(state);
+  return hashString((gear === pristine ? base : base + '|' + gear) + (arts === PRISTINE_ARTS ? '' : '|' + arts));
 }

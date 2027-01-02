@@ -31,6 +31,7 @@ import { NPC_HEIGHT, NPC_RADIUS } from './NpcBody';
 import { RoadFoes } from './realm/RoadFoes';
 import { SettlementView } from './realm/SettlementView';
 import { GearHost } from './gear/GearHost';
+import { TechniqueHost } from './gear/TechniqueHost';
 
 const DAWN = 5 * 60 + 30;
 const DUSK = 19 * 60 + 15;
@@ -79,6 +80,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
 
   /** The player's gear: the Inventory panel, the sim loadout pushed into combat, the worn looks. */
   const gear = new GearHost(ctx, realm);
+  /** The player's technique slots, pushed from the sim into combat. */
+  const techniques = new TechniqueHost(ctx, realm);
 
   const pickups = new Pickups(ctx);
   // Before any body is built: villagers are culled as whole figures, by the frame the voxel system draws.
@@ -431,7 +434,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     g.xp = P.xp;
     g.xpNext = xpForNext(cfg, P.xp);
     // The sim is the source of truth for what has been taught (and, through `gear`, for what is carried).
-    for (let i = 0; i < 3; i++) game.skills.unlocked[i] = !!P.skills[i];
+    techniques.sync();
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.5;

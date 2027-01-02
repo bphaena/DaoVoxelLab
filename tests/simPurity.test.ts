@@ -53,6 +53,8 @@ describe('src/sim purity', () => {
     expect(names).toContain('layout.ts');
     // The technique grammar (M2) is sim code like the rest.
     for (const f of ['runes', 'grammar', 'compile', 'cost', 'forms', 'intents', 'index']) expect(names).toContain(`techniques/${f}.ts`);
+    // So are the player's techniques, the schools and the trail packs in the realm's state.
+    for (const f of ['schools', 'techniques', 'trailPacks']) expect(names).toContain(`world/${f}.ts`);
     expect(names.length).toBeGreaterThanOrEqual(10);
   });
 

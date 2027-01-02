@@ -47,6 +47,12 @@ import type { NewsSpec } from './news';
 import { computePrices, defaultTradeConfig, refreshPrices, zeroPrices } from './prices';
 import { jurisdictionAt, makeRoad } from './road';
 import { hashWorld, migrateWorldState, parseWorldSave } from './serialize';
+import { joinSchool, readManual, runeCapacity, schoolSpar } from './schools';
+import type { ManualResult, SparOpponent, SparResult } from './schools';
+import { emptyTechniques, grantSkillForms, setSlot } from './techniques';
+import type { TechniqueSlot } from './techniques';
+import { freshPacks, packCleared } from './trailPacks';
+import type { PackClear } from './trailPacks';
 import type { SavedSpec, WorldSave } from './serialize';
 import { realmSnapshot } from './snapshot';
 import { defaultWorldSpec } from './spec';
@@ -83,6 +89,12 @@ export {
   slotItem, slotRefusal, starterLoadout,
 } from './loadout';
 export type { Hand, LoadoutState, LookSlot, SlotRef } from './loadout';
+export { SCHOOLS, addStanding, isSchoolId, manualsOffered, rankFor } from './schools';
+export type { ManualOffer, ManualResult, Membership, SchoolDef, SchoolRank, SchoolsState, SparKind, SparOpponent, SparResult } from './schools';
+export { TECHNIQUE_SLOTS, checkSlot, emptyTechniques, learnForm, learnRune, slotSpec, slotsKey } from './techniques';
+export type { LearnSource, TechniqueSlot, TechniquesState } from './techniques';
+export { TRAIL_PACKS, TRAIL_RULES, freshPacks, packDue, packStep } from './trailPacks';
+export type { PackClear, PackFoe, PackState, TrailPackDef } from './trailPacks';
 export { REDSTONE_GORGE_CAST } from '../casts/redstoneGorge';
 export * from '../layouts/redstoneGorge';
 
@@ -174,6 +186,24 @@ export interface WorldSim {
   sellPack(good: Good, qty: number): ActionResult & { sold: number; paid: number };
   /** Start a Famine or Feast by hand (tests, the playtest console). */
   triggerMacro(kind: MacroKind, s: SettlementId, days?: number): ActionResult & { id: number };
+
+  // ---- techniques and schools (`state.player.techniques`, `state.player.schools`) ----
+  /**
+   * The dojo skills the player's town has taught become forms, each in its own slot if that slot
+   * is empty. Every tick does this; call it to have them the moment they are taught. Returns the new forms.
+   */
+  learnSkillForms(): string[];
+  /** The heaviest recipe the player may set in a slot (their school rank's, or the base). */
+  runeCapacity(): number;
+  /** Put a known form or a recipe of known runes in slot 0..2 (C, V, Q). */
+  setTechniqueSlot(i: number, slot: TechniqueSlot): ActionResult;
+  joinSchool(id: string): ActionResult;
+  /** A spar at a school ended: standing for a win and for counters, once a day per opponent, members only. */
+  schoolSpar(id: string, opponent: SparOpponent, won: boolean, counters: number): SparResult;
+  /** Read one of the manuals the player's rank has opened: it teaches exactly its runes. */
+  readManual(id: string, manual: string): ManualResult;
+  /** The last beast of trail pack `i` fell: it is gone for `TRAIL_RULES.respawnDays`, and a disciple gains standing. */
+  packCleared(i: number): PackClear;
 
   // ---- the loadout (`state.player.loadout`) ----
   /** Move an item between the bag and the equipment slots, or swap two. Each must suit where it lands. */
@@ -329,6 +359,11 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     return state.player.settlement;
   };
 
+  const learnSkillForms = (): string[] => {
+    const home = sims[state.player.settlement];
+    return home ? grantSkillForms(state.player.techniques, home.state.player.skills) : [];
+  };
+
   const react = (): void => {
     const day = dayOf(state.minute);
     for (let i = 0; i < sims.length; i++) {
@@ -371,6 +406,8 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
         tickContracts(core);
         // 7. diplomacy
         tickDiplomacy(core);
+        // 8. a dojo skill taught this minute is a form the player keeps
+        learnSkillForms();
       }
     },
     report(r) {
@@ -451,6 +488,13 @@ function build(state: WorldState, sims: VillageSim[], specs: SettlementSpec[]): 
     addCamp: (spec) => addCamp(core, spec),
     sellPack: (good, qty) => sellPack(core, good, qty),
     triggerMacro: (kind, s, days) => triggerMacro(core, kind, s, days),
+    learnSkillForms,
+    runeCapacity: () => runeCapacity(state.player.schools),
+    setTechniqueSlot: (i, slot) => setSlot(state.player.techniques, i, slot, runeCapacity(state.player.schools)),
+    joinSchool: (id) => joinSchool(state.player.schools, id, dayOf(state.minute)),
+    schoolSpar: (id, opponent, won, counters) => schoolSpar(state.player.schools, id, opponent, won, counters, dayOf(state.minute)),
+    readManual: (id, manual) => readManual(state.player.schools, state.player.techniques, id, manual),
+    packCleared: (i) => packCleared(state.wilds.packs, state.player.schools, i, dayOf(state.minute)),
     moveItem: (from, to) => moveItem(core, from, to),
     setLook: (slot, id) => setLook(core, slot, id),
     cycleHand: () => cycleHand(core),
@@ -505,8 +549,9 @@ export function createWorldSim(opts: WorldSimOptions = {}): WorldSim {
     news: [],
     nextNewsId: 1,
     // The starter kit: the one time items come from nothing.
-    player: { settlement: 0, x: 0, z: 0, pack: emptyStock(), loadout: mintStarter(items) },
+    player: { settlement: 0, x: 0, z: 0, pack: emptyStock(), loadout: mintStarter(items), techniques: emptyTechniques(), schools: {} },
     items,
+    wilds: { packs: freshPacks() },
     stats: {
       trips: 0, limps: 0, forcedLegs: 0, lotsMoved: 0, coinMoved: 0, newsDelivered: 0, playerCrossings: 0,
       famines: 0, feasts: 0, ambushes: 0, ambushesLive: 0, robberies: 0, repelled: 0, harried: 0, sweeps: 0, campsCleared: 0,

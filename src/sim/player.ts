@@ -8,6 +8,7 @@ import { tradeAvailable } from './external';
 import { consume, emptyStock, harvestYieldOf, produce, reserveOf } from './goods';
 import { isWanted } from './needs';
 import { woodYield } from './nodes';
+import { LEGACY_FORM_IDS } from './techniques';
 
 /** Pay is tracked in 1/120 coin so that 4 grain = 1 coin, 30 voxels = 1 coin and the x1.5 bounty stay exact. */
 export const PAY_UNIT = 120;
@@ -275,7 +276,21 @@ export function skillsAvailable(sim: SimCore): boolean[] {
   return sim.config.skillLevels.map((need) => level >= need);
 }
 
-/** Talk to the Dojo Master: learn every skill the player's level allows. Returns the new ones. */
+/**
+ * The form each dojo skill is, in slot order. A skill taught here is granted to the player as its
+ * form: the realm reads `skillForms` and keeps them with the player's techniques
+ * (`world/techniques.ts`, `grantSkillForms`).
+ */
+export const SKILL_FORMS: readonly string[] = LEGACY_FORM_IDS;
+
+/** The forms of the skills this town's record says the player has been taught. */
+export function skillForms(sim: SimCore): string[] {
+  const P = sim.state.player, out: string[] = [];
+  for (let i = 0; i < SKILL_FORMS.length; i++) if (P.skills[i]) out.push(SKILL_FORMS[i]);
+  return out;
+}
+
+/** Talk to the Dojo Master: learn every skill the player's level allows, each as its form. Returns the new ones. */
 export function playerLearnSkills(sim: SimCore): number[] {
   const P = sim.state.player, ok = skillsAvailable(sim);
   const learned: number[] = [];

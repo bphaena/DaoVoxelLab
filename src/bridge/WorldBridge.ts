@@ -34,7 +34,11 @@
  */
 import { PLAYER } from '../sim';
 import type { SimEvent } from '../sim';
-import type { Camp, Caravan, NewsItem, SettlementId, WorldEvent, WorldSim } from '../sim/world';
+import { MANUALS, RUNES, isRuneId } from '../sim/techniques';
+import { SCHOOLS, TRAIL_PACKS } from '../sim/world';
+import type {
+  ActionResult, Camp, Caravan, ManualResult, NewsItem, PackClear, SettlementId, SparOpponent, SparResult, TechniqueSlot, WorldEvent, WorldSim,
+} from '../sim/world';
 import type { ChronicleEntry, Fact, FactVerb, SocialState, SocietySpec } from '../social';
 import { VERBS, causeOf, chronicleLine, describeFact, div, findFact, hash32, instigatorOf, partsText, societyOf } from '../social';
 import { SocialBridge, type SavedBridge, type Tidings, type TidingsResult } from './SocialBridge';
@@ -1003,6 +1007,48 @@ export class WorldBridge {
       default:
         break;
     }
+  }
+
+  // ---------------------------------------------------------------- schools and techniques
+
+  /** Enter a school as its lowest rank. */
+  joinSchool(id: string): ActionResult {
+    const r = this.world.joinSchool(id);
+    const def = SCHOOLS[id];
+    if (r.ok && def) this.note(`The player joined the ${def.name} at the rank of ${def.ranks[0].name}.`, ['realm', 'school']);
+    return r;
+  }
+
+  /** A spar at a school ended. Standing is paid to a disciple only, once a day per opponent. */
+  schoolSpar(id: string, opponent: SparOpponent, won: boolean, counters: number): SparResult {
+    const r = this.world.schoolSpar(id, opponent, won, counters);
+    const def = SCHOOLS[id];
+    if (r.ok && r.promoted && def) this.note(`The ${def.name} raised the player to the rank of ${def.ranks[r.rank].name}.`, ['realm', 'school']);
+    return r;
+  }
+
+  /** Read a manual at the school's stele: it teaches exactly the runes it holds. */
+  readManual(id: string, manual: string): ManualResult {
+    const r = this.world.readManual(id, manual);
+    const book = MANUALS[manual];
+    if (r.ok && book) {
+      const names = r.runes.map((x) => (isRuneId(x) ? RUNES[x].name : x));
+      this.note(`The player read ${book.name} at the stele${names.length ? `: ${names.join(', ')}` : ''}.`, ['realm', 'school']);
+    }
+    return r;
+  }
+
+  /** Put a known form or a recipe of known runes in slot 0..2 (C, V, Q). */
+  setTechniqueSlot(i: number, slot: TechniqueSlot): ActionResult {
+    return this.world.setTechniqueSlot(i, slot);
+  }
+
+  /** The last beast of a trail pack fell. */
+  packCleared(i: number): PackClear {
+    const r = this.world.packCleared(i);
+    const def = TRAIL_PACKS[i];
+    if (r.cleared && def) this.note(`The player cleared the beasts on the dojo trail (${def.name.charAt(0).toLowerCase()}${def.name.slice(1)}).`, ['realm', 'road']);
+    return r;
   }
 
   // ---------------------------------------------------------------- reading it back

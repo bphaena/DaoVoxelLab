@@ -267,6 +267,15 @@ describe('a session, saved and loaded', () => {
     sim.chiefCommission({ prefabId: lot.id, name: bp.name, x: at.x + dims.x / 2, z: at.z + dims.z / 2, voxels: lot.missingVoxels });
     rt.pump();
     run(realm, 90); // the builders have started on both jobs
+    // A disciple of the mountain school: a manual read, a recipe set, a skill taught, a trail pack cleared.
+    const arts = realm.world;
+    expect(arts.joinSchool('cloud_crane').ok).toBe(true);
+    expect(arts.readManual('cloud_crane', 'crane_1').ok).toBe(true);
+    expect(arts.schoolSpar('cloud_crane', { kind: 'master', id: 'shen' }, true, 1).standing).toBe(13);
+    sim.state.player.skills[0] = true;
+    expect(arts.learnSkillForms()).toEqual(['qi_shockwave_slam']);
+    expect(arts.setTechniqueSlot(2, { runes: ['thrust', 'forward', 'force'] }).ok).toBe(true);
+    expect(arts.packCleared(1).standing).toBe(2);
 
     file = composeOf(A);
     text = JSON.stringify(file);
@@ -328,6 +337,21 @@ describe('a session, saved and loaded', () => {
     expect(again.voxel.props).toEqual(file.voxel.props);
     expect(again.voxel.doors).toEqual(file.voxel.doors);
     expect(again.voxel.chunks).toEqual(saveVoxels(A.parts).chunks);
+  });
+
+  it('technique slots, school standing and the trail packs come back as they were saved', () => {
+    const a = A.realm.world.state, b = B.realm.world.state;
+    expect(b.player.techniques).toEqual({
+      runes: ['slash', 'thrust', 'forward', 'force', 'scale'],
+      forms: ['qi_shockwave_slam'],
+      slots: [{ form: 'qi_shockwave_slam' }, null, { runes: ['thrust', 'forward', 'force'] }],
+    });
+    expect(b.player.schools.cloud_crane).toMatchObject({ standing: 15, rank: 0, manuals: ['crane_1'] });
+    expect(b.player.schools).toEqual(a.player.schools);
+    expect(b.wilds).toEqual(a.wilds);
+    expect(b.wilds.packs.map((p) => p.clearedDay >= 0)).toEqual([false, true, false]);
+    // A second win against the master the same day pays nothing in the loaded realm either.
+    expect(B.realm.world.schoolSpar('cloud_crane', { kind: 'master', id: 'shen' }, true, 0).standing).toBe(0);
   });
 
   it('carries on: the builders finish the jobs the file had open, and the books balance', () => {

@@ -821,6 +821,11 @@ describe('world sim: 100-day realm soak (untouched)', () => {
       const { w } = r;
       const E = w.state.settlements[EMERALD], R = w.state.settlements[REDSTONE];
 
+      // A hundred days with nobody at the dojo: no rune, no form, no school, and every trail pack still waiting.
+      expect(w.state.player.techniques).toEqual({ runes: [], forms: [], slots: [null, null, null] });
+      expect(w.state.player.schools).toEqual({});
+      expect(w.state.wilds.packs.every((p) => p.clearedDay === -1)).toBe(true);
+
       // What crossed the border, both ways (units).
       for (const g of ['grain', 'bread', 'wood'] as const) {
         expect(E.total.exports[g], `Emerald Hollow exported ${g}`).toBeGreaterThanOrEqual(MIN[g]);
