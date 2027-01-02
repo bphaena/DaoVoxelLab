@@ -5,11 +5,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  ArtWindow, COUNTER, CounterChain, PatternMemory, chainMultiplier, clash, clashable, counterLabel, feintChoice, type Clashable, type OpenArt, type OwnedArt,
+  ArtWindow, COUNTER, CounterChain, PatternMemory, chainMultiplier, clash, clashable, counterLabel, feintChoice, planFeint,
+  type Clashable, type Habit, type OpenArt, type OwnedArt,
 } from '../src/combat/counterMath';
 import { IMPACT } from '../src/combat/impact';
 import { TechniqueExecutor } from '../src/combat/techniques/TechniqueExecutor';
+import { GuardBrain, type GuardSense } from '../src/npc/GuardBrain';
 import { SPAR_ARTS } from '../src/npc/dojo/DojoFighter';
+import { DISCIPLES, READS } from '../src/npc/dojo/roster';
 import { ANSWERS, INTENT_NAMES, MARTIAL_INTENTS, RUNES, RUNE_IDS, answers, answersOf, compile, validate } from '../src/sim/techniques';
 import type { MartialIntent, RuneId, TechniqueSpec } from '../src/sim/techniques';
 import type { CombatTarget } from '../src/types';
@@ -324,6 +327,25 @@ describe('a standing answer: the brace and the step', () => {
   });
 });
 
+describe('a standing answer he has read', () => {
+  it('a read Step is the one that is clashed; a read brace meets nothing', () => {
+    const f = fakeCombat();
+    const c = f.kit.counters;
+    const t = foe(f, 'foe', 'heavy_smash', { reads: 's' });
+    c.chain.land();
+    c.stepped({ key: 's', answers: ['heavy_smash', 'rushing_lunge'] }, f.state.position);
+    expect(t.cancelled).toEqual([]);
+    expect(f.state.strain).toBeGreaterThanOrEqual(COUNTER.feintStrain);
+    expect(c.chain.steps).toBe(0);
+    const g = fakeCombat();
+    const u = foe(g, 'foe', 'sweeping_flurry', { reads: 'k' });
+    g.state.shieldActive = true;
+    g.kit.counters.braced({ key: 'k', answers: ['sweeping_flurry'] }, 2);
+    expect(g.kit.counters.defend('sweeping_flurry', u.position)).toBe(false);
+    expect(u.cancelled).toEqual([]);
+  });
+});
+
 describe('PatternMemory', () => {
   it('reads an intent once the same answer met it in two of its last three appearances', () => {
     const m = new PatternMemory();
@@ -426,6 +448,100 @@ describe('the feint choice', () => {
     const spec = compile(['slash', 'forward']);
     const picks = Array.from({ length: 20 }, () => feintChoice(arts, 'bolt', spec));
     expect(new Set(picks).size).toBe(1);
+  });
+});
+
+describe('the feint, from memory to the art thrown', () => {
+  const arts = SPAR_ARTS as readonly OwnedArt<'thrust' | 'bolt' | 'heavy'>[];
+  const lance = compile(['thrust', 'forward']); // answers a Heavy Smash
+  const known = new Map<string, Habit>([[lance.key, { answers: lance.answers, intent: lance.intent }]]);
+
+  it('Master Shen reads two of three, the seniors three of four, nobody else', () => {
+    expect(READS).toEqual({ master: { need: 2, of: 3 }, senior: { need: 3, of: 4 } });
+    expect(DISCIPLES.filter((d) => d.kind === 'senior').map((d) => d.id)).toEqual(['ru', 'kang']);
+  });
+
+  it('no bait until the habit is read; then the overhead is a bait for the art the lance does not answer', () => {
+    const m = new PatternMemory(READS.master.need, READS.master.of);
+    expect(planFeint(m, known, arts, 'heavy')).toBeNull();
+    m.note('heavy_smash', lance.key);
+    expect(planFeint(m, known, arts, 'heavy')).toBeNull();
+    m.note('heavy_smash', lance.key);
+    const plan = planFeint(m, known, arts, 'heavy')!;
+    expect(plan.key).toBe(lance.key);
+    expect(plan.to).not.toBe('heavy');
+    expect(lance.answers).not.toContain(arts.find((a) => a.id === plan.to)!.intent);
+    // His other arts are not baits: nobody has answered them.
+    expect(planFeint(m, known, arts, 'thrust')).toBeNull();
+    expect(planFeint(m, known, arts, 'bolt')).toBeNull();
+    // A technique he has not met cannot be planned around.
+    expect(planFeint(m, new Map(), arts, 'heavy')).toBeNull();
+    // Vary the answer and the bait is gone.
+    m.note('heavy_smash', 'another');
+    m.note('heavy_smash', 'a-third');
+    expect(planFeint(m, known, arts, 'heavy')).toBeNull();
+  });
+
+  it('a senior needs the habit shown three times in four', () => {
+    const m = new PatternMemory(READS.senior.need, READS.senior.of);
+    m.note('heavy_smash', lance.key);
+    m.note('heavy_smash', lance.key);
+    expect(planFeint(m, known, arts, 'heavy')).toBeNull();
+    m.note('heavy_smash', lance.key);
+    expect(planFeint(m, known, arts, 'heavy')).not.toBeNull();
+  });
+
+  /** A brain stepped at 60 Hz against somebody standing in reach, until it winds up `want`. */
+  function windUp(want: 'thrust' | 'heavy'): { brain: GuardBrain; sense: GuardSense } {
+    const brain = new GuardBrain(99);
+    const sense = { dt: DT, mode: 'hostile', dist: 2, dy: 0, visible: true, onGround: true, airborne: false, swingAge: 99, shielding: want === 'heavy' } as GuardSense;
+    for (let i = 0; i < 600; i++) {
+      const it = brain.step(sense);
+      if (it.telegraph === want) return { brain, sense };
+    }
+    throw new Error(`the brain never wound up a ${want}`);
+  }
+
+  function feinted(): string[] {
+    const { brain, sense } = windUp('thrust');
+    const log: string[] = [];
+    let swapped = false;
+    for (let i = 0; i < 200; i++) {
+      const it = brain.step(sense);
+      if (!swapped && it.telegraph === 'thrust' && it.telegraphFrac >= COUNTER.feintAt) {
+        expect(brain.feintTo('heavy', COUNTER.feintBlink + 0.7)).toBe(true);
+        swapped = true;
+        log.push(`swap@${i}`);
+        continue;
+      }
+      if (it.thrust) log.push(`thrust@${i}`);
+      if (it.heavy) log.push(`heavy@${i}`);
+      if (swapped && it.telegraph === 'none' && log.length > 1) break;
+    }
+    return log;
+  }
+
+  it('the brain throws the second art after its shortened tell, and never the first', () => {
+    const log = feinted();
+    expect(log.length).toBe(2);
+    expect(log[0]).toMatch(/^swap@/);
+    expect(log[1]).toMatch(/^heavy@/);
+    const at = (s: string): number => Number(s.split('@')[1]);
+    // 0.25 s of blink plus 0.7 s of tell, to the frame.
+    expect((at(log[1]) - at(log[0])) * DT).toBeCloseTo(COUNTER.feintBlink + 0.7, 1);
+    expect(COUNTER.feintAt).toBe(0.6);
+    expect(COUNTER.feintBlink).toBe(0.25);
+    expect(COUNTER.feintStrain).toBe(25);
+  });
+
+  it('is deterministic, and a brain that is winding nothing up cannot feint', () => {
+    expect(feinted()).toEqual(feinted());
+    const idle = new GuardBrain(99);
+    expect(idle.feintTo('heavy', 1)).toBe(false);
+    const { brain } = windUp('heavy');
+    expect(brain.committed).toBe(true);
+    expect(brain.feintTo('thrust', 0.65)).toBe(true);
+    expect(brain.committed).toBe(false);
   });
 });
 

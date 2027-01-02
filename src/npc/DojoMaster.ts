@@ -18,7 +18,7 @@ import type { BoardPage, BoardRow } from './dojo/DojoBoard';
 import { DojoFighter, type Arena, type BoutEnd } from './dojo/DojoFighter';
 import { levelText, skillRows, skillWaiting, sparPay, teachSkills } from './dojo/lessons';
 import { say } from './dojo/lines';
-import { BOUTS } from './dojo/roster';
+import { BOUTS, READS } from './dojo/roster';
 import type { SchoolDeps } from './dojo/School';
 import { DOJO_MASTER } from './wardrobe';
 
@@ -29,7 +29,7 @@ export class DojoMaster {
     const { ctx, realm, lm } = deps;
     this.fighter = new DojoFighter(ctx, realm.paths, {
       id: 99, name: SCHOOLS[deps.school].master, title: 'Master of the School', outfit: DOJO_MASTER,
-      post: lm.anchors.masterSpot, idle: 'stand', rules: BOUTS.master,
+      post: lm.anchors.masterSpot, idle: 'stand', rules: BOUTS.master, reads: READS.master,
     }, arena, deps.ground);
     this.fighter.onEnd = (end) => this.ended(end);
   }

@@ -235,3 +235,26 @@ export function feintChoice<Id extends string>(
   const best = habit.intent ? free.find((a) => a.answers.includes(habit.intent!)) : undefined;
   return (best ?? free[0]).id;
 }
+
+/** What a fighter knows of a technique that met him: what it stops, and what it is itself. */
+export interface Habit {
+  answers: readonly MartialIntent[];
+  intent: MartialIntent | null;
+}
+
+/**
+ * Is the art a fighter is beginning a bait? It is when his memory reads how the player answers
+ * it, he knows that technique, and he owns an art it does not answer: `to` is the art he will
+ * throw instead and `key` the technique he expects to be thrown at the bait.
+ */
+export function planFeint<Id extends string>(
+  memory: PatternMemory, known: ReadonlyMap<string, Habit>, arts: readonly OwnedArt<Id>[], current: Id,
+): { to: Id; key: string } | null {
+  const own = arts.find((a) => a.id === current);
+  if (!own) return null;
+  const key = memory.habit(own.intent);
+  const habit = key === null ? undefined : known.get(key);
+  if (key === null || !habit) return null;
+  const to = feintChoice(arts, current, habit);
+  return to === null ? null : { to, key };
+}

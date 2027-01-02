@@ -163,6 +163,17 @@ export class GuardBrain {
     this.soft = true;
   }
 
+  /**
+   * A feint (M2 plan §7.7): the art he is winding up becomes `art`, thrown `seconds` from now.
+   * No dice are drawn and no cooldown moves. False when he is not winding anything up.
+   */
+  feintTo(art: 'thrust' | 'bolt' | 'heavy', seconds: number): boolean {
+    if (this.state !== 'thrust' && this.state !== 'bolt' && this.state !== 'heavy') return false;
+    this.state = art;
+    this.timer = this.total = seconds;
+    return true;
+  }
+
   /** The leap he just decided on had nowhere to land: try again in a moment, not a full cooldown. */
   cancelLeap(): void {
     this.leapCd = Math.min(this.leapCd, 0.4);

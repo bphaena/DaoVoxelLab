@@ -13,10 +13,11 @@
  *
  * What a bout is worth (XP, standing, a place in the school) is the owner's business: `onEnd`.
  */
-import { ArtWindow, type OpenArt, type OwnedArt } from '../../combat/counterMath';
+import { ArtWindow, COUNTER, PatternMemory, planFeint, type Habit, type OpenArt, type OwnedArt } from '../../combat/counterMath';
+import type { MartialIntent } from '../../sim/techniques/intents';
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, FacedCell, GameContext } from '../../types';
-import { NamePlate, TELL_HEAVY, clearTelegraph, telegraph } from '../../combat/gfx';
+import { NamePlate, TELL_HEAVY, TELL_MIN, TELL_NORMAL, clearTelegraph, telegraph } from '../../combat/gfx';
 import { leadTarget } from '../../combat/combatMath';
 import { IMPACT, Stance, hitOf } from '../../combat/impact';
 import { DOOR } from '../../voxel/doors/field';
@@ -25,7 +26,7 @@ import { nearestStandable, type Cell, type PathService } from '../Pathfinder';
 import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
 import { showOutcome } from '../foeFx';
 import { GroundMarks } from '../GroundMarks';
-import { GUARD, GUARD_ARTS, GuardBrain, type GuardSense } from '../GuardBrain';
+import { GUARD, GUARD_ARTS, GuardBrain, type GuardIntent, type GuardSense } from '../GuardBrain';
 import { strafeCell } from '../guardPursuit';
 import { VillagerAvatar, type AvatarPose } from '../VillagerAvatar';
 import type { Outfit } from '../wardrobe';
@@ -70,6 +71,21 @@ export interface FighterSpec {
   rules: BoutRules;
   /** Walking speed. */
   speed?: number;
+  /**
+   * He reads how his arts are answered (plan §7.7): `need` of the last `of` times the same
+   * technique met the same art, and he feints it. Omitted = he never feints.
+   */
+  reads?: { need: number; of: number };
+}
+
+type ArtId = 'thrust' | 'bolt' | 'heavy';
+/** A feint under way: the art he will throw instead, and the technique he expects to be thrown at the bait. */
+interface Feint {
+  to: ArtId;
+  key: string;
+  swapped: boolean;
+  /** Seconds to the second blink of the flare. */
+  blink: number;
 }
 
 export type BoutEnd = 'won' | 'lost' | 'forfeit';
@@ -112,6 +128,13 @@ export class DojoFighter implements CombatTarget {
   touches = 0;
   /** Counter Clashes the player has landed on this fighter's arts this bout. */
   clashes = 0;
+  /** How the player has answered him this bout (null: he does not read it). Cleared when the bout ends. */
+  readonly memory: PatternMemory | null;
+  /** What each technique that met him stops, and what it is itself: what a feint is chosen from. */
+  private readonly known = new Map<string, Habit>();
+  private feint: Feint | null = null;
+  /** Feints thrown this bout (for the audit). */
+  feints = 0;
   /** The art being wound up, open to a Counter Clash until a moment after it is thrown. */
   readonly art = new ArtWindow();
   readonly openArt = (): OpenArt | null => (this.fighting ? this.art.read() : null);
@@ -172,6 +195,13 @@ export class DojoFighter implements CombatTarget {
     this.present = false;
     this.setPresent(true);
     ctx.events.on('playerRespawn', () => this.endSpar('lost', true));
+    this.memory = spec.reads ? new PatternMemory(spec.reads.need, spec.reads.of) : null;
+    // He remembers which technique met which of his arts (not one that was itself read and clashed).
+    ctx.events.on('counterClash', (e) => {
+      if (e.target !== this || !this.fighting || !this.memory) return;
+      this.known.set(e.key, { answers: e.answers as readonly MartialIntent[], intent: e.own as MartialIntent | null });
+      if (!e.punished) this.memory.note(e.intent as MartialIntent, e.key);
+    });
   }
 
   get feet(): { x: number; y: number; z: number } {
@@ -236,6 +266,8 @@ export class DojoFighter implements CombatTarget {
     this.strain = 0;
     this.touches = 0;
     this.clashes = 0;
+    this.feints = 0;
+    this.forget();
     this.art.abort();
     this.muster = MUSTER;
     this.countdown = 1.4;
@@ -260,6 +292,7 @@ export class DojoFighter implements CombatTarget {
     this.sparring = false;
     this.fighting = false;
     this.art.abort();
+    this.forget();
     clearTelegraph(this);
     this.facing = false;
     this.stance.reset();
@@ -277,6 +310,66 @@ export class DojoFighter implements CombatTarget {
     if (began && lost > 0) ctx.player.heal(lost);
     if (end === 'won') this.avatar.emote('happy', 3);
     this.onEnd?.(end);
+  }
+
+  /** Where the flare of a thrust or a bolt shows: the weapon hand, in front of him. */
+  private hand(art: ArtId, out: THREE.Vector3): THREE.Vector3 {
+    const p = this.body.position, yaw = this.body.yaw;
+    return out.set(p.x - Math.sin(yaw) * 0.7, p.y + (art === 'bolt' ? 1.45 : 1.2), p.z - Math.cos(yaw) * 0.7);
+  }
+
+  /** Announce an art: its flare, its glyph and, for the overhead, the crimson ring it will fill. */
+  private tell(art: ArtId, seconds?: number, feint = false): void {
+    const ctx = this.ctx, p = this.body.position, intent = GUARD_ARTS[art];
+    if (art === 'heavy') {
+      const duration = seconds ?? CRAFT.heavyTelegraph;
+      telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration, intent, by: this, feint });
+      this.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: duration, color: TELL_HEAVY, mode: 'grow' });
+    } else telegraph(ctx, this.hand(art, this.v1), 'normal', { intent, by: this, feint, duration: seconds });
+  }
+
+  private forget(): void {
+    this.memory?.clear();
+    this.known.clear();
+    this.feint = null;
+  }
+
+  /**
+   * The counter-counter (plan §7.7). On the first frame of an art he asks his memory whether the
+   * player answers it by habit; if so, and he owns an art that technique does not answer, this
+   * wind-up is a bait. At 60 % of it the flare blinks twice, the glyph changes and the other art
+   * is thrown after a short tell of its own. No dice: memory in, art out.
+   */
+  private feintStep(it: GuardIntent, dt: number): void {
+    const mem = this.memory, art = it.telegraph;
+    if (!mem || art === 'none') return;
+    if (!this.wasTelegraph) {
+      this.feint = null;
+      const plan = planFeint(mem, this.known, SPAR_ARTS, art);
+      if (plan) this.feint = { to: plan.to, key: plan.key, swapped: false, blink: 0 };
+    }
+    const f = this.feint;
+    if (!f) return;
+    if (f.swapped) {
+      // The second blink, half a beat after the first.
+      if (f.blink > 0 && (f.blink -= dt) <= 0) {
+        if (f.to === 'heavy') this.ctx.voxel.fx.flash(this.v1.set(this.body.position.x, this.body.position.y + 0.15, this.body.position.z), TELL_HEAVY, 1.5, 0.12);
+        else this.ctx.voxel.fx.flash(this.hand(f.to, this.v1), TELL_NORMAL, 0.7, 0.1);
+      }
+      return;
+    }
+    if (it.telegraphFrac < COUNTER.feintAt) return;
+    const seconds = COUNTER.feintBlink + (f.to === 'heavy' ? TELL_MIN.heavy : TELL_MIN.normal);
+    if (!this.brain.feintTo(f.to, seconds)) return;
+    f.swapped = true;
+    f.blink = COUNTER.feintBlink / 2;
+    this.feints++;
+    this.dropRing();
+    clearTelegraph(this);
+    this.tell(f.to, seconds, true);
+    // The rest of this frame already belongs to the art he will throw.
+    it.telegraph = f.to;
+    it.telegraphFrac = 0;
   }
 
   private dropRing(): void {
@@ -373,8 +466,20 @@ export class DojoFighter implements CombatTarget {
     const it = this.brain.step(s);
     // The art is open from the first frame of its tell until a moment after it is thrown; a
     // wind-up knocked out of the fighter is no art at all.
-    if (this.brain.state === 'stagger') this.art.abort();
-    else this.art.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], dt);
+    if (this.brain.state === 'stagger') {
+      this.art.abort();
+      this.feint = null;
+    } else {
+      this.feintStep(it, dt);
+      this.art.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], dt);
+      if (!this.art.open) this.feint = null;
+      else {
+        // A bait reads the technique he expects from its first frame; the art thrown in its place
+        // is the second of a chain.
+        this.art.reads = this.feint?.key;
+        this.art.chained = !!this.feint?.swapped;
+      }
+    }
     this.stance.blocking = it.block;
     this.stance.committed = this.brain.committed;
 
@@ -399,13 +504,7 @@ export class DojoFighter implements CombatTarget {
     } else if (body.goal) body.setGoal(null);
     if (this.facing) body.yaw = Math.atan2(-(t.x - p.x), -(t.z - p.z));
     this.stance.facing = body.yaw;
-    if (it.telegraph !== 'none' && !this.wasTelegraph) {
-      const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
-      if (it.telegraph === 'heavy') {
-        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph, intent: GUARD_ARTS.heavy, by: this });
-        this.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
-      } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal', { intent: GUARD_ARTS[it.telegraph], by: this });
-    }
+    if (it.telegraph !== 'none' && !this.wasTelegraph) this.tell(it.telegraph);
     // The crimson ring stays under the fighter for the whole wind-up.
     if (it.telegraph === 'heavy') this.marks.place(this.heavyMark, p.x, p.y, p.z);
     else if (!it.heavy) this.dropRing();

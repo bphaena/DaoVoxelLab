@@ -26,6 +26,16 @@ export const BOUTS = {
   entry: { touches: 1, strain: 1, thrust: 5, heavy: 8, bolt: 4 },
 } as const;
 
+/**
+ * Who reads how his arts are answered, and how soon (plan §7.7): the Master after the same
+ * technique met the same art twice in its last three showings, the two seniors of the school
+ * after three in four. The outer disciples and the town branch's senior never feint.
+ */
+export const READS = {
+  master: { need: 2, of: 3 },
+  senior: { need: 3, of: 4 },
+} as const;
+
 export type DiscipleDuty = 'mat' | 'gate' | 'ring';
 
 export interface DiscipleDef {

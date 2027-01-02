@@ -17,7 +17,7 @@ import { DojoBoard, type BoardPage, type BoardRow } from './DojoBoard';
 import { DojoFighter, type Arena, type BoutEnd } from './DojoFighter';
 import { levelText, skillRows, skillWaiting, sparPay, teachSkills } from './lessons';
 import { say, type DojoLineId } from './lines';
-import { BOUTS, DISCIPLES, SEAT, TOWN_SENIOR, postOf, schoolAt, type DiscipleDef, type Post } from './roster';
+import { BOUTS, DISCIPLES, READS, SEAT, TOWN_SENIOR, postOf, schoolAt, type DiscipleDef, type Post } from './roster';
 import type { SchoolDeps } from './School';
 
 const wearing = (weapon: string) => ({ wear: [{ id: weapon }] });
@@ -42,7 +42,7 @@ export class Disciples {
       const post = this.settle(postOf(def, lm, 12));
       const fighter = new DojoFighter(ctx, realm.paths, {
         id: def.seed, name: def.name, title: def.kind === 'senior' ? 'Senior Disciple' : 'Outer Disciple', outfit: wearing(def.weapon),
-        post: post.cell, idle: post.idle, rules: BOUTS[def.kind], speed: 4.3,
+        post: post.cell, idle: post.idle, rules: BOUTS[def.kind], speed: 4.3, reads: def.kind === 'senior' ? READS.senior : undefined,
       }, arena, deps.ground);
       const m: Member = { def, fighter, post, entry: false, where: false };
       fighter.onEnd = (end) => this.ended(m, end);

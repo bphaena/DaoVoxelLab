@@ -88,6 +88,12 @@ export class Counters {
       const m = targets[k];
       if (!m || !m.alive || !m.openArt) continue;
       if (Math.hypot(m.position.x - from.x, m.position.y - from.y, m.position.z - from.z) > COUNTER.stepRange) continue;
+      const open = m.openArt();
+      if (open && open.aimAtPlayer && open.reads === spec.key) {
+        // He was waiting for exactly this Step.
+        this.punished(spec, m, open);
+        continue;
+      }
       const r = clash(m, spec.answers, this.chain, IMPACT.parryStagger);
       if (r) this.show(spec, m, r.art, r.multiplier);
     }
@@ -115,6 +121,8 @@ export class Counters {
       if (!m || !m.alive || !m.cancelArt) continue;
       const open = m.openArt?.();
       if (!open || !open.aimAtPlayer || open.intent !== intent) continue;
+      // A brace he has read meets nothing: the blow lands as any other would.
+      if (open.reads === spec.key) return false;
       const d = Math.hypot(m.position.x - from.x, m.position.y - from.y, m.position.z - from.z);
       if (d < best) {
         best = d;
