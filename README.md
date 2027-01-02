@@ -680,6 +680,8 @@ Press `Tab` to release the mouse and open the drawer. Every slider writes straig
 gravity, run speed, dash impulse, dash-jump boost, stamina regen, wall-run duration, grapple pull speed,
 flying sword speed and turn rate, rocket blast radius, rocket-jump force, the parry window and its
 **re-arm cooldown**, and more. The Combat group also holds the **Unlock All Skills** switch and **Summon Raid Now**.
+The Camera group's **Block texture** slider sets how strongly the 16×16 block tiles (plank grain, brick courses,
+roof ribs, lattice bars) show on the world: 1 is full, 0 is the flat block colours.
 **Copy Tuned Numbers** puts the full tuning object on your clipboard as JSON — paste it into
 `DEFAULT_TUNING` in `src/tuning.ts` to make it permanent.
 

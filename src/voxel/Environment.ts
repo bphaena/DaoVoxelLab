@@ -20,6 +20,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { GameContext } from '../types';
 import { BlockId } from './blocks';
 import { BLOCK_TOP_LINEAR } from './ChunkMesher';
+import { FACE_TOP, blockTileCode, packTile } from './textures/blockTiles';
 import type { ChunkMaterials } from './ChunkMaterial';
 import { RING_PLANES, SLIVER_PIXELS, addRingPlanes } from './ChunkCulling';
 import type { CullView } from './ChunkRenderer';
@@ -669,13 +670,15 @@ export class Environment {
     ];
     const positions: number[] = [], normals: number[] = [], colors: number[] = [], data: number[] = [], indices: number[] = [];
     const g = BlockId.Grass * 3;
+    // The same packed tile + variance the mesher writes for a grass top, so the meadow runs on unbroken.
+    const tile = packTile(blockTileCode(BlockId.Grass, FACE_TOP), 0.1);
     for (const [x0, z0, x1, z1] of rects) {
       const base = positions.length / 3;
       positions.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
       for (let i = 0; i < 4; i++) {
         normals.push(0, 1, 0);
         colors.push(BLOCK_TOP_LINEAR[g], BLOCK_TOP_LINEAR[g + 1], BLOCK_TOP_LINEAR[g + 2]);
-        data.push(0, 0.1, 1);
+        data.push(0, tile, 1);
       }
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }

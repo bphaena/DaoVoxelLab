@@ -1,0 +1,20 @@
+{
+  "realm": "768x64x384",
+  "plasterVoxels": 2383,
+  "footRowVoxels": 1282,
+  "chunksWithMoreQuads": 48,
+  "opaqueQuads": {
+    "now": 398600,
+    "withDado": 399109,
+    "extra": 509,
+    "percent": 0.13
+  },
+  "triangles": {
+    "now": 797200,
+    "withDado": 798218,
+    "extra": 1018
+  },
+  "vertices": {
+    "extra": 2036
+  }
+}

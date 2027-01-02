@@ -7,20 +7,22 @@
  * guaranteed equal, so a merged quad shades exactly like the unmerged voxels would.
  *
  * Vertex layout (world-space positions, so chunk meshes sit at the scene origin):
- *   position (3) · normal (3) · color (3, LINEAR rgb) · data (3: emissive, variance, ao 0..1)
+ *   position (3) · normal (3) · color (3, LINEAR rgb) · data (3: emissive, tile + variance, ao 0..1)
  *
  * Per-voxel colour weathering is NOT baked here (it would break merging); the chunk
  * material hashes floor(worldPos - normal*0.5) in the fragment shader and uses the
- * `variance` channel as the jitter amount.
+ * variance as the jitter amount. The same float carries the face's tile code
+ * (`tileCode + 0.25 + variance`, see `textures/blockTiles.ts`): no extra attribute.
  */
 import { BLOCKS, BLOCK_COUNT, BlockId, FOLIAGE, OPAQUE } from './blocks';
+import { BLOCK_TILE_PACKED, FACE_BOTTOM, FACE_SIDE, FACE_TOP } from './textures/blockTiles';
 import { CHUNK_SIZE, type VoxelWorld } from './VoxelWorld';
 
 export interface MeshArrays {
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array;
-  /** x = emissive strength, y = colour variance, z = ambient occlusion (0 dark .. 1 open). */
+  /** x = emissive strength, y = tile code + 0.25 + colour variance (`packTile`), z = ambient occlusion (0 dark .. 1 open). */
   data: Float32Array;
   indices: Uint32Array;
   quadCount: number;
@@ -43,7 +45,6 @@ function srgbToLinear(c: number): number {
 /** Linear-space rgb of a block's side/bottom faces and top face (index = id*3). */
 export const BLOCK_LINEAR = new Float32Array(BLOCK_COUNT * 3);
 export const BLOCK_TOP_LINEAR = new Float32Array(BLOCK_COUNT * 3);
-const BLOCK_VARIANCE = new Float32Array(BLOCK_COUNT);
 const BLOCK_EMISSIVE = new Float32Array(BLOCK_COUNT);
 const IS_WATER = new Uint8Array(BLOCK_COUNT);
 
@@ -73,7 +74,6 @@ for (let id = 0; id < BLOCK_COUNT; id++) {
     BLOCK_LINEAR[id * 3 + c] = Math.min(1, BLOCK_LINEAR[id * 3 + c] * gain);
     BLOCK_TOP_LINEAR[id * 3 + c] = Math.min(1, BLOCK_TOP_LINEAR[id * 3 + c] * gain);
   }
-  BLOCK_VARIANCE[id] = b.variance;
   BLOCK_EMISSIVE[id] = b.emissive;
   IS_WATER[id] = b.transparent ? 1 : 0;
 }
@@ -124,7 +124,11 @@ class Scratch {
     const v0 = this.verts;
     const lin = top ? BLOCK_TOP_LINEAR : BLOCK_LINEAR;
     const r = lin[id * 3], g = lin[id * 3 + 1], b = lin[id * 3 + 2];
-    const em = BLOCK_EMISSIVE[id], va = BLOCK_VARIANCE[id];
+    const em = BLOCK_EMISSIVE[id];
+    // `aData.y` carries the face's tile code and the block's variance in one float
+    // (`textures/blockTiles.ts`). It is a function of the id and the face alone, so the
+    // greedy merge keys, and with them every quad, are what they were before tiles.
+    const tv = BLOCK_TILE_PACKED[id * 3 + (top ? FACE_TOP : d === 1 ? FACE_BOTTOM : FACE_SIDE)];
     for (let c = 0; c < 4; c++) {
       const o = (v0 + c) * 3;
       this.pos[o] = corners[c * 3];
@@ -137,7 +141,7 @@ class Scratch {
       this.col[o + 1] = g;
       this.col[o + 2] = b;
       this.dat[o] = em;
-      this.dat[o + 1] = va;
+      this.dat[o + 1] = tv;
       this.dat[o + 2] = ao[c] / 3;
     }
     // Pick the diagonal that joins the brighter corner pair, so AO gradients don't

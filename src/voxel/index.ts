@@ -131,7 +131,7 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
   const resetListeners: ((area?: ResetArea) => void)[] = [];
 
   // ---- rendering
-  const materials = createChunkMaterials();
+  const materials = createChunkMaterials({ renderer: ctx.renderer });
   // Entity materials made from here on (the caravans' rigs) follow this world's night and lantern light.
   bindEntityUniforms(materials.uniforms);
   // Only meshes stream: the chunk columns around the view have one, the rest of the world is
@@ -425,6 +425,8 @@ export function createVoxelSystem(ctx: GameContext): VoxelSystem {
         chunks.setViewRadius(radius);
         env.setViewRadius(radius);
       }
+      // The Tuner's "Block texture": the strength of the 16x16 tiles (held at 0 where the array is missing).
+      materials.uniforms.uTexel.value = materials.tiles ? Math.min(1, Math.max(0, ctx.tuning.blockTexture ?? 1)) : 0;
       env.setCave(caveAmount(env.viewPosition));
       // Chunks first: columns that load or unload this frame tell the lantern halos at once.
       chunks.update(env.viewPosition, dt);

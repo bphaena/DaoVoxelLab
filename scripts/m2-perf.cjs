@@ -90,6 +90,8 @@ const walk = ({ station, frames }) => {
 const setTexel = (v) => {
   const { ctx } = window.__dao;
   const seen = new Set();
+  // The game copies the Tuner's value onto the uniform every frame, so the Tuner is set too.
+  if (ctx.tuning && 'blockTexture' in ctx.tuning) ctx.tuning.blockTexture = v;
   ctx.scene.traverse((o) => {
     for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) {
       const u = (m.uniforms && m.uniforms.uTexel) || (m.userData && m.userData.shader && m.userData.shader.uniforms && m.userData.shader.uniforms.uTexel) || (m.userData && m.userData.uTexel);

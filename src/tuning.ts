@@ -71,6 +71,7 @@ export interface Tuning {
   mouseSensitivity: number; // radians per pixel * 1000
   // --- world
   viewRadius: number; // chunk columns meshed around the camera (the fog curtain follows it)
+  blockTexture: number; // 0..1 strength of the 16x16 block tiles (0 = flat colour)
 }
 
 export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
@@ -130,6 +131,7 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   fovKick: 14,
   mouseSensitivity: 2.2,
   viewRadius: 14,
+  blockTexture: 1,
 });
 
 export function createTuning(): Tuning {
@@ -193,4 +195,5 @@ export const TUNING_SLIDERS: readonly TuningSliderMeta[] = [
   { key: 'fovBase', label: 'Field of View', min: 60, max: 100, step: 1, group: 'Camera' },
   { key: 'fovKick', label: 'FOV Kick', min: 0, max: 30, step: 0.5, group: 'Camera' },
   { key: 'viewRadius', label: 'View Distance (chunks)', min: 10, max: 18, step: 1, group: 'Camera' },
+  { key: 'blockTexture', label: 'Block texture', min: 0, max: 1, step: 0.05, group: 'Camera' },
 ];
