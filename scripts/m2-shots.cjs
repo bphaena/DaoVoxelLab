@@ -6,6 +6,7 @@
  *   node scripts/m2-shots.cjs --gate base        # the four perf stations as they stood before M2
  *   node scripts/m2-shots.cjs --gate a           # Gate A scenes -> docs/screenshots/m2-gate-a/*.jpg
  *   node scripts/m2-shots.cjs --gate a a05,a11   # only some
+ *   node scripts/m2-shots.cjs --gate c1          # Gate C part one: six sanity pictures -> docs/screenshots/m2-gate-c1/*.jpg
  *   node scripts/m2-shots.cjs --url http://localhost:5181/?shot=1 --gate a
  *
  * Every scene runs in a fresh page, paused and stepped through window.__dao (`ctx`, `paused`,
@@ -33,7 +34,7 @@ const GATE = opt('--gate', 'a');
 /** Gate B: also write every cell of a sheet as its own file into this folder (for a close look; not the repo). */
 const CELLS = opt('--cells', null);
 const ONLY = args[0] ? args[0].split(',') : null;
-const DIRS = { base: 'm2-baseline', a: 'm2-gate-a', b: 'm2-gate-b', c: 'm2-gate-c' };
+const DIRS = { base: 'm2-baseline', a: 'm2-gate-a', b: 'm2-gate-b', c: 'm2-gate-c', c1: 'm2-gate-c1' };
 const VIEW = { width: 1280, height: 720 };
 
 /** Installed after the shared helpers: what the M2 scenes add. */
@@ -129,6 +130,27 @@ const M2 = () => {
     S.seen.push(p ? `${p.move.id}@${p.t.toFixed(2)}` : 'rest');
     return { moves: S.seen.slice(), hits: S.A.post.log.length, fail: act && S.ok === false ? `${act} was refused` : undefined };
   };
+  /** The Mountain Dojo's landmark. */
+  H.dojo = () => ctx.voxel.realm.home.landmarks.mountainDojo;
+  /** A far place: the lens goes there, the columns round it are given time to load, and it is set again. */
+  H.settle = (near, eye, target) => {
+    H.cam(eye, target);
+    for (let i = 0; i < 150; i++) __dao.step(1 / 60);
+    H.cam(eye, target);
+  };
+  /** Slot `i`'s form thrown at a post `dist` ahead in the courtyard, by the shell (C / V / Q), on a clean frame. */
+  H.formCast = (i, dist, key, more) => {
+    H.time(10 * 60);
+    H.unlock();
+    const A = H.arena(dist, key);
+    if (more) more(A);
+    H.run(0.5); A.face();
+    ctx.player.state.qi = ctx.player.state.maxQi;
+    A.name = ctx.game.skills.names[i];
+    A.cast = ctx.combat.castSkill(i);
+    return A;
+  };
+  H.formTold = (A, i) => ({ form: A.name, cast: A.cast, hits: A.post.log.length, blows: A.post.log.slice(0, 4), cooldown: H.r1(ctx.game.skills.cooldown[i]), fail: A.cast ? undefined : 'the cast was refused' });
   /** One Dash art per frame, a different weapon each time: `list` rows are [loadout key, t]. */
   H.dashArts = (i, list) => {
     const [key, t] = list[i], rig = ctx.player.rig;
@@ -1192,6 +1214,53 @@ const GATES = {
     'b10-far-field-stations-and-long-views': { dsf: 1, grid: { cols: 4, title: 'Far field: the four M1 stations and two long views, at noon then midnight · texture off | on, then the difference beyond 60 voxels (limit: mean 2 / 255)', setup: `({ cells: 12 })`, each: `B.far(i % 6, i < 6 ? 720 : 0)` } },
   },
   c: {},
+  // Gate C, part one (C0 to C6): six quick sanity pictures, no more.
+  c1: {
+    'c1-01-dojo-on-the-slope': () => {
+      const { ctx } = __dao, L = H.dojo();
+      const c = L.anchors.sparringCenter;
+      H.time(10 * 60);
+      H.settle(c, H.V(c.x + 46, c.y + 40, c.z + 74), H.V(c.x, c.y + 2, c.z + 14));
+      return { origin: L.origin, gate: L.anchors.gateEntry, trail: L.trail.length, columns: ctx.voxel.debugStats().columns };
+    },
+    'c1-02-trail-and-gate': () => {
+      const { ctx } = __dao, L = H.dojo();
+      const g = L.anchors.gateEntry, at = L.trail[L.trail.length - 9], back = L.trail[L.trail.length - 17];
+      H.time(10 * 60);
+      H.stand(H.V(at.x + 0.5, at.y, at.z + 0.5), H.V(g.x + 0.5, g.y + 2, g.z - 4));
+      H.settle(at, H.V(back.x + 3.5, back.y + 4.2, back.z + 0.5), H.V(g.x + 0.5, g.y + 4.5, g.z - 3));
+      return { player: [at.x, at.y, at.z], gate: [g.x, g.y, g.z], grounded: ctx.player.state.onGround };
+    },
+    'c1-03-courtyard-and-hall': () => {
+      const { ctx } = __dao, L = H.dojo();
+      const c = L.anchors.sparringCenter, g = L.anchors.gateEntry, m = L.anchors.masterSpot;
+      H.time(10 * 60);
+      H.stand(H.V(c.x + 0.5, c.y, c.z + 0.5), H.V(m.x + 0.5, m.y + 1.5, m.z + 0.5));
+      H.settle(c, H.V(c.x + 9.5, c.y + 8.5, (c.z + g.z) / 2 + 6), H.V(c.x - 1, c.y + 2.5, c.z - 8));
+      return { ring: [c.x, c.y, c.z], master: [m.x, m.y, m.z], grounded: ctx.player.state.onGround };
+    },
+    'c1-04-form-qi-shockwave-slam': () => {
+      const A = H.formCast(0, 3.2, '');
+      let peak = A.at.y;
+      H.until(() => { peak = Math.max(peak, H.me.y); return peak > A.at.y + 0.8 && H.me.y <= A.at.y + 0.08; }, 3);
+      H.run(0.3);
+      H.armCam(A, 5.5, 4.5, 4.2, 0.6);
+      return H.formTold(A, 0);
+    },
+    'c1-05-form-crescent-sword-wave': () => {
+      // Over the shoulder, as it is played: the crescent on its way to the post.
+      const A = H.formCast(1, 7.5, 'jian:wood_bronze');
+      H.play();
+      H.run(0.14);
+      return H.formTold(A, 1);
+    },
+    'c1-06-form-thunder-palm': () => {
+      const A = H.formCast(2, 2.2, '', (A) => { A.second = H.post(A.post.position.clone().addScaledVector(A.right, 2.4).addScaledVector(A.fwd, 1.6)); });
+      H.run(0.09);
+      H.armCam(A, 3.6, 2.6, 2.4, 1.1);
+      return { ...H.formTold(A, 2), chained: A.second.log.length };
+    },
+  },
 };
 
 /** Six (or n) pictures on one sheet, three to a row, each over a caption bar with its number. */
