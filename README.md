@@ -132,22 +132,26 @@ Requires Node 20+.
 
 Six weapon classes and your fists share one combo driver; each has its own reach, arc, rhythm, **Heavy** (hold and
 release `LMB`, 8 Qi) and **Dash art** (click in the first 0.3 s of a dash, 10 Qi). The last hit of a combo is the
-finisher. You start with a Wood & Bronze Jian.
+finisher, and a short **recovery** follows it (0.22 s for fists up to 0.5 s for the zhanmadao) before the next
+chain can start. You start with a Wood & Bronze Jian.
 
 | Weapon | Combo | Reach | Arc | Damage a hit | What it is for | Heavy | Dash art |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Fists** | 4 hits, 0.20 s | 2.4 | 90° | 9 | Always there; the third hit is a kick | Palm Strike | Flying Kick |
-| **Jian** | 3 hits, 0.28 s | 4.8 | 110° | 28 | The all-rounder; its finisher throws a Qi wave | Piercing Thrust | Dash-and-Slash |
-| **Twin Spirit Daggers** | 5 hits, 0.17 s | 3.2 | 100° | 13 | The fastest hands, the shortest reach | Cross Cut (two cuts) | Shadow Step (×1.5 from behind) |
-| **Ring-Guard Dao** | 3 hits, 0.36 s | 4.4 | 130° | 36 | Wide cuts for a crowd | Rising Cleave (launches) | Dash-and-Slash |
-| **Zhanmadao** | 2 hits, 0.62 s | 5.2 | 140° | 62 | Slow, heavy: every hit staggers | Overhead Cleave | none: too heavy to dash with |
-| **Red-Tassel Spear** | 3 hits, 0.40 s | 6.4 | 50° | 32 | The longest reach, the narrowest arc | Sweeping Arc (160°) | Lunge (9 reach) |
-| **Bo Staff** | 4 hits, 0.32 s | 5.4 | 150° | 20 | Loads a guard with Strain faster than any blade | Ground Pound (a ring around you) | Vault Kick |
+| **Jian** | 3 hits, 0.28 s | 3.6 | 110° | 28 | The all-rounder; its finisher throws a Qi wave | Piercing Thrust | Dash-and-Slash |
+| **Twin Spirit Daggers** | 5 hits, 0.17 s | 2.8 | 100° | 13 | The fastest hands, the shortest reach | Cross Cut (two cuts) | Shadow Step (×1.5 from behind) |
+| **Ring-Guard Dao** | 3 hits, 0.36 s | 3.5 | 130° | 36 | Wide cuts for a crowd | Rising Cleave (launches) | Dash-and-Slash |
+| **Zhanmadao** | 2 hits, 0.62 s | 4.2 | 140° | 62 | Slow, heavy: every hit staggers | Overhead Cleave | none: too heavy to dash with |
+| **Red-Tassel Spear** | 3 hits, 0.40 s | 4.5 | 50° | 32 | The longest reach, the narrowest arc | Sweeping Arc (160°) | Lunge (6 reach) |
+| **Bo Staff** | 4 hits, 0.32 s | 4 | 150° | 20 | Loads a guard with Strain faster than any blade | Ground Pound (a ring around you) | Vault Kick |
 
 A weapon's **material** multiplies its damage: Wood & Bronze ×1, Forged Iron ×1.25, Spirit Steel ×1.5,
 Jade & Gold ×1.8 (and adds a little Strain and knockback). Fists take no material.
 
 The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 Strain that a block stance cannot stop.
+
+A weapon's Heavy also **cuts enemy projectiles** inside its arc out of the air (the staff's Ground Pound and bare
+fists do not). Plain hits and Dash arts cut nothing: parry, dodge or shield what is thrown at you.
 
 Each Heavy leaves its own mark where it lands:
 
@@ -207,6 +211,11 @@ The colour of a wind-up says what is coming.
   damage): a Perfect Parry staggers the Guardian for a second. Below half health it also **throws a boulder** (a
   crimson circle of radius 3 shows where it lands; 20 damage, and it breaks blocks like the ground slam) and
   **stomps**: three rings run outward along the floor for 12 damage each; jump them.
+  It has 1200 health and a **stone hide**: outside the moments its core is cracked open or it is reeling from its
+  own charge, a light hit keeps half its damage and a medium hit 65 %; Heavies and finishers land in full. Strike it
+  three times from more than 5 voxels away (with no pause of 3 s between blows) and it stops waiting: it **pounces** (a crimson ring where it will land
+  0.8 s later, 2 voxels short of you; the landing is an unblockable 30-damage shockwave of radius 5 that carves
+  nothing) or charges, turn about.
 
 ### Breaking things: power against hardness
 

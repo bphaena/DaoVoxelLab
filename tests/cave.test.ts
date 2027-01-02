@@ -11,9 +11,11 @@ import {
 import type { SimEvent, VillageSim } from '../src/sim';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
+  guardianHide, guardianPounce,
   guardianGoalY, guardianLanding, guardianLeapLift, guardianPitted, type GuardianArena, type GuardianEscapeInput, type GuardianProgress,
   type GuardianState, type Sense,
 } from '../src/npc/monsters/brains';
+import { CLASS_STATS, chainSeconds, weaponStats } from '../src/combat/weapons/classes';
 import { NpcBody } from '../src/npc/NpcBody';
 import { PathService, findPath, isStandable } from '../src/npc/Pathfinder';
 import { BlockId, SOLID } from '../src/voxel/blocks';
@@ -590,6 +592,171 @@ describe('Stone Guardian crater-leap', () => {
 });
 
 // ------------------------------------------------------------------ cave census, respawn, loot
+
+describe('Stone Guardian against a poker', () => {
+  type Out = ReturnType<GuardianBrain['step']>;
+  const awake = (): GuardianBrain => {
+    const b = new GuardianBrain();
+    b.step(sense({ dist: 10 }));
+    expect(b.state).toBe('idle');
+    return b;
+  };
+  /** Step until `pred`; the seconds it took, or -1. */
+  function until(b: GuardianBrain, dist: number, pred: (it: Out) => boolean, max = 8): number {
+    let t = 0;
+    for (let i = 0; i < max * 60; i++, t += DT) if (pred(b.step(sense({ dist })))) return t;
+    return -1;
+  }
+  const idle = (b: GuardianBrain, dist: number): void => {
+    for (let i = 0; i < 30 * 60 && b.state !== 'idle'; i++) b.step(sense({ dist }));
+    expect(b.state).toBe('idle');
+  };
+
+  it('has 1200 health and a stone hide that only Heavies, finishers and an open core get through', () => {
+    expect(GUARDIAN.hp).toBe(1200);
+    expect(guardianHide('light', false)).toBe(0.5);
+    expect(guardianHide('medium', false)).toBe(0.65);
+    expect(guardianHide('heavy', false)).toBe(1);
+    expect(guardianHide('finisher', false)).toBe(1);
+    for (const w of ['light', 'medium', 'heavy', 'finisher'] as const) expect(guardianHide(w, true)).toBe(1);
+    const b = awake();
+    expect(b.open).toBe(false);
+    b.onChargeImpact();
+    expect(b.state).toBe('idle'); // only a charge can hit a wall
+  });
+
+  it('held LMB with a spear takes more than twice as long as it did, and from inside the slam ring', () => {
+    // Seconds of an uninterrupted chain against the hide: plain hits through the hide, the finisher in full.
+    const seconds = (id: 'wood_bronze' | 'jade_gold'): number => {
+      const s = weaponStats('spear', id);
+      const chain = s.damage * ((s.hits - 1) * guardianHide(s.weight, false) + s.finisher.damage * guardianHide(s.finisher.weight, false));
+      return GUARDIAN.hp / (chain / chainSeconds(s));
+    };
+    expect(seconds('wood_bronze')).toBeGreaterThan(20);
+    expect(seconds('jade_gold')).toBeGreaterThan(12);
+    // No blade kills it in under 14 s of perfect, unanswered bronze chains (8 s in jade and gold);
+    // the zhanmadao, whose every hit is heavy, is the fastest: the hide does nothing to it.
+    for (const c of ['jian', 'twin_daggers', 'dao', 'greatsword', 'spear', 'staff'] as const)
+      for (const [tier, floor] of [['wood_bronze', 14], ['jade_gold', 8]] as const) {
+        const s = weaponStats(c, tier);
+        const chain = s.damage * ((s.hits - 1) * guardianHide(s.weight, false) + s.finisher.damage * guardianHide(s.finisher.weight, false));
+        expect(GUARDIAN.hp / (chain / chainSeconds(s)), `${c} ${tier}`).toBeGreaterThan(floor);
+      }
+    // And the spear's tip no longer reaches it from outside the slam: the blade plus the body's
+    // hit radius (1.9) is inside the ring the slam covers.
+    expect(CLASS_STATS.spear.reach + 1.9).toBeLessThanOrEqual(GUARDIAN.slamRadius + 0.5);
+  });
+
+  it('three pokes from out of reach: it pounces at once, 0.8 s of ring, and lands an unblockable shockwave', () => {
+    const b = awake();
+    expect(GUARDIAN.pokeLimit).toBe(3);
+    b.onPoked(6);
+    b.onPoked(6);
+    expect(b.step(sense({ dist: 6 })).pounce).toBe(false);
+    b.onPoked(6);
+    const it = b.step(sense({ dist: 6 }));
+    expect(it.pounce).toBe(true);
+    expect(b.state).toBe('leapWindup');
+    expect(b.poked).toBe(0);
+    let hopAt = -1, landAt = -1, pounces = 0, t = 0;
+    let landing: Out['landing'] = null;
+    for (let i = 0; i < 4 * 60 && landAt < 0; i++, t += DT) {
+      const o = b.step(sense({ dist: 6 }));
+      if (o.pounce) pounces++;
+      if (hopAt < 0) expect(o.telegraph).toBe('slam');
+      if (o.leap) hopAt = t;
+      if (o.landing) {
+        landing = { ...o.landing };
+        landAt = t;
+      }
+    }
+    expect(pounces).toBe(0); // the flag is one frame long
+    expect(GUARDIAN.pounceTelegraph).toBeCloseTo(0.8);
+    expect(hopAt).toBeGreaterThanOrEqual(GUARDIAN.pounceTelegraph - 3 * DT);
+    expect(hopAt).toBeLessThanOrEqual(GUARDIAN.pounceTelegraph + 3 * DT);
+    expect(landAt - hopAt).toBeLessThanOrEqual(GUARDIAN.leapSeconds + 3 * DT);
+    expect(landing).toEqual({ unblockable: true, radius: GUARDIAN.leapRadius, damage: GUARDIAN.slamDamage, telegraph: GUARDIAN.pounceTelegraph, crater: 0 });
+  });
+
+  it('alternates pounce and charge, so neither answer can be camped', () => {
+    const b = awake();
+    const closers: string[] = [];
+    for (let round = 0; round < 4; round++) {
+      idle(b, 6);
+      for (let i = 0; i < 3; i++) b.onPoked(6);
+      const it = b.step(sense({ dist: 6 }));
+      closers.push(it.pounce ? 'pounce' : b.state === 'chargeWindup' ? 'charge' : b.state);
+      if (b.state === 'chargeWindup') {
+        expect(until(b, 6, (o) => o.move === 'charge')).toBeGreaterThanOrEqual(0);
+        b.onChargeImpact();
+      }
+    }
+    expect(closers).toEqual(['pounce', 'charge', 'pounce', 'charge']);
+    // Out of sight it cannot aim a pounce: it charges.
+    const blind = awake();
+    for (let i = 0; i < 3; i++) blind.onPoked(8);
+    const it = blind.step(sense({ dist: 8, visible: false }));
+    expect(it.pounce).toBe(false);
+    expect(blind.state).toBe('chargeWindup');
+  });
+
+  it('close hits, old pokes and hits on an open core build no pressure', () => {
+    const b = awake();
+    for (let i = 0; i < 10; i++) b.onPoked(GUARDIAN.pokeFrom); // toe to toe
+    expect(b.poked).toBe(0);
+    // Two pokes, then three seconds of nothing: the third poke is a first poke again.
+    expect(GUARDIAN.pokeMemory).toBe(3);
+    b.onPoked(6);
+    b.onPoked(6);
+    for (let i = 0; i < 2.5 * 60; i++) b.step(sense({ dist: 3 }));
+    expect(b.poked).toBe(2);
+    for (let i = 0; i < 0.6 * 60; i++) b.step(sense({ dist: 3 }));
+    expect(b.poked).toBe(0);
+    b.onPoked(6);
+    expect(b.poked).toBe(1);
+    // Never more than the limit banked.
+    for (let i = 0; i < 20; i++) b.onPoked(6);
+    expect(b.poked).toBe(GUARDIAN.pokeLimit);
+    // A poker who then stands inside its reach is answered by the ordinary close patterns.
+    const c = awake();
+    for (let i = 0; i < 3; i++) c.onPoked(6);
+    expect(c.step(sense({ dist: GUARDIAN.pounceFrom - 0.5 })).pounce).toBe(false);
+    expect(c.state).not.toBe('leapWindup');
+    // Reeling from its own charge it is open, and hits on it are not pokes.
+    const d = awake();
+    expect(until(d, GUARDIAN.chargeFrom + 4, (o) => o.move === 'charge', 30)).toBeGreaterThanOrEqual(0);
+    d.onChargeImpact();
+    expect(d.open).toBe(true);
+    for (let i = 0; i < 5; i++) d.onPoked(8);
+    expect(d.poked).toBe(0);
+    // Asleep, nothing counts; reset forgets everything.
+    const e = new GuardianBrain();
+    e.onPoked(8);
+    expect(e.poked).toBe(0);
+    b.reset();
+    expect(b.poked).toBe(0);
+  });
+
+  it('a pounce lands two voxels short of its target on sound 3 x 3 footing, or not at all', () => {
+    const flat = (_x: number, y: number, _z: number): boolean => y === 10;
+    const at = guardianPounce({ x: 0.5, z: 0.5 }, { x: 10.5, y: 10, z: 0.5 }, flat)!;
+    expect(at).toEqual({ x: 8, y: 10, z: 0 });
+    expect(Math.hypot(at.x + 0.5 - 10.5, at.z + 0.5 - 0.5)).toBeCloseTo(GUARDIAN.pounceShort, 5);
+    // The target on a ledge one up or in a dip: it lands at their height.
+    expect(guardianPounce({ x: 0.5, z: 0.5 }, { x: 10.5, y: 12, z: 0.5 }, (_x, y) => y === 12)!.y).toBe(12);
+    expect(guardianPounce({ x: 0.5, z: 0.5 }, { x: 10.5, y: 12.4, z: 0.5 }, (_x, y) => y === 10)!.y).toBe(10);
+    // A hole where it would land: the nearest sound footing instead, still within two cells.
+    const holed = (x: number, y: number, z: number): boolean => y === 10 && !(x >= 7 && x <= 9 && z === 0);
+    const beside = guardianPounce({ x: 0.5, z: 0.5 }, { x: 10.5, y: 10, z: 0.5 }, holed)!;
+    expect(beside).not.toBeNull();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) expect(holed(beside.x + dx, beside.y, beside.z + dz)).toBe(true);
+    expect(Math.hypot(beside.x + 0.5 - 8.5, beside.z + 0.5 - 0.5)).toBeLessThanOrEqual(3);
+    // No floor at all: no pounce point (the caller slams where it stands).
+    expect(guardianPounce({ x: 0.5, z: 0.5 }, { x: 10.5, y: 10, z: 0.5 }, () => false)).toBeNull();
+    // Standing on top of it: it comes straight down where it is.
+    expect(guardianPounce({ x: 4.5, z: 4.5 }, { x: 4.5, y: 10, z: 4.5 }, flat)).toEqual({ x: 4, y: 10, z: 4 });
+  });
+});
 
 describe('cave sim: census and respawn', () => {
   it('starts full: 6 slimes, 5 goblins, one Guardian', () => {

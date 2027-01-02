@@ -4,10 +4,14 @@
  * Item ids are the weapon pack's own: `'jian:iron'` for a class in a material, `'qi_launcher_t2'`
  * for a launcher. Fists are the class `unarmed` and are not an item.
  *
- * The `jian` row is the sword the game has always had (cadence 0.28 s, reach 4.8, a 110 degree
- * cone, 28 damage, knock 4.5, a crescent wave on the third hit), so the starting feel does not
- * move. Sustained damage is deliberately close across the blades; the choice between them is
- * reach, arc, Strain and block power, not a ladder.
+ * The `jian` row is the sword the game has always had (cadence 0.28 s, a 110 degree cone, 28
+ * damage, knock 4.5, a crescent wave on the third hit). Sustained damage is deliberately close
+ * across the blades; the choice between them is reach, arc, Strain and block power, not a ladder.
+ *
+ * Reach is the blade's own: the hit test ends where the model's tip is at full extension plus
+ * the step-in (a spear 4.5, a jian 3.6), so nothing is struck from across a room. Every chain
+ * ends in a recovery pause after its finisher (`finisher.recovery`), so a mashed attack button is
+ * a chain, a gap, a chain: the gap is when the other side gets its turn.
  */
 import type { Weight } from '../impact';
 
@@ -73,7 +77,7 @@ export interface ClassStats {
   hits: number;
   /** Seconds between hits. */
   cadence: number;
-  /** Range of the hit test (it includes the step-in, so it is longer than the model). */
+  /** Range of the hit test: the blade at full extension plus the step-in. */
   reach: number;
   /** Full cone angle, degrees. */
   cone: number;
@@ -86,7 +90,8 @@ export interface ClassStats {
   /** Forward step on each hit. */
   lunge: number;
   swing: SwingKind;
-  finisher: { damage: number; knock: number; lift: number; strain: number; weight: Weight; wave?: boolean };
+  /** `recovery`: the pause after the finisher before the next chain may start (on top of the cadence). */
+  finisher: { damage: number; knock: number; lift: number; strain: number; weight: Weight; wave?: boolean; recovery: number };
   heavy: ArtStats;
   dashArt: ArtStats | null;
 }
@@ -94,43 +99,43 @@ export interface ClassStats {
 export const CLASS_STATS: Record<CombatClass, ClassStats> = {
   unarmed: {
     name: 'Fists', hits: 4, cadence: 0.2, reach: 2.4, cone: 90, damage: 9, knock: 2.5, lift: 1.2, strain: 10, weight: 'light', blockPower: 2, lunge: 2.2, swing: 'punch',
-    finisher: { damage: 1.5, knock: 2, lift: 2.2, strain: 1.5, weight: 'medium' },
+    finisher: { damage: 1.5, knock: 2, lift: 2.2, strain: 1.5, weight: 'medium', recovery: 0.22 },
     heavy: { name: 'Palm Strike', shape: 'cone', damage: 2.2, strain: 2.4, reach: 2.8, cone: 70, knock: 7, lift: 2.5, weight: 'medium', swing: 'punch', fx: { rings: 1, pop: 1 } },
     dashArt: { name: 'Flying Kick', shape: 'cone', damage: 2.4, strain: 3, reach: 3.2, cone: 80, knock: 10, lift: 3, weight: 'heavy', travel: 5, swing: 'kick' },
   },
   jian: {
-    name: 'Jian', hits: 3, cadence: 0.28, reach: 4.8, cone: 110, damage: 28, knock: 4.5, lift: 2.2, strain: 14, weight: 'medium', blockPower: 6, lunge: 3, swing: 'slash',
-    finisher: { damage: 1.6, knock: 8 / 4.5, lift: 4.5, strain: 22 / 14, weight: 'finisher', wave: true },
-    heavy: { name: 'Piercing Thrust', shape: 'cone', damage: 1.8, strain: 1.8, reach: 6.4, cone: 28, knock: 7, lift: 1.5, weight: 'heavy', swing: 'thrust', fx: { quake: 0.06 } },
-    dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 4.8, cone: 120, knock: 6, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
+    name: 'Jian', hits: 3, cadence: 0.28, reach: 3.6, cone: 110, damage: 28, knock: 4.5, lift: 2.2, strain: 14, weight: 'medium', blockPower: 6, lunge: 3, swing: 'slash',
+    finisher: { damage: 1.6, knock: 8 / 4.5, lift: 4.5, strain: 22 / 14, weight: 'finisher', wave: true, recovery: 0.32 },
+    heavy: { name: 'Piercing Thrust', shape: 'cone', damage: 1.8, strain: 1.8, reach: 4.8, cone: 28, knock: 7, lift: 1.5, weight: 'heavy', swing: 'thrust', fx: { quake: 0.06 } },
+    dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 3.6, cone: 120, knock: 6, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
   },
   twin_daggers: {
-    name: 'Twin Spirit Daggers', hits: 5, cadence: 0.17, reach: 3.2, cone: 100, damage: 13, knock: 2, lift: 1, strain: 8, weight: 'light', blockPower: 3, lunge: 2.6, swing: 'slash',
-    finisher: { damage: 1.5, knock: 2.5, lift: 2.4, strain: 1.6, weight: 'medium' },
-    heavy: { name: 'Cross Cut', shape: 'cone', damage: 1.4, strain: 1.6, reach: 3.4, cone: 110, knock: 4, lift: 1.5, weight: 'medium', hits: 2, swing: 'slash' },
-    dashArt: { name: 'Shadow Step', shape: 'cone', damage: 1.6, strain: 1.5, reach: 3.2, cone: 110, knock: 3, lift: 1, weight: 'medium', travel: 6.5, backstab: 1.5, swing: 'slash' },
+    name: 'Twin Spirit Daggers', hits: 5, cadence: 0.17, reach: 2.8, cone: 100, damage: 13, knock: 2, lift: 1, strain: 8, weight: 'light', blockPower: 3, lunge: 2.6, swing: 'slash',
+    finisher: { damage: 1.5, knock: 2.5, lift: 2.4, strain: 1.6, weight: 'medium', recovery: 0.28 },
+    heavy: { name: 'Cross Cut', shape: 'cone', damage: 1.4, strain: 1.6, reach: 3, cone: 110, knock: 4, lift: 1.5, weight: 'medium', hits: 2, swing: 'slash' },
+    dashArt: { name: 'Shadow Step', shape: 'cone', damage: 1.6, strain: 1.5, reach: 2.8, cone: 110, knock: 3, lift: 1, weight: 'medium', travel: 6.5, backstab: 1.5, swing: 'slash' },
   },
   dao: {
-    name: 'Ring-Guard Dao', hits: 3, cadence: 0.36, reach: 4.4, cone: 130, damage: 36, knock: 6, lift: 2.4, strain: 20, weight: 'medium', blockPower: 8, lunge: 3, swing: 'slash',
-    finisher: { damage: 1.5, knock: 1.6, lift: 4, strain: 1.5, weight: 'finisher' },
-    heavy: { name: 'Rising Cleave', shape: 'cone', damage: 1.7, strain: 1.7, reach: 4.6, cone: 120, knock: 5, lift: 7, weight: 'heavy', swing: 'heavy', fx: { dust: 3, launch: { lift: 9, hang: 0.35 } } },
-    dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 4.4, cone: 130, knock: 7, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
+    name: 'Ring-Guard Dao', hits: 3, cadence: 0.36, reach: 3.5, cone: 130, damage: 36, knock: 6, lift: 2.4, strain: 20, weight: 'medium', blockPower: 8, lunge: 3, swing: 'slash',
+    finisher: { damage: 1.5, knock: 1.6, lift: 4, strain: 1.5, weight: 'finisher', recovery: 0.38 },
+    heavy: { name: 'Rising Cleave', shape: 'cone', damage: 1.7, strain: 1.7, reach: 3.7, cone: 120, knock: 5, lift: 7, weight: 'heavy', swing: 'heavy', fx: { dust: 3, launch: { lift: 9, hang: 0.35 } } },
+    dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 3.5, cone: 130, knock: 7, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
   },
   greatsword: {
-    name: 'Zhanmadao', hits: 2, cadence: 0.62, reach: 5.2, cone: 140, damage: 62, knock: 10, lift: 3, strain: 38, weight: 'heavy', blockPower: 14, lunge: 2.4, swing: 'heavy',
-    finisher: { damage: 1.3, knock: 1.3, lift: 5, strain: 1.3, weight: 'finisher' },
-    heavy: { name: 'Overhead Cleave', shape: 'cone', damage: 1.6, strain: 1.8, blockPower: 24 / 14, reach: 5.4, cone: 60, knock: 12, lift: 3, weight: 'finisher', swing: 'heavy', fx: { rings: 1, dust: 14, quake: 0.35, scuff: true } },
+    name: 'Zhanmadao', hits: 2, cadence: 0.62, reach: 4.2, cone: 140, damage: 62, knock: 10, lift: 3, strain: 38, weight: 'heavy', blockPower: 14, lunge: 2.4, swing: 'heavy',
+    finisher: { damage: 1.3, knock: 1.3, lift: 5, strain: 1.3, weight: 'finisher', recovery: 0.5 },
+    heavy: { name: 'Overhead Cleave', shape: 'cone', damage: 1.6, strain: 1.8, blockPower: 24 / 14, reach: 4.4, cone: 60, knock: 12, lift: 3, weight: 'finisher', swing: 'heavy', fx: { rings: 1, dust: 14, quake: 0.35, scuff: true } },
     dashArt: null,
   },
   spear: {
-    name: 'Red-Tassel Spear', hits: 3, cadence: 0.4, reach: 6.4, cone: 50, damage: 32, knock: 6, lift: 2, strain: 18, weight: 'medium', blockPower: 7, lunge: 2.6, swing: 'thrust',
-    finisher: { damage: 1.5, knock: 1.5, lift: 3.5, strain: 1.5, weight: 'finisher' },
-    heavy: { name: 'Sweeping Arc', shape: 'cone', damage: 1.3, strain: 1.5, reach: 6.4, cone: 160, knock: 9, lift: 2.5, weight: 'heavy', swing: 'slash', fx: { dust: 6 } },
-    dashArt: { name: 'Lunge', shape: 'cone', damage: 1.6, strain: 1.5, reach: 9, cone: 30, knock: 8, lift: 2, weight: 'heavy', travel: 5, swing: 'thrust' },
+    name: 'Red-Tassel Spear', hits: 3, cadence: 0.4, reach: 4.5, cone: 50, damage: 32, knock: 6, lift: 2, strain: 18, weight: 'medium', blockPower: 7, lunge: 2.6, swing: 'thrust',
+    finisher: { damage: 1.5, knock: 1.5, lift: 3.5, strain: 1.5, weight: 'finisher', recovery: 0.45 },
+    heavy: { name: 'Sweeping Arc', shape: 'cone', damage: 1.3, strain: 1.5, reach: 4.5, cone: 160, knock: 9, lift: 2.5, weight: 'heavy', swing: 'slash', fx: { dust: 6 } },
+    dashArt: { name: 'Lunge', shape: 'cone', damage: 1.6, strain: 1.5, reach: 6, cone: 30, knock: 8, lift: 2, weight: 'heavy', travel: 5, swing: 'thrust' },
   },
   staff: {
-    name: 'Bo Staff', hits: 4, cadence: 0.32, reach: 5.4, cone: 150, damage: 20, knock: 7, lift: 2.2, strain: 26, weight: 'medium', blockPower: 9, lunge: 2.6, swing: 'slash',
-    finisher: { damage: 1.5, knock: 1.5, lift: 4, strain: 1.4, weight: 'finisher' },
+    name: 'Bo Staff', hits: 4, cadence: 0.32, reach: 4, cone: 150, damage: 20, knock: 7, lift: 2.2, strain: 26, weight: 'medium', blockPower: 9, lunge: 2.6, swing: 'slash',
+    finisher: { damage: 1.5, knock: 1.5, lift: 4, strain: 1.4, weight: 'finisher', recovery: 0.4 },
     heavy: { name: 'Ground Pound', shape: 'ring', damage: 1.5, strain: 1.8, blockPower: 0, reach: 3, cone: 360, knock: 8, lift: 5, weight: 'heavy', swing: 'heavy', fx: { vault: 4.2, rings: 2, dust: 10, pop: 2, quake: 0.18, scuff: true } },
     dashArt: { name: 'Vault Kick', shape: 'cone', damage: 1.5, strain: 2, reach: 3.6, cone: 90, knock: 10, lift: 4, weight: 'heavy', travel: 5.5, swing: 'kick' },
   },
@@ -233,7 +238,12 @@ export function statsOf(key: string | null | undefined, damageBase?: number): Re
   return w ? weaponStats(w.cls, w.tier, damageBase) : weaponStats('unarmed', 'wood_bronze', damageBase);
 }
 
-/** Damage per second of the plain combo (finisher included), for balance checks. */
+/** Seconds one whole chain takes: every hit's cadence, then the finisher's recovery. */
+export function chainSeconds(s: ClassStats): number {
+  return s.hits * s.cadence + s.finisher.recovery;
+}
+
+/** Damage per second of the plain combo (finisher and its recovery included), for balance checks. */
 export function sustainedDamage(s: ClassStats): number {
-  return (s.damage * (s.hits - 1 + s.finisher.damage)) / (s.hits * s.cadence);
+  return (s.damage * (s.hits - 1 + s.finisher.damage)) / chainSeconds(s);
 }

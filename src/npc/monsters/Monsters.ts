@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../../types';
 import type { ChamberId, MonsterKind, PlaceId, SimEvent } from '../../sim';
 import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
-import { IMPACT, type Outcome } from '../../combat/impact';
+import { IMPACT, weightOf, type Outcome } from '../../combat/impact';
 import { bareHit } from '../fightCraft';
 import { GroundMarks } from '../GroundMarks';
 import { BLOCK_POWER, leadTarget, solveBallisticArc } from '../../combat/combatMath';
@@ -21,7 +21,7 @@ import type { Pickups } from '../Pickups';
 import type { CaveManifest } from '../../voxel/CaveGenerator';
 import {
   GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
-  guardianGoalY, guardianLanding, guardianLeapLift, inSweep, stompHits, stompRadius, stompSpent,
+  guardianGoalY, guardianHide, guardianLanding, guardianLeapLift, guardianPounce, inSweep, stompHits, stompRadius, stompSpent,
   type GuardianEscapeInput, type GuardianIntent, type Sense,
 } from './brains';
 import { GoblinView, GuardianView, SlimeView, type MobView, type ViewState } from './MonsterViews';
@@ -202,7 +202,9 @@ export class Mob implements CombatTarget {
     if (!this.alive || !(amount > 0)) return;
     // No gauge and no block: the blow lands whole and the body answers its weight. A light blow
     // makes it flinch (unless it is committed to a blow of its own), anything heavier makes it reel.
-    const out = bareHit(amount * this.damageMult, info, this.position, this.committed || this.kind === 'guardian', this.hp);
+    // The Guardian's stone hide turns part of a light or a medium blow, unless its core is open.
+    const hide = this.guardian ? guardianHide(info?.weight ?? weightOf(amount), this.guardian.open) : 1;
+    const out = bareHit(amount * this.damageMult * hide, info, this.position, this.committed || this.kind === 'guardian', this.hp);
     this.outcome = out;
     const dealt = Math.max(1, Math.round(out.damage));
     this.hp = Math.max(0, this.hp - dealt);
@@ -210,6 +212,8 @@ export class Mob implements CombatTarget {
     this.plate?.set(this.hp / this.hpMax);
     this.lastByPlayer = info?.source !== 'guard' && info?.source !== 'monster' && info?.source !== 'world';
     if (this.lastByPlayer) this.aggro = 8;
+    // Struck by the player from beyond its arm: the Guardian keeps count (see `GuardianBrain.onPoked`).
+    if (this.guardian && this.lastByPlayer && info?.from) this.guardian.onPoked(Math.hypot(info.from.x - this.position.x, info.from.z - this.position.z));
     const imp = info?.impulse;
     if (imp && this.kind !== 'guardian') {
       const k = this.kind === 'mini' ? 1.25 : 1;
@@ -1232,6 +1236,13 @@ export class Monsters implements RaidHost {
     if (guardianEscape(e, m.escape) === 'leap' && brain.beginLeap()) {
       const world = ctx.world;
       m.leapTo = guardianLanding(arena, p, t, (x, y, z) => isStandable(world, x, y, z)) ?? m.home;
+      body.setGoal(null);
+      this.face(m, m.leapTo.x + 0.5, m.leapTo.z + 0.5);
+    }
+    // A pounce (poked from out of reach once too often): it comes down beside its target.
+    if (it.pounce) {
+      const world = ctx.world;
+      m.leapTo = guardianPounce(p, t, (x, y, z) => isStandable(world, x, y, z)) ?? body.cell();
       body.setGoal(null);
       this.face(m, m.leapTo.x + 0.5, m.leapTo.z + 0.5);
     }

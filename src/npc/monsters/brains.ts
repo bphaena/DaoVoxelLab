@@ -20,7 +20,14 @@ export const SLINGER = {
 } as const;
 
 export const GUARDIAN = {
-  hp: 900, speed: 2.6, wakeRange: 24,
+  hp: 1200, speed: 2.6, wakeRange: 24,
+  // Stone hide: what a blow keeps of its damage by weight. Off while the core is exposed or it reels.
+  hideLight: 0.5, hideMedium: 0.65,
+  // Anti-poke: a hit from beyond its arm (`pokeFrom`) is a poke. `pokeLimit` of them with no gap
+  // longer than `pokeMemory` seconds between two and it stops waiting: out of `idle` at once, with
+  // a gap closer (a pounce onto its target, then a charge, turn about).
+  pokeFrom: 5, pokeLimit: 3, pokeMemory: 3,
+  pounceTelegraph: 0.8, pounceShort: 2, pounceFrom: 3.5,
   slamTelegraph: 1.1, slamFollowTelegraph: 0.8, slamRadius: 6, slamDamage: 30, slamRecover: 0.9, slamCrater: 2.2,
   orbTelegraph: 0.8, orbGap: 0.8, orbGapPhase2: 0.7, orbDamage: 14, orbReflectDamage: 80, orbSpeed: 15,
   volley: 3, volleyPhase2: 5, watch: 2.6,
@@ -455,7 +462,9 @@ export interface GuardianIntent {
   stomp: GuardianStomp | null;
   slam: GuardianSlam | null;
   orb: GuardianOrb | null;
-  /** Crater-leap: true on the single frame the wind-up ends (the body hops now). */
+  /** True on the single frame a pounce is chosen: the body picks where it lands (`guardianPounce`). */
+  pounce: boolean;
+  /** Crater-leap or pounce: true on the single frame the wind-up ends (the body hops now). */
   leap: boolean;
   /** Crater-leap: the shockwave on the frame it lands. Unblockable like the slam, but `crater` is 0. */
   landing: GuardianSlam | null;
@@ -478,9 +487,16 @@ export class GuardianBrain {
   private volleySize = 0;
   private fired = 0;
   private reflected = 0;
+  /** Pokes it is still angry about (see `GUARDIAN.pokeLimit`). */
+  private pressure = 0;
+  /** Seconds until those pokes are forgotten. */
+  private pokeClock = 0;
+  private lastCloser: 'pounce' | 'charge' | null = null;
+  /** Wind-up of the leap in progress (a crater-leap's or a pounce's). */
+  private leapTell: number = GUARDIAN.leapTelegraph;
   private readonly out: GuardianIntent = {
     move: 'none', telegraph: 'none', heavy: false, telegraphFrac: 0, sweep: null, boulder: null, stomp: null,
-    slam: null, orb: null, leap: false, landing: null, exposed: false, stunned: false,
+    slam: null, orb: null, pounce: false, leap: false, landing: null, exposed: false, stunned: false,
     phase: 1, enraged: false, damageMult: 1,
   };
 
@@ -499,6 +515,26 @@ export class GuardianBrain {
   private expose(): void {
     this.state = 'exposed';
     this.timer = GUARDIAN.exposedSeconds;
+  }
+
+  /** Core exposed or reeling: the stone hide is open and a blow lands whole. */
+  get open(): boolean {
+    return this.state === 'exposed' || this.state === 'selfStun';
+  }
+
+  /** How many pokes it is holding against its target (0 .. `pokeLimit`). */
+  get poked(): number {
+    return this.pressure;
+  }
+
+  /**
+   * It was struck from `dist` away (horizontal). From beyond its arm that is a poke: enough of
+   * them and it closes the gap instead of waiting its turn. Up close, or while it reels, it is not.
+   */
+  onPoked(dist: number): void {
+    if (this.state === 'dormant' || this.open || !(dist > GUARDIAN.pokeFrom)) return;
+    this.pressure = Math.min(GUARDIAN.pokeLimit, this.pressure + 1);
+    this.pokeClock = GUARDIAN.pokeMemory;
   }
 
   /** The pattern it chose last (debug / screenshots). */
@@ -527,7 +563,7 @@ export class GuardianBrain {
   beginLeap(): boolean {
     if (this.state !== 'idle') return false;
     this.state = 'leapWindup';
-    this.timer = this.telegraphTotal = GUARDIAN.leapTelegraph;
+    this.timer = this.telegraphTotal = this.leapTell = GUARDIAN.leapTelegraph;
     return true;
   }
 
@@ -535,6 +571,8 @@ export class GuardianBrain {
     this.state = 'dormant';
     this.phase = 1;
     this.timer = 0;
+    this.pressure = 0;
+    this.lastCloser = null;
     resetPatternMemory(this.memory);
   }
 
@@ -563,9 +601,11 @@ export class GuardianBrain {
     o.boulder = null;
     o.stomp = null;
     o.orb = null;
+    o.pounce = false;
     o.leap = false;
     o.landing = null;
     o.enraged = false;
+    if (this.pressure > 0 && (this.pokeClock -= s.dt) <= 0) this.pressure = 0;
     if (this.phase === 1 && s.hpFrac <= GUARDIAN.phase2At && this.state !== 'dormant') {
       this.phase = 2;
       o.enraged = true;
@@ -581,6 +621,21 @@ export class GuardianBrain {
         }
         this.timer -= s.dt;
         if (s.dist > 3.5) o.move = 'approach';
+        // Poked from out of its reach once too often: no more waiting, and it closes the gap.
+        if (this.pressure >= GUARDIAN.pokeLimit && s.dist > GUARDIAN.pounceFrom) {
+          this.pressure = 0;
+          o.move = 'none';
+          if (s.visible && this.lastCloser !== 'pounce') {
+            this.lastCloser = 'pounce';
+            this.state = 'leapWindup';
+            this.timer = this.telegraphTotal = this.leapTell = GUARDIAN.pounceTelegraph;
+            o.pounce = true;
+          } else {
+            this.lastCloser = 'charge';
+            this.begin('chargeWindup', GUARDIAN.chargeTelegraph);
+          }
+          break;
+        }
         if (this.timer > 0) break;
         // Range band -> candidates -> the one used least recently, never the last one again.
         switch (pickPattern(guardianCandidates(guardianBand(s.dist, s.visible), this.phase, s.visible), this.memory)) {
@@ -757,7 +812,7 @@ export class GuardianBrain {
           o.telegraph = 'none';
           o.landing = {
             unblockable: true, radius: GUARDIAN.leapRadius, damage: GUARDIAN.slamDamage,
-            telegraph: GUARDIAN.leapTelegraph, crater: 0,
+            telegraph: this.leapTell, crater: 0,
           };
           this.state = 'slamRecover';
           this.timer = GUARDIAN.slamRecover;
@@ -895,6 +950,47 @@ export function guardianLanding(
       if (!sound) continue;
       bestScore = score;
       best = { x, y: arena.y, z };
+    }
+  return best;
+}
+
+/** What a blow keeps of its damage against the Guardian's stone hide. `open`: exposed or reeling. */
+export function guardianHide(weight: 'light' | 'medium' | 'heavy' | 'finisher', open: boolean): number {
+  if (open) return 1;
+  return weight === 'light' ? GUARDIAN.hideLight : weight === 'medium' ? GUARDIAN.hideMedium : 1;
+}
+
+/**
+ * Where a pounce comes down: the cell nearest the point `pounceShort` short of the target on the
+ * line from the Guardian, whose whole 3 x 3 footing is standable at one height near the target's
+ * feet. Null when there is no such floor within two cells of that point (the caller then slams
+ * where it stands). `standable` is `Pathfinder.isStandable` on the live world.
+ */
+export function guardianPounce(
+  from: { x: number; z: number },
+  target: { x: number; y: number; z: number },
+  standable: (x: number, y: number, z: number) => boolean,
+): { x: number; y: number; z: number } | null {
+  const dx = target.x - from.x, dz = target.z - from.z, d = Math.hypot(dx, dz);
+  const k = d > 1e-3 ? Math.max(0, d - GUARDIAN.pounceShort) / d : 0;
+  const ix = from.x + dx * k, iz = from.z + dz * k, ty = Math.floor(target.y + 0.01);
+  let best: { x: number; y: number; z: number } | null = null;
+  let bestAt = Infinity;
+  for (let z = Math.floor(iz) - 2; z <= Math.floor(iz) + 2; z++)
+    for (let x = Math.floor(ix) - 2; x <= Math.floor(ix) + 2; x++) {
+      const far = Math.hypot(x + 0.5 - ix, z + 0.5 - iz);
+      if (far >= bestAt) continue;
+      for (let y = ty + 1; y >= ty - 3; y--) {
+        let sound = true;
+        for (let oz = -1; oz <= 1 && sound; oz++) for (let ox = -1; ox <= 1; ox++) if (!standable(x + ox, y, z + oz)) {
+          sound = false;
+          break;
+        }
+        if (!sound) continue;
+        bestAt = far;
+        best = { x, y, z };
+        break;
+      }
     }
   return best;
 }

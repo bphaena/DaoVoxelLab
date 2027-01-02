@@ -9,7 +9,8 @@
  *   X            kick, with any weapon: short, heavy, goes through a block stance (1 stamina pip)
  *
  * Every hit goes out with a weight and Strain (see impact.ts); hit-stop and shake follow the
- * weight. Blades cut enemy projectiles out of the air.
+ * weight. A chain ends in its finisher's recovery pause. A blade's Heavy cuts enemy projectiles
+ * out of the air; its light hits do not.
  *
  * Destruction is power against hardness (see BLOCK_POWER in combatMath): a blade that meets a wall
  * throws sparks, dust and an impact ring, and chips it by the weapon's block power.
@@ -132,7 +133,7 @@ export class Melee {
   onWorldStrike: ((from: THREE.Vector3, dir: THREE.Vector3, reach: number, kind: 'kick' | 'blade' | 'heavy', power: number) => boolean) | null = null;
   /** Something that is not a voxel stands between the two points and stops a blow (a shut door). */
   screen: ((from: THREE.Vector3, to: THREE.Vector3) => boolean) | null = null;
-  /** While > 0 the live arc keeps cutting projectiles that fly into it. */
+  /** While > 0 a Heavy's live arc keeps cutting projectiles that fly into it. */
   private cutTimer = 0;
   private readonly cutDir = new THREE.Vector3();
   private cutRange = 4.8;
@@ -300,7 +301,8 @@ export class Melee {
     const finisher = step === st.hits - 1;
     this.combo = (step + 1) % st.hits;
     this.sinceSlash = 0;
-    this.cooldown = this.lastCadence = st.cadence;
+    // The chain's last hit is followed by its recovery: the next chain cannot start until it is over.
+    this.cooldown = this.lastCadence = st.cadence + (finisher ? st.finisher.recovery * Math.max(0.2, ctx.tuning.weaponCadenceScale) : 0);
     this.buffered = 0;
     ctx.game.swingAge = 0;
 
@@ -349,14 +351,7 @@ export class Melee {
       lift: finisher ? f.lift : st.lift,
       weight: finisher ? f.weight : st.weight,
       crit: finisher, side, blockPower: st.blockPower,
-    }, !fists);
-    // A blade keeps cutting shots that fly into the arc while it lives.
-    if (!fists) {
-      this.cutTimer = ARC_TIME;
-      this.cutDir.copy(this.dir);
-      this.cutRange = st.reach;
-      this.cutCos = cosHalf(st.cone);
-    }
+    }, false);
     // A weapon's cut lands on a loose prop before it lands on the wall behind it.
     const world = !fists && (this.onWorldStrike?.(this.chest, this.dir, st.reach * 0.75, 'blade', st.blockPower) ?? false);
     if (!world) this.strikeWall(big, big ? Math.PI / 2 - 0.2 : side * 0.62, st.reach * 0.75, fists ? 'fist' : pokes ? 'point' : 'edge', st.blockPower);
@@ -674,7 +669,16 @@ export class Melee {
       if (fx.quake) ctx.player.addShake(fx.quake);
       if (fx.scuff && floor !== null) this.scuffs.add(this.v.set(ix, floor, iz), ring ? art.reach * 0.6 : 1.5);
     }
-    const hits = this.strike(o, st.cls !== 'unarmed' && !ring);
+    // A blade's Heavy cuts shots out of the air, and keeps cutting what flies into the arc while it
+    // lives. (A light hit does not: nothing is deleted by mashing. A Dash art is busy arriving.)
+    const cuts = p.kind === 'heavy' && st.cls !== 'unarmed' && !ring;
+    const hits = this.strike(o, cuts);
+    if (cuts) {
+      this.cutTimer = ARC_TIME;
+      this.cutDir.copy(this.dir);
+      this.cutRange = o.reach;
+      this.cutCos = cosHalf(o.cone);
+    }
     ctx.player.addShake(IMPACT.shake[art.weight] * 0.8);
     if (!ring) {
       // A kicking art is a kick; a weapon's Heavy is a Heavy and its Dash art one more cut.

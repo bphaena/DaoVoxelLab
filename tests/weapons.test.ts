@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLASS_STATS, DASH_ART_WINDOW, KICK, LAUNCHER_IDS, LAUNCHER_STATS, MATERIAL_TIERS, TIER_STATS, WEAPON_CLASSES,
-  gearName, isLauncher, parseWeapon, statsOf, sustainedDamage, weaponKey, weaponStats, type CombatClass,
+  chainSeconds, gearName, isLauncher, parseWeapon, statsOf, sustainedDamage, weaponKey, weaponStats, type CombatClass,
 } from '../src/combat/weapons/classes';
 import { DEFAULT_TUNING } from '../src/tuning';
 import * as pack from '../src/voxel/gear/schema';
@@ -42,7 +42,7 @@ describe('weapon ids are the pack\'s ids', () => {
 describe('weapon classes', () => {
   it('the jian is the sword the game has always had', () => {
     const j = CLASS_STATS.jian;
-    expect([j.hits, j.cadence, j.reach, j.cone, j.damage, j.knock, j.lift, j.lunge]).toEqual([3, 0.28, 4.8, 110, 28, 4.5, 2.2, 3]);
+    expect([j.hits, j.cadence, j.reach, j.cone, j.damage, j.knock, j.lift, j.lunge]).toEqual([3, 0.28, 3.6, 110, 28, 4.5, 2.2, 3]);
     expect(j.finisher.damage).toBe(1.6);
     expect(j.finisher.wave).toBe(true);
     expect(j.knock * j.finisher.knock).toBeCloseTo(8);
@@ -62,11 +62,11 @@ describe('weapon classes', () => {
   it('the plan\'s table: hits, cadence, reach, cone, damage, knock, Strain, block power', () => {
     const row = (c: CombatClass) => { const s = CLASS_STATS[c]; return [s.hits, s.cadence, s.reach, s.cone, s.damage, s.knock, s.strain, s.blockPower]; };
     expect(row('unarmed')).toEqual([4, 0.2, 2.4, 90, 9, 2.5, 10, 2]);
-    expect(row('twin_daggers')).toEqual([5, 0.17, 3.2, 100, 13, 2, 8, 3]);
-    expect(row('dao')).toEqual([3, 0.36, 4.4, 130, 36, 6, 20, 8]);
-    expect(row('greatsword')).toEqual([2, 0.62, 5.2, 140, 62, 10, 38, 14]);
-    expect(row('spear')).toEqual([3, 0.4, 6.4, 50, 32, 6, 18, 7]);
-    expect(row('staff')).toEqual([4, 0.32, 5.4, 150, 20, 7, 26, 9]);
+    expect(row('twin_daggers')).toEqual([5, 0.17, 2.8, 100, 13, 2, 8, 3]);
+    expect(row('dao')).toEqual([3, 0.36, 3.5, 130, 36, 6, 20, 8]);
+    expect(row('greatsword')).toEqual([2, 0.62, 4.2, 140, 62, 10, 38, 14]);
+    expect(row('spear')).toEqual([3, 0.4, 4.5, 50, 32, 6, 18, 7]);
+    expect(row('staff')).toEqual([4, 0.32, 4, 150, 20, 7, 26, 9]);
   });
 
   it('plain hits of jian, dao and zhanmadao deal the same damage per second; no blade is a strict upgrade', () => {
@@ -98,13 +98,41 @@ describe('weapon classes', () => {
     expect(ALL.map((c) => CLASS_STATS[c].weight)).toEqual(['light', 'medium', 'light', 'medium', 'heavy', 'medium', 'medium']);
   });
 
+  it('a blade reaches as far as its model and no further; a chain ends in a recovery pause', () => {
+    // Reach: nothing outranges the spear, and the spear no longer outranges the Guardian's slam.
+    const reach = ALL.map((c) => CLASS_STATS[c].reach);
+    expect(reach).toEqual([2.4, 3.6, 2.8, 3.5, 4.2, 4.5, 4]);
+    expect(Math.max(...reach)).toBe(CLASS_STATS.spear.reach);
+    for (const c of ALL) {
+      const s = CLASS_STATS[c];
+      // No art reaches more than a third further than the blade's plain hit.
+      for (const art of [s.heavy, s.dashArt]) if (art) expect(art.reach, `${c} ${art.name}`).toBeLessThanOrEqual(s.reach * 1.34);
+      // The finisher's pause is longer than nothing and shorter than two plain hits.
+      expect(s.finisher.recovery, c).toBeGreaterThanOrEqual(0.2);
+      expect(s.finisher.recovery, c).toBeLessThanOrEqual(2 * s.cadence);
+      expect(chainSeconds(s)).toBeCloseTo(s.hits * s.cadence + s.finisher.recovery);
+      // Held LMB does strictly less a second than the plain-hit rate the table used to promise.
+      expect(sustainedDamage(s), c).toBeLessThan((s.damage * (s.hits - 1 + s.finisher.damage)) / (s.hits * s.cadence));
+    }
+    // The heavier the blade, the longer it takes to bring back.
+    const rec = (c: CombatClass) => CLASS_STATS[c].finisher.recovery;
+    expect(rec('unarmed')).toBeLessThan(rec('twin_daggers'));
+    expect(rec('twin_daggers')).toBeLessThan(rec('jian'));
+    expect(rec('jian')).toBeLessThan(rec('dao'));
+    expect(rec('dao')).toBeLessThan(rec('spear'));
+    expect(rec('spear')).toBeLessThan(rec('greatsword'));
+    // Sustained damage of a bronze spear, the number the Guardian fight is balanced on.
+    expect(sustainedDamage(CLASS_STATS.spear)).toBeCloseTo((32 * 2 + 48) / 1.65, 5);
+    expect(sustainedDamage(CLASS_STATS.spear)).toBeLessThan(70);
+  });
+
   it('every class has a named Heavy; every class but the zhanmadao has a Dash art', () => {
     expect(ALL.map((c) => CLASS_STATS[c].heavy.name)).toEqual(['Palm Strike', 'Piercing Thrust', 'Cross Cut', 'Rising Cleave', 'Overhead Cleave', 'Sweeping Arc', 'Ground Pound']);
     expect(ALL.map((c) => CLASS_STATS[c].dashArt?.name ?? null)).toEqual(['Flying Kick', 'Dash-and-Slash', 'Shadow Step', 'Dash-and-Slash', null, 'Lunge', 'Vault Kick']);
     expect(CLASS_STATS.dao.heavy.lift).toBe(7);
     expect(CLASS_STATS.spear.heavy.cone).toBe(160);
     expect(CLASS_STATS.spear.heavy.knock).toBe(9);
-    expect(CLASS_STATS.spear.dashArt!.reach).toBe(9);
+    expect(CLASS_STATS.spear.dashArt!.reach).toBe(6);
     expect(CLASS_STATS.staff.heavy.shape).toBe('ring');
     expect(CLASS_STATS.staff.heavy.reach).toBe(3);
     expect(CLASS_STATS.staff.heavy.blockPower).toBe(0); // the Ground Pound carves nothing
@@ -131,7 +159,7 @@ describe('materials', () => {
     expect(s.strain).toBeCloseTo(20 * 1.3);
     expect(s.knock).toBeCloseTo(6 * 1.15);
     expect(s.mult).toBe(1.8);
-    expect(s.reach).toBe(4.4);
+    expect(s.reach).toBe(3.5);
     expect(weaponStats('unarmed', 'jade_gold').damage).toBe(9);
     expect(statsOf('spear:iron').damage).toBeCloseTo(40);
     expect(statsOf(null).cls).toBe('unarmed');
