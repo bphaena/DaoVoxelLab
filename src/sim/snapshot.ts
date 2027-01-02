@@ -20,7 +20,7 @@ function carryText(c: Stock): string {
 const VERB: Record<string, string> = {
   idle: 'Resting', walk: 'Walking', carry: 'Hauling', sow: 'Sowing', tend: 'Tending', harvest: 'Harvesting',
   chop: 'Chopping', plant: 'Planting a sapling at', mine: 'Mining', bake: 'Baking bread', smelt: 'Smelting iron',
-  forge: 'Forging tools', serve: 'Serving at the inn', eat: 'Eating', sleep: 'Sleeping', repair: 'Repairing',
+  forge: 'Forging tools', serve: 'Serving at the inn', eat: 'Eating', sleep: 'Sleeping', repair: 'Repairing', tidy: 'Tidying',
   patrol: 'On patrol', inspect: 'Inspecting', write: 'Writing', stocktake: 'Taking stock', paywages: 'Paying wages',
   investigate: 'Investigating', wait: 'Waiting', ko: 'Knocked out', court: 'In court', jailed: 'In the cell',
 };

@@ -1,12 +1,15 @@
 /**
- * Loose props: the four things in a town that are not fixed to the floor. A kick or a blast sends
- * them flying (`../loose.ts`); `movable` says how heavy each is and what breaks it.
+ * Loose props: the small things in a town that are not fixed to the floor. A kick or a blast sends
+ * them flying (`../loose.ts`); `movable` says how heavy each is and what breaks it. Two pieces of
+ * furniture are movable as well and keep their own files: the tea table (`tavern.ts`, mass 4, any
+ * rocket, a Heavy) and the bonsai (`home.ts`, mass 1.5, any rocket, a Heavy, two sword hits).
  *
  * | Prop           | Size (voxels)   | Solid | Mass | Breaks at                              |
  * | wooden_stool   | 0.75 0.75 0.75  | no    | 1    | a rocket within its inner radius       |
  * | small_table    | 1    0.75 1     | yes   | 3    | any rocket, a Heavy attack             |
  * | wooden_crate   | 1    1    1     | yes   | 2    | any rocket, three sword hits           |
  * | storage_barrel | 1    1.25 1     | yes   | 2.5  | any rocket, a Heavy attack             |
+ * | wine_jar       | 0.75 1    0.75  | yes   | 1.5  | any rocket, a Heavy attack, two sword hits |
  */
 import { BLAST_CORE } from '../../hardness';
 import { defineProp } from '../schema';
@@ -76,4 +79,23 @@ export const storageBarrel = defineProp({
   },
 });
 
-export const LOOSE_PROPS = [woodenStool, smallTable, woodenCrate, storageBarrel];
+export const wineJar = defineProp({
+  id: 'wine_jar',
+  name: 'Rice Wine Jar',
+  category: 'loose',
+  dims: { x: 3, y: 4, z: 3 },
+  movable: { mass: 1.5, breaks: { blast: 1, heavy: true, bladeHits: 2 } },
+  build(g) {
+    // A floor jar, a size up from the ones on the rack: foot, belly, shoulders, red cloth tied over the mouth.
+    g.plan(0, 0, 0, ['.b.', 'bbb', '.b.'], { b: C.CLAY_DARK });
+    g.box(0, 1, 0, 2, 2, 2, (x, _y, z) => (x === 1 || z === 1 ? C.CLAY : C.CLAY_DARK));
+    g.plan(3, 0, 0, ['.b.', 'bbb', '.b.'], { b: C.CLAY_DARK });
+    for (const [x, z] of [[1, 0], [0, 1], [2, 1], [1, 2]]) g.face(x, 3, z, '+y', C.SILK_RED);
+    g.face(1, 3, 1, '+y', C.SILK_RED);
+    // The maker's paper label on the belly, and the cloth's tie hanging beside it.
+    g.face(1, 2, 2, '+z', C.PARCHMENT).face(1, 1, 2, '+z', C.PARCHMENT);
+    g.face(0, 2, 2, '+z', C.SILK_RED);
+  },
+});
+
+export const LOOSE_PROPS = [woodenStool, smallTable, woodenCrate, storageBarrel, wineJar];

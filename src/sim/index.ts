@@ -21,6 +21,7 @@ import { tickNodes } from './nodes';
 import { tickEconomy } from './economy';
 import { stepVillager } from './tasks';
 import { closeJob, findJob, chargeWood, tickJobs, upsertJob } from './repair';
+import { noteUntidy, tickTidy, tidyOne } from './tidy';
 import { addHeat, clearHeat, holdHeat, tickCrime, witness } from './crime';
 import { createCave, endRaid, monsterSlain, raidAbandon, raidLive, raidRecover, raidSteal, startRaid, tickCave } from './cave';
 import type { SlainInfo } from './cave';
@@ -66,6 +67,7 @@ export { placeName, placePos } from './places';
 export { computeWants, isWanted } from './needs';
 export { describeAction, describeLocation } from './snapshot';
 export { repairRate } from './repair';
+export { keeperOf, staffed, untidyAt } from './tidy';
 export { PAY_UNIT, martialLevel, skillsAvailable, swordMult, xpForNext } from './player';
 export type { CaseSpec, FineQuote } from './justice';
 export type { CommissionSpec } from './chief';
@@ -307,6 +309,7 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
     tickCave(core);
     tickEconomy(core);
     tickJobs(core);
+    tickTidy(core);
     tickJustice(core);
     tickOffice(core);
     for (let i = 0; i < state.villagers.length; i++) stepVillager(core, state.villagers[i]);
@@ -357,6 +360,12 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
         if (next <= 0) closeJob(core, job, false);
         break;
       }
+      case 'untidy':
+        noteUntidy(core, r);
+        break;
+      case 'tidied':
+        tidyOne(core, r.place, r.vid);
+        break;
       case 'placeIntegrity': {
         const p = state.places[r.place];
         if (!p) break;
@@ -442,6 +451,7 @@ function build(state: VillageState, config: SimConfig, layout: VillageLayout, cu
         break;
       case 'worldReset': {
         while (state.jobs.length > 0) closeJob(core, state.jobs[0], false);
+        for (const key in state.places) delete state.places[key].untidy;
         resetJustice(core);
         for (const key in state.places) {
           state.places[key].integrity = 1000;
@@ -613,6 +623,9 @@ function migrate(file: SaveFile): SaveFile {
   if (!S.modifiers) S.modifiers = { harvestMult: 1, reserveMult: 1 };
   if (!Array.isArray(cfg.depletedVeins)) cfg.depletedVeins = [];
   if (typeof cfg.forgeDrawsBarnIron !== 'boolean') cfg.forgeDrawsBarnIron = false;
+  // Saves from before keepers tidied.
+  if (typeof cfg.tidyMinPerProp !== 'number') cfg.tidyMinPerProp = 4;
+  if (typeof cfg.tidyDeadlineMin !== 'number') cfg.tidyDeadlineMin = 480;
   if (file.layout) {
     if (!file.layout.bounds) file.layout.bounds = layoutExtent(file.layout);
     if (!file.layout.gateRoad) {

@@ -127,6 +127,8 @@ export class PropField {
   /** Props needing repair (shattered or away) per prefab id and in total, kept in step so the damage watcher can poll cheaply. */
   private readonly down = new Map<number, number>();
   private downTotal = 0;
+  /** Of those, the ones that are whole and only away from home, per prefab id (untidy, not broken). */
+  private readonly awayBy = new Map<number, number>();
 
   /** Takes the props as intact and lays their Barrier cells into `world`. */
   constructor(
@@ -237,6 +239,7 @@ export class PropField {
     const b = this.bounds[id];
     p.away = { pos: { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 }, yaw: ((p.rot ?? 0) * Math.PI) / 2 };
     this.count(p, 1);
+    this.countAway(p, 1);
     this.clearCells(p);
     for (const cb of [...this.listeners]) cb(p, false);
     return true;
@@ -316,10 +319,36 @@ export class PropField {
     return this.restoreSome(this.shatteredNear(x, y, z, radius), max, avoid);
   }
 
-  /** Restore up to `max` props of one prefab that need repair, lowest id first (the village builders). */
-  restoreForPrefab(prefabId: number, max: number, avoid?: Avoid): FieldProp[] {
+  /**
+   * Restore up to `max` props of one prefab that need repair, lowest id first (the village
+   * builders). `spare` whole props that only lie away are left for the keeper of the place: the
+   * lowest ids, which are the ones `tidyForPrefab` takes.
+   */
+  restoreForPrefab(prefabId: number, max: number, avoid?: Avoid, spare = 0): FieldProp[] {
     if (!this.down.get(prefabId)) return [];
-    return this.restoreSome(this.props.filter((p) => (p.shattered || p.away) && p.prefabId === prefabId), max, avoid);
+    let left = spare;
+    return this.restoreSome(this.props.filter((p) => (p.shattered || p.away) && p.prefabId === prefabId && !(p.away && left-- > 0)), max, avoid);
+  }
+
+  /** Put up to `max` whole props of one prefab back on their spots, lowest id first (its keeper, unseen). */
+  tidyForPrefab(prefabId: number, max: number, avoid?: Avoid): FieldProp[] {
+    if (!this.awayBy.get(prefabId)) return [];
+    return this.restoreSome(this.props.filter((p) => p.away && p.prefabId === prefabId), max, avoid);
+  }
+
+  /** The whole prop of a prefab that lies nearest to the point, away from its spot, or null. */
+  nearestAway(prefabId: number, x: number, y: number, z: number): FieldProp | null {
+    if (!this.awayBy.get(prefabId)) return null;
+    let best: FieldProp | null = null, bestD = Infinity;
+    for (const p of this.props) {
+      if (!p.away || p.prefabId !== prefabId) continue;
+      const d = Math.hypot(p.away.pos.x - x, p.away.pos.y - y, p.away.pos.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
   }
 
   /** Props needing repair (shattered, or loose and away from home) within `radius` of the point, nearest first. */
@@ -378,6 +407,11 @@ export class PropField {
     return prefabId === undefined ? this.downTotal : this.down.get(prefabId) ?? 0;
   }
 
+  /** How many props of a prefab are whole and only away from home: untidy, its keeper's to right. */
+  awayCount(prefabId: number): number {
+    return this.awayBy.get(prefabId) ?? 0;
+  }
+
   byTag(tag: string): FieldProp[] {
     return this.props.filter((p) => p.tag === tag);
   }
@@ -421,9 +455,14 @@ export class PropField {
     this.down.set(p.prefabId, (this.down.get(p.prefabId) ?? 0) + step);
   }
 
+  private countAway(p: FieldProp, step: 1 | -1): void {
+    this.awayBy.set(p.prefabId, (this.awayBy.get(p.prefabId) ?? 0) + step);
+  }
+
   /** Whole and on its home spot again. */
   private bringHome(p: FieldProp): void {
     p.shattered = false;
+    if (p.away) this.countAway(p, -1);
     delete p.away;
     this.count(p, -1);
     this.lay(p);
@@ -434,6 +473,7 @@ export class PropField {
     if (!shattered) return this.bringHome(p);
     // An away prop was counted when it was lifted, and its cells are clear already.
     if (!p.away) this.count(p, 1);
+    else this.countAway(p, -1);
     delete p.away;
     p.shattered = true;
     this.clearCells(p);

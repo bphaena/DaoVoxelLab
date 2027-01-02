@@ -11,6 +11,7 @@ import { nodePos, setClaim, woodYield } from './nodes';
 import { placePos } from './places';
 import { FLAG, carryTotal, distance, hasFlag, setFlag, travelMinutes, usesTools } from './villagers';
 import { jobForPlace, joinJob, pickJob } from './repair';
+import { planTidy } from './tidy';
 
 // ---------------------------------------------------------------- step builders
 
@@ -473,6 +474,8 @@ function planWork(sim: SimCore, v: Villager): void {
       }
     }
   }
+  // Rule 7b: the keeper of a place rights its loose props before the day's own work.
+  if (v.role !== 'builder' && v.role !== 'guard' && planTidy(sim, v, end)) return;
   // Rule 6: a worker without a tool draws one from the barn if there is one (else works slower).
   if (usesTools(v.role) && !v.hasTool && S.places.barn.bin.tools > 0) {
     v.planKind = 'work';

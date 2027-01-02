@@ -72,6 +72,8 @@ export function defaultConfig(): SimConfig {
     repairVoxelsPerWood: 60,
     repairBackstopMin: 180,
     jobMaxAgeMin: 1320,
+    tidyMinPerProp: 4,
+    tidyDeadlineMin: 480,
     maxBuildersPerJob: 2,
     operationalIntegrity: 600,
     koMinutes: 60,

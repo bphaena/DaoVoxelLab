@@ -40,14 +40,14 @@ function volume(m: MicroMesh): number {
 }
 
 describe('prop catalog', () => {
-  it('holds exactly the 24 designed props, the two doors the door field keeps its books with, the four loose props and the dojo pack\'s two', () => {
+  it('holds exactly the 24 designed props, the two doors the door field keeps its books with, the five loose props and the dojo pack\'s two', () => {
     const DOORS = ['swing_door', 'swing_door_tall'];
-    const LOOSE = ['small_table', 'storage_barrel', 'wooden_crate', 'wooden_stool'];
+    const LOOSE = ['small_table', 'storage_barrel', 'wine_jar', 'wooden_crate', 'wooden_stool'];
     const DOJO = ['technique_stele', 'technique_workbench'];
     expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS, ...LOOSE, ...DOJO].sort());
     expect(PROPS.filter((p) => p.category === 'door').map((p) => p.id).sort()).toEqual(DOORS);
     expect(PROPS.filter((p) => p.category === 'loose').map((p) => p.id).sort()).toEqual(LOOSE);
-    expect(new Set(PROPS.map((p) => p.name)).size).toBe(32);
+    expect(new Set(PROPS.map((p) => p.name)).size).toBe(33);
     expect(() => getProp('ikea_shelf')).toThrow(/unknown prop/);
   });
 

@@ -137,6 +137,8 @@ interface Room {
 const lantern = (x: number, z: number): Item => ({ prop: 'hanging_paper_lantern', x, z, hang: CEILING });
 /** A stool in the middle of voxel (x, z). */
 const stool = (x: number, z: number): Item => ({ prop: 'wooden_stool', x: x + 0.125, z: z + 0.125 });
+/** A rice-wine jar standing in the middle of voxel (x, z). */
+const jar = (x: number, z: number): Item => ({ prop: 'wine_jar', x: x + 0.125, z: z + 0.125 });
 
 // Room corners the furniture is measured from (the wall's own column; the floor starts one in).
 const HALL = HALL_RECT, INN = INN_RECT, BAKERY = BAKERY_RECT, FORGE = FORGE_RECT;
@@ -299,6 +301,20 @@ const ROOMS: Room[] = [
     // Against the barn's east wall.
     place: 'barn', prefab: 'Harvest Barn', y: IN,
     items: [{ prop: 'wooden_crate', x: BARN_RECT.x1 - 1, z: BARN_RECT.z0 + 3 }, { prop: 'storage_barrel', x: BARN_RECT.x1 - 1, z: BARN_RECT.z0 + 4 }],
+  },
+  // More to kick (M2). After everything above, so every prop before them keeps its id.
+  {
+    // Floor jars at either end of the inn's wine rack, and two stools drawn up in front of it.
+    place: 'inn', prefab: 'Drunken Crane Inn', y: IN,
+    items: [
+      jar(INN.x0 + 1, INN.z0 + 5), jar(INN.x0 + 1, INN.z0 + 10), jar(INN.x0 + 2, INN.z0 + 10),
+      stool(INN.x0 + 4, INN.z0 + 7), stool(INN.x0 + 4, INN.z0 + 9),
+    ],
+  },
+  {
+    // Two crates of notices and paste beside the notice board, in line with it.
+    place: 'board', prefab: 'Needs Board', y: OUT,
+    items: [{ prop: 'wooden_crate', x: 142, z: 107 }, { prop: 'wooden_crate', x: 143, z: 107 }],
   },
 ];
 

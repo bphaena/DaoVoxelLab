@@ -45,11 +45,13 @@ function settle(loose: LooseProps, limit = 15): number {
 }
 
 const crateAt = (x: number, z: number): PropSeed => ({ propId: 'wooden_crate', x, y: FLOOR, z, prefabId: 3 });
-const LOOSE_IDS = ['wooden_stool', 'small_table', 'wooden_crate', 'storage_barrel'];
+const LOOSE_IDS = ['wooden_stool', 'small_table', 'wooden_crate', 'storage_barrel', 'wine_jar'];
+/** Furniture that is movable too (M2): it keeps its own category and its own, larger footprint. */
+const MOVABLE_FURNITURE = ['tea_table_set', 'bonsai_stand'];
 
 describe('loose prop catalog', () => {
-  it('holds the four loose props at the plan\'s sizes, masses and thresholds', () => {
-    expect(PROPS.filter((p) => p.movable).map((p) => p.id).sort()).toEqual([...LOOSE_IDS].sort());
+  it('holds the five loose props and the two movable pieces of furniture at the plan\'s sizes, masses and thresholds', () => {
+    expect(PROPS.filter((p) => p.movable).map((p) => p.id).sort()).toEqual([...LOOSE_IDS, ...MOVABLE_FURNITURE].sort());
     const row = (id: string) => {
       const d = getProp(id);
       return [d.dims.x * MICRO, d.dims.y * MICRO, d.dims.z * MICRO, d.solid !== false, d.movable!.mass, d.movable!.breaks.blast, d.movable!.breaks.heavy, d.movable!.breaks.bladeHits];
@@ -59,6 +61,11 @@ describe('loose prop catalog', () => {
     expect(row('small_table')).toEqual([1, 0.75, 1, true, 3, 1, true, 0]);
     expect(row('wooden_crate')).toEqual([1, 1, 1, true, 2, 1, false, 3]);
     expect(row('storage_barrel')).toEqual([1, 1.25, 1, true, 2.5, 1, true, 0]);
+    expect(row('wine_jar')).toEqual([0.75, 1, 0.75, true, 1.5, 1, true, 2]);
+    expect(row('tea_table_set')).toEqual([3, 1.5, 2, true, 4, 1, true, 0]);
+    expect(row('bonsai_stand')).toEqual([2, 2, 1.25, true, 1.5, 1, true, 2]);
+    expect(getProp('tea_table_set').category).toBe('tavern');
+    expect(getProp('bonsai_stand').category).toBe('home');
     for (const id of LOOSE_IDS) expect(getProp(id).category).toBe('loose');
     // Each stands in one voxel of floor, and a solid one blocks exactly that voxel.
     for (const id of LOOSE_IDS) {
@@ -69,7 +76,7 @@ describe('loose prop catalog', () => {
   });
 
   it('fixed furniture is not movable', () => {
-    for (const id of ['tea_table_set', 'tavern_banquet_table', 'crate_and_barrel_stack', 'swing_door']) expect(getProp(id).movable).toBeUndefined();
+    for (const id of ['wine_jar_rack', 'tavern_banquet_table', 'crate_and_barrel_stack', 'notice_board_prop', 'swing_door']) expect(getProp(id).movable).toBeUndefined();
   });
 });
 
@@ -95,7 +102,7 @@ describe('lifting and resting', () => {
   });
 
   it('only loose props lift: fixed furniture, a shattered prop and one already away are refused', () => {
-    const { world, field, loose } = setup([{ propId: 'tea_table_set', x: 10, y: FLOOR, z: 10 }, crateAt(20, 10), crateAt(24, 10)]);
+    const { world, field, loose } = setup([{ propId: 'tavern_banquet_table', x: 10, y: FLOOR, z: 10 }, crateAt(20, 10), crateAt(24, 10)]);
     expect(field.lift(0)).toBe(false);
     expect(loose.launch(0, 5, 5, 0)).toBe(false);
     expect(field.props[0].cells.every((c) => world.getBlock(c.x, c.y, c.z) === BlockId.Barrier)).toBe(true);
@@ -235,7 +242,7 @@ describe('blows', () => {
     expect(walled.loose.bodies.size).toBe(0);
   });
 
-  it('a Heavy breaks a table and a barrel and throws a stool and a crate', () => {
+  it('a Heavy breaks a table, a barrel and a jar and throws a stool and a crate', () => {
     const broke: Record<string, boolean> = {};
     for (const propId of LOOSE_IDS) {
       const { world, field, loose } = setup([{ propId, x: 10, y: FLOOR, z: 10 }]);
@@ -250,7 +257,7 @@ describe('blows', () => {
         expect(world.getBlock(10, FLOOR, 10)).toBe(BlockId.Air);
       } else expect(loose.awakeCount).toBe(1);
     }
-    expect(broke).toEqual({ wooden_stool: false, small_table: true, wooden_crate: false, storage_barrel: true });
+    expect(broke).toEqual({ wooden_stool: false, small_table: true, wooden_crate: false, storage_barrel: true, wine_jar: true });
   });
 
   it('three sword hits break a crate; light cuts do nothing to the others', () => {
@@ -336,8 +343,36 @@ describe('blows', () => {
     expect(field.shatteredCount()).toBe(1);
   });
 
+  it('M2: two cuts break a jar or a bonsai; a tea table takes a Heavy to break and a kick only moves it', () => {
+    for (const propId of ['wine_jar', 'bonsai_stand']) {
+      const { field, loose } = setup([{ propId, x: 10, y: FLOOR, z: 10 }]);
+      expect(loose.strike(from, east, 4, 'blade')).toBe(1);
+      expect(field.props[0].shattered, propId).toBe(false);
+      expect(loose.strike(from, east, 4, 'blade')).toBe(1);
+      expect(field.props[0].shattered, propId).toBe(true);
+    }
+    const cut = setup([{ propId: 'tea_table_set', x: 10, y: FLOOR, z: 10 }]);
+    for (let i = 0; i < 6; i++) cut.loose.strike(from, east, 4, 'blade');
+    expect(cut.field.props[0].shattered).toBe(false);
+    expect(cut.loose.strike(from, east, 4, 'heavy')).toBe(1);
+    expect(cut.field.props[0].shattered).toBe(true);
+
+    const kick = setup([{ propId: 'tea_table_set', x: 10, y: FLOOR, z: 10 }]);
+    const table = kick.field.props[0];
+    const cells = table.cells.map((c) => ({ ...c }));
+    expect(cells.length).toBeGreaterThan(1);
+    expect(kick.loose.launch(0, 6, 3, 0)).toBe(true);
+    // Every cell it blocked at home is free the moment it leaves.
+    for (const c of cells) expect(kick.world.getBlock(c.x, c.y, c.z)).toBe(BlockId.Air);
+    expect(settle(kick.loose)).toBeLessThan(12);
+    expect(table.shattered).toBe(false);
+    expect(table.away!.pos.x).toBeGreaterThan(11.5);
+    expect(kick.field.restore(0)).toBe(true);
+    for (const c of cells) expect(kick.world.getBlock(c.x, c.y, c.z)).toBe(BlockId.Barrier);
+  });
+
   it('the Slam throws what stands around it and breaks nothing', () => {
-    const seeds = LOOSE_IDS.map((propId, i): PropSeed => ({ propId, x: 10 + i * 2, y: FLOOR, z: 14 }));
+    const seeds = LOOSE_IDS.slice(0, 4).map((propId, i): PropSeed => ({ propId, x: 10 + i * 2, y: FLOOR, z: 14 }));
     const { field, loose } = setup([...seeds, crateAt(40, 40), { ...crateAt(12, 12), y: FLOOR + 6 }], (w) => w.fill(12, FLOOR + 5, 12, 12, FLOOR + 5, 12, BlockId.Stone));
     expect(loose.slam({ x: 13.5, y: FLOOR, z: 10.5 }, 7)).toBe(4);
     expect(field.shatteredCount()).toBe(4);
@@ -429,7 +464,7 @@ describe('restoring', () => {
   });
 
   it('serialize / restore carries the displaced bodies, and nothing else', () => {
-    const seeds = [crateAt(10, 10), { propId: 'wooden_stool', x: 14, y: FLOOR, z: 10 }, crateAt(18, 10), { propId: 'tea_table_set', x: 24, y: FLOOR, z: 10 }];
+    const seeds = [crateAt(10, 10), { propId: 'wooden_stool', x: 14, y: FLOOR, z: 10 }, crateAt(18, 10), { propId: 'tavern_banquet_table', x: 24, y: FLOOR, z: 10 }];
     const a = setup(seeds);
     a.loose.launch(0, 7, 5, 3);
     a.loose.launch(1, -2, 6, 8);
@@ -521,7 +556,7 @@ describe('the world and the dice', () => {
     // it refuses anything that is not movable, and the store is its only caller.
     const callers = Object.entries(SOURCES).filter(([file, src]) => !file.endsWith('/voxel/props/field.ts') && /breakLoose\(/.test(src)).map(([file]) => file);
     expect(callers).toEqual(['../src/voxel/props/loose.ts']);
-    const { world, field } = setup([{ propId: 'tea_table_set', x: 10, y: FLOOR, z: 10 }, crateAt(20, 10)]);
+    const { world, field } = setup([{ propId: 'tavern_banquet_table', x: 10, y: FLOOR, z: 10 }, crateAt(20, 10)]);
     expect(field.breakLoose(0)).toBeNull();
     expect(field.props[0].shattered).toBe(false);
     expect(field.props[0].cells.every((c) => world.getBlock(c.x, c.y, c.z) === BlockId.Barrier)).toBe(true);
@@ -537,18 +572,23 @@ describe('loose props in the generated realm', () => {
   const count = (prop: string, owner: string): number => loose.filter((p) => p.propId === prop && ownerOf(p.prefabId) === owner).length;
 
   it('stools stand at the inn and teahouse tables, crates and barrels at the barns, forges, stalls and yards', () => {
-    expect(count('wooden_stool', 'Drunken Crane Inn')).toBe(7);
+    expect(count('wooden_stool', 'Drunken Crane Inn')).toBe(9);
+    // M2: three floor jars and two more stools at every wine rack, two crates at every notice board.
+    for (const owner of ['Drunken Crane Inn', 'Ember Kettle Inn', 'Gorge Market Stalls']) expect(count('wine_jar', owner), owner).toBe(3);
+    for (const owner of ['Needs Board', 'Gorge Notice Board']) expect(count('wooden_crate', owner), owner).toBe(2);
+    expect(count('wooden_stool', 'Gorge Market Stalls')).toBe(2);
+    expect(count('tea_table_set', 'Drunken Crane Inn')).toBe(3);
     expect(count('small_table', 'Drunken Crane Inn')).toBe(1);
     expect(count('wooden_stool', 'Plum Blossom Teahouse')).toBe(4);
     for (const owner of ['Iron Crane Forge', 'Harvest Barn', 'Green Banner Caravan Yard', 'Great Redstone Forge', 'Rock Granary', 'Gorge Market Stalls']) {
       expect(count('wooden_crate', owner), owner).toBe(1);
       expect(count('storage_barrel', owner), owner).toBe(1);
     }
-    expect(count('wooden_stool', 'Ember Kettle Inn')).toBeGreaterThanOrEqual(2);
+    expect(count('wooden_stool', 'Ember Kettle Inn')).toBeGreaterThanOrEqual(4);
     expect(count('wooden_stool', 'Slag-Heap Teahouse')).toBeGreaterThanOrEqual(1);
-    // A modest number: a few dozen in the whole realm.
-    expect(loose.length).toBeGreaterThanOrEqual(30);
-    expect(loose.length).toBeLessThanOrEqual(48);
+    // A modest number: some dozens in the whole realm (`LOOSE.maxAwake` bounds how many move at once, not how many there are).
+    expect(loose.length).toBeGreaterThanOrEqual(60);
+    expect(loose.length).toBeLessThanOrEqual(80);
   });
 
   it('each belongs to a prefab, stands on a floor in open air and blocks only its own voxel', () => {
@@ -556,6 +596,15 @@ describe('loose props in the generated realm', () => {
     for (const p of loose) {
       const def = getProp(p.propId);
       expect(ownerOf(p.prefabId), `${p.propId} @ ${p.x},${p.z}`).not.toBe('');
+      if (MOVABLE_FURNITURE.includes(p.propId)) {
+        // Furniture wider than a voxel: on a floor, and every cell it blocks is its own Barrier.
+        expect(p.cells.length).toBeGreaterThan(0);
+        for (const c of p.cells) {
+          expect(world.getBlock(c.x, c.y, c.z)).toBe(BlockId.Barrier);
+          if (c.y === p.y) expect(world.isSolid(c.x, c.y - 1, c.z)).toBe(true);
+        }
+        continue;
+      }
       expect(world.isSolid(p.x, p.y - 1, p.z)).toBe(true);
       expect(world.getBlock(p.x, p.y + 1, p.z)).toBe(BlockId.Air);
       expect(p.cells).toEqual(def.solid === false ? [] : [{ x: p.x, y: p.y, z: p.z }]);

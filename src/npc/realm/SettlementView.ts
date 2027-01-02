@@ -309,6 +309,12 @@ export class SettlementView {
       if (e.type === 'emote') avatars[e.vid]?.emote(e.kind as EmoteKind, e.seconds);
       else if (e.type === 'strike') {
         const vol = this.hearing(e.x, e.y, e.z);
+        if (e.action === 'tidy') {
+          // A stool set back on its feet: a soft knock, and a keeper pleased with the room.
+          if (vol > 0) ctx.audio.play('land', 0.3 * vol * vol, 1.25 + Math.random() * 0.2);
+          avatars[e.vid]?.emote('happy', 1.2);
+          continue;
+        }
         if (vol > 0) ctx.audio.play('repairPop', 0.45 * vol * vol, 0.9 + Math.random() * 0.25);
         avatars[e.vid]?.emote('hammer', 1.2);
       } else if (e.type === 'placed') {

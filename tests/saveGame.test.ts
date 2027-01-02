@@ -239,9 +239,11 @@ describe('a session, saved and loaded', () => {
     const table = parts.props.props.find((p) => p.tag !== 'door' && !p.shattered && p.cells.length > 0 && p.x > town.layout.bounds!.x0 && p.x < town.layout.bounds!.x1)!;
     parts.props.shatter(table.id);
     // A crate kicked across the yard and left where it came to rest, and another kicked and then broken.
+    // (A crate by the notice board: nobody keeps the board, so it lies there until the builders get
+    // to it. One kicked over at the inn would be back on its spot before the session is saved.)
     const crates = parts.props.props.filter((p) => A.loose.isLoose(p.id) && !p.shattered && p.id !== table.id);
-    kicked = crates[0].id;
-    smashed = crates[1].id;
+    kicked = crates.find((p) => p.propId === 'wooden_crate' && p.place === 'board')!.id;
+    smashed = crates.find((p) => p.propId === 'wooden_stool')!.id;
     expect(A.loose.launch(kicked, 5, 4, 3)).toBe(true);
     expect(A.loose.launch(smashed, -4, 4, 2)).toBe(true);
     for (let i = 0; i < 1200 && A.loose.awakeCount > 0; i++) A.loose.step(1 / 60);

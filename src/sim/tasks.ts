@@ -8,6 +8,7 @@ import { nearestBread, planNext, planSnack } from './planner';
 import { bankSurplus, issueOrders } from './economy';
 import { refreshWants } from './needs';
 import { chargeWood, closeJob, findJob, repairRate } from './repair';
+import { tidyOne, untidyAt } from './tidy';
 
 type WorkStep = Extract<Step, { k: 'work' }>;
 type EatStep = Extract<Step, { k: 'eat' }>;
@@ -358,6 +359,19 @@ function runStep(sim: SimCore, v: Villager): boolean {
           v.productiveToday++;
           closeJob(sim, job, false);
         }
+      }
+      return false;
+    }
+    case 'tidy': {
+      if (untidyAt(S, step.place) <= 0 || now >= step.until) {
+        v.plan.shift();
+        return true;
+      }
+      setAction(sim, v, 'tidy', undefined, step.place);
+      // A body does it in the world and reports each one; without one the minutes are the work.
+      if (!v.embodied && --step.left <= 0) {
+        step.left = cfg.tidyMinPerProp;
+        tidyOne(sim, step.place, v.id);
       }
       return false;
     }

@@ -587,6 +587,19 @@ export function planRedstoneFurniture(world: VoxelWorld, build: RedstoneBuild): 
   if (tower) requests.push({ prop: 'training_dummy', at: beside(tower.site.rect.x1 + 3, tower.site.rect.z1 - 2), place: null, prefab: null });
   const barn = build.byPlace.get('barn');
   if (barn) requests.push({ prop: 'crate_and_barrel_stack', at: beside(barn.site.rect.x1 + 2, barn.site.rect.z1 - 2), place: null, prefab: null });
+  // More to kick (M2), after everything above so the props before them keep their ids: three
+  // floor jars and two stools by every wine rack, two crates by the notice board.
+  for (const s of build.stamped.values()) {
+    const rack = (ROOM_PROPS[s.stamp.blueprint.id] ?? []).find(([prop]) => prop === 'wine_jar_rack');
+    const plan = planners.get(s.site.name);
+    if (!rack || !plan) continue;
+    const near = rack[1] === '*' ? Object.values(s.spots)[0] ?? s.door : s.spots[rack[1]];
+    const before = plan.requests.length;
+    for (let i = 0; i < 3; i++) plan.put('wine_jar', near, { radius: 5 });
+    for (let i = 0; i < 2; i++) plan.put('wooden_stool', near, { freestanding: true, radius: 5 });
+    requests.push(...plan.requests.slice(before));
+  }
+  for (const dx of [4, 5]) requests.push({ prop: 'wooden_crate', at: [{ x: b.center.x + dx, y: FEET, z: b.center.z - 1 }, { x: b.center.x - dx, y: FEET, z: b.center.z - 1 }], place: 'board', prefab: boardName });
   return { extra: { reserved, requests }, planners };
 }
 

@@ -46,6 +46,7 @@ export type Action =
   | 'eat'
   | 'sleep'
   | 'repair'
+  | 'tidy'
   | 'patrol'
   | 'inspect'
   | 'write'
@@ -89,7 +90,9 @@ export type Step =
   | { k: 'buy'; place: PlaceId }
   | { k: 'sleep'; until: number }
   | { k: 'wait'; until: number; action: Action }
-  | { k: 'repair'; job: number; until: number };
+  | { k: 'repair'; job: number; until: number }
+  /** A keeper righting the loose props of their place: `left` minutes to the next one. */
+  | { k: 'tidy'; place: PlaceId; left: number; until: number };
 
 export interface Villager {
   id: number;
@@ -152,6 +155,23 @@ export interface PlaceState {
   /** 0..1000, reported by the world. Headless = 1000. */
   integrity: number;
   operational: boolean;
+  /** Whole props knocked off their spots here, waiting for the keeper (`tidy.ts`). Absent when there are none. */
+  untidy?: Untidy;
+  /** Props a keeper has righted here, ever. Absent until the first. */
+  tidied?: number;
+}
+
+/** A place's untidy props: how many, since when, and the repair job they become past the deadline. */
+export interface Untidy {
+  count: number;
+  /** Sim minute the place stopped being tidy. */
+  since: number;
+  prefabId: number;
+  name: string;
+  x: number;
+  z: number;
+  /** Voxels of repair work one prop is worth once the builders have it. */
+  cost: number;
 }
 
 export interface FarmPlot {
@@ -639,6 +659,10 @@ export interface SimConfig {
   repairVoxelsPerWood: number;
   repairBackstopMin: number;
   jobMaxAgeMin: number;
+  /** Sim minutes a keeper takes to right one loose prop. */
+  tidyMinPerProp: number;
+  /** Untidy for longer than this, a place's props become a build job. */
+  tidyDeadlineMin: number;
   maxBuildersPerJob: number;
   operationalIntegrity: number;
   koMinutes: number;
@@ -783,6 +807,9 @@ export type SimEvent =
   | { type: 'nodeChanged'; kind: NodeKind; id: number }
   | { type: 'jobOpened'; job: BuildJob }
   | { type: 'jobClosed'; job: BuildJob; forced: boolean }
+  | { type: 'tidied'; vid: number; place: PlaceId; left: number }
+  /** Nobody righted them in time: `count` props of the place are repair work now. */
+  | { type: 'tidyHandedOver'; place: PlaceId; prefabId: number; count: number }
   | { type: 'forceRepair'; jobId: number; prefabId: number }
   | { type: 'shout'; vid: number; kind: 'blocked' | 'alarm' | 'hurt'; x: number; z: number }
   | { type: 'alarmChanged'; level: AlarmLevel; heat: number }
@@ -819,6 +846,10 @@ export type SimReport =
   | { type: 'damage'; prefabId: number; name: string; kind: 'structure' | 'ground'; x: number; z: number; missing: number; place?: PlaceId }
   | { type: 'blueprint'; prefabId: number; name: string; x: number; z: number; missing: number; place?: PlaceId }
   | { type: 'repairProgress'; jobId: number; missing: number }
+  /** Whole props of a place lying away from their spots, for its keeper; the rest says what job they become. */
+  | { type: 'untidy'; place: PlaceId; count: number; prefabId: number; name: string; x: number; z: number; cost: number }
+  /** A keeper's body put one back. */
+  | { type: 'tidied'; place: PlaceId; vid: number }
   | { type: 'placeIntegrity'; place: PlaceId; integrity: number }
   | { type: 'nodeDamaged'; kind: NodeKind; id: number; remaining?: number }
   | { type: 'witness'; crime: 'vandalism' | 'assault'; x: number; z: number; vid?: number }

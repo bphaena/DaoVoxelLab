@@ -327,8 +327,10 @@ describe('Pathfinder on the chunk-backed world', () => {
    * Re-recorded for the spatial standard pass, which grew Emerald Hollow's buildings (was 21363 / 9182).
    * Re-recorded for loose props: six of them (a table, crates, barrels) stand as Barrier voxels in the
    * inn, forge and barn, so a few searches skip those cells; the routes are as long as before (was 21690 / 9179).
+   * Re-recorded for M2's kickable props: three wine jars in the inn and two crates by the notice board are
+   * five more Barrier voxels (listed in `tests/worldGolden.test.ts`); the routes are as long as before (was 21665 / 9179).
    */
-  const ROUTE_EXPANSIONS = 21665, ROUTE_CELLS = 9179;
+  const ROUTE_EXPANSIONS = 21662, ROUTE_CELLS = 9179;
 
   it('searches the same cells as on a flat array and is not slower in kind', () => {
     const tw = buildTestWorld();

@@ -24,4 +24,5 @@
   never test them; a body near one holds it open. Only `explode()` shatters one.
 - Loose props (`props/loose.ts`): a `movable` prop knocked off its spot is `away` in the `PropField`
   and a body in `LooseProps` (at most 48 awake). `PropField.breakLoose` is called only from there.
-  Away counts as damage to its building, and the save file holds where each one lies.
+  Away and whole is untidy (its keeper rights it); past the tidy deadline, or in pieces, it is damage
+  to its building. The save file holds where each one lies.

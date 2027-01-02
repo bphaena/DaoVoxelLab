@@ -742,6 +742,19 @@ export class VillagerAvatar {
           T[HEAD_Y] = Math.sin(t * 0.7) * 0.45;
           T[HEAD_X] = -0.1;
           break;
+        case 'tidy': {
+          // Stoop to the thing on the floor, take it in both hands, straighten up with it.
+          toolShown = false;
+          const d = 0.5 + 0.5 * Math.sin(t * 2.1);
+          T[WAIST_X] = -0.2 - 0.75 * d;
+          T[ARM_LX] = 0.55 + 0.7 * d;
+          T[ARM_RX] = 0.55 + 0.7 * d;
+          T[ARM_LZ] = 0.28;
+          T[ARM_RZ] = -0.28;
+          T[HEAD_X] = 0.3 * d;
+          T[LIFT_Y] = -0.04 * d;
+          break;
+        }
         case 'write':
           T[ARM_LX] = 1.0; // ledger
           T[ARM_LZ] = 0.3;

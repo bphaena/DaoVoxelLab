@@ -217,19 +217,29 @@ Every doorway in both towns hangs a two-leaf door. They are shut unless somebody
 
 ### Loose props
 
-Stools, small tables, crates and barrels are not nailed down. Stools stand at the inn and teahouse tables;
-crates and barrels at the barns, forges, market stalls and caravan yards.
+Stools, small tables, crates, barrels and rice wine jars are not nailed down, and neither are the tea table
+sets and the bonsai stands. Stools stand at the inn and teahouse tables; crates and barrels at the barns, forges,
+market stalls and caravan yards; three wine jars and two more stools beside every wine jar rack; two crates
+beside every notice board. The racks, the boards and the stacked crates and barrels stay fixed.
 
-- **Kick** (`X`, or a kicking Dash art) one and it flies: a stool furthest, then a crate, a barrel, a small table.
-- A weapon's **Heavy** breaks a small table or a barrel and throws a stool or a crate. **Three hits** of a weapon
-  break a crate. Fists break none of them.
-- A **blast** that reaches a table, crate or barrel breaks it; a stool breaks only in the inner 70 % of the
-  blast. Whatever it does not break, out to 1.6 times its radius, is thrown outwards.
+- **Kick** (`X`, or a kicking Dash art) one and it flies: a stool furthest, then a wine jar or a bonsai stand,
+  a crate, a barrel, a small table. A tea table set is the heaviest and goes the least far.
+- A weapon's **Heavy** breaks a small table, a barrel, a wine jar, a bonsai stand or a tea table set and throws
+  a stool or a crate. **Two hits** of a weapon break a wine jar or a bonsai stand, **three** break a crate. Fists
+  break none of them.
+- A **blast** that reaches a table, tea table set, crate, barrel, wine jar or bonsai stand breaks it; a stool
+  breaks only in the inner 70 % of the blast. Whatever it does not break, out to 1.6 times its radius, is
+  thrown outwards.
 - The **Shockwave Slam** throws every loose prop in its ring and breaks none.
 - A thrown prop bounces off walls and floors and lies where it comes to rest; it hurts nobody. Walk into one
   that lies out of place, or let a villager do it, and it is shoved aside.
-- A prop that is broken or away from its spot counts as damage to its building: the Repair Hammer or the
-  town's builders put it back where it stood.
+- **Keepers tidy.** A prop that is knocked over but whole is untidy, not broken. The keeper of the place
+  (the innkeeper at the inn, the baker at the bakery, the smith at the forge, the Elder at the Pavilion)
+  walks over during the working day and sets each one back on its spot. It costs no wood and no coin and
+  opens no repair job. The Repair Hammer does the same at once.
+- If nobody rights it within 8 hours (the keeper is in the cell, say), or the place has no keeper (a barn, a
+  guard post, a notice board), it counts as damage to its building and the town's builders put it back. A
+  prop **in pieces** is always damage: the Repair Hammer or the builders make it whole where it stood.
 
 ### Inventory, Market and Forge
 

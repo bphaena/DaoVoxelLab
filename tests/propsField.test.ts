@@ -63,7 +63,7 @@ describe('furnish', () => {
     expect(a.manifest.court).toEqual(b.manifest.court);
     // Enough to dress the town, few enough to stay cheap.
     expect(a.field.props.length).toBeGreaterThanOrEqual(45);
-    expect(a.field.props.length).toBeLessThanOrEqual(80);
+    expect(a.field.props.length).toBeLessThanOrEqual(90); // 82 with M2's wine jars, stools and board crates
     a.field.props.forEach((p, i) => expect(p.id).toBe(i));
   });
 

@@ -20,8 +20,18 @@
  * Barrier voxel where they stand (six voxels at y 10: 76,102 / 76,113 / 159,172 / 159,173 /
  * 120,170 / 120,171). With those six voxels cleared the hashes are the ones before. The stools
  * lay none, and the pre-nodes hash is untouched. Before: 2235203363 / 3269772735.
+ *
+ * Re-recorded for M2 step A3, more kickable props (GOLDEN_WORLD and GOLDEN_EMERALD_CORE only):
+ * three floor jars at the inn's wine rack and two crates beside the notice board each lay one
+ * Barrier voxel where they stand. Five voxels and nothing else:
+ *   y 10: 73,103 / 73,108 / 74,108     (`wine_jar`, Drunken Crane Inn)
+ *   y  9: 142,107 / 143,107            (`wooden_crate`, Needs Board)
+ * With those five cleared the hashes are the ones before (`A3_BARRIERS`, asserted below). The
+ * two new stools lay none; the tea tables and the bonsai only became movable and keep the cells
+ * they had; the pre-nodes hash is untouched. Before: 1889062483 / 909318783.
  */
 import { describe, expect, it } from 'vitest';
+import { BlockId } from '../src/voxel/blocks';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { generateRegion } from '../src/voxel/RegionGenerator';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
@@ -29,11 +39,15 @@ import { buildRealm } from './helpers/realmWorld';
 import { hashBox, hashBytes, hashWorld } from './helpers/worldHash';
 
 /** FNV-1a of every voxel of the 256 x 64 x 256 region, in y, z, x order. */
-const GOLDEN_WORLD = 1889062483;
+const GOLDEN_WORLD = 3516345611;
 /** The Emerald Hollow core: the box x 0..236, y 0..63, z 0..240. */
-const GOLDEN_EMERALD_CORE = 909318783;
+const GOLDEN_EMERALD_CORE = 3943562343;
 /** The same box before resource nodes (ore, crystal, crops) and furniture were written. */
 const GOLDEN_EMERALD_CORE_PRE_NODES = 2245048744;
+/** The two hashes before M2 step A3, and the Barrier voxels A3 added (x, y, z): see the header. */
+const GOLDEN_WORLD_BEFORE_A3 = 1889062483;
+const GOLDEN_EMERALD_CORE_BEFORE_A3 = 909318783;
+const A3_BARRIERS: readonly (readonly [number, number, number])[] = [[73, 10, 103], [73, 10, 108], [74, 10, 108], [142, 9, 107], [143, 9, 107]];
 
 describe('generated world goldens', () => {
   const world = new VoxelWorld(256, 64, 256);
@@ -51,6 +65,17 @@ describe('generated world goldens', () => {
   it('the Emerald Hollow core matches, before and after resource nodes', () => {
     expect(hashBox(world, 0, 0, 0, 236, 63, 240)).toBe(GOLDEN_EMERALD_CORE);
     expect(preNodes).toBe(GOLDEN_EMERALD_CORE_PRE_NODES);
+  });
+
+  it('A3 added five Barrier voxels and nothing else: cleared, the hashes are the ones before it', () => {
+    const before = new VoxelWorld(256, 64, 256);
+    generateRegion(before, new PrefabRegistry(before));
+    for (const [x, y, z] of A3_BARRIERS) {
+      expect(before.getBlock(x, y, z), `${x},${y},${z}`).toBe(BlockId.Barrier);
+      before.setBlock(x, y, z, BlockId.Air);
+    }
+    expect(before.hash()).toBe(GOLDEN_WORLD_BEFORE_A3);
+    expect(hashBox(before, 0, 0, 0, 236, 63, 240)).toBe(GOLDEN_EMERALD_CORE_BEFORE_A3);
   });
 
   it('generation is deterministic and registers the same prefabs each time', () => {

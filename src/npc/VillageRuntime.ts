@@ -7,6 +7,8 @@
  *   sim node state    -> wheat / trees / ore voxels (ResourceNodes); rocket damage flows back
  *   prefab damage     -> build jobs; builders walk there and re-place voxels swing by swing
  *   shattered props   -> the same jobs (PROP_COST voxels each); a swing puts one prop back
+ *   kicked props      -> untidy: the keeper of the place walks over and rights each one; only
+ *                        past the sim's tidy deadline are they the builders' (as above)
  *   world reset (G)   -> jobs cleared, voxels re-synced, the economy keeps running
  *
  * The 3D view (avatars, name plates, sparks) reads `actors` and drains `drainFx()`.
@@ -18,7 +20,7 @@ import type { RegionManifest, RegionPlace, SettlementManifest } from '../voxel/R
 import type { TreeStage as VoxelTreeStage } from '../voxel/ResourceNodes';
 import { isSiegeWall } from '../voxel/SiegeYard';
 import {
-  createVillageSim, plotStage, repairRate, treeStage, villagerPosition, DAY,
+  createVillageSim, plotStage, repairRate, treeStage, untidyAt, villagerPosition, DAY,
   type Action, type BuildJob, type DeepPartial, type NodeRef, type PlaceId, type SimConfig, type SimEvent,
   type Villager, type VillageSim,
 } from '../sim';
@@ -61,6 +63,8 @@ export interface Actor {
   claim: string | null;
   swing: number;
   repairBudget: number;
+  /** Sim minutes a keeper has spent on the prop being righted. */
+  tidy: number;
   /** World cell of the crater the builder is working on. */
   site: Vec3i | null;
   blocked: boolean;
@@ -137,7 +141,7 @@ export class VillageRuntime {
   /** ms spent in the last update: sim ticks / body updates (perf HUD). */
   simMs = 0;
   npcMs = 0;
-  readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0, propsRestored: 0 };
+  readonly stats = { arrivals: 0, forcedArrivals: 0, blockedReports: 0, voxelsPlaced: 0, forcedRepairs: 0, damageReports: 0, propsRestored: 0, propsTidied: 0 };
 
   /** Every sim event, the moment it is drained (the social bridge listens here). */
   onSimEvents: ((events: SimEvent[], headless: boolean) => void) | null = null;
@@ -177,6 +181,10 @@ export class VillageRuntime {
   private mineOf = -1;
   /** Open build jobs when the town was dehydrated: prefab id -> repair work it still needed. */
   private readonly awayJobs = new Map<number, number>();
+  /** Whole props lying away from home, per prefab, when last looked at: more than that is a fresh kick. */
+  private readonly awaySeen = new Map<number, number>();
+  /** Each place's count of props its keeper has righted, when the bodies left (dehydrate, time skip). */
+  private readonly tidiedThen = new Map<PlaceId, number>();
   private watchTimer = 0;
   private nodeTimer = 0;
   private readonly plotCleared: number[] = [];
@@ -283,9 +291,10 @@ export class VillageRuntime {
     for (let i = 0; i < this.sim.state.villagers.length; i++) {
       this.actors.push({
         vid: i, body: new NpcBody(world, this.paths), action: 'idle', focus: null, legKey: null, legDone: false,
-        spotKey: '', claim: null, swing: 0, repairBudget: 0, site: null, blocked: false, override: false,
+        spotKey: '', claim: null, swing: 0, repairBudget: 0, tidy: 0, site: null, blocked: false, override: false,
       });
     }
+    this.catchUpTidy();
     this.catchUpBuilds();
     this.attach();
   }
@@ -302,9 +311,18 @@ export class VillageRuntime {
       this.sim.report({ type: 'raidAbandon', id: raid.id, remaining: this.raidHost?.abandon() ?? 0 });
       this.handleEvents(this.sim.drainEvents(), true);
     }
+    // A prop kicked a moment ago is on the books before the bodies go.
+    for (const p of this.watchList()) this.checkDamage(p);
+    this.handleEvents(this.sim.drainEvents(), true);
     this.awayJobs.clear();
     const jobs = this.sim.state.jobs;
     for (let i = 0; i < jobs.length; i++) if (jobs[i].prefabId >= 0) this.awayJobs.set(jobs[i].prefabId, jobs[i].missing);
+    // What waits on a keeper may be the builders' by the time the bodies are back.
+    for (const [prefabId, place] of this.placeByPrefab) {
+      const waiting = untidyAt(this.sim.state, place);
+      if (waiting > 0) this.awayJobs.set(prefabId, (this.awayJobs.get(prefabId) ?? 0) + waiting * PROP_COST);
+    }
+    this.noteTidied();
     this.hydrated = false;
     for (const a of this.actors) a.body.setGoal(null);
     this.actors.length = 0;
@@ -353,6 +371,9 @@ export class VillageRuntime {
     this.mine.length = 0;
     this.mineOf = -1;
     const list = this.watchList();
+    // Props that lie about in a loaded session were kicked before it was saved: the loaded sim
+    // has its tallies (and its jobs) for them already.
+    for (const id of this.placeByPrefab.keys()) this.awaySeen.set(id, this.field.awayCount(id));
     for (let i = 0; i < list.length; i++) this.lastMissing[list[i].id] = this.missingOf(list[i]);
   }
 
@@ -367,15 +388,72 @@ export class VillageRuntime {
       const have = this.missingOf(p);
       const want = job ? Math.min(have, job.missing) : 0;
       if (have <= want || was <= want) continue;
-      // Walls first, then the furniture (PROP_COST each), exactly as a builder works.
+      // Walls first, then the furniture (PROP_COST each), exactly as a builder works. (What still
+      // waits on the keeper is not in `have`, and is left lying.)
       const placed = this.prefabs.repairPrefab(p.id, want === 0 ? Infinity : have - want, avoid).length;
       this.stats.voxelsPlaced += placed;
       const owed = have - want - placed;
-      if (want === 0) this.field.restoreForPrefab(p.id, Infinity, avoid);
+      if (want === 0) this.field.restoreForPrefab(p.id, Infinity, avoid, this.keepersShare(p));
       if (want === 0) this.opts.durability?.healBox(p.min, p.max);
-      else if (owed >= PROP_COST && p.missingVoxels === 0) this.field.restoreForPrefab(p.id, Math.floor(owed / PROP_COST), avoid);
+      else if (owed >= PROP_COST && p.missingVoxels === 0) this.field.restoreForPrefab(p.id, Math.floor(owed / PROP_COST), avoid, this.keepersShare(p));
     }
     this.awayJobs.clear();
+  }
+
+  /** Remember how many props each keeper has righted so far (the bodies are about to leave). */
+  private noteTidied(): void {
+    this.tidiedThen.clear();
+    const places = this.sim.state.places;
+    for (const place of this.placeByPrefab.values()) this.tidiedThen.set(place, places[place]?.tidied ?? 0);
+  }
+
+  /**
+   * The sibling of `catchUpBuilds` for the keepers: every prop the sim says was righted while
+   * nobody watched goes back on its spot, lowest id first. Then the world and the sim's tally
+   * are squared (a tally never claims more props than lie about).
+   */
+  private catchUpTidy(): void {
+    const S = this.sim.state, avoid = this.opts.avoid?.() ?? undefined;
+    for (const [prefabId, place] of this.placeByPrefab) {
+      const then = this.tidiedThen.get(place);
+      const done = then === undefined ? 0 : (S.places[place]?.tidied ?? 0) - then;
+      if (done > 0) this.stats.propsTidied += this.field.tidyForPrefab(prefabId, done, this.hydrated ? this.bodyBoxes(avoid) : avoid).length;
+      const away = this.field.awayCount(prefabId);
+      this.awaySeen.set(prefabId, away);
+      if (untidyAt(S, place) > away) this.reportUntidy(prefabId, place, away);
+    }
+    this.tidiedThen.clear();
+  }
+
+  /** Whole props of a prefab that lie away and are its keeper's to right (the sim's tally, never more than lie there). */
+  private keepersShare(p: PrefabInfo): number {
+    const place = this.placeByPrefab.get(p.id);
+    if (!place) return 0;
+    const waiting = untidyAt(this.sim.state, place);
+    return waiting > 0 ? Math.min(waiting, this.field.awayCount(p.id)) : 0;
+  }
+
+  private reportUntidy(prefabId: number, place: PlaceId, count: number): void {
+    const p = this.prefabs.prefabs[prefabId];
+    const prop = this.field.nearestShattered(prefabId, (p.min.x + p.max.x) / 2, (p.min.y + p.max.y) / 2, (p.min.z + p.max.z) / 2);
+    const c = prop ? this.field.centerOf(prop.id) : { x: (p.min.x + p.max.x) / 2, z: (p.min.z + p.max.z) / 2 };
+    this.sim.report({ type: 'untidy', place, count, prefabId, name: p.name, x: Math.floor(c.x), z: Math.floor(c.z), cost: PROP_COST });
+  }
+
+  /**
+   * Square the sim's tally with the props of one prefab: a prop kicked since the last look joins
+   * it (the sim refuses when nobody keeps the place, and the prop is damage at once); one that
+   * the hammer, a builder or a blow took care of leaves it.
+   */
+  private syncUntidy(p: PrefabInfo): void {
+    const place = this.placeByPrefab.get(p.id);
+    if (!place) return;
+    const away = this.field.awayCount(p.id), seen = this.awaySeen.get(p.id) ?? 0;
+    if (away === seen && away === 0) return;
+    const waiting = untidyAt(this.sim.state, place);
+    const want = Math.min(away, waiting + Math.max(0, away - seen));
+    this.awaySeen.set(p.id, away);
+    if (want !== waiting) this.reportUntidy(p.id, place, want);
   }
 
   private jobFor(prefabId: number): BuildJob | null {
@@ -513,7 +591,10 @@ export class VillageRuntime {
       a.body.update(dt);
       this.handleBody(a);
     }
-    if (this.speed > 0) this.builders(dt);
+    if (this.speed > 0) {
+      this.builders(dt);
+      this.keepers(dt);
+    }
   }
 
   /** Last third of a frame: damage, the nodes and what the player's work did to them. */
@@ -562,12 +643,17 @@ export class VillageRuntime {
       this.sim.report({ type: 'raidAbandon', id: raid.id, remaining: this.raidHost?.abandon() ?? 0 });
       this.handleEvents(this.sim.drainEvents(), true);
     }
+    // A prop kicked a moment ago is on the books before the clock jumps.
+    for (const p of this.watchList()) this.checkDamage(p);
+    this.handleEvents(this.sim.drainEvents(), true);
+    this.noteTidied();
     this.setSimEmbodied(false);
   }
 
   /** The clock has landed: every body is put where the sim now has its villager. */
   endSkip(): void {
     if (!this.hydrated) return;
+    this.catchUpTidy();
     this.setSimEmbodied(true);
     for (const a of this.actors) {
       this.release(a);
@@ -586,6 +672,7 @@ export class VillageRuntime {
     if (!this.hydrated) return; // the realm's bridge drains a headless town's events
     this.handleEvents(this.sim.drainEvents());
     if (!this.external) this.field.reset();
+    for (const id of this.placeByPrefab.keys()) this.awaySeen.set(id, this.field.awayCount(id));
     for (const p of this.watchList()) this.lastMissing[p.id] = this.missingOf(p);
     this.plotShown.length = this.treeShown.length = this.veinShown.length = 0;
     const S = this.sim.state;
@@ -637,13 +724,19 @@ export class VillageRuntime {
           }
           // The furniture comes back with the walls. (Villagers caught inside are pushed out by
           // their own bodies; a prop the player stands in stays down and is reported again.)
-          if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined);
+          if (p && (e.forced || headless)) this.field.restoreForPrefab(p.id, Infinity, this.opts.avoid?.() ?? undefined, this.keepersShare(p));
           if (p) {
             this.opts.durability?.healBox(p.min, p.max); // the cracks go with the last of the holes
             this.lastMissing[p.id] = p.missingVoxels;
             this.watch.add(p.id); // shattered furniture left standing is reported again
           }
           for (const a of this.actors) if (this.sim.state.villagers[a.vid].jobId < 0) a.site = null;
+          break;
+        }
+        case 'tidyHandedOver': {
+          // The keeper never came: those props are the builders' now, and the sim has the job.
+          const p = this.prefabs.prefabs[e.prefabId];
+          if (p) this.lastMissing[p.id] = this.missingOf(p);
           break;
         }
         case 'shout':
@@ -711,6 +804,7 @@ export class VillageRuntime {
       a.legKey = null;
       a.action = v.action;
       if (v.action === 'repair' && v.jobId >= 0) continue; // builders() drives the body
+      if (v.action === 'tidy') continue; // keepers() does
       a.site = null;
       const spot = this.activitySpot(a, v);
       if (spot) {
@@ -999,7 +1093,8 @@ export class VillageRuntime {
       const prefab = this.prefabs.prefabs[job.prefabId];
       if (!prefab) continue;
       const b = a.body.position;
-      const propsDown = this.field.shatteredCount(prefab.id);
+      const spare = this.keepersShare(prefab);
+      const propsDown = this.field.shatteredCount(prefab.id) - spare;
       if (prefab.missingVoxels <= 0 && propsDown === 0) {
         this.sim.report({ type: 'repairProgress', jobId: job.id, missing: 0 });
         this.handleEvents(this.sim.drainEvents());
@@ -1049,7 +1144,7 @@ export class VillageRuntime {
       let placed = prop ? [] : this.prefabs.repairNear(m.x + 0.5, m.y + 0.5, m.z + 0.5, 3, n, avoid);
       if (!prop && placed.length === 0) placed = this.prefabs.repairPrefab(prefab.id, n, avoid);
       // No voxel to place this swing: put one piece of furniture back instead.
-      const mended = placed.length === 0 && propsDown > 0 ? this.field.restoreForPrefab(prefab.id, 1, this.bodyBoxes(avoid))[0] : undefined;
+      const mended = placed.length === 0 && propsDown > 0 ? this.field.restoreForPrefab(prefab.id, 1, this.bodyBoxes(avoid), spare)[0] : undefined;
       a.repairBudget -= placed.length || n; // nothing placeable (player in the way): do not bank it
       if (placed.length > 0) {
         this.stats.voxelsPlaced += placed.length;
@@ -1070,11 +1165,73 @@ export class VillageRuntime {
     }
   }
 
+  // ------------------------------------------------------------------ keepers
+
+  /**
+   * A keeper whose place is untidy walks to where each knocked-over prop lies, spends
+   * `tidyMinPerProp` sim minutes over it and puts it back on its spot (never onto a body: then
+   * the keeper waits). A prop the keeper cannot get to is righted all the same after three times
+   * as long, so a stool kicked onto a roof does not hold up the day.
+   */
+  private keepers(dt: number): void {
+    const S = this.sim.state, need = this.sim.config.tidyMinPerProp;
+    for (const a of this.actors) {
+      const v = S.villagers[a.vid];
+      if (v.action !== 'tidy' || v.travel || a.override || !v.actionPlace) {
+        a.tidy = 0;
+        continue;
+      }
+      const place = v.actionPlace;
+      let prefabId = -1;
+      for (const [id, at] of this.placeByPrefab) if (at === place) prefabId = id;
+      const b = a.body.position;
+      const prop = prefabId >= 0 ? this.field.nearestAway(prefabId, b.x, b.y, b.z) : null;
+      if (!prop || !prop.away) {
+        // Nothing lies about any more (the hammer, a blow): the tally is wrong, not the room.
+        if (prefabId >= 0) this.reportUntidy(prefabId, place, 0);
+        else this.sim.report({ type: 'untidy', place, count: 0, prefabId: -1, name: '', x: 0, z: 0, cost: PROP_COST });
+        a.tidy = 0;
+        continue;
+      }
+      const lies = prop.away.pos;
+      a.focus = { x: lies.x, y: lies.y + 0.4, z: lies.z };
+      const near = Math.hypot(lies.x - b.x, lies.z - b.z) <= 1.9 && Math.abs(lies.y - b.y) < 2.5;
+      if (!near) {
+        const cell = this.groundNear(Math.floor(lies.x), Math.floor(lies.z), true);
+        const key = `tidy:${cellKey(cell)}`;
+        if (a.spotKey !== key) {
+          a.spotKey = key;
+          this.release(a);
+          a.body.setGoal(cell, { fallback: [cell] });
+        }
+      }
+      if (!near && a.body.moving) continue;
+      a.tidy += MINUTES_PER_SECOND * dt;
+      if (a.tidy < (near ? need : need * 3)) continue;
+      const avoid = this.opts.avoid?.() ?? undefined;
+      if (!this.field.restore(prop.id, this.bodyBoxes(avoid))) {
+        a.tidy = Math.max(0, need - 1); // somebody stands on its spot: look again in a moment
+        continue;
+      }
+      a.tidy = 0;
+      a.spotKey = '';
+      this.stats.propsTidied++;
+      this.awaySeen.set(prefabId, this.field.awayCount(prefabId));
+      const c = this.field.centerOf(prop.id);
+      this.fx.push({ type: 'strike', vid: a.vid, action: 'tidy', x: c.x, y: c.y, z: c.z, placed: 0 });
+      this.sim.report({ type: 'tidied', place, vid: a.vid });
+      this.handleEvents(this.sim.drainEvents());
+    }
+  }
+
   // ------------------------------------------------------------------ damage watcher
 
-  /** Repair work a prefab needs: its missing voxels plus PROP_COST for each of its shattered props. */
+  /**
+   * Repair work a prefab needs: its missing voxels plus PROP_COST for each of its props that is
+   * in pieces, or away from home and not waiting on its keeper.
+   */
   private missingOf(p: PrefabInfo): number {
-    return p.missingVoxels + PROP_COST * this.field.shatteredCount(p.id);
+    return p.missingVoxels + PROP_COST * (this.field.shatteredCount(p.id) - this.keepersShare(p));
   }
 
   /** Boxes a restored prop must not close around: the player and every villager's body. */
@@ -1134,6 +1291,7 @@ export class VillageRuntime {
   /** Report a prefab whose repair work changed since it was last looked at. True when it had. */
   private checkDamage(p: PrefabInfo): boolean {
     if (p.kind === 'wild' || !this.owns(p)) return false;
+    this.syncUntidy(p);
     const was = this.lastMissing[p.id], is = this.missingOf(p);
     if (was === is) return false;
     this.lastMissing[p.id] = is;

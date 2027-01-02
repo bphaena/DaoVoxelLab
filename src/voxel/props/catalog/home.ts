@@ -121,6 +121,8 @@ export const bonsaiStand = defineProp({
   name: 'Cherry Blossom Bonsai',
   category: 'home',
   dims: { x: 8, y: 8, z: 5 },
+  // Light enough to kick over; two cuts, a Heavy or a rocket break it (`../loose.ts`).
+  movable: { mass: 1.5, breaks: { blast: 1, heavy: true, bladeHits: 2 } },
   build(g) {
     // Low carved stand on four legs.
     for (const x of [2, 6]) for (const z of [0, 4]) g.set(x, 0, z, C.TIMBER);

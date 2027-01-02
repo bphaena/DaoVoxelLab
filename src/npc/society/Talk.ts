@@ -19,7 +19,7 @@ const DOING: Record<string, string> = {
   chop: 'felling timber', plant: 'planting saplings', mine: 'at the ore face', bake: 'baking bread', smelt: 'smelting ore', forge: 'at the anvil',
   serve: 'serving the room', write: 'at the ledgers', stocktake: 'counting stock', paywages: 'paying wages', inspect: 'inspecting the village',
   eat: 'eating', rest: 'resting', socialize: 'passing the evening', patrol: 'on patrol', investigate: 'looking into trouble',
-  repair: 'mending', defend: 'on guard', shelter: 'sheltering', court: 'at court', jailed: 'in the cell',
+  repair: 'mending', tidy: 'putting the place straight', defend: 'on guard', shelter: 'sheltering', court: 'at court', jailed: 'in the cell',
 };
 
 const text = (t: string): Part[] => [{ t: 'text', text: t }];

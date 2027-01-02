@@ -7,6 +7,8 @@ export const teaTableSet = defineProp({
   name: 'Tea Table',
   category: 'tavern',
   dims: { x: 12, y: 6, z: 8 },
+  // Not fixed to the floor: a kick shoves it, a Heavy or a rocket breaks it (`../loose.ts`).
+  movable: { mass: 4, breaks: { blast: 1, heavy: true, bladeHits: 0 } },
   build(g) {
     for (const x of [0, 11]) for (const z of [0, 7]) g.set(x, 0, z, C.EBONY);
     g.box(0, 1, 0, 11, 1, 7, C.TIMBER).box(1, 1, 1, 10, 1, 6, C.PLANK);
