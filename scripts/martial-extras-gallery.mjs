@@ -271,7 +271,7 @@ function relics(night) {
   s.cast.clear();
   const tiles = RELIC_IDS.flatMap((id) => [[Math.PI, 'front'], [Math.PI - 0.75, 'three quarter'], [Math.PI / 2, 'side'], [0.35, 'back']].map(([az, side]) => ({
     caption: RELICS[id].name + '  ·  ' + side,
-    draw: () => { s.cast.clear(); prop(s, bossTrophyPlinth, 0, 0); const r = relic(s, id, 0, PLINTH_TOP, 0); tiles.note = r.triangles; return s.shoot(az, 0.08, 5.6, PLINTH_TOP + 0.92, night, 28); },
+    draw: () => { s.cast.clear(); prop(s, bossTrophyPlinth, 0, 0); const r = relic(s, id, 0, PLINTH_TOP, 0); tiles.note = r.triangles; return s.shoot(az, 0.08, 6.1, PLINTH_TOP + 1.04, night, 28); },
   })));
   return sheet(4, 560, 560, tiles, s.size, { font: 18 });
 }
@@ -288,7 +288,7 @@ const relicsHover = () => {
   const s = theGame();
   return sheet(6, 420, 440, RELIC_IDS.flatMap((id) => Array.from({ length: 6 }, (_, i) => ({
     caption: (i === 0 ? RELICS[id].name + '  ' : '') + (i * 0.7).toFixed(1) + ' s',
-    draw: () => { s.cast.clear(); relic(s, id, 0, 0.5, 0).at(i * 0.7, false); return s.shoot(Math.PI - 0.3, 0.1, 5.7, 1.5, false, 26); },
+    draw: () => { s.cast.clear(); relic(s, id, 0, 0.5, 0).at(i * 0.7, false); return s.shoot(Math.PI - 0.3, 0.1, 6.2, 1.6, false, 26); },
   }))), s.size, { font: 17 });
 };
 const props = () => {
