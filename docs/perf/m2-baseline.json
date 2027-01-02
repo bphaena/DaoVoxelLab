@@ -1,0 +1,60 @@
+{
+  "size": "1920x1080",
+  "seconds": 3,
+  "renderer": "headless Chromium, SwiftShader (software)",
+  "texel": false,
+  "stations": {
+    "Emerald plaza": {
+      "at": "128,9,150",
+      "frames": 180,
+      "frameP50": 585.4,
+      "frameP95": 784.5,
+      "stepP50": 1,
+      "stepP95": 1.9,
+      "calls": 564,
+      "triangles": 324250,
+      "programs": 34,
+      "textures": 40,
+      "geometries": 488
+    },
+    "Redstone forge yard": {
+      "at": "642,9,190",
+      "frames": 180,
+      "frameP50": 614.1,
+      "frameP95": 784.4,
+      "stepP50": 0.9,
+      "stepP95": 1.4,
+      "calls": 595,
+      "triangles": 347950,
+      "programs": 34,
+      "textures": 50,
+      "geometries": 548
+    },
+    "Trade Road midpoint": {
+      "at": "400,9,300",
+      "frames": 180,
+      "frameP50": 577.2,
+      "frameP95": 787.9,
+      "stepP50": 1,
+      "stepP95": 1.5,
+      "calls": 655,
+      "triangles": 237482,
+      "programs": 34,
+      "textures": 50,
+      "geometries": 592
+    },
+    "Guardian's cave": {
+      "at": "224,25,46",
+      "frames": 180,
+      "frameP50": 669.1,
+      "frameP95": 764,
+      "stepP50": 1,
+      "stepP95": 2.1,
+      "calls": 346,
+      "triangles": 203148,
+      "programs": 39,
+      "textures": 39,
+      "geometries": 524
+    }
+  }
+}
