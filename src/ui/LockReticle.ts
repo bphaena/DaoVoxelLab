@@ -1,11 +1,16 @@
 /**
  * Lock-on reticle: a ring on the locked target's chest and, above it, a small plate with the
  * target's name, health and Strain (only the gauges it has). Read from game.lockTarget each frame.
+ * When the target is off screen the ring alone is pinned to the screen's edge on its side.
  */
 import { Vector3 } from 'three';
 import type { GameContext } from '../types';
 import { clamp01, el, finite } from './dom';
+import { pinToScreen } from '../combat/lockMath';
 import { NEAR_DEPTH, projectPoint } from './project';
+
+/** How near the screen's edge (NDC) a pinned marker sits. */
+const EDGE = 0.9;
 
 export class LockReticle {
   private readonly root: HTMLElement;
@@ -16,6 +21,8 @@ export class LockReticle {
   private readonly strain: HTMLElement;
   private readonly v = new Vector3();
   private shown = false;
+  private pinned = false;
+  private readonly pin = { x: 0, y: 0, pinned: false };
   private lastName = '';
   private lastHp = -2;
   private lastStrain = -2;
@@ -49,11 +56,18 @@ export class LockReticle {
       camera.updateMatrixWorld();
       const p = t.position;
       const depth = projectPoint(camera, p.x, p.y, p.z, v);
-      if (depth > NEAR_DEPTH && Number.isFinite(v.x + v.y) && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05) {
+      if (Number.isFinite(v.x + v.y)) {
         show = true;
-        const x = this.width * 0.5 * (1 + v.x), y = this.height * 0.5 * (1 - v.y);
+        // A wide glance can put the target off screen (or behind the lens): the marker then waits
+        // at the screen's edge on the side the target is, smaller and without its plate.
+        const pin = pinToScreen(v.x, v.y, depth > NEAR_DEPTH, EDGE, this.pin);
+        const x = this.width * 0.5 * (1 + pin.x), y = this.height * 0.5 * (1 - pin.y);
+        if (pin.pinned !== this.pinned) {
+          this.pinned = pin.pinned;
+          this.root.classList.toggle('is-edge', pin.pinned);
+        }
         // The ring shrinks with distance but never below a readable size.
-        const s = Math.max(0.55, Math.min(1.5, (t.hitRadius * 9) / (depth + 2) + 0.35)) * this.k;
+        const s = (pin.pinned ? 0.6 : Math.max(0.55, Math.min(1.5, (t.hitRadius * 9) / (depth + 2) + 0.35))) * this.k;
         this.root.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) scale(${s.toFixed(3)})`;
         const name = t.label ?? '';
         if (name !== this.lastName) {

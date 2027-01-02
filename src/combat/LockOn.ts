@@ -1,7 +1,8 @@
 /**
  * Lock-on driver. MMB or ` toggles a hard lock on the target nearest the crosshair; while it
- * holds, the camera is pulled onto the target (the mouse can still glance a little off it), the
- * wheel moves the lock left and right, and a reticle sits on the target's chest. A Dash art takes
+ * holds, the camera is pulled onto a smooth anchor that follows the target (the mouse can still
+ * look well off it for a moment, and the view then swings back), the wheel moves the lock left
+ * and right, and a reticle sits on the target's chest or, when that is off screen, at the edge. A Dash art takes
  * a soft aim of its own: the body steers at a foe ahead and the camera follows part of the way,
  * then gives the view back exactly as the mouse left it.
  *
@@ -10,33 +11,27 @@
 import * as THREE from 'three';
 import type { CombatTarget } from '../types';
 import type { CombatKit } from './kit';
-import { LOCK, angleDelta, cycleTarget, pickTarget, pitchTo, shouldBreak, softAim, stepGlance, yawTo, type LockCandidate } from './lockMath';
-import { lockLook } from '../player/cameraMath';
+import { LOCK, angleDelta, cycleTarget, newLockCamera, pickTarget, shouldBreak, softAim, stepLockCamera, unglance, yawTo, type LockCamera, type LockCameraTuning, type LockCandidate } from './lockMath';
 
 const PITCH_LIMIT = 1.5;
 
 export class LockOn {
   target: CombatTarget | null = null;
   private lostFor = 0;
-  // The look angles the pull is steering (without the glance) and what was last written, so mouse
-  // movement since then can be read back out of the player's yaw and pitch.
-  private baseYaw = 0;
-  private basePitch = 0;
-  private glanceYaw = 0;
-  private glancePitch = 0;
+  // The pull, the aim anchor and the glance (lockMath's LockCamera), and the look as last written,
+  // so mouse movement since then can be read back out of the player's yaw and pitch.
+  private readonly cam: LockCamera = newLockCamera();
   private wroteYaw = 0;
   private wrotePitch = 0;
-  // The target's bearing from the eye as last seen (for the feed-forward).
-  private tracked = false;
-  private seenYaw = 0;
-  private seenPitch = 0;
   // Soft aim: how much yaw the assist has added so far (taken back out when it ends).
   private assistTarget: CombatTarget | null = null;
   private assistTime = 0;
   private assistAdded = 0;
 
   private readonly eye = new THREE.Vector3();
+  private readonly from = new THREE.Vector3();
   private readonly look = { yaw: 0, pitch: 0 };
+  private readonly tune: LockCameraTuning = { pull: LOCK.halfLife, anchor: LOCK.anchorHalfLife, leash: LOCK.glance, hold: LOCK.glanceHold, recenter: LOCK.recenter, pitchLimit: PITCH_LIMIT };
   private readonly cands: LockCandidate[] = [];
   private readonly refs: CombatTarget[] = [];
 
@@ -110,10 +105,14 @@ export class LockOn {
     this.target = t;
     this.kit.ctx.game.lockTarget = t;
     this.lostFor = 0;
-    this.baseYaw = this.wroteYaw = s.yaw;
-    this.basePitch = this.wrotePitch = s.pitch;
-    this.glanceYaw = this.glancePitch = 0;
-    this.tracked = false;
+    // A new lock starts from where the view is: the anchor snaps to the target on its first step
+    // and the pull closes the gap from here.
+    const c = this.cam;
+    c.baseYaw = this.wroteYaw = s.yaw;
+    c.basePitch = this.wrotePitch = s.pitch;
+    c.tracked = false;
+    c.anchor.live = false;
+    c.glance.yaw = c.glance.pitch = c.glance.yawVel = c.glance.pitchVel = c.glance.still = 0;
   }
 
   release(): void {
@@ -191,30 +190,25 @@ export class LockOn {
       this.release();
       return;
     }
-    // Whatever moved the look since the last write was the mouse: it becomes the glance.
-    this.glanceYaw = stepGlance(this.glanceYaw, s.yaw - this.wroteYaw, dt);
-    this.glancePitch = stepGlance(this.glancePitch, s.pitch - this.wrotePitch, dt);
-    // First carry the look by however far the target's bearing moved since last frame (you strafed,
-    // it stepped aside), so circling a foe does not leave the camera trailing and the circle opening
-    // into a spiral. The eased pull below then only has the leftover gap to close.
+    // The body squares up to the target itself; the camera aims at the anchor that follows it.
     s.moveYaw = yawTo(s.position, p);
-    const wantYaw = yawTo(this.eye, p), wantPitch = pitchTo(this.eye, p);
-    if (this.tracked) {
-      this.baseYaw += angleDelta(this.seenYaw, wantYaw);
-      this.basePitch += wantPitch - this.seenPitch;
-    }
-    this.tracked = true;
-    this.seenYaw = wantYaw;
-    this.seenPitch = wantPitch;
     // The crosshair is the lens's centre, and the lens sits off the shoulder: aim from where it is,
     // so the target lands on the crosshair and not beside it (from the eye when it is on top of us).
-    const lens = ctx.camera.position;
-    const from = lens.distanceToSquared(p) > 9 && lens.distanceToSquared(this.eye) < 144 ? lens : this.eye;
-    lockLook(this.baseYaw, this.basePitch, from, p, dt, ctx.tuning.lockHalfLife, PITCH_LIMIT, this.look);
-    this.baseYaw = this.look.yaw;
-    this.basePitch = this.look.pitch;
-    s.yaw = this.wroteYaw = this.baseYaw + this.glanceYaw;
-    s.pitch = this.wrotePitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, this.basePitch + this.glancePitch));
+    // And from where it sits with the view centred: a glance swings the boom round the player, and
+    // aiming from there would let the glance drag the lock off its target.
+    const lens = ctx.camera.position, c = this.cam;
+    const useLens = lens.distanceToSquared(p) > 9 && lens.distanceToSquared(this.eye) < 144;
+    const from = useLens ? unglance(this.eye, lens, c.baseYaw, c.glance.yaw, c.glance.pitch, this.from) : this.eye;
+    const T = ctx.tuning, tune = this.tune;
+    tune.pull = T.lockHalfLife;
+    tune.anchor = T.lockAnchorHalfLife;
+    tune.leash = T.lockGlanceLeash * (Math.PI / 180);
+    tune.hold = T.lockGlanceHold;
+    tune.recenter = T.lockRecenter;
+    // Whatever moved the look since the last write was the mouse: it becomes the glance.
+    stepLockCamera(this.cam, this.eye, from, p, s.yaw - this.wroteYaw, s.pitch - this.wrotePitch, dt, tune, this.look);
+    s.yaw = this.wroteYaw = this.look.yaw;
+    s.pitch = this.wrotePitch = this.look.pitch;
   }
 
   reset(): void {

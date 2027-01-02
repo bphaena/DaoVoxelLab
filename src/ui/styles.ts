@@ -389,6 +389,8 @@ const CSS = /* css */ `
 .dv-lock-ring{position:absolute;left:-26px;top:-26px;width:52px;height:52px;box-sizing:border-box;border:2px solid #ffd76a;border-radius:50%;box-shadow:0 0 10px rgba(255,200,80,.55),inset 0 0 8px rgba(255,200,80,.35);animation:dv-lock-turn 2.4s linear infinite;border-left-color:transparent;border-right-color:transparent}
 .dv-lock-ring::after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff3c4;box-shadow:0 0 6px #ffd76a}
 @keyframes dv-lock-turn{to{transform:rotate(360deg)}}
+.dv-lock.is-edge .dv-lock-plate{display:none}
+.dv-lock.is-edge .dv-lock-ring{border-style:dashed;opacity:.85}
 .dv-lock-plate{position:absolute;left:-48px;bottom:36px;width:96px;display:flex;flex-direction:column;align-items:stretch;gap:2px}
 .dv-lock-plate b{font:700 10px/1.1 var(--dv-font,system-ui);letter-spacing:.08em;text-transform:uppercase;text-align:center;color:#fff3c4;text-shadow:0 1px 2px #000,0 0 4px #000;white-space:nowrap}
 .dv-lock-bar{display:block;height:4px;border-radius:2px;background:rgba(10,8,6,.7);border:1px solid rgba(255,255,255,.18);overflow:hidden}

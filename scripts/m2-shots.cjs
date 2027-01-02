@@ -86,18 +86,69 @@ const GATES = {
     'base03-trade-road-midpoint': `(() => { H.time(12 * 60); return { at: H.station(400, 300, [440, 18, 305]) }; })()`,
     'base04-guardians-cave': `(() => { const { ctx, THREE } = __dao; H.time(12 * 60); H.stand(new THREE.Vector3(221, 25, 34), new THREE.Vector3(221, 27, 22)); H.run(0.5); __dao.render(); const p = ctx.player.state.position; return { at: [p.x, p.y, p.z].map(Math.round).join(',') }; })()`,
   },
-  a: {},
+  a: {
+    // ---------------------------------------------------------------- A1 silky lock-on
+    // A post bobbing 0.35 voxel at 3 Hz: six frames across one bob. The view must not nod with it.
+    'a01-lock-bobbing-target': {
+      setup: `(() => {
+        const { ctx } = __dao;
+        H.time(9 * 60);
+        const A = H.arena(6, 'jian:wood_bronze'); H.play();
+        H.run(0.5); A.face();
+        const ok = ctx.combat.lockOn();
+        window.S = { A, y0: A.post.position.y, t: 0, lo: 9, hi: -9 };
+        H.run(1.5);
+        return { ok };
+      })()`,
+      strip: { frames: 6, label: 'target bobs ±0.35 at 3 Hz', each: `(() => {
+        const { ctx } = __dao; const S = window.S;
+        for (let k = 0; k < 4; k++) {
+          S.t += 1 / 60;
+          S.A.post.position.y = S.y0 + 0.35 * Math.sin(2 * Math.PI * 3 * S.t);
+          __dao.step(1 / 60);
+          const p = ctx.player.state.pitch; S.lo = Math.min(S.lo, p); S.hi = Math.max(S.hi, p);
+        }
+        const nod = (S.hi - S.lo) * 180 / Math.PI, raw = 2 * Math.atan(0.35 / 6) * 180 / Math.PI;
+        return { locked: ctx.game.lockTarget === S.A.post, nodDeg: Math.round(nod * 100) / 100, rawDeg: Math.round(raw * 100) / 100, fail: ctx.game.lockTarget === S.A.post && nod < raw / 6 ? undefined : 'the camera nods with the target' };
+      })()` },
+    },
+    // A 75 degree flick of the mouse: held 0.45 s (the ring waits at the screen edge), then the swing back.
+    'a02-lock-glance-and-recentre': {
+      setup: `(() => {
+        const { ctx } = __dao;
+        H.time(9 * 60);
+        const A = H.arena(6, 'jian:wood_bronze'); H.play();
+        H.run(0.5); A.face();
+        const ok = ctx.combat.lockOn();
+        H.run(1.2);
+        window.S = { A, yaw0: ctx.player.state.yaw, n: 0, seen: [] };
+        return { ok };
+      })()`,
+      strip: { frames: 6, label: 'flick 75°, hold 0.45 s, swing back', each: `(() => {
+        const { ctx } = __dao; const S = window.S, s = ctx.player.state;
+        // Frame 1: locked. 2: just after the flick. 3: 0.40 s (still held). 4: 0.8 s. 5: 1.2 s. 6: 1.6 s.
+        const at = [0, 0.02, 0.4, 0.8, 1.2, 1.6][i], prev = i ? [0, 0.02, 0.4, 0.8, 1.2, 1.6][i - 1] : 0;
+        if (i === 1) s.yaw += 75 * Math.PI / 180; // what the mouse does: the driver reads it back as a glance
+        for (let k = 0; k < Math.round((at - prev) * 60); k++) __dao.step(1 / 60);
+        const off = ((s.yaw - S.yaw0) * 180 / Math.PI);
+        S.seen.push(Math.round(off * 10) / 10);
+        const edge = document.querySelector('.dv-lock').classList.contains('is-edge');
+        const ok = i < 5 || (Math.abs(S.seen[2] - 75) < 1.5 && Math.abs(S.seen[5]) < 2.5 && S.seen[5] > -0.5 && S.seen[3] < S.seen[2] && S.seen[4] < S.seen[3]);
+        return { offDeg: S.seen.slice(), edge, locked: ctx.game.lockTarget === S.A.post, fail: ok ? undefined : 'the glance did not hold and swing back' };
+      })()` },
+    },
+  },
   b: {},
   c: {},
 };
 
-/** Six (or n) pictures on one sheet, numbered, three to a row. */
+/** Six (or n) pictures on one sheet, three to a row, each over a caption bar with its number. */
 const sheet = async (browser, shots, file, label) => {
   const cols = Math.min(3, shots.length), rows = Math.ceil(shots.length / cols);
-  const w = 640, h = 360;
-  const page = await browser.newPage({ viewport: { width: cols * w, height: rows * h }, deviceScaleFactor: 2 });
-  const cells = shots.map((b, i) => `<div class="c"><img src="data:image/jpeg;base64,${b.toString('base64')}"><b>${i + 1}${i === 0 && label ? ` · ${label}` : ''}</b></div>`).join('');
-  await page.setContent(`<style>body{margin:0;background:#111;display:grid;grid-template-columns:repeat(${cols},${w}px)}.c{position:relative;width:${w}px;height:${h}px}img{width:${w}px;height:${h}px;display:block}b{position:absolute;left:8px;top:6px;font:600 15px system-ui;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000}</style>${cells}`);
+  const w = 640, h = 360, bar = 22;
+  const page = await browser.newPage({ viewport: { width: cols * w, height: rows * (h + bar) }, deviceScaleFactor: 2 });
+  const cells = shots.map((b, i) => `<div class="c"><img src="data:image/jpeg;base64,${b.toString('base64')}"><b>${i + 1} / ${shots.length}${label ? ` · ${label}` : ''}</b></div>`).join('');
+  await page.setContent(`<style>body{margin:0;background:#111;display:grid;grid-template-columns:repeat(${cols},${w}px)}.c{width:${w}px;height:${h + bar}px}img{width:${w}px;height:${h}px;display:block}b{display:block;height:${bar}px;padding-left:8px;font:600 13px/${bar}px system-ui;color:#e8e2d0;background:#1b1a18;white-space:nowrap;overflow:hidden}</style>${cells}`);
   await page.waitForTimeout(200);
   await page.screenshot({ path: file, type: 'jpeg', quality: 88 });
   await page.close();

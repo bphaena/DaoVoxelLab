@@ -340,3 +340,48 @@ export function lockLook(
   out.pitch = pitch + (wantPitch - pitch) * k;
   return out;
 }
+
+// ---------------------------------------------------------------------------- followers
+
+/**
+ * Ease `current` toward `target` so the gap halves every `halfLife` seconds, whatever the frame
+ * rate. A half-life of zero (or less) arrives at once; a step of zero does nothing.
+ */
+export function dampTo(current: number, target: number, halfLife: number, dt: number): number {
+  if (!(dt > 0)) return current;
+  if (!(halfLife > 0)) return target;
+  return target + (current - target) * Math.pow(0.5, dt / halfLife);
+}
+
+/** An angle with the speed it is turning at: what `springAngle` steps. */
+export interface AngleSpring {
+  angle: number;
+  vel: number;
+}
+
+/** omega x t at which a critically damped spring released at rest has closed half its gap: (1 + wt) e^-wt = 1/2. */
+const CRITICAL_HALF = 1.6783469900166605;
+
+/**
+ * Step a critically damped spring toward `target` (the short way round): it starts moving
+ * without a jerk, never crosses the target from rest and, let go at rest, has closed half the gap
+ * after `halfLife` seconds. The step is the spring's exact solution, so the path does not depend
+ * on the frame rate. Mutates and returns `state`.
+ */
+export function springAngle(state: AngleSpring, target: number, halfLife: number, dt: number): AngleSpring {
+  if (!(dt > 0)) return state;
+  let gap = (state.angle - target) % (Math.PI * 2);
+  if (gap > Math.PI) gap -= Math.PI * 2;
+  else if (gap < -Math.PI) gap += Math.PI * 2;
+  if (!(halfLife > 0)) {
+    state.angle = target;
+    state.vel = 0;
+    return state;
+  }
+  const w = CRITICAL_HALF / halfLife;
+  const c = state.vel + w * gap;
+  const e = Math.exp(-w * dt);
+  state.angle = target + (gap + c * dt) * e;
+  state.vel = (state.vel - c * w * dt) * e;
+  return state;
+}

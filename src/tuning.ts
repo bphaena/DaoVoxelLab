@@ -45,6 +45,10 @@ export interface Tuning {
   // --- impact
   hitStopScale: number; // multiplier on every hit-stop (0 = none)
   lockHalfLife: number; // seconds for the lock-on camera to close half the gap to its target
+  lockAnchorHalfLife: number; // seconds for the lock's aim point to close half the gap to the target (up and down: 2.2 x this)
+  lockGlanceLeash: number; // degrees the mouse can turn the view off a locked target (pitch: 0.4 x this)
+  lockGlanceHold: number; // seconds a glance stays after the mouse stops
+  lockRecenter: number; // half-life, seconds, of the swing back onto the target
   autoLockAssist: number; // 0..1: how much a Dash art steers and turns the camera at a foe (0 = off)
   // --- weapons (base damage per class at Wood & Bronze; the jian's is slashDamage)
   fistDamage: number;
@@ -103,6 +107,10 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   unlockAllSkills: 0,
   hitStopScale: 1,
   lockHalfLife: 0.12,
+  lockAnchorHalfLife: 0.1,
+  lockGlanceLeash: 75,
+  lockGlanceHold: 0.45,
+  lockRecenter: 0.35,
   autoLockAssist: 1,
   fistDamage: 9,
   daggerDamage: 13,
@@ -176,6 +184,10 @@ export const TUNING_SLIDERS: readonly TuningSliderMeta[] = [
   { key: 'kickKnock', label: 'Kick Knockback', min: 0, max: 30, step: 0.5, group: 'Weapons' },
   { key: 'hitStopScale', label: 'Hit-Stop Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
   { key: 'lockHalfLife', label: 'Lock Camera Half-Life', min: 0.02, max: 0.5, step: 0.01, group: 'Lock-on' },
+  { key: 'lockAnchorHalfLife', label: 'Lock Aim Smoothing (s)', min: 0, max: 0.4, step: 0.01, group: 'Lock-on' },
+  { key: 'lockGlanceLeash', label: 'Free-Look Leash (deg)', min: 0, max: 120, step: 5, group: 'Lock-on' },
+  { key: 'lockGlanceHold', label: 'Free-Look Hold (s)', min: 0, max: 2, step: 0.05, group: 'Lock-on' },
+  { key: 'lockRecenter', label: 'Recentre Half-Life (s)', min: 0.05, max: 1, step: 0.05, group: 'Lock-on' },
   { key: 'autoLockAssist', label: 'Dash-Art Auto-Aim', min: 0, max: 1, step: 0.05, group: 'Lock-on' },
   { key: 'knockScale', label: 'Knockback Scale', min: 0, max: 2.5, step: 0.05, group: 'Impact' },
   { key: 'fovBase', label: 'Field of View', min: 60, max: 100, step: 1, group: 'Camera' },

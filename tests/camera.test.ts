@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   CLEARANCE, EASE_RATE, GRACE, HEADROOM, MAX_FLATTEN, TIGHT_SIDE,
-  boxFree, newBoomState, resetBoom, solveBoom, stepBoom, sweep, type BoomPose, type BoomState, type SolidFn,
+  boxFree, dampTo, newBoomState, resetBoom, solveBoom, springAngle, stepBoom, sweep, type AngleSpring, type BoomPose, type BoomState, type SolidFn,
 } from '../src/player/cameraMath';
 
 // ------------------------------------------------------------------------------ helpers
@@ -463,5 +463,66 @@ describe('camera boom: indoors', () => {
     expect(rig.st).not.toEqual(newBoomState());
     resetBoom(rig.st);
     expect(rig.st).toEqual(newBoomState());
+  });
+});
+
+// ------------------------------------------------------------------ followers (M2 A1)
+
+describe('dampTo and springAngle', () => {
+  const DEG = Math.PI / 180;
+
+  it('dampTo halves the gap every half-life at any frame rate', () => {
+    expect(dampTo(0, 8, 0.1, 0.1)).toBeCloseTo(4, 9);
+    expect(dampTo(0, 8, 0.1, 0.3)).toBeCloseTo(7, 9);
+    let a = 0, b = 0;
+    for (let i = 0; i < 30; i++) a = dampTo(a, 8, 0.1, 1 / 30);
+    for (let i = 0; i < 240; i++) b = dampTo(b, 8, 0.1, 1 / 240);
+    expect(a).toBeCloseTo(b, 9);
+    expect(dampTo(3, 8, 0, 1 / 60)).toBe(8); // no half-life: there at once
+    expect(dampTo(3, 8, 0.1, 0)).toBe(3); // no time: no move
+    // It never passes the target.
+    let x = 0;
+    for (let i = 0; i < 600; i++) {
+      x = dampTo(x, 1, 0.05, 1 / 60);
+      expect(x).toBeLessThanOrEqual(1);
+    }
+    expect(x).toBeCloseTo(1, 9);
+  });
+
+  it('springAngle closes half the gap in its half-life from rest, without a jerk and without crossing', () => {
+    const s: AngleSpring = { angle: 75 * DEG, vel: 0 };
+    springAngle(s, 0, 0.35, 0.35);
+    expect(s.angle).toBeCloseTo(37.5 * DEG, 6);
+    // It starts from rest: after one frame it has barely moved (an exponential ease would have moved 3 %).
+    const soft: AngleSpring = { angle: 75 * DEG, vel: 0 };
+    springAngle(soft, 0, 0.35, 1 / 60);
+    expect(75 * DEG - soft.angle).toBeLessThan(0.25 * DEG);
+    expect(soft.vel).toBeLessThan(0);
+    // One way only, never past zero, and settled.
+    const t: AngleSpring = { angle: 75 * DEG, vel: 0 };
+    let prev = t.angle;
+    for (let i = 0; i < 240; i++) {
+      springAngle(t, 0, 0.35, 1 / 60);
+      expect(t.angle).toBeLessThanOrEqual(prev + 1e-12);
+      expect(t.angle).toBeGreaterThan(0);
+      prev = t.angle;
+    }
+    expect(t.angle).toBeLessThan(0.01 * DEG);
+  });
+
+  it('springAngle is exact at any frame rate and takes the short way round', () => {
+    const a: AngleSpring = { angle: 1, vel: 0 }, b: AngleSpring = { angle: 1, vel: 0 };
+    for (let i = 0; i < 20; i++) springAngle(a, 0.2, 0.3, 1 / 20);
+    for (let i = 0; i < 200; i++) springAngle(b, 0.2, 0.3, 1 / 200);
+    expect(a.angle).toBeCloseTo(b.angle, 9);
+    expect(a.vel).toBeCloseTo(b.vel, 9);
+    // From 170 degrees to -170 is 20 degrees through 180, not 340 the other way.
+    const w: AngleSpring = { angle: 170 * DEG, vel: 0 };
+    springAngle(w, -170 * DEG, 0.2, 0.05);
+    expect(w.angle).toBeLessThan(-170 * DEG);
+    expect(w.angle).toBeGreaterThan(-190 * DEG);
+    // No half-life: there at once, at rest. No time: untouched.
+    expect(springAngle({ angle: 1, vel: 3 }, 0.5, 0, 1 / 60)).toEqual({ angle: 0.5, vel: 0 });
+    expect(springAngle({ angle: 1, vel: 3 }, 0.5, 0.2, 0)).toEqual({ angle: 1, vel: 3 });
   });
 });
