@@ -20,6 +20,8 @@ import type { Arena } from './DojoFighter';
 import { Disciples } from './Disciples';
 import { say } from './lines';
 import { SEAT, inRing, schoolAt } from './roster';
+import { sparDummies, type SparDummy } from './SparDummy';
+import { WorkbenchHost } from './WorkbenchHost';
 
 /** Bodies appear within this many voxels of the compound, and go beyond the second. */
 export const SCHOOL_IN = 120;
@@ -49,6 +51,9 @@ export class School {
   readonly master: DojoMaster;
   readonly disciples: Disciples;
   readonly board: DojoBoard;
+  readonly bench: WorkbenchHost;
+  /** The three dummies of the court (`dojo_dummy_0..2`); the centre one is the player's. */
+  readonly dummies: SparDummy[];
   readonly id: string;
   present = false;
   private readonly lm: MountainDojoLandmark;
@@ -72,6 +77,8 @@ export class School {
         ctx.hud.toast(`RANK RAISED · ${def.ranks[rank].name.toUpperCase()} · a new manual is open at the Technique Stele`, '#ffd36b');
       },
     };
+    this.bench = new WorkbenchHost(ctx, realm, lm);
+    this.dummies = sparDummies(ctx, lm);
     this.master = new DojoMaster(deps, arena);
     this.disciples = new Disciples(deps, arena);
     this.present = true;
@@ -103,11 +110,14 @@ export class School {
     if (!on) this.board.close(true);
     this.master.fighter.setPresent(on);
     this.disciples.setPresent(on);
+    for (const d of this.dummies) d.setPresent(on);
   }
 
   /** A new realm, or a loaded one: nobody is mid-bout, everybody is at their post. */
   reset(): void {
     this.board.close(true);
+    this.bench.reset();
+    for (const d of this.dummies) d.reset();
     this.master.fighter.reset();
     this.disciples.reset();
   }
@@ -180,10 +190,12 @@ export class School {
     const d = Math.min(rectDistance(this.rect, p.x, p.z), rectDistance(this.rect, lens.x, lens.z));
     if (!this.present && d <= SCHOOL_IN) this.setPresent(true);
     else if (this.present && d > SCHOOL_OUT) this.setPresent(false);
+    this.bench.update(dt);
     if (!this.present) return;
     this.board.update();
     this.master.fighter.update(dt);
     this.disciples.update(dt);
+    for (const d of this.dummies) d.update(dt);
   }
 
   /** The prompt pass: call after the town's own, so a nearer job or counter speaks first. */
@@ -202,6 +214,17 @@ export class School {
     if (m) {
       hud.prompt = this.prompt = this.disciples.prompt(m);
       if (E) this.disciples.open(m);
+      return;
+    }
+    if (this.bench.inReach()) {
+      hud.prompt = this.prompt = this.bench.prompt();
+      if (E) this.bench.setOpen(true);
+      return;
+    }
+    const dummy = this.dummies.find((d) => d.inReach());
+    if (dummy) {
+      hud.prompt = this.prompt = dummy.prompt();
+      if (E) dummy.cycle();
       return;
     }
     if (this.steleInReach()) {

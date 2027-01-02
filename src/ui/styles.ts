@@ -8,6 +8,7 @@
 
 /** Width of the Feel Tuner drawer in CSS px (also used to shift right-anchored HUD plates). */
 import { GEAR_CSS } from './gearStyles';
+import { WORKBENCH_CSS } from './Workbench';
 
 export const TUNER_WIDTH = 380;
 
@@ -599,6 +600,6 @@ export function injectStyles(): void {
   injected = true;
   const style = document.createElement('style');
   style.id = 'dv-hud-styles';
-  style.textContent = CSS + GEAR_CSS;
+  style.textContent = CSS + GEAR_CSS + WORKBENCH_CSS;
   document.head.appendChild(style);
 }

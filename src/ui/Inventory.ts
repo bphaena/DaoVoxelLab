@@ -84,19 +84,19 @@ export function statCardView(parent: HTMLElement, card: StatCard | null, none: s
  * Pointer-event drag and drop between cells that carry `data-slot`, with click and double-click
  * told apart on the way. One per panel root.
  */
-export class SlotPointer {
-  private from: GearSlotId | null = null;
+export class SlotPointer<S extends string = GearSlotId> {
+  private from: S | null = null;
   private startX = 0;
   private startY = 0;
   private ghost: HTMLElement | null = null;
-  private lastSlot: GearSlotId | null = null;
+  private lastSlot: S | null = null;
   private lastAt = -1e9;
   /** True while a ghost is following the pointer. */
   dragging = false;
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly on: { click(slot: GearSlotId): void; double(slot: GearSlotId): void; drop(from: GearSlotId, to: GearSlotId): void; label(slot: GearSlotId): string | null },
+    private readonly on: { click(slot: S): void; double(slot: S): void; drop(from: S, to: S): void; label(slot: S): string | null },
   ) {
     root.addEventListener('pointerdown', (e) => this.down(e));
     window.addEventListener('pointermove', (e) => this.move(e));
@@ -104,9 +104,9 @@ export class SlotPointer {
     window.addEventListener('pointercancel', () => this.cancel());
   }
 
-  private slotAt(target: EventTarget | null): GearSlotId | null {
+  private slotAt(target: EventTarget | null): S | null {
     const cell = target instanceof Element ? target.closest<HTMLElement>('[data-slot]') : null;
-    return cell && this.root.contains(cell) ? (cell.dataset.slot as GearSlotId) : null;
+    return cell && this.root.contains(cell) ? (cell.dataset.slot as S) : null;
   }
 
   private down(e: PointerEvent): void {

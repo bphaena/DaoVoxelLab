@@ -81,6 +81,16 @@ export function validate(recipe: readonly string[], capacity: number = MAX_CAPAC
   return reason === null ? { ok: true } : { ok: false, reason };
 }
 
+/**
+ * Could this still become a technique? Every rule but the minimum length: what the workbench asks
+ * as each rune goes on the rail (one Shape alone is not refused; a Motion first is).
+ */
+export function checkPrefix(recipe: readonly string[], capacity: number = MAX_CAPACITY): Validation {
+  for (const id of recipe) if (!isRuneId(id)) return { ok: false, reason: `"${id}" is not a rune.` };
+  const reason = rules(recipe as Recipe, capacity);
+  return reason === null ? { ok: true } : { ok: false, reason };
+}
+
 export function isValid(recipe: readonly string[], capacity: number = MAX_CAPACITY): recipe is RuneId[] {
   return validate(recipe, capacity).ok;
 }

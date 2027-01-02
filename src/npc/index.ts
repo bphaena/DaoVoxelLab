@@ -501,6 +501,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
     hud,
     society: shud,
     gear: gear.hud,
+    workbench: school?.bench.hud,
     resetBounds,
     save,
     debug: {
@@ -615,7 +616,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       doorHands.interact(dt, hud.board.open || shud.mouse);
       realmPlayer.frame(dt);
       // The Inventory opens anywhere, unless another panel has the keys.
-      gear.update(dt, hud.board.open || gear.panels.isOpen('talk') || gear.panels.isOpen('desk') || !!here?.dojo?.panelOpen);
+      gear.update(dt, hud.board.open || gear.panels.isOpen('talk') || gear.panels.isOpen('desk') || gear.panels.isOpen('workbench') || !!here?.dojo?.panelOpen);
       shud.mouse = gear.panels.any;
       ledgerKeys(dt);
       refreshHud(dt);

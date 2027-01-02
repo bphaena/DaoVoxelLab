@@ -15,6 +15,7 @@ import type { RegionManifest } from './voxel/RegionGenerator';
 import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
 import type { GearHud } from './gearTypes';
+import type { WorkbenchHud } from './workbenchTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
@@ -815,6 +816,8 @@ export interface IVillageSystem {
   readonly society: SocietyHud;
   /** The Inventory's view model and its commands. */
   readonly gear?: GearHud;
+  /** The Technique Rune Workbench's view model and its commands (absent in a realm without the Mountain Dojo). */
+  readonly workbench?: WorkbenchHud;
   /** Debug / screenshot / test handle (sim, runtime, avatars). */
   readonly debug: Record<string, unknown>;
 }

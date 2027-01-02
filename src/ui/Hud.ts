@@ -26,6 +26,7 @@ import { Overlay } from './Overlay';
 import { Tuner } from './Tuner';
 import { Bubbles, DeskPanel, LawPlateView, TalkPanel } from './Society';
 import { InventoryPanel } from './Inventory';
+import { WorkbenchPanel } from './Workbench';
 import { TradePanel } from './Trade';
 import { ContractTracker, JobBoard, JobTracker, Ledger, PerfPlate, PromptPlate, VillagePlate } from './Village';
 import { BuildingLabels } from './BuildingLabels';
@@ -58,6 +59,7 @@ export class Hud implements IHud {
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
   private readonly inventory: InventoryPanel;
+  private readonly workbench: WorkbenchPanel;
   private readonly trade: TradePanel;
   private readonly compass: Compass;
   private readonly pointer: AlarmPointer;
@@ -122,6 +124,7 @@ export class Hud implements IHud {
     this.talk = new TalkPanel(hud);
     this.desk = new DeskPanel(hud);
     this.inventory = new InventoryPanel(hud);
+    this.workbench = new WorkbenchPanel(hud);
     this.trade = new TradePanel(hud);
 
     this.overlay = new Overlay(root, ctx);
@@ -197,6 +200,9 @@ export class Hud implements IHud {
           this.inventory.update(gear);
           this.trade.update(gear);
         }
+        const bench = ctx.village?.workbench;
+        this.root.classList.toggle('is-bench', !!bench?.view.open);
+        this.workbench.update(bench);
         this.perf.update(step, vil.perf, game.perfMode);
         const modal = vil.board.open || !!soc?.mouse;
         // B: building labels on / off (not while a panel has the keys).
