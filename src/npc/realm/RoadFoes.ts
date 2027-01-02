@@ -51,6 +51,7 @@ import { CARGO_OF, cargoText } from './caravanMath';
 import type { CaravanPart, CaravanView, CaravanViews } from './CaravanViews';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
+import type { PackField } from './TrailPacks';
 import {
   BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, JUGGLED, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
@@ -141,7 +142,7 @@ export class RoadFoe {
   wander = 0;
   gait = 0;
 
-  constructor(readonly id: number, readonly kind: FoeKind, readonly camp: number, readonly site: WildSite | null, actor: EntityActor, body: NpcBody, cell: Cell) {
+  constructor(readonly id: number, readonly kind: FoeKind, readonly camp: number, readonly site: Post | null, actor: EntityActor, body: NpcBody, cell: Cell) {
     this.stats = FOES[kind];
     this.actor = actor;
     this.body = body;
@@ -198,11 +199,17 @@ export class Fight {
   constructor(readonly id: number, readonly camp: number, readonly kind: Camp['kind'], readonly view: CaravanView, readonly site: WildSite | null, readonly since: number) {}
 }
 
-/** A camp's fighters at home. */
+/** Where a group at home stands: a camp's site, or a trail pack's post. */
+export interface Post {
+  center: { x: number; z: number };
+  stand: Cell[];
+}
+
+/** A camp's fighters at home, or a trail pack at its post (`camp` -1, `pack` its index). */
 export class Garrison {
   readonly foes: RoadFoe[] = [];
   engaged = false;
-  constructor(readonly camp: number, readonly site: WildSite) {}
+  constructor(readonly camp: number, readonly site: Post, readonly pack = -1) {}
 }
 
 /** A lot on its way from a cart bed into the player's hands. */
@@ -226,6 +233,45 @@ export class RoadFoes {
   readonly fights: Fight[] = [];
   readonly garrisons: Garrison[] = [];
   readonly stats = { spawned: 0, slain: 0, fled: 0, fights: 0, repelled: 0, robbed: 0, harried: 0, abandoned: 0, grabbed: 0, recovered: 0, playerLots: 0, playerPurses: 0, ms: 0 };
+
+  /**
+   * Trail packs (`TrailPacks.ts` decides who is out; the bodies are these). A pack is a group at
+   * its post like a camp's garrison, so it fights the player and nothing else, and an ambush
+   * party takes its bodies when it needs the slots (`claim`).
+   */
+  readonly packField: PackField = {
+    free: () => ROAD_FOES.maxFoes - this.foes.length,
+    has: (pack, member) => {
+      const g = this.packOf(pack);
+      return !!g && g.foes.some((x) => !x.gone && x.index === member);
+    },
+    spawn: (pack, member, post, kind) => {
+      if (this.foes.length >= ROAD_FOES.maxFoes) return false;
+      const stand = post.stand[member % post.stand.length];
+      const cell = this.ground(stand.x + 0.5, stand.y, stand.z + 0.5);
+      if (!cell) return false;
+      let g = this.packOf(pack);
+      if (!g) {
+        g = new Garrison(-1, post, pack);
+        this.garrisons.push(g);
+      }
+      const foe = this.spawn(kind, -1, null, cell);
+      foe.garrison = g;
+      foe.index = member;
+      foe.wander = 2 + ((foe.id * 1.7) % 6);
+      foe.body.yaw = (foe.id * 2.4) % (Math.PI * 2);
+      g.foes.push(foe);
+      return true;
+    },
+    dismiss: (pack) => {
+      const g = this.packOf(pack);
+      if (g) this.dismiss(g);
+    },
+  };
+  /** A member of a trail pack died (`TrailPacks.fell`). */
+  onPackFoeDown: ((pack: number, member: number) => void) | null = null;
+  /** Called at the end of every streaming pass, after ambushes and camps have taken the bodies they want. */
+  onStream: (() => void) | null = null;
 
   private readonly ctx: GameContext;
   private readonly realm: Realm;
@@ -396,6 +442,11 @@ export class RoadFoes {
     return null;
   }
 
+  private packOf(pack: number): Garrison | null {
+    for (let i = 0; i < this.garrisons.length; i++) if (this.garrisons[i].pack === pack) return this.garrisons[i];
+    return null;
+  }
+
   /** A standable cell at or near a column, at about height `y`. */
   private ground(x: number, y: number, z: number): Cell | null {
     const world = this.ctx.world, cx = Math.floor(x), cz = Math.floor(z), cy = Math.round(y);
@@ -422,7 +473,7 @@ export class RoadFoes {
     return actor;
   }
 
-  private spawn(kind: FoeKind, camp: number, site: WildSite | null, cell: Cell): RoadFoe {
+  private spawn(kind: FoeKind, camp: number, site: Post | null, cell: Cell): RoadFoe {
     const st = FOES[kind], ctx = this.ctx;
     const actor = this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     const body = new NpcBody(ctx.world, this.realm.paths, { speed: st.speed });
@@ -504,10 +555,15 @@ export class RoadFoes {
     if (foe.carry === 'purse' && f) f.purse = false;
     foe.carry = null;
     if (f) f.tally.beaten++;
+    this.stats.slain++;
+    if (foe.garrison && foe.garrison.pack >= 0) {
+      // A trail beast: no camp loses a fighter. The pack hears of it; the realm hears when the last is down.
+      this.onPackFoeDown?.(foe.garrison.pack, foe.index);
+      return;
+    }
     const live = f && !f.ended && this.ambush(f.id);
     if (live) world.report({ type: 'foeSlain', camp: foe.camp, byPlayer: foe.byPlayer, ambush: f.id });
     else world.report({ type: 'foeSlain', camp: foe.camp, byPlayer: foe.byPlayer });
-    this.stats.slain++;
   }
 
   // ------------------------------------------------------------------ streaming: who gets a body
@@ -566,6 +622,7 @@ export class RoadFoes {
       if (g.engaged && S.minute >= camp.assaultUntil - 20 && camp.strength > 0) this.realm.world.report({ type: 'campAssaulted', camp: camp.id });
       if (g.foes.length === 0 && want === 0) this.dismiss(g);
     }
+    this.onStream?.();
   }
 
   private dismiss(g: Garrison): void {
@@ -1046,8 +1103,8 @@ export class RoadFoes {
     }
     const engaged = up && (wake || (g.engaged && fromCamp < ROAD_FOES.leash));
     if (engaged && !g.engaged) {
-      // The realm hears of the assault once, and again while it lasts (`stream`).
-      this.realm.world.report({ type: 'campAssaulted', camp: g.camp });
+      // The realm hears of the assault once, and again while it lasts (`stream`). A trail pack has no camp to tell of.
+      if (g.camp >= 0) this.realm.world.report({ type: 'campAssaulted', camp: g.camp });
       this.ctx.audio.play('telegraph', 0.5, 0.8);
     }
     g.engaged = engaged;

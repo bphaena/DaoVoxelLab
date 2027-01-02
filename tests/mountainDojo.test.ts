@@ -20,6 +20,7 @@ import { APRON, COLLAR, EMERALD_CORE, MOUNTAIN_DOJO, ROOF_MARGIN, type MountainD
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { riverX } from '../src/voxel/RealmTerrain';
 import { groundTop } from '../src/voxel/SiteTools';
+import { fingerprintMismatch, worldFingerprint, type VoxelParts } from '../src/voxel/VoxelSave';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
 import { CRANE_PINE_WOOD } from '../src/voxel/Wilds';
 import { generateWorld, type WorldManifest } from '../src/voxel/WorldGenerator';
@@ -453,6 +454,19 @@ describe('Mountain Dojo: generation', () => {
     expect(again.prefabs.prefabs.map((p) => p.name)).toEqual(WITH.prefabs.prefabs.map((p) => p.name));
     expect(hashWorld(WITH.world)).not.toBe(hashWorld(BARE.world));
   }, T);
+
+  it('a save from before the dojo stood is refused: the world it was saved in is not this one', () => {
+    const print = (r: Built) => {
+      r.prefabs.mark();
+      return worldFingerprint({ world: r.world, prefabs: r.prefabs, props: r.m.props, doors: new DoorField(BUILTIN_DOORS, r.m.doors) } as unknown as VoxelParts);
+    };
+    const now = print(WITH), before = print(BARE);
+    expect(fingerprintMismatch(now, now)).toBeNull();
+    expect(before.pristine).not.toBe(now.pristine);
+    expect(before.prefabs).toBe(now.prefabs - 1);
+    expect(before.doors).toBe(now.doors - 4);
+    expect(fingerprintMismatch(before, now)).toMatch(/differently generated world/);
+  });
 
   it('falls back to catalog buildings on the same seat, with the same landmark shape, when the seam answers null', () => {
     stubSchoolDojoPack(null);

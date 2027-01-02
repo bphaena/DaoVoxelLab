@@ -29,6 +29,7 @@ import { CaravanViews } from './realm/CaravanViews';
 import { DoorHands } from './DoorHands';
 import { NPC_HEIGHT, NPC_RADIUS } from './NpcBody';
 import { RoadFoes } from './realm/RoadFoes';
+import { TrailPacks } from './realm/TrailPacks';
 import { SettlementView } from './realm/SettlementView';
 import { GearHost } from './gear/GearHost';
 import { TechniqueHost } from './gear/TechniqueHost';
@@ -117,6 +118,16 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   const caravans = new CaravanViews({ ctx, realm, hud, society: shud });
   // ...and the camps beside them: garrisons, live ambushes, the player's own hand on a cart.
   const foes = new RoadFoes({ ctx, realm, caravans, hud, society: shud });
+  // ...and the beast packs on the trail up to the mountain dojo: the same bodies, from the same budget.
+  const trailPacks = new TrailPacks({
+    world: () => realm.world,
+    trail: ctx.voxel.realm.home.landmarks.mountainDojo?.trail ?? [],
+    field: foes.packField,
+    cleared: (pack) => realm.wb.packCleared(pack),
+    toast: (text, color) => ctx.hud?.toast(text, color),
+  });
+  foes.onPackFoeDown = (pack, member) => trailPacks.fell(pack, member);
+  foes.onStream = () => trailPacks.stream(player.state.position.x, player.state.position.z);
   const doorHands = new DoorHands(ctx, hud);
   // Every body the realm can show is built once now, so none of them is a slow frame on the road.
   for (const v of views) v?.prewarm();
@@ -239,6 +250,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   /** The realm's sims were replaced (a new realm, a loaded save): everything that showed the old ones starts over. */
   function afterRealm(): void {
     foes.reset();
+    trailPacks.reset();
     caravans.reset();
     realmPlayer.reset();
     for (let i = views.length - 1; i >= 0; i--) {

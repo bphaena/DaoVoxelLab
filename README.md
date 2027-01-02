@@ -128,6 +128,10 @@ Requires Node 20+.
 4. **Qi Launcher** — the launcher you have equipped; its rocket carves a real 3D crater, launches debris, and rocket-jumps you if fired at your feet. What it breaks depends on its power and the block's hardness (see *Breaking things*)
 5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
 
+The three technique slots beside it (`C`, `V`, `Q`) each show the name of the technique set there; a slot
+stays locked until Master Shen has taught its skill. Only one technique is cast at a time: a slot
+does not answer while another cast is still going.
+
 ### Weapons
 
 Six weapon classes and your fists share one combo driver; each has its own reach, arc, rhythm, **Heavy** (hold and
@@ -377,6 +381,8 @@ The Inventory (`I`) has two buttons in its footer.
   cracked blocks, broken furniture, doors ajar, buildings the Chief ordered and how far the builders have got).
 - A file is checked whole before anything is touched. One saved in a **differently generated world**, a damaged
   one or one from a newer build is refused with the reason, and the running session is left exactly as it was.
+  A file from before the Mountain Dojo was built is such a file: the world it was saved in had no dojo.
+- The techniques in your three slots and the day each trail pack was last cleared are in the file.
 - Neither button works in the middle of a spar, a duel, an arrest or a raid; the refusal says which.
 - Crops, trees and ore veins are redrawn from the town's books on a load, so a half-cut row may look whole or
   bare again; what the farmers have actually harvested is what was saved.
@@ -403,6 +409,12 @@ ore face of ten veins. Four wilderness sites stand a short trail off the road: B
 Hollow Moon Shrine, Wolf Den and Boar Thicket. The town and the sites are built, furnished,
 destructible and hammer-repairable.
 
+**The Cloud-Crane Mountain Dojo** stands on a graded seat in the ridge east of Emerald Hollow, among
+the pines of Crane-Pine Wood. A trail leaves the Trade Road east of the town and climbs north to its
+gate. The compound (the gate, the courtyard with the Yin-Yang sparring ring, the Technique Hall and
+the meditation terrace, furnished down to a stele and a rune workbench) is one registered building:
+destructible and hammer-repairable like the rest. It stands empty for now.
+
 Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
 both keep their hours whether you are there or not; a town's people have bodies while you are
 within about 190 voxels of it and go back to being book-keeping when you are 256 away. The plate in
@@ -425,6 +437,14 @@ asks for the word they carry from the town they last left, and then round again.
 it rolls on, or after two game hours the crew lay planks over the break themselves (the road is
 repaired) and drive on. Carts, animals and crews can be struck but not killed, and guards never
 take them for enemies; for three days after a camp robs a cart a Road Guard walks beside it.
+
+**Beasts on the dojo trail.** Three packs hold the trail: three wolves in the lower wood, a spirit
+boar at the middle bend, and two wolves and a boar below the gate. A pack stands at its post when
+you come within 60 voxels and turns on you when you walk in close or strike one. They are the road's
+own wolves and boar, with the same blows, but they belong to no camp: they never go for a cart,
+carry nothing and drop nothing. Cut down the last of a pack and that post is clear for three days.
+Road foes share six bodies in all, and a party that has come down on a caravan takes its bodies
+first, so with a fight on the road nearby a pack may stand short until there is room.
 
 **Trouble on the road.** Broken Axle Camp holds bandits, Hollow Moon Shrine cultists; a wolf pack
 dens at Wolf Den and the spirit boar keeps Boar Thicket. Those who are at home stand at their site

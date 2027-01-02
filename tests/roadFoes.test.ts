@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { dayOf } from '../src/sim';
 import { TRADE_GOODS, createWorldSim, defaultWorldSpec } from '../src/sim/world';
+import { TRAIL_PACKS } from '../src/sim/world';
 import type { Ambush, Camp, CampKind, Caravan, WorldEvent, WorldSim } from '../src/sim/world';
 import { BellSchedule, pickAlert, type AlertChoice } from '../src/npc/alarmMath';
 import {
@@ -571,6 +572,33 @@ describe('road foes: a live ambush, scripted through the reports', () => {
     w.report({ type: 'foeSlain', camp: camp.id, byPlayer: true });
     expect(camp.strength).toBe(0);
     expectHonest(w, 'camp cleared, one report too many');
+  });
+});
+
+describe('road foes: the beasts on the dojo trail belong to no camp', () => {
+  it('are the road`s own wolf and boar', () => {
+    const kinds = new Set(TRAIL_PACKS.flatMap((p) => p.foes));
+    expect([...kinds].sort()).toEqual(['boar', 'wolf']);
+    expect(FOES.wolf.brain).toBe('melee');
+    expect(FOES.boar.brain).toBe('charger');
+    expect(TRAIL_PACKS.reduce((n, p) => n + p.foes.length, 0)).toBeGreaterThan(ROAD_FOES.maxFoes);
+    for (const p of TRAIL_PACKS) expect(p.foes.length).toBeLessThanOrEqual(ROAD_FOES.maxFoes);
+  });
+
+  it('a kill reported for no camp moves no coin, no goods, no camp and no ambush', () => {
+    const { w, a, c, camp } = ambushed('wolves');
+    const S = w.state;
+    w.report({ type: 'ambushLive', id: a.id });
+    w.drainEvents();
+    const all = (): string => JSON.stringify({ camps: S.camps, ambushes: S.ambushes, caravans: S.caravans, player: S.player, wilds: S.wilds });
+    const before = all(), load = cargoOf(c), strength = camp.strength;
+    for (let i = 0; i < 7; i++) w.report({ type: 'foeSlain', camp: -1, byPlayer: true });
+    expect(all()).toBe(before);
+    expect(cargoOf(c)).toBe(load);
+    expect(camp.strength).toBe(strength);
+    expect(w.drainEvents()).toEqual([]);
+    expect(S.ambushes.includes(a)).toBe(true);
+    expectHonest(w, 'pack beasts cut down beside a live ambush');
   });
 });
 
