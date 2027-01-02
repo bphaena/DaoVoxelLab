@@ -15,6 +15,7 @@ import { MILEPOST_EVERY } from '../src/voxel/TradeRoad';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
 import { generateWorld } from '../src/voxel/WorldGenerator';
 import { buildRealm, glowVoxels, type Realm } from './helpers/realmWorld';
+import { schoolDojoPack } from '../src/packs/schoolDojoPack';
 
 function fnv(data: Uint8Array): number {
   let h = 0x811c9dc5;
@@ -671,19 +672,39 @@ describe('the realm', () => {
     }
   });
 
-  it('stays inside the glow budget, town by town and on the road', () => {
-    const { m, spec } = r;
+  it('stays inside the glow budget, landmark by landmark', () => {
+    const { m, spec, prefabs } = r;
     const glow = glowVoxels(r.world);
-    // One town's worth of halos per settlement (the standalone region's bound), and a few
-    // dozen points of light for all the road between them: a lamp every 48 voxels, the
-    // bridge posts and the waypoints.
-    const TOWN = 1024, ROAD = 64;
+    // One town's worth of halos per settlement (the standalone region's bound). Outside the towns
+    // every halo voxel belongs to a named landmark with a budget of its own, and there are none
+    // anywhere else:
+    //   the road   mileposts, the bridge's posts, the waypoints' cairn and braziers;
+    //   the wilds  the camp's fire, store and tower, the shrine and its braziers;
+    //   the mountain dojo  at most the pack's own DOJO_GLOW_BUDGET, inside its one prefab.
+    // Until M2 this was a single cap, 64, for all of it (44 lit: 12 on the road, 32 in the wilds).
+    // The two caps below split that 64 in the same proportion, so each keeps the headroom it had.
+    const TOWN = 1024, ROAD = 18, WILDS = 46, DOJO = 48;
+    expect(ROAD + WILDS).toBe(64);
+    expect(DOJO).toBe(schoolDojoPack()?.glowBudget ?? DOJO);
     const inTown = spec.settlements.map((s) => glow.filter((g) => g.x >= s.layout.bounds.x0 && g.x <= s.layout.bounds.x1 && g.z >= s.layout.bounds.z0 && g.z <= s.layout.bounds.z1).length);
     for (const n of inTown) expect(n).toBeLessThan(TOWN);
     expect(inTown[0]).toBeGreaterThan(150);
-    const outside = glow.length - inTown.reduce((a, b) => a + b, 0);
-    expect(outside).toBeGreaterThanOrEqual(m.road.mileposts.length);
-    expect(outside).toBeLessThan(ROAD);
+    const outside = glow.filter((g) => !spec.settlements.some((s) => g.x >= s.layout.bounds.x0 && g.x <= s.layout.bounds.x1 && g.z >= s.layout.bounds.z0 && g.z <= s.layout.bounds.z1));
+    const roadNames = new Set(m.road.prefabs), wildNames = new Set(m.wilds.flatMap((w) => w.prefabs));
+    const tally = { road: 0, wilds: 0, dojo: 0 }, stray: string[] = [];
+    for (const g of outside) {
+      const name = prefabs.prefabAt(g.x, g.y, g.z)?.name;
+      if (name !== undefined && roadNames.has(name)) tally.road++;
+      else if (name !== undefined && wildNames.has(name)) tally.wilds++;
+      else if (name === 'Cloud-Crane Mountain Dojo') tally.dojo++;
+      else stray.push(`${g.x},${g.y},${g.z} (${name ?? 'no prefab'})`);
+    }
+    expect(stray, 'halo voxels outside every landmark').toEqual([]);
+    expect(tally.road).toBeGreaterThanOrEqual(m.road.mileposts.length);
+    expect(tally.road).toBeLessThanOrEqual(ROAD);
+    expect(tally.wilds).toBeGreaterThan(0);
+    expect(tally.wilds).toBeLessThanOrEqual(WILDS);
+    expect(tally.dojo).toBeLessThanOrEqual(DOJO);
     expect(glow.length).toBeLessThan(TOWN * spec.settlements.length);
   });
 
