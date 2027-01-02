@@ -3,7 +3,8 @@
  *
  *   realm terrain -> Emerald Hollow's site (the standalone region's own stages, same
  *   coordinates) -> every other settlement's site, stamped from its layout -> the caravan yard,
- *   the Trade Road, the wilderness sites and the wilds -> ground tiles over the whole map ->
+ *   the Trade Road, the Mountain Dojo on its seat, the wilderness sites and the wilds -> ground
+ *   tiles over the whole map ->
  *   each settlement's resource nodes -> furnishing -> world.seal()
  *
  * Where things are comes from pure data: the `WorldSpec`'s settlement layouts and road
@@ -18,6 +19,7 @@ import { BlockId as B } from './blocks';
 import { furnish, type FurnishExtra } from './Furnish';
 import type { PropField } from './props/field';
 import { DOOR_PROP, placeDoors, type DoorSeed } from './doors/doorways';
+import { MOUNTAIN_DOJO, buildMountainDojo, type MountainDojoBuild, type MountainDojoSpec } from './MountainDojo';
 import { realmTerrain, riverX } from './RealmTerrain';
 import { buildRedstoneSite, planRedstoneFurniture, redstoneManifest, type RedstoneBuild } from './RedstoneGorge';
 import {
@@ -39,10 +41,10 @@ import { generateTerrain } from './Terrain';
 import { GROUND_Y, hash } from './TownGenerator';
 import { ROAD_HALF, buildTradeRoad, type RoadManifest } from './TradeRoad';
 import type { VoxelWorld } from './VoxelWorld';
-import { plantWilds } from './Wilds';
+import { CRANE_PINE_WOOD, plantWilds } from './Wilds';
 import { DEFAULT_CAMPS, buildWildSites, type WildCamp, type WildSite } from './WildSites';
 
-export { DEFAULT_CAMPS, type WildCamp, type WildSite };
+export { DEFAULT_CAMPS, MOUNTAIN_DOJO, type MountainDojoBuild, type MountainDojoSpec, type WildCamp, type WildSite };
 
 /** The generated realm. Everything is in absolute world coordinates. */
 export interface WorldManifest {
@@ -52,6 +54,11 @@ export interface WorldManifest {
   road: RoadManifest;
   /** Wilderness sites: camps, a shrine, a den, each with its anchor cells. */
   wilds: WildSite[];
+  /**
+   * The Cloud-Crane Mountain Dojo as built (null in a realm generated without one). Its
+   * `landmark` is the same object as `home.landmarks.mountainDojo`.
+   */
+  mountainDojo: (Omit<MountainDojoBuild, 'footprint'> & { wood: typeof CRANE_PINE_WOOD }) | null;
   /** The ONE furniture field of the world. */
   props: PropField;
   /**
@@ -124,9 +131,17 @@ function campsOf(spec: WorldSpec): WildCamp[] | null {
 
 /**
  * Generate the realm. `camps` are the wilderness sites to build; left out, the spec's own
- * `camps` are used when it has any, else the default four.
+ * `camps` are used when it has any, else the default four. `dojo` is where the Mountain Dojo
+ * goes; null builds the realm without it (and without its trail and its wood).
  */
-export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec: WorldSpec = defaultWorldSpec(), hooks?: WorldHooks, camps?: readonly WildCamp[]): WorldManifest {
+export function generateWorld(
+  world: VoxelWorld,
+  prefabs: IPrefabRegistry,
+  spec: WorldSpec = defaultWorldSpec(),
+  hooks?: WorldHooks,
+  camps?: readonly WildCamp[],
+  dojo: MountainDojoSpec | null = MOUNTAIN_DOJO,
+): WorldManifest {
   if (world.sizeX !== spec.size.x || world.sizeY !== spec.size.y || world.sizeZ !== spec.size.z) {
     throw new Error(`generateWorld: the world is ${world.sizeX} x ${world.sizeY} x ${world.sizeZ}, the spec wants ${spec.size.x} x ${spec.size.y} x ${spec.size.z}`);
   }
@@ -154,8 +169,11 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
   // The road stops at a gatehouse's wall and picks up again as the town's own street.
   const road = buildTradeRoad(world, prefabs, spec.roads[0], { paved: [SOUTH_ROAD], skip: (x, z) => townRects.some((r) => inRect(r, x, z)) });
 
+  // ---------------------------------------------------------------- the Mountain Dojo: its seat in the ridge, the compound, the trail
+  const school = dojo ? buildMountainDojo(world, prefabs, road, dojo) : null;
+
   // ---------------------------------------------------------------- camps, a shrine and a den off the road
-  const wild = buildWildSites(world, prefabs, camps ?? campsOf(spec) ?? DEFAULT_CAMPS, road, spec.settlements.map((s) => s.layout.bounds));
+  const wild = buildWildSites(world, prefabs, camps ?? campsOf(spec) ?? DEFAULT_CAMPS, road, [...spec.settlements.map((s) => s.layout.bounds), ...(school?.avoid ?? [])]);
 
   // ---------------------------------------------------------------- the wilds (before the tiles, which then own them)
   const roadCells = road.footprint;
@@ -166,9 +184,10 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
       (x >= layout.bounds.x0 && z >= layout.bounds.z0 && x <= layout.bounds.x1 - 6 && z <= layout.bounds.z1 - 6) ||
       roadCells.has(x + z * sx) ||
       wild.footprint.has(x + z * sx) ||
+      school?.footprint.has(x + z * sx) === true ||
       towns.some((t) => inRect(t.spec.layout.bounds, x, z) && townRects.some((r) => inRect(r, x, z, 3))) ||
       Math.abs(x - riverX(z)) < 5,
-    woods: road.waypoints.filter((w) => w.name === 'Milestone Wood').map((w) => ({ x: w.cell.x, z: w.cell.z, radius: 34 })),
+    woods: [...road.waypoints.filter((w) => w.name === 'Milestone Wood').map((w) => ({ x: w.cell.x, z: w.cell.z, radius: 34 })), ...(school ? [CRANE_PINE_WOOD] : [])],
   });
 
   // ---------------------------------------------------------------- ground tiles (last, so they only claim what is left)
@@ -203,6 +222,14 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
     const chest = props.byTag(site.stashTag)[0];
     if (chest) site.stash = { x: chest.x, y: chest.y, z: chest.z };
   }
+  // The dojo's furniture goes in after everybody else's, so no older prop changes its id. Each
+  // keeps its tag: the game finds the workbench, the stele and each dummy by tag, never by position.
+  const prefabIds = new Map<string, number>();
+  for (const p of prefabs.prefabs) if (!prefabIds.has(p.name)) prefabIds.set(p.name, p.id);
+  if (school) {
+    for (const { owner, ...p } of school.props) props.add({ ...p, place: null, prefabId: prefabIds.get(owner) ?? -1 });
+    emeraldSite.landmarks.mountainDojo = school.landmark;
+  }
   world.seal();
   const home = finishEmerald(world, base, props, { sites: [...(yardSite ? [yardSite] : []), ...emeraldSite.siegeYard], caravanYard: yardSite });
   const others = towns.map((t, i) => redstoneManifest(world, t.spec.id, t.spec.name, t.build, plans[i].planners, townNodes[i], props));
@@ -212,7 +239,20 @@ export function generateWorld(world: VoxelWorld, prefabs: IPrefabRegistry, spec:
     ...seed,
     prop: props.add({ propId: DOOR_PROP[seed.size], x: seed.at.x, y: seed.at.y, z: seed.at.z, rot: seed.at.rot, tag: 'door', place: seed.place, prefabId: seed.prefabId }).id,
   }));
-  return { settlements, road, wilds: wild.sites, props, doors, home };
+  // The dojo's doors are its blueprint's own: listed by the compound, not looked for.
+  for (const d of school?.doors ?? []) {
+    const prefabId = prefabIds.get(d.owner) ?? -1;
+    doors.push({
+      at: d.at, style: d.style, size: d.size, prefabId, owner: d.owner, place: null, settlement: home.id,
+      prop: props.add({ propId: DOOR_PROP[d.size], x: d.at.x, y: d.at.y, z: d.at.z, rot: d.at.rot, tag: 'door', place: null, prefabId }).id,
+    });
+  }
+  let mountainDojo: WorldManifest['mountainDojo'] = null;
+  if (school) {
+    const { footprint: _columns, ...built } = school;
+    mountainDojo = { ...built, wood: CRANE_PINE_WOOD };
+  }
+  return { settlements, road, wilds: wild.sites, mountainDojo, props, doors, home };
 }
 
 /** A caravan yard's loose gear: crates and barrels by the cart bay. */

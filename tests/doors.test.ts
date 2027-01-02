@@ -257,7 +257,10 @@ describe('doors of the generated realm', () => {
   it('writes no voxel: the world with doors is the world without them', () => {
     const { world, prefabs, m } = realm, before = hashWorld(world);
     const again = placeDoors(world, prefabs, m.settlements);
-    expect(again).toEqual(m.doors.map(({ prop: _prop, ...seed }) => seed));
+    // (The Mountain Dojo lists its own doors: they are its blueprint's, not looked for in a settlement.)
+    const dojo = m.mountainDojo?.prefabs ?? [];
+    expect(m.doors.filter((d) => dojo.includes(d.owner))).toHaveLength(m.mountainDojo?.doors.length ?? 0);
+    expect(again).toEqual(m.doors.filter((d) => !dojo.includes(d.owner)).map(({ prop: _prop, ...seed }) => seed));
     // Every door prop shattered and restored, every door worked: still not one voxel changed.
     const field = new DoorField(BUILTIN_DOORS, m.doors);
     for (const d of m.doors) {

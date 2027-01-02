@@ -13,6 +13,12 @@ import { vnoise } from './Terrain';
 import { hash } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
 
+/**
+ * Crane-Pine Wood: the pines the Mountain Dojo's trail climbs through, between the Trade Road and
+ * the dojo's gate. It stops short of the gate's forecourt (which the dojo keeps clear).
+ */
+export const CRANE_PINE_WOOD = { name: 'Crane-Pine Wood', x: 274, z: 222, radius: 40 } as const;
+
 export interface WildsOptions {
   /** Columns nothing may be planted on (towns, the road, camps). Crowns keep two voxels clear of them. */
   keepClear(x: number, z: number): boolean;

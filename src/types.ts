@@ -234,7 +234,46 @@ export interface IEffects {
   update(dt: number): void;
 }
 
+/** A standable feet cell and the way somebody standing on it looks (N is -Z, E is +X). */
+export interface FacedCell extends Vec3i {
+  facing: 'N' | 'E' | 'S' | 'W';
+}
+
+/**
+ * The Cloud-Crane Mountain Dojo as the game reads it, in world space. Declared structurally: the
+ * school-dojo pack's `placeDojo` fills `anchors` as they are, and so does the catalog fallback.
+ */
+export interface MountainDojoLandmark {
+  /** Minimum x / z corner of the compound's footprint; `y` is its gate plaza's floor layer, read from the terrain. */
+  origin: Vec3i;
+  /** Quarter turns clockwise from above; 0 puts the gate on the south side. */
+  rotation: 0 | 1 | 2 | 3;
+  /** Every one is a free feet cell that can be walked to from the gate. */
+  anchors: {
+    /** Under the gate, looking up the steps. */
+    gateEntry: FacedCell;
+    /** The master's place on the dais. */
+    masterSpot: FacedCell;
+    discipleSpots: readonly [FacedCell, FacedCell, FacedCell, FacedCell];
+    /** In front of each wooden dummy; `dummySpots[i]` goes with the prop tagged `dojo_dummy_<i>`. */
+    dummySpots: readonly [FacedCell, FacedCell, FacedCell];
+    /** In front of the prop tagged `technique_workbench`. */
+    workbenchSpot: FacedCell;
+    /** In front of the prop tagged `technique_stele`. */
+    steleSpot: FacedCell;
+    meditationSpot: FacedCell;
+    /** The middle of the sparring ring. */
+    sparringCenter: FacedCell;
+  };
+  /** The sparring ring: an inclusive box of feet-and-up cells, level and open to the sky. */
+  ring: { min: Vec3i; max: Vec3i };
+  /** The trail's feet cells in walking order: `trail[0]` on the Trade Road, the last one outside the gate. */
+  trail: Vec3i[];
+}
+
 export interface TownLandmarks {
+  /** The Mountain Dojo east of the ridge. Only the realm has one: the standalone region is too small for it. */
+  mountainDojo?: MountainDojoLandmark;
   /** Player spawn (feet position) + facing yaw. */
   spawn: Vector3;
   spawnYaw: number;

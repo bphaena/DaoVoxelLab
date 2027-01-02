@@ -6,6 +6,7 @@
  *    segment on a hillside owns its cobbles and its embankment and not the hill beside it.
  *  - `stampSite` puts a catalog blueprint on a layout rect and registers it under the layout's name.
  *  - `levelPad` cuts and fills a flat pad into rolling ground with single-step skirts.
+ *  - `cutTrail` treads a three-wide trail between two points, one voxel a step.
  */
 import type { BuildingSite, RectXZ } from '../sim/layoutTypes';
 import type { IPrefabRegistry, PrefabInfo, PrefabKind, Vec3i } from '../types';
@@ -14,6 +15,8 @@ import { getAnyPrefab } from './prefabs';
 import type { PaletteSource } from './prefabs/palette';
 import { OUTWARD, localToWorld, registerStamp, stampBlueprint, worldSocket, type PrefabStamp } from './prefabs/place';
 import { rotateSide, rotatedDims, type Rotation, type SocketSide } from './prefabs/schema';
+import { isRedGround } from './RealmTerrain';
+import { hash } from './TownGenerator';
 import type { VoxelWorld } from './VoxelWorld';
 
 /** Blocks a builder may clear away without asking: they are never "the ground". */
@@ -241,6 +244,41 @@ export function levelPad(world: VoxelWorld, cx: number, cz: number, radius: numb
       } else changed = easeColumn(world, x, z, y, Math.ceil(d - radius));
       if (changed) onColumn?.(x, z);
     }
+}
+
+/**
+ * A three-wide trodden trail from `from` (on a pad, ground at `padY`) to the feet cell `to` (a road
+ * cell, or the next bend). Columns `taken` answers for and columns a prefab owns are left as they
+ * are; `mark` is told every column of the trail and its verges. Returns the trail's feet cells,
+ * `from` first. Shared by the wilderness sites and the Mountain Dojo.
+ */
+export function cutTrail(world: VoxelWorld, prefabs: IPrefabRegistry, from: { x: number; z: number }, padY: number, to: Vec3i, taken: (x: number, z: number) => boolean, mark: (x: number, z: number) => void): Vec3i[] {
+  const dx = to.x - from.x, dz = to.z - from.z;
+  const n = Math.max(Math.abs(dx), Math.abs(dz));
+  if (n === 0) return [];
+  const alongZ = Math.abs(dz) >= Math.abs(dx);
+  const line: { x: number; z: number }[] = [];
+  for (let i = 0; i <= n; i++) line.push({ x: Math.round(from.x + (dx * i) / n), z: Math.round(from.z + (dz * i) / n) });
+  // The gentlest profile under the natural ground that still meets both ends: one voxel a step.
+  const a = padY, b = to.y - 1;
+  const p = line.map((c, i) => (i === 0 ? a : i === n ? b : groundTop(world, c.x, c.z)));
+  for (let i = 1; i <= n; i++) p[i] = Math.min(p[i], p[i - 1] + 1);
+  for (let i = n - 1; i >= 0; i--) p[i] = Math.min(p[i], p[i + 1] + 1);
+  for (let i = 0; i <= n; i++) p[i] = Math.max(p[i], a - i, b - (n - i));
+  const out: Vec3i[] = [];
+  for (let i = 0; i <= n; i++) {
+    const c = line[i];
+    for (let t = -1; t <= 1; t++) {
+      const x = alongZ ? c.x + t : c.x, z = alongZ ? c.z : c.z + t;
+      for (let m = -2; m <= 2; m++) mark(alongZ ? c.x + m : c.x, alongZ ? c.z : c.z + m);
+      if (taken(x, z) || prefabs.prefabAt(x, groundTop(world, x, z), z)) continue;
+      const h = hash(x, z, 95);
+      const top = isRedGround(x, z) ? (h < 0.6 ? B.RedSand : B.RedRockDark) : t === 0 || h < 0.7 ? B.Dirt : B.Grass;
+      gradeColumn(world, x, z, p[i], top);
+    }
+    out.push({ x: c.x, y: p[i] + 1, z: c.z });
+  }
+  return out;
 }
 
 export const rectOf = (x0: number, z0: number, x1: number, z1: number): RectXZ => ({ x0, z0, x1, z1 });

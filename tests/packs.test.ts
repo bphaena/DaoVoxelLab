@@ -14,6 +14,8 @@ import { PropField } from '../src/voxel/props/field';
 import { PrefabRegistry } from '../src/voxel/PrefabRegistry';
 import { registerStamp } from '../src/voxel/prefabs/place';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
+import { generateWorld, type WorldManifest } from '../src/voxel/WorldGenerator';
+import { defaultWorldSpec } from '../src/sim/world';
 
 const SOURCES = import.meta.glob('../src/**/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
@@ -104,6 +106,24 @@ describe('schoolDojoPack: the null fallback', () => {
     expect(schoolDojoPack()).toBe(stub);
     expect(dojoPropIds(schoolDojoPack())).toEqual([]);
   });
+
+  it('a null stub makes MountainDojo fall back: catalog buildings on the seat, the same landmark keys', () => {
+    const build = (): WorldManifest => {
+      const spec = defaultWorldSpec(), world = new VoxelWorld(spec.size.x, spec.size.y, spec.size.z);
+      return generateWorld(world, new PrefabRegistry(world), spec);
+    };
+    const real = build().mountainDojo!;
+    stubSchoolDojoPack(null);
+    const fallback = build().mountainDojo!;
+    expect(real.fromPack).toBe(true);
+    expect(real.prefabs).toEqual(['Cloud-Crane Mountain Dojo']);
+    expect(fallback.fromPack).toBe(false);
+    expect(fallback.prefabs).toEqual(['Cloud-Crane Mountain Dojo', 'Cloud-Crane Mountain Dojo Arena', 'Cloud-Crane Mountain Dojo Gate']);
+    expect(Object.keys(fallback.landmark).sort()).toEqual(Object.keys(real.landmark).sort());
+    expect(Object.keys(fallback.landmark.anchors).sort()).toEqual(Object.keys(real.landmark.anchors).sort());
+    expect(fallback.doors).toEqual([]);
+    expect(fallback.props.map((p) => p.tag).sort()).toEqual(['dojo_dummy_0', 'dojo_dummy_1', 'dojo_dummy_2', 'technique_stele', 'technique_workbench']);
+  }, 20_000);
 
   it('the seam is the only importer of the pack (the prop catalog takes DOJO_PROPS alone)', () => {
     const importers: string[] = [];
