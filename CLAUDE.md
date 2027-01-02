@@ -1,7 +1,7 @@
 # DaoVoxelLab
 
 Destructible voxel Xianxia sandbox: TypeScript, Vite, three.js, Vitest. Roadmap and standing
-rules: `docs/ROADMAP.md`. Current step plan: `docs/PHASE2_STEP1_PLAN.md`.
+rules: `docs/ROADMAP.md`. Current step plan: `docs/M2_DOJO_TECHNIQUES_PLAN.md`.
 
 ## Commands
 - `npx vitest run` — every suite must be green before a commit.

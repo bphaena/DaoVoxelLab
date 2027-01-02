@@ -60,7 +60,7 @@ Engineering plan and as-built notes: [`PHASE2_STEP1_PLAN.md`](./PHASE2_STEP1_PLA
 - Notice Board contracts, building labels, the alarm bell with compass and edge arrow, and the
   Stone Guardian's leap out of a crater.
 
-### World Polish & Spatial Standard (between Step 1 and Step 2)
+### World Polish & Spatial Standard (between Step 1 and Milestone M1)
 - Emerald Hollow's original interiors rebuilt to the spacious standard: doorways ≥ 3 × 4, ceilings ≥ 5 clear
   (6 in halls), open floor around furniture. The standard is in `src/voxel/CLAUDE.md` and binds every later building.
 - Smooth indoor camera; the notice board, wardrobe and weapon rack trimmed to the cultivator's scale.
@@ -68,7 +68,10 @@ Engineering plan and as-built notes: [`PHASE2_STEP1_PLAN.md`](./PHASE2_STEP1_PLA
 - A **Why?** follow-up that gives the recorded cause of a vow, feud, punishment, repair, stance, tariff or robbery.
 - `[E] Hail` from the ground beside any part of a caravan: route and cargo, the road, the word they carry.
 
-### Milestone M1 — Combat Core, Gear, Voxel Durability, Market & Save/Load (between Step 1 and Step 2)
+Phase 2 continues after Step 1 as four numbered milestones, **M1–M4**. Ideas deliberately put off,
+grouped by the milestone expected to own them, are recorded in [`BACKLOG.md`](./BACKLOG.md).
+
+### Milestone M1 — Combat Core, Gear, Voxel Durability, Market & Save/Load
 Plan and as-built notes: `docs/M1_COMBAT_CORE_PLAN.md`. Screenshots: `docs/screenshots/m1/`.
 - **Combat.** Six weapon classes and fists on one combo driver, each with a Heavy (hold `LMB`) and a Dash art;
   four materials; the Kick; lock-on (`MMB` / `` ` ``); one defensive gauge, **Strain**, for the player and every
@@ -85,9 +88,29 @@ Plan and as-built notes: `docs/M1_COMBAT_CORE_PLAN.md`. Screenshots: `docs/scree
 - **Save and load.** One JSON file holds the realm, the player and the world's difference from generation;
   `Export save` / `Import save…` in the Inventory. A file from another world is refused whole.
 
-### Step 2 — `Founding & Growth`
+### Milestone M2 — Mountain Forest Dojo, Schools, Technique Workbench, Combat Polish & Block Textures
+Plan: `docs/M2_DOJO_TECHNIQUES_PLAN.md`. Built in three gates, each ending in an audit and a stop for the
+owner's review and playtest; a gate reaches `main` only when the owner says so.
+- **Gate A — feel and M1 QA fixes.** A pure keyframe pose layer with full-body move sets for fists and the six
+  weapon classes; a waist and elbows on the avatar; the weapon in the hand (both hands for a pair, the off hand
+  on the shaft of a two-handed weapon); socket-sampled tip trails; data-driven Heavy and Dash-art payoff;
+  **Air juggle**. A damped lock-on camera with a wide free look; a truthful "Where is X?"; more kickable props,
+  and keepers who tidy their own venue.
+- **Gate B — block textures.** 16×16 tiles in one array texture on the chunk material: no new attribute, draw
+  call or triangle, and the far field unchanged.
+- **Gate C — the dojo, schools and techniques.** The Cloud-Crane Mountain Dojo above Emerald Hollow with its
+  trail, wood and trail packs; the Cloud-Crane Martial School (rank, Cloud-Crane standing, manuals); the
+  Technique Rune Workbench (runes compiled into techniques by one executor; today's three skills become forms);
+  readable counters, the Counter Clash and feints.
+
+### Milestone M3 — Two Flagship Dungeons
+- Two dungeons with boss fights and boss-learned scrolls, on a taller world (`sizeY` 64 → 128).
+
+### Milestone M4 — Founding, Growth, Housing & Living Economy
+(absorbs the former "Step 2 — `Founding & Growth`"; Phase 2 then resumes at Step 3)
 - Founding a new settlement from 1 Town Hall where everyone lives and works until Builders construct homes and workshops.
 - Villages organically growing into towns and cities.
+- Housing, and the parked art and feature packs that need their own fields and renderers.
 
 ### Step 3 — `Kingdom-Scale Social`
 - Multi-city kingdoms, vassals, distant rivalries.
