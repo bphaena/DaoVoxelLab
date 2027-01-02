@@ -13,6 +13,7 @@
 import type { CombatLoadout, CombatTarget, GameContext, ICombat, ProjectileSpec, StrikeOptions } from '../types';
 import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
+import { TipTrail } from './TipTrail';
 import { Hammer } from './Hammer';
 import { setLabelSight } from './gfx';
 import { HeldItems } from './HeldItems';
@@ -49,6 +50,7 @@ export function createCombat(ctx: GameContext): ICombat {
     hand: null,
     launcher: null,
   };
+  const trail = new TipTrail(ctx.scene);
   const hotbar = new Hotbar(ctx);
   const slash = new Melee(kit);
   const lock = new LockOn(kit);
@@ -209,6 +211,7 @@ export function createCombat(ctx: GameContext): ICombat {
     ctx.voxel.resetTown(area);
     projectiles.clear();
     kit.arcs.clear();
+    trail.clear();
     slash.reset();
     lock.reset();
     rocket.reset();
@@ -282,6 +285,7 @@ export function createCombat(ctx: GameContext): ICombat {
     projectiles.update(dt);
     kit.arcs.update(dt, ctx.player.state.position);
     kit.held.update(dt);
+    trail.update(dt, kit.held);
 
     const cd = game.slotCooldown;
     cd[SLOT_SWORD] = slash.cooldownFraction();

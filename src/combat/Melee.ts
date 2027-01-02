@@ -19,7 +19,7 @@ import { flatForward, lookDirection } from '../types';
 import type { CombatTarget } from '../types';
 import { LOCK, steerYaw, yawTo } from './lockMath';
 import type { CombatKit } from './kit';
-import { aimQuaternion, makeArcMaterial } from './ArcFx';
+import { aimQuaternion, coneArc, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
 import { CRATER, inCone } from './combatMath';
 import { QI_CYAN, WHITE_HOT } from './gfx';
@@ -36,6 +36,10 @@ const WAVE_LIFE = 0.42;
 const BUFFER = 0.18;
 /** Pale steel for a bare-handed blow (Qi cyan belongs to blades). */
 const FIST_COLOR = 0xf2ead8;
+/** The crescent's inner edge by the weight of the blow: a dagger's is a sliver, a zhanmadao's a slab. */
+const ARC_BAND: Record<Weight, readonly [number, number]> = { light: [0.7, 1], medium: [0.54, 1], heavy: [0.42, 1], finisher: [0.34, 1] };
+/** A blade draws its own ribbon (`TipTrail`): its crescent is the quieter of the two. */
+const BLADE_ARC_OPACITY = 0.55;
 const cosHalf = (degrees: number): number => Math.cos((Math.min(360, degrees) / 2) * (Math.PI / 180));
 
 /** What one strike does, whatever threw it. */
@@ -287,6 +291,9 @@ export class Melee {
         color,
         duration: big ? ARC_TIME * 1.25 : Math.min(ARC_TIME, st.cadence * 0.8),
         sweep: side,
+        arc: coneArc(st.cone),
+        band: ARC_BAND[st.weight],
+        opacity: fists ? 1 : BLADE_ARC_OPACITY,
       },
       state.position,
     );
@@ -565,6 +572,8 @@ export class Melee {
         origin: this.chest, dir: this.dir,
         roll: thrust ? Math.PI / 2 : art.lift > 5 ? Math.PI / 2 - 0.15 : side * 0.3,
         radius: art.reach * (thrust ? 0.7 : 0.9), color, duration: ARC_TIME * 1.35, sweep: side,
+        arc: coneArc(art.cone), band: ARC_BAND[art.weight],
+        opacity: st.cls === 'unarmed' || art.swing === 'kick' ? 1 : BLADE_ARC_OPACITY,
       }, state.position);
       this.v.copy(this.chest).addScaledVector(this.dir, art.reach * 0.5);
       projectiles.emitBurst(this.v, color, 18, 11, 0.32, 0.14, 0.1, this.dir, 0.6);

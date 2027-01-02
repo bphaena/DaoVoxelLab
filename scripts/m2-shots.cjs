@@ -122,6 +122,18 @@ const M2 = () => {
     H.run(0.5); window.S.A.face();
     return H.form(0, [['dash', t]]);
   };
+  /** Ribbons of the long weapons, one sheet: two zhanmadao frames, two spear, two staff. */
+  H.trailTour = (i) => {
+    const rig = ctx.player.rig;
+    const swap = (key) => {
+      for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
+      ctx.combat.setLoadout({ primary: key, hand: 'primary' });
+      H.run(0.5); window.S.A.face();
+    };
+    if (i === 2) swap('spear:wood_bronze');
+    if (i === 4) swap('staff:wood_bronze');
+    return H.form(0, [[['light', .5], ['heavy', .34], ['light', .36], ['heavy', .34], ['light', .4], ['heavy', .34]][i]]);
+  };
   /** Stand on the ground at (x, z), looking at `look`. */
   H.station = (x, z, look) => {
     const f = H.feet(x, z) || H.V(x, 12, z);
@@ -245,6 +257,18 @@ const GATES = {
     'a22-heavy-staff-ground-pound': {
       setup: `H.formSetup('staff:wood_bronze', { side: 2.6, front: 1.4 })`,
       strip: { label: 'bo staff Heavy: Ground Pound', each: `H.form(i, [['heavy', .16], ['', .22], ['', .28], ['', .37], ['', .7], ['', .97]])` },
+    },
+    'a24-trail-jian': {
+      setup: `H.formSetup('jian:wood_bronze', { fx: true })`,
+      strip: { label: 'jian ribbon: it is where the blade was', each: `H.form(i, [['light', .3], ['', .5], ['light', .3], ['', .5], ['light', .3], ['', .5]])` },
+    },
+    'a25-trail-twin-daggers': {
+      setup: `H.formSetup('twin_daggers:wood_bronze', { fx: true, side: 1.7, front: 1.3 })`,
+      strip: { label: 'twin daggers: a ribbon on each hand', each: `H.form(i, [['light', .5], ['light', .5], ['light', .5], ['light', .5], ['light', .4], ['heavy', .46]])` },
+    },
+    'a26-trail-heavies': {
+      setup: `H.formSetup('greatsword:wood_bronze', { fx: true, side: 2.6, front: 1.8, up: 1.7 })`,
+      strip: { label: 'ribbons: zhanmadao arc, Overhead Cleave, then the spear and the staff', each: `H.trailTour(i)` },
     },
     'a23-dash-arts': {
       setup: `H.formSetup('', { side: 2.4, front: 1.4 })`,
