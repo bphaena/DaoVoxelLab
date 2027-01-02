@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { PlayerState } from '../../src/player/PlayerState';
 import { DEFAULT_TUNING } from '../../src/tuning';
-import type { CombatTarget, DamageInfo } from '../../src/types';
+import type { CombatTarget, DamageInfo, GameContext } from '../../src/types';
+import { Counters } from '../../src/combat/Counters';
 import type { CombatKit } from '../../src/combat/kit';
 
 export interface Dealt {
@@ -137,6 +138,7 @@ export function fakeCombat(opts: { floor?: number; swordMult?: number; walls?: (
     ctx, projectiles, masters: null,
     arcs: { crescent: new THREE.BufferGeometry(), spawn: noop },
     held: { play: (move: unknown, seconds: number) => void f.plays.push({ move, seconds: r4(seconds) }) },
+    counters: new Counters(ctx as unknown as GameContext, () => targets),
     swordMult: opts.swordMult ?? 1, hand: null, launcher: null,
   } as unknown as CombatKit;
   return f;

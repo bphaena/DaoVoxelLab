@@ -20,6 +20,7 @@
  *                             0.9 s recovery. After two thrusts, or at once against a held shield
  *   raid     the same weapons, turned on the monsters at the granary (no strafe, block or heavy)
  */
+import type { MartialIntent } from '../sim/techniques/intents';
 import { BlockTimer, CRAFT, StrafeSide, strafeRadial, wantsHeavy } from './fightCraft';
 
 export const GUARD = {
@@ -46,6 +47,15 @@ export const GUARD = {
   /** The Strain a guard's block can take before a Guard Break. */
   maxStrain: 100,
 } as const;
+
+/**
+ * What each of a guard's arts IS, as a master reads it (plan §7.6): the thrust is a lunge, the
+ * bolt a Qi projectile, the overhead a smash. The tell shows it, and a technique that answers it
+ * can cancel it.
+ */
+export const GUARD_ARTS: Readonly<Record<'thrust' | 'bolt' | 'heavy', MartialIntent>> = {
+  thrust: 'rushing_lunge', bolt: 'qi_projectile', heavy: 'heavy_smash',
+};
 
 export type GuardMode = 'calm' | 'warned' | 'hostile' | 'raid';
 

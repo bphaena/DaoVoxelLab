@@ -6,10 +6,12 @@
  * targets (the outer disciples drill at them). The centre one, `dojo_dummy_1`, is the player's:
  * it carries a plate that reads the last technique's total damage and Strain, and on `E` it
  * starts showing an art on a three-second loop (nothing, or each of the four intents in turn).
- * Its art deals no damage: it is there to be answered.
+ * Its art deals no damage: it is there to be answered, and it is a real art (`openArt` /
+ * `cancelArt`), so the right technique shows a real Counter Clash.
  */
 import * as THREE from 'three';
-import { telegraph } from '../../combat/gfx';
+import { ArtWindow, type OpenArt } from '../../combat/counterMath';
+import { clearTelegraph, telegraph } from '../../combat/gfx';
 import type { CombatTarget, DamageInfo, GameContext, MountainDojoLandmark } from '../../types';
 import type { MartialIntent } from '../../sim/techniques';
 import type { FieldProp } from '../../voxel/props/field';
@@ -75,7 +77,7 @@ class Plate {
 
 export class SparDummy implements CombatTarget {
   readonly position = new THREE.Vector3();
-  readonly hitRadius = 0.6;
+  hitRadius = 0.6;
   readonly label: string;
   readonly maxHp = 100;
   readonly hp = 100;
@@ -86,18 +88,48 @@ export class SparDummy implements CombatTarget {
   private readonly top: number;
   private readonly at = new THREE.Vector3();
   private registered = false;
+  private readonly glyph = new THREE.Vector3();
+  /** The art the centre dummy is showing, open to a Counter Clash like any fighter's. */
+  private readonly art = new ArtWindow();
+  /** Counter Clashes landed on it (for the audit). */
+  clashes = 0;
+  readonly openArt?: () => OpenArt | null;
+  readonly cancelArt?: (staggerSec: number) => void;
 
   constructor(private readonly ctx: GameContext, readonly prop: FieldProp, readonly index: number, private readonly spot: { x: number; y: number; z: number }) {
     const def = getProp(prop.propId), b = propBounds(def, prop);
-    // The post's chest (prop cells), not the middle of a box that also holds its arms.
+    // The post's chest height (prop cells), over the middle of the cells the post stands in. Those
+    // cells stop a shot as a wall does, so the hit sphere reaches a little past them on every
+    // side: a bolt or a lance meets the dummy before it meets the cells.
     const chest = propToWorld(def, prop, 3.5, 5.5, 2.5);
-    this.position.set(chest.x, chest.y, chest.z);
+    const cx = Math.floor(chest.x), cz = Math.floor(chest.z);
+    let x0 = cx, x1 = cx + 1, z0 = cz, z1 = cz + 1;
+    for (const c of prop.cells) {
+      // The post's own column and the cells that touch it (the arms' posts stand apart).
+      if (Math.abs(c.x - cx) > 1 || Math.abs(c.z - cz) > 1) continue;
+      x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x + 1);
+      z0 = Math.min(z0, c.z); z1 = Math.max(z1, c.z + 1);
+    }
+    this.position.set((x0 + x1) / 2, chest.y, (z0 + z1) / 2);
+    this.hitRadius = Math.max(x1 - x0, z1 - z0) / 2 + 0.15;
+    // The glyph hangs in front of the post's chest, clear of the plate over its head.
+    this.glyph.set(this.position.x, chest.y + 0.1, z1 + 0.35);
     this.top = b.max.y;
     const centre = index === 1;
     this.label = centre ? 'Sparring Dummy' : 'Training Dummy';
     this.show = centre ? new ShowLoop() : null;
     this.plate = centre ? new Plate() : null;
     if (this.plate) this.plate.sprite.position.set(this.position.x, this.top + 0.35, this.position.z);
+    if (this.show) {
+      // Only the centre dummy telegraphs, so only it can be Counter-Clashed.
+      this.openArt = () => (this.alive ? this.art.read() : null);
+      this.cancelArt = () => {
+        this.art.abort();
+        this.show?.cancel();
+        this.clashes++;
+        clearTelegraph(this);
+      };
+    }
   }
 
   /** Standing: a shattered dummy is not there until it is hammered back. */
@@ -154,7 +186,9 @@ export class SparDummy implements CombatTarget {
     if (show && this.alive) {
       const ev = show.step(dt);
       if (ev === 'open') this.tell(show.intent!);
-    }
+      else if (ev === 'release') this.release(show.intent!);
+      this.art.track(show.showing ? show.intent : null, dt);
+    } else this.art.abort();
     if (this.plate) {
       const showing = show?.intent ?? null;
       this.plate.sprite.visible = this.alive;
@@ -168,12 +202,25 @@ export class SparDummy implements CombatTarget {
   /** The art's wind-up: the same cue a fighter gives (pale at the hand, or the crimson ring of a heavy). */
   private tell(intent: MartialIntent): void {
     const p = this.position;
-    if (intent === 'heavy_smash') telegraph(this.ctx, this.at.set(p.x, this.spot.y + 0.15, p.z + 0.4), 'heavy', { radius: 2.6, duration: SHOW_FOR });
-    else telegraph(this.ctx, this.at.set(p.x, p.y + 0.35, p.z + 0.55), 'normal');
+    if (intent === 'heavy_smash') telegraph(this.ctx, this.at.set(p.x, this.spot.y + 0.15, p.z + 0.4), 'heavy', { radius: 2.6, duration: SHOW_FOR, intent, by: this, glyphAt: this.glyph });
+    else telegraph(this.ctx, this.at.set(p.x, p.y + 0.35, p.z + 0.55), 'normal', { duration: SHOW_FOR, intent, by: this, glyphAt: this.glyph });
+  }
+
+  /**
+   * The art is let go. It never hurts; but a guard that is up when it would have landed is met
+   * by it, so a brace that answers the art can be practised here too (a plain shield blocks it
+   * as it would any blow, for no damage and no Strain).
+   */
+  private release(intent: MartialIntent): void {
+    const state = this.ctx.player.state, p = this.position;
+    if (!state.shieldActive || Math.hypot(state.position.x - p.x, state.position.z - p.z) > REACH + 1.5) return;
+    this.ctx.combat.strikePlayer(0, this.at.set(p.x, p.y, p.z), { intent, weight: 'light', strain: 0 });
   }
 
   reset(): void {
     this.tally.clear();
+    this.art.abort();
+    this.clashes = 0;
     if (this.show) {
       this.show.index = 0;
       this.show.t = 0;

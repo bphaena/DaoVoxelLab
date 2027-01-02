@@ -13,9 +13,10 @@
  *
  * What a bout is worth (XP, standing, a place in the school) is the owner's business: `onEnd`.
  */
+import { ArtWindow, type OpenArt, type OwnedArt } from '../../combat/counterMath';
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, FacedCell, GameContext } from '../../types';
-import { NamePlate, TELL_HEAVY, telegraph } from '../../combat/gfx';
+import { NamePlate, TELL_HEAVY, clearTelegraph, telegraph } from '../../combat/gfx';
 import { leadTarget } from '../../combat/combatMath';
 import { IMPACT, Stance, hitOf } from '../../combat/impact';
 import { DOOR } from '../../voxel/doors/field';
@@ -24,7 +25,7 @@ import { nearestStandable, type Cell, type PathService } from '../Pathfinder';
 import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
 import { showOutcome } from '../foeFx';
 import { GroundMarks } from '../GroundMarks';
-import { GUARD, GuardBrain, type GuardSense } from '../GuardBrain';
+import { GUARD, GUARD_ARTS, GuardBrain, type GuardSense } from '../GuardBrain';
 import { strafeCell } from '../guardPursuit';
 import { VillagerAvatar, type AvatarPose } from '../VillagerAvatar';
 import type { Outfit } from '../wardrobe';
@@ -73,6 +74,14 @@ export interface FighterSpec {
 
 export type BoutEnd = 'won' | 'lost' | 'forfeit';
 
+/** What each of a sparring partner's three arts is (plan §7.6), and what it stops (for a feint's choice, §7.7). */
+export const SPAR_ARTS: readonly OwnedArt<'thrust' | 'bolt' | 'heavy'>[] = [
+  { id: 'thrust', intent: GUARD_ARTS.thrust, answers: ['heavy_smash'] },
+  { id: 'bolt', intent: GUARD_ARTS.bolt, answers: ['sweeping_flurry'] },
+  { id: 'heavy', intent: GUARD_ARTS.heavy, answers: ['rushing_lunge'] },
+];
+
+
 const YAW: Record<FacedCell['facing'], number> = { N: 0, E: -Math.PI / 2, S: Math.PI, W: Math.PI / 2 };
 
 export class DojoFighter implements CombatTarget {
@@ -101,6 +110,21 @@ export class DojoFighter implements CombatTarget {
   onEnd: ((end: BoutEnd) => void) | null = null;
   /** Touches the player has taken this bout. */
   touches = 0;
+  /** Counter Clashes the player has landed on this fighter's arts this bout. */
+  clashes = 0;
+  /** The art being wound up, open to a Counter Clash until a moment after it is thrown. */
+  readonly art = new ArtWindow();
+  readonly openArt = (): OpenArt | null => (this.fighting ? this.art.read() : null);
+  /** The art is answered: it is dropped (nothing lands, nothing is thrown) and the fighter staggers. */
+  readonly cancelArt = (staggerSec: number): void => {
+    if (!this.fighting) return;
+    this.art.abort();
+    this.brain.stagger(staggerSec);
+    this.dropRing();
+    clearTelegraph(this);
+    this.avatar.emote('hurt', 1.2);
+    this.clashes++;
+  };
 
   readonly brain: GuardBrain;
   readonly body: NpcBody;
@@ -211,6 +235,8 @@ export class DojoFighter implements CombatTarget {
     this.fighting = false;
     this.strain = 0;
     this.touches = 0;
+    this.clashes = 0;
+    this.art.abort();
     this.muster = MUSTER;
     this.countdown = 1.4;
     this.hpBefore = ctx.player.state.hp;
@@ -233,6 +259,8 @@ export class DojoFighter implements CombatTarget {
     const ctx = this.ctx, began = this.fighting;
     this.sparring = false;
     this.fighting = false;
+    this.art.abort();
+    clearTelegraph(this);
     this.facing = false;
     this.stance.reset();
     this.marks.clear();
@@ -249,6 +277,12 @@ export class DojoFighter implements CombatTarget {
     if (began && lost > 0) ctx.player.heal(lost);
     if (end === 'won') this.avatar.emote('happy', 3);
     this.onEnd?.(end);
+  }
+
+  private dropRing(): void {
+    if (!this.heavyMark) return;
+    this.marks.cancel(this.heavyMark);
+    this.heavyMark = 0;
   }
 
   takeDamage(amount: number, info?: DamageInfo): void {
@@ -337,6 +371,10 @@ export class DojoFighter implements CombatTarget {
     this.strafeFail = false;
     this.stance.step(dt);
     const it = this.brain.step(s);
+    // The art is open from the first frame of its tell until a moment after it is thrown; a
+    // wind-up knocked out of the fighter is no art at all.
+    if (this.brain.state === 'stagger') this.art.abort();
+    else this.art.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], dt);
     this.stance.blocking = it.block;
     this.stance.committed = this.brain.committed;
 
@@ -364,16 +402,13 @@ export class DojoFighter implements CombatTarget {
     if (it.telegraph !== 'none' && !this.wasTelegraph) {
       const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
       if (it.telegraph === 'heavy') {
-        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph });
+        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: GUARD.heavyReach + 0.7, duration: CRAFT.heavyTelegraph, intent: GUARD_ARTS.heavy, by: this });
         this.heavyMark = this.marks.add({ x: p.x, y: p.y, z: p.z, radius: GUARD.heavyReach + 0.7, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
-      } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal');
+      } else telegraph(ctx, this.v1.set(p.x - fx * 0.7, p.y + (it.telegraph === 'bolt' ? 1.45 : 1.2), p.z - fz * 0.7), 'normal', { intent: GUARD_ARTS[it.telegraph], by: this });
     }
     // The crimson ring stays under the fighter for the whole wind-up.
     if (it.telegraph === 'heavy') this.marks.place(this.heavyMark, p.x, p.y, p.z);
-    else if (this.heavyMark && !it.heavy) {
-      this.marks.cancel(this.heavyMark);
-      this.heavyMark = 0;
-    }
+    else if (!it.heavy) this.dropRing();
     this.wasTelegraph = it.telegraph !== 'none';
     this.avatar.setCombat(it.block ? 'block' : it.telegraph === 'none' ? 'ready' : it.telegraph, it.telegraphFrac);
 
@@ -381,7 +416,7 @@ export class DojoFighter implements CombatTarget {
       this.avatar.strike();
       ctx.audio.play('slash', 0.5, 0.9);
       if (s.dist <= GUARD.thrustReach + 0.7 && Math.abs(s.dy) <= 2) {
-        const r = ctx.combat.strikePlayer(R.thrust, this.v1.set(p.x, p.y + 1.2, p.z), { knock: 6 });
+        const r = ctx.combat.strikePlayer(R.thrust, this.v1.set(p.x, p.y + 1.2, p.z), { knock: 6, intent: GUARD_ARTS.thrust });
         if (r === 'parry') {
           this.stance.parried();
           this.brain.stagger(IMPACT.parryStagger);
@@ -400,7 +435,7 @@ export class DojoFighter implements CombatTarget {
       ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
       ctx.voxel.fx.shockwave(at, TELL_HEAVY, 1.6, 0.18);
       if (s.dist <= GUARD.heavyReach + 0.7 && Math.abs(s.dy) <= 2
-        && ctx.combat.strikePlayer(R.heavy, this.v2.set(p.x, p.y + 1.2, p.z), { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy' }) === 'hit') this.touch();
+        && ctx.combat.strikePlayer(R.heavy, this.v2.set(p.x, p.y + 1.2, p.z), { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy', intent: GUARD_ARTS.heavy }) === 'hit') this.touch();
     }
     if (it.bolt) {
       this.avatar.strike();

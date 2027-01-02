@@ -199,6 +199,8 @@ export class Shield {
 
   /** Called by the projectile system when an enemy shot touches the raised shield. */
   private onProjectile(p: Projectile | null, point: THREE.Vector3): ShieldVerdict {
+    // A technique's brace that answers a Qi Projectile unmakes the shot: a Counter Clash, no Strain.
+    if (p && this.kit.counters.defendShot(p.source)) return 'block';
     if (this.canParry()) {
       this.parry(point);
       return 'parry';

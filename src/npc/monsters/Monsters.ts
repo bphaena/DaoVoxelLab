@@ -4,11 +4,16 @@
  * The headless sim owns the census (`cave.chambers[].alive`), respawn timers, raids and loot rolls;
  * this file gives every counted monster a walking body, a pure brain (`brains.ts`), a voxel figure
  * and a place in the combat registry. Kills are reported back with `sim.monsterSlain`.
+ *
+ * Every tell carries the art's martial intent (`GOBLIN.art`, `SLINGER.art`, `GUARDIAN_ARTS`), and a
+ * `Mob` keeps the art it has open (`openArt`): a technique that answers it cancels it (`cancelArt`).
  */
 import * as THREE from 'three';
 import type { CombatTarget, DamageInfo, GameContext } from '../../types';
 import type { ChamberId, MonsterKind, PlaceId, SimEvent } from '../../sim';
-import { NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
+import type { MartialIntent } from '../../sim/techniques/intents';
+import { ArtWindow, type OpenArt } from '../../combat/counterMath';
+import { NamePlate, TELL_HEAVY, TELL_NORMAL, clearTelegraph, telegraph } from '../../combat/gfx';
 import { IMPACT, weightOf, type Outcome } from '../../combat/impact';
 import { bareHit } from '../fightCraft';
 import { GroundMarks } from '../GroundMarks';
@@ -20,7 +25,7 @@ import { GUARD } from '../GuardBrain';
 import type { Pickups } from '../Pickups';
 import type { CaveManifest } from '../../voxel/CaveGenerator';
 import {
-  GOBLIN, GUARDIAN, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
+  GOBLIN, GUARDIAN, GUARDIAN_ARTS, GoblinBrain, GuardianBrain, SLIME, SLINGER, SlimeBrain, SlingerBrain, createGuardianProgress, guardianEscape,
   guardianGoalY, guardianHide, guardianLanding, guardianLeapLift, guardianPounce, inSweep, stompHits, stompRadius, stompSpent,
   type GuardianEscapeInput, type GuardianIntent, type Sense,
 } from './brains';
@@ -49,6 +54,7 @@ interface Boulder {
   radius: number;
   damage: number;
   to: THREE.Vector3;
+  intent: MartialIntent;
 }
 
 /** One ring of a stomp ripple running along the floor. */
@@ -59,6 +65,7 @@ interface StompRing {
   age: number;
   damage: number;
   hit: boolean;
+  intent: MartialIntent;
 }
 
 const NAMES: Record<MonsterKind, string> = {
@@ -124,6 +131,10 @@ export class Mob implements CombatTarget {
   /** How the last blow was resolved (`resolveHit`): the reaction its weight earned. */
   outcome: Outcome | null = null;
   onDamaged: ((m: Mob, dealt: number, info?: DamageInfo) => void) | null = null;
+  /** The art it is winding up or has just thrown (its step tracks it every frame; a slime never has one). */
+  readonly art = new ArtWindow();
+  /** How the art is knocked out of it (`Monsters.knockOut`). */
+  onCancel: ((m: Mob, staggerSec: number) => void) | null = null;
 
   constructor(readonly id: number, readonly kind: MonsterKind, body: NpcBody, cell: Cell, phase: number) {
     this.body = body;
@@ -198,6 +209,14 @@ export class Mob implements CombatTarget {
     this.position.set(p.x, p.y + this.centerY, p.z);
   }
 
+  openArt(): OpenArt | null {
+    return this.alive ? this.art.read() : null;
+  }
+
+  cancelArt(staggerSec: number): void {
+    if (this.alive) this.onCancel?.(this, staggerSec);
+  }
+
   takeDamage(amount: number, info?: DamageInfo): void {
     if (!this.alive || !(amount > 0)) return;
     // No gauge and no block: the blow lands whole and the body answers its weight. A light blow
@@ -226,6 +245,8 @@ export class Mob implements CombatTarget {
     if (out.react !== 'none') {
       this.goblin?.stagger(out.reactTime);
       this.slinger?.stagger(out.reactTime);
+      // A goblin's wind-up went with it: the art is no longer open. (Nothing a blow does stops the Guardian's.)
+      if (this.goblin || this.slinger) this.art.abort();
     }
     this.onDamaged?.(this, dealt, info);
   }
@@ -352,6 +373,7 @@ export class Monsters implements RaidHost {
     body.agile = kind === 'goblin' || kind === 'slinger';
     const m = new Mob(this.nextId++, kind, body, cell, (this.nextId * 0.37) % 1);
     m.onDamaged = this.damaged;
+    m.onCancel = this.knockOut;
     this.ctx.scene.add(m.view.root);
     m.view.root.visible = false;
     this.ctx.combat.registerTarget(m);
@@ -361,6 +383,8 @@ export class Monsters implements RaidHost {
 
   private remove(m: Mob): void {
     m.alive = false;
+    m.art.abort();
+    m.onCancel = null;
     this.ctx.combat.unregisterTarget(m);
     this.ctx.scene.remove(m.view.root);
     m.view.dispose();
@@ -406,6 +430,7 @@ export class Monsters implements RaidHost {
         m.plate?.set(1);
         m.charging = false;
       }
+      m.art.abort();
       m.body.setGoal(m.home, { arriveRadius: 1 });
     }
   }
@@ -457,6 +482,33 @@ export class Monsters implements RaidHost {
     p.z += (Math.random() - 0.5) * 0.7;
     ctx.hud.spawnDamageNumber(p, dealt, { crit: !!info?.crit || m.damageMult > 1, color: m.damageMult > 1 ? '#ffd76a' : undefined });
     if (m.hp <= 0) this.die(m);
+  };
+
+  /**
+   * A monster's art is answered (a Counter Clash): the wind-up is lost, so the cleaver never
+   * lands, the stone never leaves the sling, and the Guardian's slam, sweep, volley, charge,
+   * boulder, stomp or leap goes no further; its marks on the floor and its glyph go; and it
+   * staggers (the Guardian reels, hide open, as after a parried sweep). A stone, an orb or a
+   * boulder already in the air and a ring already running are no longer its to call back.
+   */
+  private readonly knockOut = (m: Mob, seconds: number): void => {
+    m.art.abort();
+    m.goblin?.stagger(seconds);
+    m.slinger?.stagger(seconds);
+    m.committed = m.wasTelegraph = false;
+    m.vs.telegraph = 0;
+    m.vs.telegraphKind = 'none';
+    if (m.guardian) {
+      m.guardian.interrupt(seconds);
+      if (m.charging) {
+        m.charging = false;
+        m.body.impulse(-m.body.velocity.x, 0, -m.body.velocity.z);
+      }
+      this.marks.cancel(m.sweepMark);
+      m.sweepMark = 0;
+      this.ring.visible = this.disc.visible = this.held.visible = false;
+    }
+    clearTelegraph(m);
   };
 
   private die(m: Mob): void {
@@ -528,6 +580,7 @@ export class Monsters implements RaidHost {
           m.awake = false;
           m.view.root.visible = false;
           m.body.setGoal(null);
+          m.art.abort();
         }
         continue;
       }
@@ -724,10 +777,10 @@ export class Monsters implements RaidHost {
   }
 
   /** A blow on whatever the mob is fighting. Returns true when it was GOLD-parried. */
-  private hit(m: Mob, foe: Foe, damage: number, knock: number, weight: 'light' | 'medium' | 'heavy' = 'medium'): boolean {
+  private hit(m: Mob, foe: Foe, damage: number, knock: number, weight: 'light' | 'medium' | 'heavy' = 'medium', intent?: MartialIntent): boolean {
     const from = m.position;
     if (foe.kind === 'player') {
-      const r = this.ctx.combat.strikePlayer(damage, from, { knock, weight });
+      const r = this.ctx.combat.strikePlayer(damage, from, { knock, weight, intent });
       return r === 'parry';
     }
     const t = foe.actor.body.position;
@@ -827,10 +880,12 @@ export class Monsters implements RaidHost {
     m.vs.telegraphKind = it.telegraph > 0 ? 'strike' : 'none';
     m.vs.stunned = m.goblin!.state === 'stagger';
     m.committed = m.goblin!.committed;
+    // The cleaver is open from the first frame of its tell; a guard it is raised at cannot answer it.
+    m.art.track(it.telegraph > 0 ? GOBLIN.art : null, dt, foe?.kind === 'player');
     // White-gold at the cleaver: it can be blocked and parried.
     if (it.telegraph > 0 && !m.wasTelegraph) {
       const bp = body.position;
-      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal');
+      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal', { intent: GOBLIN.art, by: m });
     }
     m.wasTelegraph = it.telegraph > 0;
     // A runner that has not reached the food yet is committed: it does not break for the cave.
@@ -861,8 +916,9 @@ export class Monsters implements RaidHost {
       this.ctx.audio.play('slash', 0.4, 0.7);
       // The cleaver only bites if the target is still in front of it.
       if (s.dist <= GOBLIN.reach + 0.5 && Math.abs(s.dy) < 2.2) {
-        if (this.hit(m, foe, GOBLIN.damage, 5)) {
+        if (this.hit(m, foe, GOBLIN.damage, 5, 'medium', GOBLIN.art)) {
           m.goblin!.stagger(IMPACT.parryStagger);
+          m.art.abort();
           const dx = body.position.x - t.x, dz = body.position.z - t.z, d = Math.hypot(dx, dz) || 1;
           body.impulse((dx / d) * 7, 3, (dz / d) * 7);
         }
@@ -878,9 +934,10 @@ export class Monsters implements RaidHost {
     m.vs.telegraphKind = it.telegraph > 0 ? 'strike' : 'none';
     m.vs.stunned = m.slinger!.state === 'stagger';
     m.committed = m.slinger!.committed;
+    m.art.track(it.telegraph > 0 ? SLINGER.art : null, dt, foe?.kind === 'player');
     if (it.telegraph > 0 && !m.wasTelegraph) {
       const bp = body.position;
-      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal');
+      telegraph(this.ctx, this.v1.set(bp.x - Math.sin(body.yaw) * 0.5, bp.y + 1.7, bp.z - Math.cos(body.yaw) * 0.5), 'normal', { intent: SLINGER.art, by: m });
     }
     m.wasTelegraph = it.telegraph > 0;
     if (!foe) {
@@ -924,11 +981,15 @@ export class Monsters implements RaidHost {
     if (!foe && brain.state !== 'dormant') {
       // Nobody left to fight: it settles back onto its dais and mends.
       brain.reset();
+      m.art.abort();
       m.hp = m.hpMax;
       m.plate?.set(1);
       m.charging = false;
     }
     const it = brain.step(s);
+    // Its art is open from the first frame of the tell, through a volley or a leap, and (the
+    // charge) to the end of the run.
+    m.art.track(it.telegraph !== 'none' ? GUARDIAN_ARTS[it.telegraph] : it.move === 'charge' ? GUARDIAN_ARTS.charge : null, dt, foe?.kind === 'player');
     const vs = m.vs;
     vs.telegraphKind = it.telegraph;
     vs.telegraph = it.telegraphFrac;
@@ -941,8 +1002,9 @@ export class Monsters implements RaidHost {
     if (it.telegraph !== 'none' && !m.wasTelegraph) {
       // One language for every wind-up: crimson for what no shield stops, white-gold for the rest.
       // (The slam and the leap paint their own crimson ring; the others get theirs in `guardianCraft`.)
-      if (it.heavy) telegraph(ctx, this.v1.set(p.x, p.y + 0.3, p.z), 'heavy', { radius: it.telegraph === 'slam' ? GUARDIAN.slamRadius : 3, duration: 0.4 });
-      else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 1.6, p.y + (it.telegraph === 'orbs' ? 4.6 : 2.6), p.z - Math.cos(body.yaw) * 1.6), 'normal');
+      const intent = GUARDIAN_ARTS[it.telegraph];
+      if (it.heavy) telegraph(ctx, this.v1.set(p.x, p.y + 0.3, p.z), 'heavy', { radius: it.telegraph === 'slam' ? GUARDIAN.slamRadius : 3, duration: 0.4, intent, by: m });
+      else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 1.6, p.y + (it.telegraph === 'orbs' ? 4.6 : 2.6), p.z - Math.cos(body.yaw) * 1.6), 'normal', { intent, by: m });
       if (it.telegraph === 'slam' && !this.slamHintShown) {
         this.slamHintShown = true;
         ctx.hud.toast('CRIMSON RING: no shield stops it. Get out of it!', '#ff6a6a');
@@ -993,7 +1055,7 @@ export class Monsters implements RaidHost {
       m.stall = body.walkSpeed < 3 ? m.stall + dt : 0;
       if (m.stall > 0.3) impact = true;
       if (s.dist < 2.4 && Math.abs(s.dy) < 3.5) {
-        const r = ctx.combat.strikePlayer(GUARDIAN.chargeDamage, m.position, { knock: 13 });
+        const r = ctx.combat.strikePlayer(GUARDIAN.chargeDamage, m.position, { knock: 13, intent: GUARDIAN_ARTS.charge });
         if (r !== 'miss') impact = true;
       }
       if (impact) {
@@ -1072,7 +1134,7 @@ export class Monsters implements RaidHost {
       ctx.player.addShake(0.25 + 0.65 * Math.max(0, 1 - s.dist / SHAKE_RANGE));
       // Out of the ring or well above the floor = safe. A shield does nothing.
       if (s.dist <= it.slam.radius && s.dy < 3.2 && s.dy > -3) {
-        ctx.combat.strikePlayer(it.slam.damage, m.position, { unblockable: true, knock: 11 });
+        ctx.combat.strikePlayer(it.slam.damage, m.position, { unblockable: true, knock: 11, intent: GUARDIAN_ARTS.slam });
       }
     }
     return ring;
@@ -1106,7 +1168,7 @@ export class Monsters implements RaidHost {
       const fxx = -Math.sin(body.yaw), fzz = -Math.cos(body.yaw);
       fx.burst({ position: this.v1.set(p.x + fxx * 3, p.y + 0.4, p.z + fzz * 3), color: 0x8a8690, count: 14, speed: 6, life: 0.5, size: 0.3, gravity: 0.4, glow: false });
       if (inSweep(p.x, p.z, body.yaw, t.x, t.z, it.sweep.reach, it.sweep.arcDeg) && Math.abs(s.dy) < 3.2) {
-        if (this.hit(m, foe, it.sweep.damage, it.sweep.knock, 'heavy')) {
+        if (this.hit(m, foe, it.sweep.damage, it.sweep.knock, 'heavy', GUARDIAN_ARTS.sweep)) {
           // Perfect Parry: the arm is thrown back and the Guardian reels.
           brain.onSweepParried();
           fx.flash(this.v1.set(p.x + fxx * 1.8, p.y + 2.4, p.z + fzz * 1.8), TELL_NORMAL, 3, 0.2);
@@ -1132,7 +1194,7 @@ export class Monsters implements RaidHost {
       const mesh = new THREE.Mesh(this.rockGeo, this.rockMat);
       mesh.position.copy(from);
       ctx.scene.add(mesh);
-      this.boulders.push({ mesh, vel, t: 0, flight: it.boulder.flight, gravity: it.boulder.gravity, radius: it.boulder.radius, damage: it.boulder.damage, to });
+      this.boulders.push({ mesh, vel, t: 0, flight: it.boulder.flight, gravity: it.boulder.gravity, radius: it.boulder.radius, damage: it.boulder.damage, to, intent: GUARDIAN_ARTS.boulder });
       // Where it comes down: a crimson circle that fills for exactly the time the boulder is in the air.
       this.marks.add({ x: to.x, y: to.y, z: to.z, radius: it.boulder.radius, seconds: it.boulder.flight, color: TELL_HEAVY, mode: 'fuse' });
       ctx.audio.play('rocketFire', 0.6, 0.5);
@@ -1142,7 +1204,7 @@ export class Monsters implements RaidHost {
       vs.sinceStrike = 0;
       vs.struck = 'stomp';
       const y = this.rimFloor(p.x, p.y, p.z, 4);
-      this.rings.push({ x: p.x, y, z: p.z, age: 0, damage: it.stomp.damage, hit: false });
+      this.rings.push({ x: p.x, y, z: p.z, age: 0, damage: it.stomp.damage, hit: false, intent: GUARDIAN_ARTS.stomp });
       this.marks.add({
         x: p.x, y, z: p.z, from: GUARDIAN.stompFrom, radius: GUARDIAN.stompReach, width: GUARDIAN.stompWidth,
         seconds: (GUARDIAN.stompReach - GUARDIAN.stompFrom) / GUARDIAN.stompSpeed, color: TELL_HEAVY, mode: 'ripple',
@@ -1178,7 +1240,7 @@ export class Monsters implements RaidHost {
       ctx.player.addShake(0.15 + 0.45 * Math.max(0, 1 - d / SHAKE_RANGE));
       // Out of the circle = safe. A shield does nothing.
       if (state.hp > 0 && d <= b.radius && Math.abs(pp.y - b.to.y) < 3) {
-        ctx.combat.strikePlayer(b.damage, at, { unblockable: true, knock: 8, weight: 'heavy' });
+        ctx.combat.strikePlayer(b.damage, at, { unblockable: true, knock: 8, weight: 'heavy', intent: b.intent });
       }
     }
   }
@@ -1199,7 +1261,7 @@ export class Monsters implements RaidHost {
       // The blow comes from the ring's centre, so it throws the player outward with the wave.
       this.v2.set(r.x, r.y + 0.5, r.z);
       if (stompRadius(r.age) < 0.5) this.v2.x += 0.01;
-      ctx.combat.strikePlayer(r.damage, this.v2, { unblockable: true, knock: 5, lift: 4, weight: 'heavy' });
+      ctx.combat.strikePlayer(r.damage, this.v2, { unblockable: true, knock: 5, lift: 4, weight: 'heavy', intent: r.intent });
     }
   }
 
@@ -1268,7 +1330,7 @@ export class Monsters implements RaidHost {
       ctx.player.addShake(0.7);
       // Same rule as the slam: out of the ring or well above the floor = safe; a shield does nothing.
       if (s.dist <= it.landing.radius && s.dy < 3.2 && s.dy > -3) {
-        ctx.combat.strikePlayer(it.landing.damage, m.position, { unblockable: true, knock: 11 });
+        ctx.combat.strikePlayer(it.landing.damage, m.position, { unblockable: true, knock: 11, intent: GUARDIAN_ARTS.slam });
       }
       return false;
     }

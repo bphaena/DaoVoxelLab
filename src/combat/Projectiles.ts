@@ -45,7 +45,8 @@ export interface ProjectileSpawn extends ProjectileSpec {
 }
 
 export interface ProjectileRider {
-  shape(target: CombatTarget, info: DamageInfo): void;
+  /** Shapes the blow, and returns what its damage is multiplied by (a Counter Clash; 0 = the blow is unmade). */
+  shape(target: CombatTarget, info: DamageInfo): number;
   after(target: CombatTarget, damage: number): void;
 }
 
@@ -111,6 +112,8 @@ export class ProjectileSystem {
   readonly pool: Projectile[] = [];
   /** Decides what happens when an enemy projectile touches the raised shield. */
   shieldHandler: ((p: Projectile, point: THREE.Vector3) => ShieldVerdict) | null = null;
+  /** Asked when an enemy shot reaches the player's body: true unmakes it (a Counter Clash by a Step). */
+  bodyHandler: ((p: Projectile) => boolean) | null = null;
   /** Multiplier on rocket damage (unused for now; sword tempering scales slash + skills). */
   damageMult = 1;
 
@@ -523,6 +526,8 @@ export class ProjectileSystem {
             break; // finish this frame's travel next frame (it now flies the other way)
           }
           this.fizzle(p, p.color);
+        } else if (what === 2 && this.bodyHandler?.(p)) {
+          this.fizzle(p, p.color);
         } else if (what === 2) {
           this.ctx.player.damage(p.damage, p.position);
           this.ctx.voxel.fx.flash(p.position, p.color, 1.6, 0.18);
@@ -534,9 +539,12 @@ export class ProjectileSystem {
           } else {
             const by = p.team === 'ally' ? 'guard' : p.team === 'enemy' ? 'monster' : 'player';
             const info: DamageInfo = { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: by };
-            if (!p.reflected) p.rider?.shape(master, info);
-            master.takeDamage(p.damage, info);
-            if (!p.reflected) p.rider?.after(master, p.damage);
+            const k = p.reflected ? 1 : p.rider?.shape(master, info) ?? 1;
+            if (k > 0) {
+              if (k > 1) info.crit = true;
+              master.takeDamage(p.damage * k, info);
+              if (!p.reflected) p.rider?.after(master, p.damage * k);
+            }
             if (p.pierce) {
               // A piercing crescent cuts through and keeps flying.
               p.pierced.push(master);
@@ -727,9 +735,11 @@ export class ProjectileSystem {
         push.y = (isRocket ? 6 : 3) * f;
         const dealt = Math.max(1, Math.round(damage * (0.3 + 0.7 * f)));
         const info: DamageInfo = { crit: reflected || f > 0.85, from: pt, impulse: push, source: team === 'ally' ? 'guard' : 'player' };
-        rider?.shape(m, info);
-        m.takeDamage(dealt, info);
-        rider?.after(m, dealt);
+        const mult = rider?.shape(m, info) ?? 1;
+        if (mult <= 0) continue;
+        if (mult > 1) info.crit = true;
+        m.takeDamage(dealt * mult, info);
+        rider?.after(m, dealt * mult);
         if (team === 'player') ctx.game.crosshair.hitMarker = 0.15;
       }
       if (isRocket && state.hp > 0) {

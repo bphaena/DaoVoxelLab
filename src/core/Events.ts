@@ -13,6 +13,13 @@ export interface GameEvents {
   townReset: {};
   playerDamaged: { amount: number; hp: number };
   playerRespawn: {};
+  /**
+   * A Counter Clash: the technique `key` answered an art of `intent`. `target` is whose art it
+   * was (null when nobody could be found for a braced blow); `punished` is the other way round:
+   * a fighter who read the technique clashed the player. `answers` and `own` are the technique's
+   * (what it stops, and what it is itself), for a fighter who remembers how it was answered.
+   */
+  counterClash: { target: unknown; intent: string; key: string; answers: readonly string[]; own: string | null; multiplier: number; steps: number; punished: boolean };
   /** Successful GOLD parry reflect. */
   parry: { position: Vector3 };
   slotChanged: { slot: number };

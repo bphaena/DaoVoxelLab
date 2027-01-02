@@ -45,6 +45,8 @@ export const IMPACT = {
   /** Strain drains this fast (per second) once this long has passed without a hit. */
   strainDecay: 18,
   strainDelay: 1.2,
+  /** A Counter Clash: a technique that answers an enemy art, landing while the art is open. */
+  counter: { hitStop: 0.14, shake: 0.3 },
   /** Two strikes going active this close together cancel each other. */
   clashWindow: 0.08,
   clashStrain: 10,

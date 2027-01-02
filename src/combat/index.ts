@@ -10,6 +10,9 @@
  * Everything also works when driven programmatically (selectSlot / primaryFire / setShield /
  * masters[i].forceAttack) — screenshots are staged that way, with no pointer lock.
  */
+import { Counters } from './Counters';
+import { IntentGlyphs } from './IntentGlyphs';
+import { setTelegraphGlyphs } from './gfx';
 import type { CombatLoadout, CombatTarget, GameContext, ICombat, ProjectileSpec, StrikeOptions } from '../types';
 import { Vector3 as THREE_Vector3, type Vector3 } from 'three';
 import { ArcFx } from './ArcFx';
@@ -46,10 +49,14 @@ export function createCombat(ctx: GameContext): ICombat {
     masters,
     arcs: new ArcFx(ctx.scene),
     held: new HeldItems(ctx),
+    counters: new Counters(ctx, () => projectiles.targets),
     swordMult: 1,
     hand: null,
     launcher: null,
   };
+  const glyphs = new IntentGlyphs(ctx.scene);
+  setTelegraphGlyphs(glyphs);
+  projectiles.bodyHandler = (p) => !ctx.player.state.shieldActive && kit.counters.defendShot(p.source);
   const trail = new TipTrail(ctx.scene);
   const hotbar = new Hotbar(ctx);
   const slash = new Melee(kit);
@@ -283,6 +290,8 @@ export function createCombat(ctx: GameContext): ICombat {
     rocket.update(dt);
     hammer.update(dt);
     skills.update(dt, !game.tunerOpen && ctx.player.state.stagger <= 0);
+    kit.counters.update(dt);
+    glyphs.update(dt);
     masters.update(dt);
     projectiles.update(dt);
     kit.arcs.update(dt, ctx.player.state.position);
@@ -313,6 +322,8 @@ export function createCombat(ctx: GameContext): ICombat {
     const push = (opts?.knock ?? 0) * ctx.tuning.knockScale;
     const lift = opts?.lift ?? push * 0.45;
     // The player's own strike went active as this one did: the blades meet and both are thrown back.
+    // A technique that answers this art is up (a brace, or a Step just taken): a Counter Clash.
+    if (opts?.intent && kit.counters.defend(opts.intent, from)) return 'block';
     if (!heavy && slash.clashes(from)) {
       const dx = state.position.x - from.x, dz = state.position.z - from.z;
       const l = Math.hypot(dx, dz) || 1;

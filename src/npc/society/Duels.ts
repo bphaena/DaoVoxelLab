@@ -9,15 +9,21 @@
  *                          overhead that no shield stops. You wear him down with your own blows
  *                          (they resolve through his `Stance`: Strain, Guard Break). Blows landed
  *                          in a duel are not assault. Walk away and you forfeit. The rules of the
- *                          verdict are in `duelMath`.
+ *                          verdict are in `duelMath`. His arts are the profile's (`DUELIST.art`,
+ *                          `heavyArt`): the tell shows which, and the bout lends his target an
+ *                          art port (`Guards.duelist`), so a technique that answers the open art
+ *                          cancels it like anyone else's.
  */
 import * as THREE from 'three';
-import { telegraph } from '../../combat/gfx';
+import { ArtWindow } from '../../combat/counterMath';
+import { clearTelegraph, telegraph } from '../../combat/gfx';
 import { IMPACT, Stance, hitOf } from '../../combat/impact';
 import { BLOCK_ARC_COS, CRAFT } from '../fightCraft';
 import { showOutcome, showParried } from '../foeFx';
 import { strafeCell } from '../guardPursuit';
-import { DUELIST, FOE_STRAFE, FoeBrain, type FoeSense } from '../realm/roadFoeMath';
+import type { ArtPort } from '../Guards';
+import { DUELIST, FOE_STRAFE, FoeBrain, foeArt, type FoeSense } from '../realm/roadFoeMath';
+import type { CombatTarget } from '../../types';
 import type { Actor } from '../VillageRuntime';
 import { BOUT, boutVerdict } from './duelMath';
 import type { Society } from './Society';
@@ -46,6 +52,11 @@ interface Bout {
   /** The swordsman's brain and guard for this bout. */
   brain: FoeBrain;
   stance: Stance;
+  /** The art he is winding up or has just thrown; `art` is how his target reads and cancels it. */
+  window: ArtWindow;
+  art: ArtPort;
+  /** His body in the combat registry (the tells ride on it); null if the watch has lost track of him. */
+  target: CombatTarget | null;
   wasTell: boolean;
   /** The crimson ring of his overhead while it winds up (a ground mark's id, 0 for none). */
   ring: number;
@@ -186,14 +197,17 @@ export class Duels {
     soc.runtime.setOverride(a, true);
     a.body.setGoal(null);
     const far = soc.distTo(vid) > 6;
-    this.bout = {
+    const window = new ArtWindow();
+    const bout: Bout = {
       vid, actor: a, hp: BOUT.hp, maxHp: BOUT.hp, t: 0, countdown: 2.5, repath: 0, approach: far ? 0 : -1,
       brain: new FoeBrain(DUELIST, 0, vid),
       stance: new Stance(DUELIST.maxStrain ?? 0, CRAFT.blockFrac, BLOCK_ARC_COS),
+      window, art: { read: () => window.read(), cancel: (sec) => this.knockOut(bout, sec) }, target: null,
       wasTell: false, strafeFail: false, ring: 0,
     };
-    // The bout's own health and Strain show on his plate while it lasts.
-    soc.deps.guards.duelist(vid, this.bout);
+    this.bout = bout;
+    // The bout's own health, Strain and arts show on his target while it lasts.
+    bout.target = soc.deps.guards.duelist(vid, bout);
     if (far) soc.toast(`${soc.nameOf(vid).toUpperCase()} IS COMING FOR YOU · a duel`, 'bad');
     else this.announce(vid, byPlayer);
   }
@@ -203,6 +217,21 @@ export class Duels {
     soc.say(vid, byPlayer ? 'So be it. Blades out.' : 'You and me. Now.', 'bad');
     soc.toast(`DUEL · ${soc.nameOf(vid).toUpperCase()}: wear them down. Block or parry the strikes, step away from the crimson overhead. Walk away and you forfeit`, 'bad');
     soc.ctx.audio.play('telegraph', 0.7, 0.9);
+  }
+
+  /**
+   * His art is answered (a Counter Clash): the wind-up is lost, so neither the strike nor the
+   * overhead lands; the crimson ring and the glyph go; and he staggers like one whose blade was
+   * parried, with no Strain loaded and no bout health taken.
+   */
+  private knockOut(b: Bout, seconds: number): void {
+    b.window.abort();
+    b.brain.stagger(seconds);
+    b.stance.staggered = Math.max(b.stance.staggered, seconds);
+    b.stance.blocking = b.stance.committed = false;
+    this.soc.deps.guards.dropRing(b.ring);
+    b.ring = 0;
+    if (b.target) clearTelegraph(b.target);
   }
 
   /** A blow of the player's landed on a villager. True = it was a duel blow (no crime). */
@@ -219,6 +248,8 @@ export class Duels {
     b.hp -= out.damage;
     if (out.react === 'guardBreak' || out.react === 'stagger') b.brain.stagger(out.reactTime);
     else if (out.react !== 'none') b.brain.reel(out.reactTime);
+    // The wind-up went with it: the art is no longer open.
+    if (b.brain.state === 'stagger') b.window.abort();
     const k = out.knock;
     if (k.x !== 0 || k.y !== 0 || k.z !== 0) body.impulse(k.x, Math.min(7, k.y), k.z);
     showOutcome(ctx, at, out, soc.nameOf(vid));
@@ -240,6 +271,7 @@ export class Duels {
     const b = this.bout, soc = this.soc;
     if (!b) return;
     this.bout = null;
+    b.window.abort();
     const p = b.actor.body.position;
     const seen = soc.witnesses(p.x, p.y, p.z, undefined, [b.vid]);
     soc.bridge.duelResult(playerWon, seen);
@@ -307,6 +339,8 @@ export class Duels {
     stance.blocking = it.block;
     stance.committed = brain.committed;
     stance.facing = body.yaw;
+    // The art is open from the first frame of its tell (a bout is always at the player).
+    b.window.track(foeArt(st, it), dt, true);
 
     b.repath -= dt;
     if (it.move === 'approach') {
@@ -332,10 +366,11 @@ export class Duels {
     const chest = this.v2.set(p.x, p.y + 1.2, p.z);
     if (it.telegraph > 0 && !b.wasTell) {
       // White-gold for the strike you may block or parry, crimson for the overhead.
+      const intent = foeArt(st, it) ?? st.art, by = b.target;
       if (it.heavyTell) {
-        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+        telegraph(ctx, this.v1.set(p.x, p.y + 0.15, p.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph, intent, by });
         b.ring = soc.deps.guards.heavyRing(p.x, p.y, p.z, st.reach + 0.9, CRAFT.heavyTelegraph);
-      } else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 0.7, p.y + 1.3, p.z - Math.cos(body.yaw) * 0.7), 'normal');
+      } else telegraph(ctx, this.v1.set(p.x - Math.sin(body.yaw) * 0.7, p.y + 1.3, p.z - Math.cos(body.yaw) * 0.7), 'normal', { intent, by });
     }
     // The crimson ring stays under him for the whole wind-up, and goes if the blow is knocked out of him.
     if (it.telegraph > 0 && it.heavyTell) soc.deps.guards.moveRing(b.ring, p.x, p.y, p.z);
@@ -350,10 +385,11 @@ export class Duels {
     if (it.strike) {
       avatar?.strike();
       ctx.audio.play('slash', 0.5, 0.95);
-      if (dist <= st.reach + 0.6 && inReach && ctx.combat.strikePlayer(st.damage, chest, { knock: st.knock, weight: 'medium' }) === 'parry') {
+      if (dist <= st.reach + 0.6 && inReach && ctx.combat.strikePlayer(st.damage, chest, { knock: st.knock, weight: 'medium', intent: st.art }) === 'parry') {
         // A Perfect Parry: he staggers, his Strain jumps, and it costs him bout health.
         const broke = stance.parried() === 'guardBreak';
         brain.stagger(Math.max(IMPACT.parryStagger, stance.staggered));
+        b.window.abort();
         b.hp -= BOUT.parryCost;
         const d = dist || 1;
         body.impulse(((p.x - t.x) / d) * 6, 3, ((p.z - t.z) / d) * 6);
@@ -366,7 +402,7 @@ export class Duels {
       ctx.audio.play('slash', 0.6, 0.6);
       const at = this.v1.set(p.x - Math.sin(body.yaw) * 1.3, p.y + 0.15, p.z - Math.cos(body.yaw) * 1.3);
       ctx.voxel.fx.burst({ position: at, color: 0xcdbf9a, count: 8, speed: 3.5, life: 0.45, size: 0.35, gravity: 0.3, glow: false });
-      if (dist <= st.reach + 0.9 && inReach) ctx.combat.strikePlayer(st.heavy ?? st.damage, chest, { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy' });
+      if (dist <= st.reach + 0.9 && inReach) ctx.combat.strikePlayer(st.heavy ?? st.damage, chest, { unblockable: true, knock: CRAFT.heavyKnock, weight: 'heavy', intent: st.heavyArt ?? st.art });
     }
   }
 

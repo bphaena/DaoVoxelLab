@@ -34,8 +34,6 @@ interface Member {
 
 export class Disciples {
   readonly members: Member[] = [];
-  /** Counter Clashes the player landed in the bout that is on. */
-  counters = 0;
   private hour = -1;
 
   constructor(private readonly deps: SchoolDeps, arena: Arena) {
@@ -149,7 +147,6 @@ export class Disciples {
   startSpar(m: Member, entry: boolean): void {
     if (this.deps.busy()) return;
     m.entry = entry;
-    this.counters = 0;
     m.fighter.startSpar(entry ? BOUTS.entry : BOUTS[m.def.kind]);
     this.deps.ctx.hud.toast(entry ? 'ENTRY BOUT · to the Yin-Yang ring. First to one touch' : 'SPAR · to the Yin-Yang ring. Fill the Strain gauge before the touches run out', '#ffd76a');
   }
@@ -171,7 +168,7 @@ export class Disciples {
       }
       return;
     }
-    const r = realm.wb.schoolSpar(school, { kind: m.def.kind, id: m.def.id }, won, this.counters);
+    const r = realm.wb.schoolSpar(school, { kind: m.def.kind, id: m.def.id }, won, m.fighter.clashes);
     const gain = r.ok && r.standing > 0 ? ` · +${r.standing} STANDING` : '';
     if (won) {
       ctx.hud.toast(`BOUT WON${gain} — "${say(gain ? 'court_spar_won' : 'court_spar_won_again', 'dojo_court')}"`, '#9be7a8');
@@ -310,7 +307,7 @@ export class TownBranch {
     const ctx = this.ctx, won = end === 'won';
     const xp = this.runtime.sim.playerSpar(won);
     this.runtime.pump();
-    const r = this.school ? this.realm.wb.schoolSpar(this.school, { kind: 'senior', id: TOWN_SENIOR.id }, won, 0) : null;
+    const r = this.school ? this.realm.wb.schoolSpar(this.school, { kind: 'senior', id: TOWN_SENIOR.id }, won, this.fighter.clashes) : null;
     const gains = [xp > 0 ? `+${xp} XP` : '', r && r.ok && r.standing > 0 ? `+${r.standing} STANDING` : ''].filter(Boolean).join(' · ');
     if (won) {
       ctx.hud.toast(`BOUT WON${gains ? ` · ${gains}` : ''} — "${say(gains ? 'town_spar_won' : 'town_spar_won_again', 'town_dojo')}"`, '#9be7a8');

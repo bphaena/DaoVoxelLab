@@ -140,8 +140,22 @@ export class Riders {
     for (const r of spec.riders) run(AFTER, this, r, spec, target, damage);
   }
 
-  /** One whole blow: shaped, dealt, followed. */
+  /**
+   * Counter Clash (§7.6), the one place it is asked: what this blow's damage is multiplied by on
+   * `target`. 1 for an ordinary hit; the counter chain when the technique answers the art the
+   * target has open (the art is cancelled and the target staggered); 0 when the target had read
+   * the technique and it is the caster who is clashed.
+   */
+  clash(spec: TechniqueSpec, target: CombatTarget): number {
+    return this.kit.counters.offensive(spec, target);
+  }
+
+  /** One whole blow: met, shaped, dealt, followed. */
   strike(spec: TechniqueSpec, target: CombatTarget, damage: number, info: DamageInfo): void {
+    const k = this.clash(spec, target);
+    if (k <= 0) return;
+    damage *= k;
+    if (k > 1) info.crit = true;
     target.takeDamage(damage, this.shape(spec, target, info));
     this.kit.ctx.voxel.fx.flash(target.position, WHITE_HOT, 1.5, 0.12);
     this.after(spec, target, damage);

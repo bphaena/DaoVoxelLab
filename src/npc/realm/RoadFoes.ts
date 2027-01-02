@@ -30,7 +30,8 @@
  * At most `ROAD_FOES.maxFoes` foes have bodies at once; per-frame work is over those bodies only.
  */
 import { Mesh, Vector3, type Object3D, type Sprite } from 'three';
-import { makeGlowSprite, NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
+import { ArtWindow, type OpenArt } from '../../combat/counterMath';
+import { clearTelegraph, makeGlowSprite, NamePlate, TELL_HEAVY, TELL_NORMAL, telegraph } from '../../combat/gfx';
 import { IMPACT, Stance } from '../../combat/impact';
 import { dayOf, type Good } from '../../sim';
 import { TRADE_GOODS, type Ambush, type Camp, type Caravan, type TradeGood, type WorldEvent } from '../../sim/world';
@@ -53,7 +54,7 @@ import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
 import type { PackField } from './TrailPacks';
 import {
-  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, JUGGLED, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, JUGGLED, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, foeArt, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeIntent, type RuneHazard, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
 } from './roadFoeMath';
@@ -75,10 +76,35 @@ function castOff(o: Object3D): void {
   if ((o as Mesh).isMesh) o.castShadow = false;
 }
 
+/**
+ * A road foe's figure: an `EntityActor` that can also say which art it has open and have it
+ * knocked out of it (plan §7.6). A cart, an ox and a driver are plain actors and never can.
+ */
+export class FoeActor extends EntityActor {
+  /** The art it is winding up or has just thrown (`RoadFoes.engage` tracks it every frame). */
+  readonly art = new ArtWindow();
+  /** How the art is knocked out of it (`RoadFoes.knockOut`). */
+  onCancel: ((staggerSec: number) => void) | null = null;
+
+  openArt(): OpenArt | null {
+    return this.alive ? this.art.read() : null;
+  }
+
+  cancelArt(staggerSec: number): void {
+    this.onCancel?.(staggerSec);
+  }
+
+  override dispose(): void {
+    this.art.abort();
+    this.onCancel = null;
+    super.dispose();
+  }
+}
+
 /** One foe with a body: a figure from the entity pack, a walking body, a brain. */
 export class RoadFoe {
   readonly stats: FoeStats;
-  readonly actor: EntityActor;
+  readonly actor: FoeActor;
   readonly body: NpcBody;
   readonly plate: NamePlate;
   readonly brain: FoeBrain;
@@ -142,7 +168,7 @@ export class RoadFoe {
   wander = 0;
   gait = 0;
 
-  constructor(readonly id: number, readonly kind: FoeKind, readonly camp: number, readonly site: Post | null, actor: EntityActor, body: NpcBody, cell: Cell) {
+  constructor(readonly id: number, readonly kind: FoeKind, readonly camp: number, readonly site: Post | null, actor: FoeActor, body: NpcBody, cell: Cell) {
     this.stats = FOES[kind];
     this.actor = actor;
     this.body = body;
@@ -463,24 +489,25 @@ export class RoadFoes {
   prewarm(): void {
     for (const kind of Object.keys(FOES) as FoeKind[]) {
       const st = FOES[kind];
-      this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
+      this.arm(kind, new FoeActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     }
   }
 
   /** A bandit carries a Wood & Bronze Ring-Guard Dao from the gear pack. A look: the blows are the brain's. */
-  private arm(kind: FoeKind, actor: EntityActor): EntityActor {
+  private arm(kind: FoeKind, actor: FoeActor): FoeActor {
     if (kind === 'bandit') wieldGear(actor.rig, getGear('dao'));
     return actor;
   }
 
   private spawn(kind: FoeKind, camp: number, site: Post | null, cell: Cell): RoadFoe {
     const st = FOES[kind], ctx = this.ctx;
-    const actor = this.arm(kind, new EntityActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
+    const actor = this.arm(kind, new FoeActor(st.entity, { material: this.material, faction: 'monster', centreY: st.centreY, hitRadius: st.hitRadius, hp: st.hp }));
     const body = new NpcBody(ctx.world, this.realm.paths, { speed: st.speed });
     body.agile = true;
     const foe = new RoadFoe(this.nextId++, kind, camp, site, actor, body, cell);
     actor.onHit = (_a, amount, info) => this.hit(foe, amount, info);
     actor.onDeath = () => this.fell(foe);
+    actor.onCancel = (sec) => this.knockOut(foe, sec);
     actor.spawn(ctx.scene, ctx.combat);
     this.place(foe, 0);
     this.foes.push(foe);
@@ -533,7 +560,36 @@ export class RoadFoes {
     } else if ((k.x !== 0 || k.y !== 0 || k.z !== 0) && foe.kind !== 'boar') foe.body.impulse(k.x, Math.min(8, k.y), k.z);
     if (out.react === 'guardBreak' || out.react === 'stagger') foe.brain.stagger(out.reactTime);
     else if (out.react !== 'none') foe.brain.reel(out.reactTime);
+    // The wind-up went with it: the art is no longer open (a boar mid-run does not reel, and its art stands).
+    if (out.react !== 'none' && foe.brain.state === 'stagger') foe.actor.art.abort();
     if (this.ctx.hud) showOutcome(this.ctx, foe.actor.position, out, foe.stats.label);
+  }
+
+  /**
+   * A foe's art is answered (a Counter Clash): the wind-up is lost, so no blow lands, no orb
+   * leaves the staff, no further rune is marked and a charge stops where it is; the circle under
+   * it and the glyph go; and it staggers like one whose blow was parried, with no Strain loaded.
+   * (An orb already in the air and a rune already burning are no longer its to call back.)
+   */
+  private knockOut(foe: RoadFoe, seconds: number): void {
+    const body = foe.body, stance = foe.stance;
+    foe.actor.art.abort();
+    foe.brain.stagger(seconds);
+    if (stance) {
+      stance.staggered = Math.max(stance.staggered, seconds);
+      stance.blocking = stance.committed = false;
+    }
+    if (foe.charging) {
+      foe.charging = false;
+      body.impulse(-body.velocity.x, 0, -body.velocity.z);
+    }
+    foe.actor.committed = false;
+    foe.telegraph = 0;
+    foe.heavyTell = foe.wasTelegraph = false;
+    this.marks.cancel(foe.castMark);
+    foe.castMark = 0;
+    if (foe.glow) foe.glow.visible = false;
+    clearTelegraph(foe.actor);
   }
 
   /** A foe is dead: the lot it carried goes back, and the realm counts one fewer at its camp. */
@@ -541,6 +597,7 @@ export class RoadFoes {
     if (foe.dead) return;
     foe.dead = true;
     foe.gone = true;
+    foe.actor.art.abort();
     const ctx = this.ctx, world = this.realm.world, f = foe.fight;
     const at = this.v3.copy(foe.actor.position);
     const color = foe.stats.brain === 'caster' ? CULT_ORB : foe.kind === 'boar' ? 0x8fe8c8 : 0xd8c8a0;
@@ -990,6 +1047,7 @@ export class RoadFoes {
 
     if (c.errand === 'flee') {
       foe.brain.reset();
+      foe.actor.art.abort();
       foe.telegraph = 0;
       foe.charging = false;
       foe.fleeing += dt;
@@ -1019,6 +1077,7 @@ export class RoadFoes {
     if (c.errand === 'grab') {
       // To the side of the bed nearest it, then a hand on a lot.
       foe.brain.reset();
+      foe.actor.art.abort();
       foe.telegraph = 0;
       const dx = bp.x - t.x, dz = bp.z - t.z, d = Math.hypot(dx, dz) || 1;
       if (d > GRAB.reach && (d > GRAB.reach + GRAB.stretch || foe.body.moving)) {
@@ -1120,6 +1179,7 @@ export class RoadFoes {
       } else {
         // At ease: stand the post, wander the pad now and then.
         foe.brain.reset();
+        foe.actor.art.abort();
         foe.telegraph = 0;
         foe.charging = false;
         foe.body.speedScale = 0.45;
@@ -1208,6 +1268,10 @@ export class RoadFoes {
     s.hpFrac = foe.actor.hp / foe.actor.maxHp;
     s.runesLive = onPlayer ? this.runes.length : RUNE.max;
     const it = foe.brain.step(s);
+    // Its art is open from the first frame of the tell (a charge: to the end of the run), and only
+    // the player can answer one thrown at the player.
+    const intent = foeArt(st, it);
+    foe.actor.art.track(intent, dt, onPlayer);
     foe.telegraph = it.telegraph;
     foe.heavyTell = it.heavyTell;
     foe.blockUp = it.block;
@@ -1221,19 +1285,20 @@ export class RoadFoes {
     if (it.telegraph > 0 && !foe.wasTelegraph) {
       // One language for every wind-up: white-gold for what can be parried, crimson for a heavy.
       const fx = Math.sin(body.yaw), fz = Math.cos(body.yaw);
+      const art = intent ?? st.art, by = foe.actor;
       if (st.brain === 'caster') {
         // A rune circle grows under the caster for the whole wind-up.
         const r = foe.kind === 'elder' ? 2.4 : 1.5;
         const color = it.heavyTell ? TELL_HEAVY : TELL_NORMAL;
         foe.castMark = this.marks.add({ x: bp.x, y: bp.y, z: bp.z, radius: r, seconds: st.telegraph, color, mode: 'grow', glyph: true });
-        telegraph(ctx, this.v1.set(bp.x - fx * 0.4, bp.y + st.plateY - 0.2, bp.z - fz * 0.4), it.heavyTell ? 'heavy' : 'normal', { radius: r, duration: st.telegraph });
+        telegraph(ctx, this.v1.set(bp.x - fx * 0.4, bp.y + st.plateY - 0.2, bp.z - fz * 0.4), it.heavyTell ? 'heavy' : 'normal', { radius: r, duration: st.telegraph, intent: art, by });
         if (foe.glow) foe.glow.material.color.setHex(it.heavyTell ? TELL_HEAVY : foe.kind === 'elder' ? ELDER_ORB : CULT_ORB);
       } else if (it.heavyTell) {
-        telegraph(ctx, this.v1.set(bp.x, bp.y + 0.15, bp.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph });
+        telegraph(ctx, this.v1.set(bp.x, bp.y + 0.15, bp.z), 'heavy', { radius: st.reach + 0.9, duration: CRAFT.heavyTelegraph, intent: art, by });
         this.marks.cancel(foe.castMark);
         foe.castMark = this.marks.add({ x: bp.x, y: bp.y, z: bp.z, radius: st.reach + 0.9, seconds: CRAFT.heavyTelegraph, color: TELL_HEAVY, mode: 'grow' });
       } else {
-        telegraph(ctx, this.v1.set(bp.x - fx * 0.7, bp.y + st.centreY + 0.25, bp.z - fz * 0.7), 'normal');
+        telegraph(ctx, this.v1.set(bp.x - fx * 0.7, bp.y + st.centreY + 0.25, bp.z - fz * 0.7), 'normal', { intent: art, by });
         if (foe.kind === 'boar') ctx.voxel.fx.burst({ position: this.v1.set(bp.x, bp.y + 0.2, bp.z), color: 0xb8b0a4, count: 10, speed: 3, life: 0.6, size: 0.4, gravity: 0.2, glow: false });
       }
     }
@@ -1321,8 +1386,10 @@ export class RoadFoes {
     const cell = this.ground(at.x, t.y, at.z);
     const r = placeRune(this.runes, at.x, cell ? cell.y : t.y, at.z, this.time);
     if (!r) return;
+    r.art = foe.stats.heavyArt ?? foe.stats.art;
     this.marks.add({ x: r.x, y: r.y, z: r.z, radius: r.r, seconds: r.fuse, color: TELL_HEAVY, mode: 'fuse', glyph: true });
-    telegraph(ctx, this.v1.set(r.x, r.y + 0.15, r.z), 'heavy', { radius: r.r, duration: r.fuse });
+    // The rune is its own tell on the ground, and belongs to no body once it is marked.
+    telegraph(ctx, this.v1.set(r.x, r.y + 0.15, r.z), 'heavy', { radius: r.r, duration: r.fuse, intent: r.art });
   }
 
   /** Runes whose fuse has burned go off: whoever still stands in the circle is thrown up. Nothing is carved. */
@@ -1339,7 +1406,7 @@ export class RoadFoes {
       const d = Math.hypot(p.x - r.x, p.z - r.z);
       if (d < 14) ctx.player.addShake(0.3 * (1 - d / 14));
       if (state.hp > 0 && inRune(r, p.x, p.y, p.z)) {
-        ctx.combat.strikePlayer(RUNE.damage, this.v2.set(r.x, r.y, r.z), { unblockable: true, knock: 2, lift: RUNE.lift, weight: 'heavy' });
+        ctx.combat.strikePlayer(RUNE.damage, this.v2.set(r.x, r.y, r.z), { unblockable: true, knock: 2, lift: RUNE.lift, weight: 'heavy', intent: r.art });
       }
     }
   }
@@ -1428,13 +1495,15 @@ export class RoadFoes {
   private land(foe: RoadFoe, target: FoeTarget, f: Fight | null, damage: number, knock: number, heavy = false): void {
     const ctx = this.ctx, from = foe.actor.position, body = foe.body;
     if (target === 'player') {
-      const r = ctx.combat.strikePlayer(damage, from, heavy ? { unblockable: true, knock, weight: 'heavy' } : { knock, weight: 'medium' });
+      const st = foe.stats, intent = heavy ? st.heavyArt ?? st.art : st.art;
+      const r = ctx.combat.strikePlayer(damage, from, heavy ? { unblockable: true, knock, weight: 'heavy', intent } : { knock, weight: 'medium', intent });
       if (r === 'parry') {
         // A Perfect Parry: staggered, and (a humanoid) loaded with Strain that may break its guard.
         const p = ctx.player.state.position;
         const dx = body.position.x - p.x, dz = body.position.z - p.z, d = Math.hypot(dx, dz) || 1;
         const broke = foe.stance?.parried() === 'guardBreak';
         foe.brain.stagger(Math.max(IMPACT.parryStagger, foe.stance?.staggered ?? 0));
+        foe.actor.art.abort();
         foe.charging = false;
         body.impulse((dx / d) * 7, 3, (dz / d) * 7);
         showParried(ctx, foe.actor.position, broke, foe.stats.label);

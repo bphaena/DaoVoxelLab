@@ -16,6 +16,8 @@ import type { WorldManifest } from './voxel/WorldGenerator';
 import type { SocietyHud } from './societyTypes';
 import type { GearHud } from './gearTypes';
 import type { WorkbenchHud } from './workbenchTypes';
+import type { OpenArt } from './combat/counterMath';
+import type { MartialIntent } from './sim/techniques/intents';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
@@ -538,6 +540,14 @@ export interface CombatTarget {
    * the masters and anything that takes no knock leave it undefined and ignore a launch.
    */
   readonly airborne?: boolean;
+  /**
+   * The art this target has open right now (from the start of its telegraph until a moment after
+   * it releases), or null. A technique that answers its intent and connects meanwhile is a
+   * Counter Clash. A target without it cannot be Counter-Clashed.
+   */
+  openArt?: () => OpenArt | null;
+  /** Cancel the open art (it deals no damage and no Strain) and stagger for `staggerSec`. */
+  cancelArt?: (staggerSec: number) => void;
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 
@@ -596,6 +606,8 @@ export interface StrikeOptions {
   weight?: Weight;
   /** Strain loaded onto the player's guard (default: the damage). */
   strain?: number;
+  /** What the art is: a technique that answers it, up when it lands, turns it into a Counter Clash. */
+  intent?: MartialIntent;
 }
 
 export interface ICombat {

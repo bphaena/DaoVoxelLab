@@ -391,6 +391,10 @@ const CSS = /* css */ `
 .dv-lock-ring::after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff3c4;box-shadow:0 0 6px #ffd76a}
 @keyframes dv-lock-turn{to{transform:rotate(360deg)}}
 .dv-lock.is-edge .dv-lock-plate{display:none}
+.dv-counter{position:absolute;left:50%;top:50%;transform:translate(-50%,34px);font:800 20px/1 var(--dv-font,system-ui,sans-serif);letter-spacing:.08em;color:#d9ffe9;text-shadow:0 0 10px rgba(120,255,190,.85),0 2px 0 rgba(0,0,0,.7);white-space:nowrap;pointer-events:none;opacity:0}
+.dv-counter.is-on{animation:dv-counter-pop 1.4s ease-out forwards}
+.dv-counter.is-read{color:#ff8a7a;text-shadow:0 0 10px rgba(255,90,74,.8),0 2px 0 rgba(0,0,0,.7)}
+@keyframes dv-counter-pop{0%{opacity:0;transform:translate(-50%,34px) scale(1.7)}12%{opacity:1;transform:translate(-50%,34px) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,26px) scale(1)}}
 .dv-lock.is-edge .dv-lock-ring{border-style:dashed;opacity:.85}
 .dv-lock-plate{position:absolute;left:-48px;bottom:36px;width:96px;display:flex;flex-direction:column;align-items:stretch;gap:2px}
 .dv-lock-plate b{font:700 10px/1.1 var(--dv-font,system-ui);letter-spacing:.08em;text-transform:uppercase;text-align:center;color:#fff3c4;text-shadow:0 1px 2px #000,0 0 4px #000;white-space:nowrap}

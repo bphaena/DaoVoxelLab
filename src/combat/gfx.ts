@@ -3,6 +3,8 @@
  * texture (generated as a DataTexture so no canvas is needed), HDR colour helper and a
  * canvas-text label sprite for master name plates.
  */
+import type { MartialIntent } from '../sim/techniques/intents';
+import type { IntentGlyphs } from './IntentGlyphs';
 import * as THREE from 'three';
 import type { GameContext } from '../types';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -26,16 +28,65 @@ export const TELL_HEAVY = 0xe81c34;
 /** Shortest wind-up each kind of attack may have (seconds). */
 export const TELL_MIN = { normal: 0.4, heavy: 0.7 } as const;
 
+/** What a telegraph may carry besides its flare. */
+export interface TelegraphOptions {
+  radius?: number;
+  duration?: number;
+  quiet?: boolean;
+  /** What the art is: its glyph is drawn above the flare (see `IntentGlyphs`). */
+  intent?: MartialIntent;
+  /** The fighter throwing it: the glyph rides above him, and a Counter Clash takes it down. */
+  by?: { position: { x: number; y: number; z: number } } | null;
+  /** The second art of a feint: the flare and the glyph blink twice. */
+  feint?: boolean;
+  /** Where the glyph goes, when above the flare (or above a heavy's head) is the wrong place. */
+  glyphAt?: { x: number; y: number; z: number };
+}
+
+let glyphs: IntentGlyphs | null = null;
+const glyphAt = new THREE.Vector3();
+
+/** The combat system's glyph pool (null outside a running game: telegraphs then carry no glyph). */
+export function setTelegraphGlyphs(host: IntentGlyphs | null): void {
+  glyphs = host;
+}
+
+/** Take a fighter's glyph down (his art was answered or knocked out of him). */
+export function clearTelegraph(by: object): void {
+  glyphs?.clear(by);
+}
+
+/** Cosine of the half-angle inside which an unlocked player is "facing" a fighter, and how far. */
+const FACED = { cos: Math.cos((40 * Math.PI) / 180), reach: 18 } as const;
+
+/**
+ * Is this fighter's glyph drawn at full size? The locked target's is; with no lock, the one the
+ * player is facing (yaw 0 looks down -Z). Everyone else's is drawn at half.
+ */
+export function glyphFull(
+  by: { position: { x: number; y: number; z: number } } | null | undefined, lock: object | null | undefined,
+  player: { x: number; z: number }, yaw: number,
+): boolean {
+  if (!by) return true;
+  if (lock) return lock === by;
+  const dx = by.position.x - player.x, dz = by.position.z - player.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-3) return true;
+  if (d > FACED.reach) return false;
+  return (dx * -Math.sin(yaw) + dz * -Math.cos(yaw)) / d >= FACED.cos;
+}
+
 /**
  * Announce an attack's wind-up. `at` is the weapon or casting hand for a normal attack, the
  * attacker's feet for a heavy one; a heavy area attack passes the `radius` of its shape and the
- * wind-up `duration`, and a crimson ring grows on the ground to exactly that size.
+ * wind-up `duration`, and a crimson ring grows on the ground to exactly that size. With an
+ * `intent` the art's glyph is drawn above the flare.
  */
 export function telegraph(
-  ctx: Pick<GameContext, 'voxel' | 'audio'>,
+  ctx: Pick<GameContext, 'voxel' | 'audio'> & Partial<Pick<GameContext, 'game' | 'player'>>,
   at: THREE.Vector3,
   kind: 'normal' | 'heavy',
-  opts?: { radius?: number; duration?: number; quiet?: boolean },
+  opts?: TelegraphOptions,
 ): void {
   const fx = ctx.voxel.fx;
   if (kind === 'normal') fx.flash(at, TELL_NORMAL, 0.7, 0.14);
@@ -44,6 +95,20 @@ export function telegraph(
     fx.shockwave(at, TELL_HEAVY, opts?.radius ?? 2.2, opts?.duration ?? TELL_MIN.heavy);
   }
   if (!opts?.quiet) ctx.audio.play('telegraph', kind === 'heavy' ? 0.6 : 0.45, kind === 'heavy' ? 0.7 : 1.3);
+  if (opts?.intent && glyphs) {
+    const state = ctx.player?.state;
+    // A heavy's flare is the ring at his feet: its glyph goes over his head instead.
+    const by = opts.by;
+    const g = opts.glyphAt;
+    const over = g ? glyphAt.set(g.x, g.y, g.z)
+      : kind === 'heavy' && by ? glyphAt.set(by.position.x, by.position.y + 1.25, by.position.z)
+        : glyphAt.set(at.x, at.y + 0.5, at.z);
+    glyphs.show({
+      intent: opts.intent, at: over, color: kind === 'heavy' ? TELL_HEAVY : TELL_NORMAL, by: opts.by ?? null, blink: opts.feint,
+      seconds: opts.duration ?? (kind === 'heavy' ? TELL_MIN.heavy : 0.5),
+      full: state ? glyphFull(opts.by, ctx.game?.lockTarget, state.position, state.yaw) : true,
+    });
+  }
 }
 
 /** Colour pushed above 1.0 so it reads as emissive (and feeds bloom when the renderer has it). */

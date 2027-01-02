@@ -12,6 +12,7 @@
  */
 import { BlockTimer, CRAFT, StrafeSide, strafeRadial, wantsHeavy } from '../fightCraft';
 import type { Good, Stock } from '../../sim';
+import type { MartialIntent } from '../../sim/techniques/intents';
 import type { CampKind, CaravanKind, WorldReport } from '../../sim/world';
 
 export type FoeKind = 'bandit' | 'acolyte' | 'elder' | 'wolf' | 'boar';
@@ -36,6 +37,13 @@ export interface FoeStats {
   plateY: number;
   /** Seconds of wind-up the player is shown before a blow / a volley / a charge. */
   telegraph: number;
+  /**
+   * What its art IS, as a master reads it (plan §7.6): the strike chain, the bite, the orb volley,
+   * the charge. The tell shows it, and a technique that answers it can cancel it (`foeArt`).
+   */
+  art: MartialIntent;
+  /** What its heavy is (the crimson overhead, the Ground Rune); omitted = it has none. */
+  heavyArt?: MartialIntent;
   damage: number;
   knock: number;
   /** Runs for the camp below this share of its health (0 = never). */
@@ -81,39 +89,41 @@ export const FOES: Readonly<Record<FoeKind, FoeStats>> = {
     ...NONE, entity: 'bandit_marauder', label: 'Bandit Marauder', brain: 'melee', hp: 70, speed: 5.4,
     centreY: 0.95, hitRadius: 0.7, plateY: 2.1, telegraph: 0.45, damage: 9, knock: 5, fleeBelow: 0.25, aggro: 18,
     reach: 2.1, recover: 0.7, maxStrain: 80, craft: true, heavy: 14, retreatOnce: true,
+    art: 'sweeping_flurry', heavyArt: 'heavy_smash',
   },
   acolyte: {
     ...NONE, entity: 'cultist_acolyte', label: 'Cultist Acolyte', brain: 'caster', hp: 50, speed: 4.2,
     centreY: 0.95, hitRadius: 0.7, plateY: 2.1, telegraph: 0.7, damage: 8, knock: 3, fleeBelow: 0.25, aggro: 24,
     holdMin: 9, holdMax: 15, range: 26, cooldown: 2.8, orbSpeed: 15, volley: 1, volleyGap: 0, reflectDamage: 50,
-    maxStrain: 60, runeEvery: 3, runes: 1, blink: true,
+    maxStrain: 60, runeEvery: 3, runes: 1, blink: true, art: 'qi_projectile', heavyArt: 'heavy_smash',
   },
   elder: {
     ...NONE, entity: 'cultist_elder', label: 'Cultist Elder', brain: 'caster', hp: 160, speed: 3.2,
     centreY: 1.1, hitRadius: 0.8, plateY: 2.45, telegraph: 1.3, damage: 12, knock: 4, fleeBelow: 0, aggro: 28,
     holdMin: 11, holdMax: 18, range: 30, cooldown: 5.5, orbSpeed: 13, volley: 3, volleyGap: 0.3, reflectDamage: 60,
-    maxStrain: 120, runeEvery: 2, runes: 3, blink: true,
+    maxStrain: 120, runeEvery: 2, runes: 3, blink: true, art: 'qi_projectile', heavyArt: 'heavy_smash',
   },
   wolf: {
     ...NONE, entity: 'wilderness_wolf', label: 'Wilderness Wolf', brain: 'melee', hp: 45, speed: 7,
     centreY: 0.6, hitRadius: 0.65, plateY: 1.4, telegraph: 0.4, damage: 7, knock: 3, fleeBelow: 0.4, aggro: 16,
-    reach: 1.9, recover: 0.9,
+    reach: 1.9, recover: 0.9, art: 'rushing_lunge',
   },
   boar: {
     ...NONE, entity: 'spirit_boar', label: 'Spirit Boar', brain: 'charger', hp: 240, speed: 4.4,
     centreY: 0.8, hitRadius: 1.0, plateY: 1.95, telegraph: 0.8, damage: 16, knock: 9, fleeBelow: 0, aggro: 20,
-    reach: 2.0, recover: 1.5, chargeFrom: 14, chargeMin: 7, chargeSpeed: 13, chargeMax: 1.6,
+    reach: 2.0, recover: 1.5, chargeFrom: 14, chargeMin: 7, chargeSpeed: 13, chargeMax: 1.6, art: 'rushing_lunge',
   },
 };
 
 /**
  * A village duelist (`society/Duels.ts`): the same swordsman's brain as a bandit, with the bout's
- * own numbers. Not a road foe (it has no entity and no camp), so it is not in `FOES`.
+ * own numbers. Not a road foe (it has no entity and no camp), so it is not in `FOES`. He fights
+ * like the watch, one thrust at a time: a lunge, where a bandit's cuts are a flurry.
  */
 export const DUELIST: FoeStats = {
   ...NONE, entity: '', label: 'Duelist', brain: 'melee', hp: 70, speed: 4.6,
   centreY: 0.95, hitRadius: 0.75, plateY: 2.1, telegraph: 0.55, damage: 9, knock: 4, fleeBelow: 0, aggro: 0,
-  reach: 2.5, recover: 0.7, maxStrain: 100, craft: true, heavy: 14,
+  reach: 2.5, recover: 0.7, maxStrain: 100, craft: true, heavy: 14, art: 'rushing_lunge', heavyArt: 'heavy_smash',
 };
 
 /** The limits of the layer: how much of the realm's trouble gets a body at once, and for how long. */
@@ -278,6 +288,16 @@ export interface FoeIntent {
 
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/**
+ * The art a foe is showing this frame, or null: its heavy while a crimson wind-up shows, its own
+ * art through any other wind-up and (a charger) for the whole run that follows, since the run is
+ * the blow.
+ */
+export function foeArt(stats: FoeStats, it: Readonly<FoeIntent>): MartialIntent | null {
+  if (it.telegraph > 0) return it.heavyTell ? stats.heavyArt ?? stats.art : stats.art;
+  return it.move === 'charge' ? stats.art : null;
 }
 
 export type FoeBrainState =
@@ -625,6 +645,8 @@ export interface RuneHazard {
   fuse: number;
   /** Height of the ground it was marked on. */
   y: number;
+  /** What it is (its caster's `heavyArt`), for whoever is caught in it with an answer up. */
+  art?: MartialIntent;
 }
 
 /** Mark a rune at (x, z) now. Null (and nothing added) when `RUNE.max` are already burning. */

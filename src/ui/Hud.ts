@@ -17,6 +17,7 @@ import { Crosshair } from './Crosshair';
 import { StaminaPips } from './StaminaPips';
 import { Vitals } from './Vitals';
 import { LockReticle } from './LockReticle';
+import { CounterReadout } from './CounterReadout';
 import { Hotbar } from './Hotbar';
 import { ControlsHint, RepairPlate, Speedometer } from './Readouts';
 import { Toasts } from './Toasts';
@@ -55,6 +56,7 @@ export class Hud implements IHud {
   private readonly perf: PerfPlate;
   private readonly bubbles: Bubbles;
   private readonly lock: LockReticle;
+  private readonly counter: CounterReadout;
   private readonly law: LawPlateView;
   private readonly talk: TalkPanel;
   private readonly desk: DeskPanel;
@@ -80,6 +82,7 @@ export class Hud implements IHud {
     this.numbers = new DamageNumbers(root, ctx);
     this.bubbles = new Bubbles(root, ctx);
     this.lock = new LockReticle(root, ctx);
+    this.counter = new CounterReadout(root, ctx);
     this.pointer = new AlarmPointer(root, ctx);
     // Names over the buildings, from the region's own data (a second town is more list entries).
     this.labels = new BuildingLabels(ctx);
@@ -175,6 +178,7 @@ export class Hud implements IHud {
       this.fx.update(state, this.vitals.isLow);
       this.numbers.update(step);
       this.lock.update();
+      this.counter.update(step);
       this.overlay.update();
       this.tuner.update(step);
       const vil = ctx.village?.hud;

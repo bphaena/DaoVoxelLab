@@ -233,7 +233,7 @@ function projectile(x: Release): number {
     return hits;
   }
   const wide = kit.swordMult >= WIDE.from ? WIDE.by : 1;
-  const rider = { shape: (m: CombatTarget, info: DamageInfo) => void riders.shape(spec, m, info), after: (m: CombatTarget, dealt: number) => riders.after(spec, m, dealt) };
+  const rider = { shape: (m: CombatTarget, info: DamageInfo) => (riders.shape(spec, m, info), riders.clash(spec, m)), after: (m: CombatTarget, dealt: number) => riders.after(spec, m, dealt) };
   const speed = Math.max(1, e.speed);
   for (let i = 0; i < e.count; i++) {
     const aim = fanDir(x.dir, fanAngle(i, e.count, e.fanDeg), a);
@@ -263,6 +263,7 @@ function projectile(x: Release): number {
 function guard(x: Release): number {
   if (!x.pulse) {
     x.brace(x.spec.emit.ward);
+    x.kit.counters.braced(x.spec, x.spec.emit.ward);
     x.kit.ctx.voxel.fx.shockwave(x.chest, x.spec.look.color, x.spec.emit.range * 1.2, 0.3);
   }
   return cone(x);
@@ -280,6 +281,8 @@ function dash(x: Release): number {
   if (along.lengthSq() > 1e-6) along.normalize();
   else along.copy(x.dir).setY(0).normalize();
   let hits = 0;
+  // Not being there: an art this answers, open around where the caster stood, is met by the step itself.
+  if (!x.pulse) kit.counters.stepped(spec, x.from);
   const targets = projectiles.targets;
   for (let k = targets.length - 1; k >= 0; k--) {
     const m = targets[k];

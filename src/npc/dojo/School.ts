@@ -98,12 +98,6 @@ export class School {
     return this.board.isOpen;
   }
 
-  /** Counter Clashes count for whoever's bout is on (at most `counter.max` are paid, the sim caps it). */
-  counted(): void {
-    if (this.master.fighter.sparring) this.master.counters++;
-    else if (this.disciples.sparring) this.disciples.counters++;
-  }
-
   private setPresent(on: boolean): void {
     if (on === this.present) return;
     this.present = on;

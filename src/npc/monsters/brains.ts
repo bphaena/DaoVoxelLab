@@ -3,7 +3,11 @@
  * no world, no randomness that is not seeded, so `tests/cave.test.ts` can check every telegraph
  * timing and flag without a renderer. `Monsters.ts` feeds them what the body perceives and turns
  * the intents into movement, strikes and projectiles.
+ *
+ * Every art that shows a tell IS one of the four martial intents (plan §7.6): `GOBLIN.art`,
+ * `SLINGER.art` and `GUARDIAN_ARTS`. A slime shows none: it only bumps.
  */
+import type { MartialIntent } from '../../sim/techniques/intents';
 
 export const SLIME = {
   hp: 40, miniHp: 12, hopEvery: 0.9, crouch: 0.22, contactDamage: 6, miniContactDamage: 3,
@@ -12,11 +16,15 @@ export const SLIME = {
 
 export const GOBLIN = {
   hp: 70, speed: 6, telegraph: 0.4, damage: 10, reach: 2.1, recover: 0.65, fleeBelow: 0.25, aggro: 20,
+  /** The cleaver: it runs in and cuts once. */
+  art: 'rushing_lunge',
 } as const;
 
 export const SLINGER = {
   hp: 70, speed: 4.5, holdMin: 10, holdMax: 16, telegraph: 0.55, cooldown: 2.1, damage: 9, range: 26,
   fleeBelow: 0.25, reflectDamage: 60,
+  /** The sling stone: thrown, and a GOLD parry sends it back. */
+  art: 'qi_projectile',
 } as const;
 
 export const GUARDIAN = {
@@ -47,6 +55,16 @@ export const GUARDIAN = {
   // Drawing a leap out of a pit deeper than `leapArcDepth` (`guardianLeapLift`).
   leapArcDepth: 3, leapClimb: 0.35,
 } as const;
+
+/**
+ * What each of the Guardian's arts IS, by the tell it shows. The two-fisted slam (and the leap
+ * and the pounce, which show the slam's tell and land as one) is a smash; the arm sweep a flurry;
+ * the orb volley a Qi projectile; the charge a lunge. The boulder and the stomp ripple are
+ * crimson areas no shield stops, so they read as smashes too, though one is thrown.
+ */
+export const GUARDIAN_ARTS: Readonly<Record<'slam' | 'sweep' | 'orbs' | 'charge' | 'boulder' | 'stomp', MartialIntent>> = {
+  slam: 'heavy_smash', sweep: 'sweeping_flurry', orbs: 'qi_projectile', charge: 'rushing_lunge', boulder: 'heavy_smash', stomp: 'heavy_smash',
+};
 
 /** What a body perceives this frame. */
 export interface Sense {
@@ -547,6 +565,18 @@ export class GuardianBrain {
     if (this.state !== 'sweepRecover') return;
     this.state = 'selfStun';
     this.timer = GUARDIAN.sweepStagger;
+  }
+
+  /**
+   * Its art was answered (a Counter Clash): whatever it was winding up or throwing is abandoned,
+   * so nothing of it lands and no further orb, boulder or ring leaves it, and it reels for
+   * `seconds` the way a parried sweep leaves it. Asleep, or with its core already open, it is not moved.
+   */
+  interrupt(seconds: number): void {
+    if (this.state === 'dormant' || this.state === 'exposed') return;
+    this.timer = this.state === 'selfStun' ? Math.max(this.timer, seconds) : seconds;
+    this.state = 'selfStun';
+    this.slamsLeft = 0;
   }
 
   /** The charge ran into a wall, the player, or out of room. */

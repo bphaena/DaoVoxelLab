@@ -24,8 +24,6 @@ import { DOJO_MASTER } from './wardrobe';
 
 export class DojoMaster {
   readonly fighter: DojoFighter;
-  /** Counter Clashes the player landed in the bout that is on. */
-  counters = 0;
 
   constructor(private readonly deps: SchoolDeps, arena: Arena) {
     const { ctx, realm, lm } = deps;
@@ -91,7 +89,6 @@ export class DojoMaster {
 
   startSpar(): void {
     if (this.deps.busy()) return;
-    this.counters = 0;
     this.fighter.startSpar();
     this.deps.ctx.hud.toast('SPAR · to the Yin-Yang ring. Fill his Strain: parry the staff, reflect the bolts, step out of the crimson overhead', '#ffd76a');
   }
@@ -101,7 +98,7 @@ export class DojoMaster {
     const won = end === 'won';
     const xp = realm.hereSim.playerSpar(won);
     this.deps.pump();
-    const r = realm.wb.schoolSpar(school, { kind: 'master', id: 'master' }, won, this.counters);
+    const r = realm.wb.schoolSpar(school, { kind: 'master', id: 'master' }, won, this.fighter.clashes);
     const gains = [xp > 0 ? `+${xp} XP` : '', r.ok && r.standing > 0 ? `+${r.standing} STANDING` : ''].filter(Boolean).join(' · ');
     const fresh = xp > 0 || (r.ok && r.standing > 0);
     if (won) {

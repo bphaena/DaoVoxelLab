@@ -4,15 +4,19 @@
  * speaks, scripted end to end against a real `createWorldSim`: an ambush beaten off, one that
  * robs the cart, one walked away from and one left to the sim's backstop, a camp cleared, a cart
  * robbed by the player. The books must balance after every one.
+ * M2 readable counters: every kind's art carries a martial intent, and an art knocked out of a
+ * foe mid wind-up never lands.
  */
 import { describe, expect, it } from 'vitest';
 import { dayOf } from '../src/sim';
 import { TRADE_GOODS, createWorldSim, defaultWorldSpec } from '../src/sim/world';
 import { TRAIL_PACKS } from '../src/sim/world';
 import type { Ambush, Camp, CampKind, Caravan, WorldEvent, WorldSim } from '../src/sim/world';
+import { MARTIAL_INTENTS, type MartialIntent } from '../src/sim/techniques/intents';
+import { ArtWindow, COUNTER } from '../src/combat/counterMath';
 import { BellSchedule, pickAlert, type AlertChoice } from '../src/npc/alarmMath';
 import {
-  FOES, FoeBrain, GRAB, ROAD_FOES, ambushLabel, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  FOES, FoeBrain, GRAB, ROAD_FOES, foeArt, ambushLabel, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeKind, type FoeSense, type TargetChoice, type TargetSense,
 } from '../src/npc/realm/roadFoeMath';
@@ -217,6 +221,156 @@ describe('road foes: brains', () => {
         expect(i.strike || i.shot || i.launch || i.telegraph > 0, k).toBe(false);
       }
     }
+  });
+});
+
+describe('road foes: readable counters', () => {
+  const PARRY = 1.6;
+  const fires = (i: ReturnType<FoeBrain['step']>): boolean => i.strike || i.heavy || i.shot || i.rune || i.launch || i.move === 'charge';
+  /** Step to the first frame `pred` holds; false if it never does. */
+  function reach(b: FoeBrain, s: FoeSense, pred: (i: ReturnType<FoeBrain['step']>) => boolean, max = 40): boolean {
+    for (let t = 0; t < max; t += s.dt) if (pred(b.step(s))) return true;
+    return false;
+  }
+
+  it('every kind`s art is one of the four intents, by the plan`s table', () => {
+    const want: Record<FoeKind, { art: MartialIntent; heavyArt?: MartialIntent }> = {
+      bandit: { art: 'sweeping_flurry', heavyArt: 'heavy_smash' },
+      acolyte: { art: 'qi_projectile', heavyArt: 'heavy_smash' },
+      elder: { art: 'qi_projectile', heavyArt: 'heavy_smash' },
+      wolf: { art: 'rushing_lunge' },
+      boar: { art: 'rushing_lunge' },
+    };
+    expect(Object.keys(FOES).sort()).toEqual(Object.keys(want).sort());
+    for (const k of Object.keys(FOES) as FoeKind[]) {
+      const st = FOES[k];
+      expect(MARTIAL_INTENTS, k).toContain(st.art);
+      expect(st.art, k).toBe(want[k].art);
+      expect(st.heavyArt, k).toBe(want[k].heavyArt);
+      // A second art only where there is a second, crimson tell: the overhead, the Ground Rune.
+      expect(st.heavyArt !== undefined, k).toBe((st.heavy ?? 0) > 0 || (st.runeEvery ?? 0) > 0);
+    }
+  });
+
+  it('what is open follows the tell: the orb volley to its last orb, the rune cast, the whole of a boar`s run', () => {
+    // An acolyte's third cast is the rune; the ones before are orbs. The art is up from the first lit frame.
+    const a = new FoeBrain(FOES.acolyte, 0);
+    const seen: MartialIntent[] = [];
+    let cur: MartialIntent | null = null;
+    for (let t = 0; t < 30 && seen.length < 3; t += 0.05) {
+      const i = a.step(sense({ dist: 12 }));
+      const art = foeArt(FOES.acolyte, i);
+      expect(art !== null).toBe(i.telegraph > 0);
+      if (art && !cur) seen.push(art);
+      if (i.rune) expect(cur).toBe('heavy_smash');
+      if (i.shot && i.telegraph > 0) expect(art).toBe('qi_projectile');
+      cur = art;
+    }
+    expect(seen).toEqual(['qi_projectile', 'qi_projectile', 'heavy_smash']);
+    // The Elder's volley: open across all three orbs (the last one leaves inside the grace).
+    const e = new FoeBrain(FOES.elder, 0), w = new ArtWindow();
+    let orbs = 0;
+    for (let t = 0; t < 4; t += 0.05) {
+      const i = e.step(sense({ dist: 14 }));
+      w.track(foeArt(FOES.elder, i), 0.05);
+      if (i.shot) {
+        orbs++;
+        expect(w.read()?.intent).toBe('qi_projectile');
+      }
+    }
+    expect(orbs).toBe(3);
+    // The boar: pawing, then the run itself, then nothing once it stands winded.
+    const b = new FoeBrain(FOES.boar), bw = new ArtWindow();
+    expect(foeArt(FOES.boar, b.step(sense({ dist: 30 })))).toBeNull();
+    expect(foeArt(FOES.boar, b.step(sense({ dist: 10 })))).toBe('rushing_lunge');
+    expect(reach(b, sense({ dist: 10 }), (i) => i.launch)).toBe(true);
+    for (let t = 0; t < 0.5; t += 0.05) {
+      const i = b.step(sense({ dist: 6 }));
+      expect(i.move).toBe('charge');
+      expect(foeArt(FOES.boar, i)).toBe('rushing_lunge');
+      bw.track(foeArt(FOES.boar, i), 0.05);
+      expect(bw.read()?.intent).toBe('rushing_lunge');
+    }
+    b.endCharge();
+    let after = 0;
+    for (; bw.read() && after < 2; after += 0.05) {
+      const i = b.step(sense({ dist: 1 }));
+      expect(foeArt(FOES.boar, i)).toBeNull();
+      bw.track(null, 0.05);
+    }
+    expect(after).toBeLessThanOrEqual(COUNTER.grace + 0.051);
+  });
+
+  it('staggered out of its wind-up, no kind`s blow, orb, rune or charge follows', () => {
+    const at: Record<FoeKind, FoeSense> = {
+      bandit: sense({ dist: 1.5 }), wolf: sense({ dist: 1 }), boar: sense({ dist: 10 }), acolyte: sense({ dist: 12 }), elder: sense({ dist: 14 }),
+    };
+    for (const k of Object.keys(FOES) as FoeKind[]) {
+      const st = FOES[k], s = at[k];
+      const b = new FoeBrain(st, 0), w = new ArtWindow();
+      expect(reach(b, s, (i) => i.telegraph > 0.4 && i.telegraph < 1), k).toBe(true);
+      w.track(st.art, s.dt);
+      expect(w.read()?.intent, k).toBe(st.art);
+      // What `cancelArt` does to it.
+      w.abort();
+      b.stagger(PARRY);
+      expect(w.read(), k).toBeNull();
+      let stunned = 0;
+      for (let t = 0; t < PARRY - 0.051; t += s.dt) {
+        const i = b.step(s);
+        w.track(foeArt(st, i), s.dt);
+        expect(fires(i) || i.telegraph > 0, `${k} at ${t.toFixed(2)}`).toBe(false);
+        expect(w.read(), k).toBeNull();
+        if (i.stunned) stunned += s.dt;
+      }
+      expect(stunned, k).toBeGreaterThan(PARRY - 0.11);
+      // It comes round and starts a NEW wind-up from the beginning.
+      let first = -1;
+      expect(reach(b, s, (i) => {
+        if (first < 0 && i.telegraph > 0) first = i.telegraph;
+        return fires(i);
+      }), k).toBe(true);
+      expect(first, k).toBeGreaterThan(0);
+      expect(first, k).toBeLessThan(0.2);
+    }
+  });
+
+  it('the crimson ones too: a bandit`s overhead and a rune cast are lost, and a volley stops at the orb it is on', () => {
+    // The bandit's third blow is the overhead.
+    const b = new FoeBrain(FOES.bandit, 0);
+    expect(reach(b, sense({ dist: 1.5 }), (i) => i.heavyTell && i.telegraph > 0.4)).toBe(true);
+    expect(b.committed).toBe(true);
+    expect(foeArt(FOES.bandit, b.step(sense({ dist: 1.5 })))).toBe('heavy_smash');
+    b.stagger(PARRY);
+    expect(b.committed).toBe(false);
+    for (let t = 0; t < PARRY - 0.051; t += 0.05) expect(fires(b.step(sense({ dist: 1.5 })))).toBe(false);
+    // The acolyte's rune cast.
+    const a = new FoeBrain(FOES.acolyte, 0);
+    expect(reach(a, sense({ dist: 12 }), (i) => i.heavyTell && i.telegraph > 0.4)).toBe(true);
+    a.stagger(PARRY);
+    for (let t = 0; t < PARRY - 0.051; t += 0.05) expect(fires(a.step(sense({ dist: 12 })))).toBe(false);
+    // The Elder, one orb into three: the other two never leave the staff.
+    const e = new FoeBrain(FOES.elder, 0);
+    expect(reach(e, sense({ dist: 14 }), (i) => i.shot)).toBe(true);
+    e.stagger(PARRY);
+    let more = 0;
+    for (let t = 0; t < PARRY - 0.051; t += 0.05) if (e.step(sense({ dist: 14 })).shot) more++;
+    expect(more).toBe(0);
+    // And its next volley is a whole one again, from orb 0.
+    const next: number[] = [];
+    for (let t = 0; t < 12 && next.length < 3; t += 0.05) {
+      const i = e.step(sense({ dist: 14 }));
+      if (i.shot) next.push(i.shotIndex);
+    }
+    expect(next).toEqual([0, 1, 2]);
+    // A boar stopped mid run does not run on.
+    const r = new FoeBrain(FOES.boar);
+    expect(reach(r, sense({ dist: 10 }), (i) => i.launch)).toBe(true);
+    expect(r.step(sense({ dist: 8 })).move).toBe('charge');
+    r.stagger(PARRY);
+    const i = r.step(sense({ dist: 8 }));
+    expect(i.move).toBe('none');
+    expect(i.stunned).toBe(true);
   });
 });
 

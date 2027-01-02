@@ -2,23 +2,27 @@
  * M1 enemies: the swordsman's craft (strafe, block, heavy) in the guard brain and the road-foe
  * brain, the duelist profile and its bout rules, the cultists' Ground Rune and blink, the Stone
  * Guardian's pattern selector and its new attacks, and beasts that react to a blow by its weight.
+ * M2 readable counters, enemy side: every art carries a martial intent, is open while its tell
+ * shows, and is lost when it is knocked out of the fighter.
  * Everything here is pure: no three.js scene, no world, no dice.
  */
 import { describe, expect, it } from 'vitest';
+import { ArtWindow, COUNTER } from '../src/combat/counterMath';
 import { TELL_MIN } from '../src/combat/gfx';
 import { IMPACT, Stance, hitOf } from '../src/combat/impact';
 import { BLOCK_ARC_COS, BlockTimer, CRAFT, StrafeSide, bareHit, strafePoint, strafeRadial, wantsHeavy } from '../src/npc/fightCraft';
-import { GUARD, GuardBrain, type GuardSense } from '../src/npc/GuardBrain';
+import { GUARD, GUARD_ARTS, GuardBrain, type GuardSense } from '../src/npc/GuardBrain';
 import {
-  GOBLIN, GUARDIAN, GUARDIAN_PATTERNS, GoblinBrain, GuardianBrain, SLINGER, createPatternMemory, guardianBand, guardianCandidates, inAnnulus,
+  GOBLIN, GUARDIAN, GUARDIAN_ARTS, GUARDIAN_PATTERNS, GoblinBrain, GuardianBrain, SLINGER, SlingerBrain, createPatternMemory, guardianBand, guardianCandidates, inAnnulus,
   inSweep, pickPattern, stompGapWidth, stompHits, stompRadius, stompSpent,
   type GuardianBand, type GuardianPattern, type Sense,
 } from '../src/npc/monsters/brains';
 import {
-  BLINK, DUELIST, FOES, FOE_STRAFE, FoeBrain, RUNE, blinkSpots, dueRunes, inRune, placeRune, runeFrac, runeSpot,
+  BLINK, DUELIST, FOES, FOE_STRAFE, FoeBrain, RUNE, blinkSpots, dueRunes, foeArt, inRune, placeRune, runeFrac, runeSpot,
   type FoeSense, type RuneHazard,
 } from '../src/npc/realm/roadFoeMath';
 import { BOUT, boutVerdict } from '../src/npc/society/duelMath';
+import { MARTIAL_INTENTS, type MartialIntent } from '../src/sim/techniques/intents';
 
 const DT = 1 / 60;
 
@@ -1002,5 +1006,385 @@ describe('beasts and slimes react by weight', () => {
     c.step(sense());
     expect(bareHit(6, { weight: 'light', from }, at, c.committed, 60).react).toBe('none');
     expect(IMPACT.parryStagger).toBe(1.6);
+  });
+});
+
+// ------------------------------------------------------------------ readable counters: the enemy side (M2 plan §7.6)
+
+const NPC_SOURCES = import.meta.glob('../src/npc/**/*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+
+/** Every `telegraph(...)` call in a source file, whole (up to its closing bracket). */
+function telegraphCalls(src: string): string[] {
+  const out: string[] = [];
+  const re = /(?<![\w.'`])telegraph\(/g;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    let depth = 0, end = m.index;
+    for (let i = m.index + m[0].length - 1; i < src.length; i++) {
+      if (src[i] === '(') depth++;
+      else if (src[i] === ')' && --depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+    out.push(src.slice(m.index, end));
+  }
+  return out;
+}
+
+describe('readable counters: every enemy art carries a martial intent', () => {
+  it('the plan`s table: guards and duelists, bandits, beasts, cultists, the Stone Guardian', () => {
+    // Guards, duelists: thrust, bolt, heavy overhead.
+    expect(GUARD_ARTS).toEqual({ thrust: 'rushing_lunge', bolt: 'qi_projectile', heavy: 'heavy_smash' });
+    expect(DUELIST.art).toBe('rushing_lunge');
+    expect(DUELIST.heavyArt).toBe('heavy_smash');
+    // Bandits: the strike chain. Wolves and the boar: the bite, the charge.
+    expect(FOES.bandit.art).toBe('sweeping_flurry');
+    expect(FOES.wolf.art).toBe('rushing_lunge');
+    expect(FOES.boar.art).toBe('rushing_lunge');
+    // Acolytes and the Elder: the orb volley, the Ground Rune.
+    for (const k of ['acolyte', 'elder'] as const) {
+      expect(FOES[k].art, k).toBe('qi_projectile');
+      expect(FOES[k].heavyArt, k).toBe('heavy_smash');
+    }
+    // The Stone Guardian: slam / sweep / orbs.
+    expect(GUARDIAN_ARTS.slam).toBe('heavy_smash');
+    expect(GUARDIAN_ARTS.sweep).toBe('sweeping_flurry');
+    expect(GUARDIAN_ARTS.orbs).toBe('qi_projectile');
+  });
+
+  it('the arts the table does not name follow the same reading: crimson is a smash, a run-in a lunge, a throw a projectile', () => {
+    expect(FOES.bandit.heavyArt).toBe('heavy_smash');
+    expect(GOBLIN.art).toBe('rushing_lunge');
+    expect(SLINGER.art).toBe('qi_projectile');
+    expect(GUARDIAN_ARTS.charge).toBe('rushing_lunge');
+    expect(GUARDIAN_ARTS.boulder).toBe('heavy_smash');
+    expect(GUARDIAN_ARTS.stomp).toBe('heavy_smash');
+  });
+
+  it('every art of every family is one of the four intents, and whoever has a heavy has an intent for it', () => {
+    const arts: (MartialIntent | undefined)[] = [...Object.values(GUARD_ARTS), ...Object.values(GUARDIAN_ARTS), GOBLIN.art, SLINGER.art];
+    for (const st of [...Object.values(FOES), DUELIST]) {
+      arts.push(st.art);
+      const heavy = (st.heavy ?? 0) > 0 || (st.runeEvery ?? 0) > 0;
+      expect(st.heavyArt !== undefined, st.label).toBe(heavy);
+      if (heavy) arts.push(st.heavyArt);
+    }
+    expect(arts.length).toBe(3 + 6 + 2 + 6 + 4);
+    for (const a of arts) expect(MARTIAL_INTENTS).toContain(a);
+    // Between them the enemies throw all four, so every answer has something to answer.
+    expect(new Set(arts).size).toBe(MARTIAL_INTENTS.length);
+  });
+
+  it('every tell the Guardian can show has a row, in both phases and every range band', () => {
+    const sense = (over: Partial<Sense>): Sense => ({ dt: DT, hasTarget: true, dist: 3, dy: 0, visible: true, hpFrac: 1, onGround: true, ...over });
+    const shown = new Set<string>();
+    for (const hpFrac of [1, 0.4]) for (const dist of [3, 10, 20]) {
+      const b = new GuardianBrain();
+      for (let i = 0; i < 60 * 40; i++) {
+        const it = b.step(sense({ hpFrac, dist }));
+        if (it.telegraph === 'none') continue;
+        shown.add(it.telegraph);
+        expect(MARTIAL_INTENTS).toContain(GUARDIAN_ARTS[it.telegraph]);
+        // The colour rule is untouched: what reads as a smash is what shows crimson.
+        expect(GUARDIAN_ARTS[it.telegraph] === 'heavy_smash', it.telegraph).toBe(it.heavy);
+      }
+    }
+    expect([...shown].sort()).toEqual(Object.keys(GUARDIAN_ARTS).sort());
+  });
+});
+
+describe('readable counters: an art is open while its tell shows', () => {
+  const sense = (over: Partial<GuardSense> = {}): GuardSense => ({ dt: DT, mode: 'hostile', dist: 1.8, dy: 0, visible: true, airborne: false, onGround: true, ...over });
+
+  it('a guard: open from the first frame of the tell until 0.15 s after the blow, and it says which art', () => {
+    const b = new GuardBrain(1), art = new ArtWindow();
+    const thrown: MartialIntent[] = [];
+    let after = 0, lastOpen = false;
+    expect(art.read()).toBeNull();
+    for (let i = 0; i < 60 * 8; i++) {
+      const it = b.step(sense());
+      art.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], DT);
+      const open = art.read();
+      if (it.telegraph !== 'none') {
+        // Open on the very frame the tell starts, with the art the tell shows.
+        expect(open?.intent).toBe(GUARD_ARTS[it.telegraph]);
+        expect(open?.aimAtPlayer).toBe(true);
+        after = 0;
+      } else if (open) after += DT;
+      if (it.thrust || it.heavy) {
+        // Still open on the frame it lands: an answer that is up then meets it.
+        expect(open?.intent).toBe(it.heavy ? 'heavy_smash' : 'rushing_lunge');
+        thrown.push(open!.intent);
+      }
+      if (lastOpen && !open) {
+        expect(after).toBeGreaterThan(COUNTER.grace - 2 * DT);
+        expect(after).toBeLessThan(COUNTER.grace + 2 * DT);
+      }
+      lastOpen = !!open;
+    }
+    expect(thrown.slice(0, 3)).toEqual(['rushing_lunge', 'rushing_lunge', 'heavy_smash']);
+    // At range it is the bolt, and a bolt thrown at a raider is not the player's to answer.
+    const far = new GuardBrain(1), shot = new ArtWindow();
+    let seen: MartialIntent | null = null;
+    for (let i = 0; i < 60 && !seen; i++) {
+      const it = far.step(sense({ dist: 20, mode: 'raid' }));
+      shot.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], DT, false);
+      seen = shot.read()?.intent ?? null;
+    }
+    expect(seen).toBe('qi_projectile');
+    expect(shot.read()?.aimAtPlayer).toBe(false);
+  });
+
+  it('a road foe shows its heavy while the tell is crimson and its own art otherwise', () => {
+    const fs = (over: Partial<FoeSense> = {}): FoeSense => ({ dt: DT, hasTarget: true, dist: 1.6, dy: 0, visible: true, ...over });
+    for (const st of [FOES.bandit, DUELIST]) {
+      const b = new FoeBrain(st, 0, 1);
+      const thrown: (MartialIntent | null)[] = [];
+      let last: MartialIntent | null = null;
+      for (let i = 0; i < 60 * 12; i++) {
+        const it = b.step(fs());
+        const a = foeArt(st, it);
+        expect(a !== null, st.label).toBe(it.telegraph > 0);
+        if (a) last = a;
+        if (it.strike || it.heavy) thrown.push(last);
+      }
+      expect(thrown.slice(0, 3), st.label).toEqual([st.art, st.art, 'heavy_smash']);
+    }
+    // Nothing showing, nothing open.
+    expect(foeArt(FOES.bandit, new FoeBrain(FOES.bandit).step(fs({ dist: 9 })))).toBeNull();
+  });
+});
+
+describe('readable counters: an art knocked out of a fighter never lands', () => {
+  const STAGGER = IMPACT.parryStagger;
+
+  it('a guard: the thrust, the overhead and the bolt are each lost, and he fights on afterwards', () => {
+    const sense = (over: Partial<GuardSense> = {}): GuardSense => ({ dt: DT, mode: 'hostile', dist: 1.8, dy: 0, visible: true, airborne: false, onGround: true, ...over });
+    const cases: { art: 'thrust' | 'heavy' | 'bolt'; s: GuardSense }[] = [
+      { art: 'thrust', s: sense() }, { art: 'heavy', s: sense({ shielding: true }) }, { art: 'bolt', s: sense({ dist: 20 }) },
+    ];
+    for (const c of cases) {
+      const b = new GuardBrain(1), art = new ArtWindow();
+      let it = b.step(c.s);
+      for (let i = 0; i < 600 && !(it.telegraph === c.art && it.telegraphFrac > 0.5); i++) it = b.step(c.s);
+      expect(it.telegraph, c.art).toBe(c.art);
+      art.track(GUARD_ARTS[c.art], DT);
+      // What `cancelArt` does: the window is closed and the parry stagger takes the wind-up.
+      art.abort();
+      b.stagger(STAGGER);
+      expect(art.read(), c.art).toBeNull();
+      let t = 0;
+      for (; t < STAGGER - 2 * DT; t += DT) {
+        it = b.step(c.s);
+        art.track(it.telegraph === 'none' ? null : GUARD_ARTS[it.telegraph], DT);
+        expect(it.thrust || it.heavy || it.bolt || it.block || it.telegraph !== 'none', `${c.art} at ${t.toFixed(2)}`).toBe(false);
+        expect(art.read(), c.art).toBeNull();
+      }
+      // Then a NEW wind-up, from its start: the lost one is not resumed.
+      let fresh = -1, landed = false;
+      for (let i = 0; i < 600 && !landed; i++) {
+        it = b.step(c.s);
+        if (fresh < 0 && it.telegraph !== 'none') fresh = it.telegraphFrac;
+        landed = it.thrust || it.heavy || it.bolt;
+      }
+      expect(fresh, c.art).toBeGreaterThanOrEqual(0);
+      expect(fresh, c.art).toBeLessThan(0.1);
+      expect(landed, c.art).toBe(true);
+    }
+  });
+
+  it('a goblin`s cleaver and a slinger`s stone are lost the same way', () => {
+    const sense = (over: Partial<Sense> = {}): Sense => ({ dt: DT, hasTarget: true, dist: 1.5, dy: 0, visible: true, hpFrac: 1, onGround: true, ...over });
+    const g = new GoblinBrain();
+    let gi = g.step(sense());
+    while (gi.telegraph < 0.5) gi = g.step(sense());
+    g.stagger(STAGGER);
+    let struck = false, told = false, t = 0;
+    for (; g.state === 'stagger' && t < 5; t += DT) {
+      gi = g.step(sense());
+      struck ||= gi.strike;
+      told ||= gi.telegraph > 0;
+    }
+    expect(struck).toBe(false);
+    expect(t).toBeGreaterThan(STAGGER - 3 * DT);
+    expect(t).toBeLessThan(STAGGER + 3 * DT);
+    // It winds up again from the start and only then cuts.
+    let again = 0;
+    for (; !gi.strike && again < 5; again += DT) gi = g.step(sense());
+    expect(again).toBeGreaterThan(GOBLIN.telegraph - 3 * DT);
+
+    const s = new SlingerBrain(0);
+    let si = s.step(sense({ dist: 12 }));
+    for (let i = 0; i < 600 && si.telegraph < 0.5; i++) si = s.step(sense({ dist: 12 }));
+    expect(si.telegraph).toBeGreaterThanOrEqual(0.5);
+    s.stagger(STAGGER);
+    let thrown = false;
+    for (t = 0; s.state === 'stagger' && t < 5; t += DT) thrown ||= s.step(sense({ dist: 12 })).throwStone;
+    expect(thrown).toBe(false);
+    expect(t).toBeGreaterThan(STAGGER - 3 * DT);
+    for (again = 0; !si.throwStone && again < 5; again += DT) si = s.step(sense({ dist: 12 }));
+    expect(again).toBeGreaterThan(SLINGER.telegraph - 3 * DT);
+    expect(again).toBeLessThan(5);
+  });
+
+  it('the Stone Guardian: interrupted in any wind-up it throws nothing, reels for the time given, then fights on', () => {
+    const sense = (over: Partial<Sense> = {}): Sense => ({ dt: DT, hasTarget: true, dist: 3, dy: 0, visible: true, hpFrac: 1, onGround: true, ...over });
+    const threw = (it: ReturnType<GuardianBrain['step']>): boolean =>
+      !!(it.slam || it.sweep || it.orb || it.boulder || it.stomp || it.landing) || it.leap || it.move === 'charge' || it.telegraph !== 'none';
+    // Where each tell comes up: health (phase) and range.
+    const where: Record<keyof typeof GUARDIAN_ARTS, Partial<Sense>> = {
+      slam: {}, sweep: {}, orbs: { dist: 10 }, charge: { dist: 20 }, boulder: { dist: 10, hpFrac: 0.4 }, stomp: { dist: 3, hpFrac: 0.4 },
+    };
+    for (const tell of Object.keys(GUARDIAN_ARTS) as (keyof typeof GUARDIAN_ARTS)[]) {
+      const s = sense(where[tell]);
+      const b = new GuardianBrain();
+      let it = b.step(s);
+      for (let i = 0; i < 60 * 40 && !(it.telegraph === tell && it.telegraphFrac > 0.5); i++) it = b.step(s);
+      expect(it.telegraph, tell).toBe(tell);
+      b.interrupt(STAGGER);
+      expect(b.state, tell).toBe('selfStun');
+      let t = 0;
+      for (; t < STAGGER - 2 * DT; t += DT) {
+        it = b.step(s);
+        expect(threw(it), `${tell} at ${t.toFixed(2)}`).toBe(false);
+        expect(it.stunned, tell).toBe(true);
+      }
+      // It comes out of the reel into `idle` and picks its next pattern as ever.
+      let next = false;
+      for (let i = 0; i < 60 * 6 && !next; i++) next = b.step(s).telegraph !== 'none';
+      expect(next, tell).toBe(true);
+    }
+  });
+
+  it('the Stone Guardian: a volley, a charge, a leap and a double slam are cut short where they are', () => {
+    const sense = (over: Partial<Sense> = {}): Sense => ({ dt: DT, hasTarget: true, dist: 3, dy: 0, visible: true, hpFrac: 1, onGround: true, ...over });
+    // Mid volley: the orbs still to come never leave.
+    const v = new GuardianBrain();
+    let orbs = 0, it = v.step(sense({ dist: 10 }));
+    for (let i = 0; i < 600 && !it.orb; i++) it = v.step(sense({ dist: 10 }));
+    expect(it.orb?.index).toBe(0);
+    v.interrupt(1);
+    for (let t = 0; t < 1 - 2 * DT; t += DT) if (v.step(sense({ dist: 10 })).orb) orbs++;
+    expect(orbs).toBe(0);
+    // Mid charge: it stops running.
+    const c = new GuardianBrain();
+    it = c.step(sense({ dist: 20 }));
+    for (let i = 0; i < 600 && it.move !== 'charge'; i++) it = c.step(sense({ dist: 20 }));
+    expect(it.move).toBe('charge');
+    c.interrupt(1);
+    expect(c.step(sense({ dist: 20 })).move).toBe('none');
+    // Mid leap wind-up: no hop, and no landing shockwave.
+    const l = new GuardianBrain();
+    l.step(sense());
+    expect(l.beginLeap()).toBe(true);
+    l.step(sense());
+    l.interrupt(1);
+    let hopped = false;
+    for (let t = 0; t < 3; t += DT) {
+      it = l.step(sense({ dist: 30, hasTarget: true }));
+      hopped ||= it.leap || !!it.landing;
+      if (it.telegraph !== 'none') break;
+    }
+    expect(hopped).toBe(false);
+    // Phase 2, first slam of two: the second ring does not follow.
+    const d = new GuardianBrain();
+    it = d.step(sense({ hpFrac: 0.4 }));
+    for (let i = 0; i < 600 && it.telegraph !== 'slam'; i++) it = d.step(sense({ hpFrac: 0.4 }));
+    d.interrupt(1);
+    let slams = 0;
+    for (let t = 0; t < 1 - 2 * DT; t += DT) if (d.step(sense({ hpFrac: 0.4 })).slam) slams++;
+    expect(slams).toBe(0);
+    // Asleep, or with its core already open, it is not moved; a longer reel is not cut short.
+    const z = new GuardianBrain();
+    z.interrupt(1);
+    expect(z.state).toBe('dormant');
+    const r = new GuardianBrain();
+    r.step(sense());
+    r.interrupt(2);
+    r.interrupt(0.5);
+    let reel = 0;
+    while (r.step(sense()).stunned && reel < 5) reel += DT;
+    expect(reel).toBeGreaterThan(2 - 3 * DT);
+    expect(reel).toBeLessThan(2 + 3 * DT);
+  });
+
+  it('is deterministic: the same interruption twice is the same fight', () => {
+    const sense = (): Sense => ({ dt: DT, hasTarget: true, dist: 3, dy: 0, visible: true, hpFrac: 0.4, onGround: true });
+    const run = (): string => {
+      const b = new GuardianBrain(), log: string[] = [];
+      for (let i = 0; i < 60 * 30; i++) {
+        const it = b.step(sense());
+        if (i % 240 === 100) b.interrupt(0.8);
+        log.push(`${b.state}:${it.telegraph}`);
+      }
+      return log.join('|');
+    };
+    expect(run()).toBe(run());
+  });
+});
+
+describe('readable counters: the tells and the targets in the source', () => {
+  const FILES = ['../src/npc/Guards.ts', '../src/npc/society/Duels.ts', '../src/npc/realm/RoadFoes.ts', '../src/npc/monsters/Monsters.ts'] as const;
+
+  it('every telegraph in Guards, Duels, RoadFoes and Monsters says what the art is', () => {
+    const counts: Record<string, number> = {};
+    for (const f of FILES) {
+      const src = NPC_SOURCES[f];
+      expect(src, f).toBeTruthy();
+      const calls = telegraphCalls(src);
+      counts[f] = calls.length;
+      for (const call of calls) {
+        expect(call, f).toMatch(/\bintent\b/);
+        // It rides on the fighter who throws it; only a Ground Rune, marked on the ground, belongs to no body.
+        if (!/\br\.fuse\b/.test(call)) expect(call, f).toMatch(/\bby\b/);
+      }
+    }
+    // The scan really found them (two per swordsman, a caster's three and its rune, a goblin's, a slinger's, the Guardian's two).
+    expect(counts).toEqual({ [FILES[0]]: 2, [FILES[1]]: 2, [FILES[2]]: 4, [FILES[3]]: 4 });
+  });
+
+  it('every blow at the player from those files carries the art`s intent', () => {
+    for (const f of FILES) {
+      const src = NPC_SOURCES[f];
+      const blows = src.split('\n').filter((l) => l.includes('strikePlayer('));
+      expect(blows.length, f).toBeGreaterThan(0);
+      for (const l of blows) expect(l, f).toMatch(/\bintent\b/);
+    }
+  });
+
+  it('every fighter that telegraphs can be read and cancelled; a cart, an ox and a villager at peace cannot', () => {
+    const guards = NPC_SOURCES[FILES[0]], duels = NPC_SOURCES[FILES[1]], foes = NPC_SOURCES[FILES[2]], monsters = NPC_SOURCES[FILES[3]];
+    // A `CombatTarget` with both members: the villager (through its art port), a road foe's actor, a cave mob.
+    for (const src of [guards, foes, monsters]) {
+      expect(src).toMatch(/\n  openArt\(\): OpenArt \| null \{/);
+      expect(src).toMatch(/\n  cancelArt\(staggerSec: number\): void \{/);
+      expect(src).toMatch(/\.art\.track\(|\bart\.track\(/);
+      expect(src).toContain('clearTelegraph(');
+    }
+    // The port is null for a villager who is neither a guard nor in a bout: nothing to read.
+    expect(guards).toContain('art: ArtPort | null = null;');
+    expect(guards).toContain('return this.art && this.alive ? this.art.read() : null;');
+    // A duelist has no target of his own: the bout lends its port to the villager's through `Guards.duelist`.
+    expect(duels).not.toMatch(/\n  openArt\(/);
+    expect(duels).toMatch(/art: \{ read: \(\) => window\.read\(\), cancel: \(sec\) => this\.knockOut\(bout, sec\) \}/);
+    expect(duels).toContain('guards.duelist(vid, bout)');
+    expect(duels).toContain('b.window.track(foeArt(st, it), dt, true);');
+    expect(guards).toContain('t.art = bout?.art ??');
+    // Cancelling goes through the fighter's own parry stagger (the Guardian: its reel).
+    expect(guards).toContain('rig.brain.stagger(seconds);');
+    expect(duels).toContain('b.brain.stagger(seconds);');
+    expect(foes).toContain('foe.brain.stagger(seconds);');
+    expect(monsters).toContain('m.goblin?.stagger(seconds);');
+    expect(monsters).toContain('m.slinger?.stagger(seconds);');
+    expect(monsters).toContain('m.guardian.interrupt(seconds);');
+    // What only rolls, pulls or is led has no art: the plain actor of a cart or an ox says nothing.
+    const actor = NPC_SOURCES['../src/npc/realm/EntityActor.ts'];
+    expect(actor).toBeTruthy();
+    expect(actor).not.toContain('openArt');
+    expect(actor).not.toContain('cancelArt');
+    // An art aimed at someone else is not the player's to answer.
+    expect(guards).toMatch(/rig\.art\.track\([^\n]*, dt, !mob\);/);
+    expect(foes).toMatch(/foe\.actor\.art\.track\(intent, dt, onPlayer\);/);
+    expect((monsters.match(/m\.art\.track\([^\n]*, dt, foe\?\.kind === 'player'\);/g) ?? []).length).toBe(3);
   });
 });
