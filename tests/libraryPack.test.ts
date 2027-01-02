@@ -91,15 +91,32 @@ describe('Grand Imperial Archive', () => {
     expect([f.max.x - f.min.x + 1, f.max.y - f.min.y + 1]).toEqual([3, 4]);
     // Wings, vault, and the mezzanine above them (stairs, rails and counter aside).
     for (let z = 3; z <= 14; z++) for (const [x0, x1] of [[3, 9], [25, 31]]) for (let x = x0; x <= x1; x++) expect(headroom(x, 1, z), `wing ${x},${z}`).toBeGreaterThanOrEqual(6);
-    for (let z = 3; z <= 7; z++) for (let x = 11; x <= 23; x++) expect(headroom(x, 1, z), `vault ${x},${z}`).toBe(6);
+    // The vault is 13 x 7 and bare but for a sconce in each far corner.
+    for (let z = 1; z <= 7; z++) for (let x = 11; x <= 23; x++) if (z > 1 || (x > 11 && x < 23)) expect(headroom(x, 1, z), `vault ${x},${z}`).toBe(6);
     for (let z = 4; z <= 7; z++) for (let x = 4; x <= 30; x++) if (x < 15 || x > 19) expect(headroom(x, MEZZ + 1, z), `mezzanine ${x},${z}`).toBeGreaterThanOrEqual(6);
     for (let z = 7; z <= 9; z++) for (let x = 14; x <= 20; x++) expect(headroom(x, MEZZ + 1, z), `loge ${x},${z}`).toBeGreaterThanOrEqual(6);
-    for (let z = 11; z <= 18; z++) for (let x = 15; x <= 19; x++) if (z !== 12) expect(headroom(x, 1, z), `hall ${x},${z}`).toBeGreaterThanOrEqual(14);
+    for (let z = 11; z <= 18; z++) for (let x = 15; x <= 19; x++) expect(headroom(x, 1, z), `hall ${x},${z}`).toBeGreaterThanOrEqual(14);
     // Every step of both stairs leaves room for a jump.
-    for (let i = 1; i <= 7; i++) for (let z = 16; z <= 18; z++) for (const x of [14 - i, 20 + i]) {
-      expect(g.isBlock(x, i, z)).toBe(true);
-      expect(headroom(x, i + 1, z), `step ${i}`).toBeGreaterThanOrEqual(6);
+    const step = (x: number, h: number, z: number): void => {
+      for (const c of [x, 34 - x]) {
+        expect(g.isBlock(c, h, z), `step ${c},${h},${z}`).toBe(true);
+        expect(headroom(c, h + 1, z), `over ${c},${h},${z}`).toBeGreaterThanOrEqual(6);
+      }
+    };
+    for (let z = 16; z <= 18; z++) {
+      for (let i = 1; i <= 5; i++) step(12 - i, i, z);
+      for (let x = 4; x <= 6; x++) step(x, 6, z);
     }
+    for (let x = 4; x <= 6; x++) {
+      step(x, 7, 15);
+      step(x, MEZZ, 14);
+    }
+  });
+
+  it('opens on a grand foyer: eleven wide between the stairs, a clear run from the door to the vault gate', () => {
+    for (let z = 11; z <= 19; z++) for (let x = 13; x <= 21; x++) expect(headroom(x, 1, z), `foyer ${x},${z}`).toBeGreaterThanOrEqual(z === 19 ? 7 : 14);
+    for (let z = 16; z <= 18; z++) for (let x = 12; x <= 22; x++) expect(g.isBlock(x, 1, z), `between the stairs ${x},${z}`).toBe(false);
+    for (let z = 9; z <= 19; z++) for (let x = 14; x <= 20; x++) expect(headroom(x, 1, z), `nave ${x},${z}`).toBeGreaterThanOrEqual(6);
   });
 
   it('is lit within its glow budget', () => {
@@ -190,8 +207,8 @@ describe('Grand Imperial Archive', () => {
     expect(iron).toBeGreaterThan(15);
     expect(ward).toBeGreaterThan(10);
     // Masonry, not plaster or paper, on every other side.
-    for (let y = 1; y <= 6; y++) for (let x = 11; x <= 23; x++) expect([BlockId.FortressStone, BlockId.WardedWall, BlockId.GoldTrim]).toContain(g.get(x, y, 2));
-    for (let z = 3; z <= 7; z++) for (let x = 11; x <= 23; x++) expect(g.get(x, 7, z)).toBe(BlockId.FortressStone);
+    for (let y = 1; y <= 6; y++) for (let x = 11; x <= 23; x++) expect([BlockId.FortressStone, BlockId.WardedWall, BlockId.GoldTrim]).toContain(g.get(x, y, 0));
+    for (let z = 1; z <= 7; z++) for (let x = 11; x <= 23; x++) expect(g.get(x, 7, z)).toBe(BlockId.FortressStone);
   });
 
   for (const theme of PALETTE_THEME_IDS) {

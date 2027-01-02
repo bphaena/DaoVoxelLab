@@ -1,14 +1,15 @@
 /**
  * Grand Imperial Archive & Royal Vault (XL_RECT, 35 x 23). Pure voxel data in local blueprint space.
  *
- *   ground (feet y = 1)   door S17 -> double-height reading hall -> librarian's counter -> vault
- *                         west wing: copying corner and two reading alcoves; east wing: historian's
- *                         desk and two alcoves; twin stairs, three wide, up the south side
+ *   ground (feet y = 1)   door S17 -> double-height foyer, its carpet running clear to the vault gate
+ *                         between two counters; west wing: copying corner and two reading alcoves;
+ *                         east wing: historian's desk and two alcoves; twin stairs, three wide,
+ *                         climb outward along the south wall to a quarter landing, then north
  *   mezzanine (feet y = 9) west, north and east balconies round the hall; the armillary stands on
  *                         the loge that juts out over the vault gate
  *
- * The vault is a fortress-stone strongroom under the north balcony, closed by a lattice of iron and
- * warded jade. Its gate is the fixture `royal-vault-door`: clear those voxels to unlock it.
+ * The vault is a fortress-stone strongroom, 13 x 7 inside, that runs from under the north balcony out
+ * beneath the rear eaves. A lattice of iron and warded jade closes it. Its gate is the fixture `royal-vault-door`: clear those voxels to unlock it.
  */
 import { BlockId as B } from '../blocks';
 import { DRESSED, defineBlueprint, hash, mix, rect, type BlueprintBuilder, type Paint, type Rect } from '../prefabs/builder';
@@ -78,7 +79,6 @@ function shell(b: BlueprintBuilder): void {
   b.carve(rect(14, 21, 20, 22), 1, 6);
   for (const z of [0, 22]) for (const x of [1, 7, 27, 33]) post(x, z);
   for (const x of [14, 20]) post(x, 22);
-  for (const x of [12, 22]) post(x, 0);
   for (const x of [0, 34]) for (const z of [7, 15]) post(x, z);
   b.fill(1, MEZZ, 22, 33, MEZZ, 22, B.WoodDark);
   for (const x of [10, 24]) b.set(x, 7, 22, B.Lantern);
@@ -120,8 +120,6 @@ function mezzanine(b: BlueprintBuilder): void {
   };
   deck(3, 3, 9, 15);
   deck(25, 3, 31, 15);
-  deck(3, 16, 6, 19);
-  deck(28, 16, 31, 19);
   deck(10, 3, 24, 8);
   deck(13, 9, 21, 10);
   b.ring(rect(3, 3, 31, 19), MEZZ, B.WoodDark);
@@ -143,39 +141,64 @@ function mezzanine(b: BlueprintBuilder): void {
     for (let x = 13; x <= MID; x++) rail(mx(x), 10);
     for (const [x, z] of [[9, 15], [9, 8], [13, 8], [13, 10], [7, 15]]) cap(mx(x), z);
 
-    // ---- stairs: three wide, one voxel a step, bookstacks built into their flank
-    for (let i = 1; i <= 7; i++) {
-      const x = mx(14 - i);
-      b.fill(x, 7, 16, x, MEZZ, 18, B.Air);
+    // ---- stairs, three wide: five steps outward, a quarter landing, two steps north on to the
+    //      mezzanine; bookstacks built into their flank
+    for (let i = 1; i <= 5; i++) {
+      const x = mx(12 - i);
       b.fill(x, 1, 16, x, i, 18, B.WoodPlank);
-      b.fill(x, i, 17, x, i, 17, B.Vermilion);
+      b.set(x, i, 17, B.Vermilion);
       b.column(x, 15, 1, i, STACKS);
       if (i <= 4) b.set(x, i + 1, 15, B.Vermilion);
       b.column(x, 19, 1, 7, STACKS);
     }
-    b.set(mx(14), 1, 15, B.WoodDark);
-    b.set(mx(14), 2, 15, B.GoldTrim);
+    b.set(mx(12), 1, 15, B.GoldTrim);
+    b.fill(mx(3), 6, 16, mx(6), 6, 19, B.WoodPlank);
+    b.fill(mx(5), 6, 16, mx(5), 6, 17, B.Vermilion);
+    b.fill(mx(3), 7, 19, mx(6), 7, 19, B.WoodDark);
+    b.fill(mx(3), 7, 15, mx(3), 7, 18, B.WoodDark);
+    b.fill(mx(4), 7, 15, mx(6), 8, 15, B.Air);
+    b.fill(mx(4), 7, 15, mx(6), 7, 15, B.WoodPlank);
+    b.set(mx(5), 7, 15, B.Vermilion);
   });
 }
 
 function vault(b: BlueprintBuilder): void {
-  // ---- strongroom: two voxels of stone overhead, masonry on three sides
-  b.fill(10, 0, 2, 24, 0, 8, B.FortressStone);
-  b.fill(10, 7, 2, 24, 7, 8, B.FortressStone);
-  b.fill(10, 1, 2, 24, 7, 2, B.FortressStone);
-  for (const x of [10, 24]) b.fill(x, 1, 2, x, 7, 8, STRONG);
+  // ---- strongroom: masonry on three sides and overhead, its back wall out at the plot's edge
+  b.fill(10, 0, 0, 24, 0, 8, B.FortressStone);
+  b.fill(10, 7, 0, 24, 7, 8, B.FortressStone);
+  b.fill(10, MEZZ, 0, 24, MEZZ, 1, B.FortressStone);
+  b.fill(10, 1, 0, 24, 6, 0, B.FortressStone);
+  for (const x of [10, 24]) {
+    b.fill(x, 1, 0, x, 6, 1, B.FortressStone);
+    b.fill(x, 1, 2, x, 6, 8, STRONG);
+  }
+  b.carve(rect(11, 1, 23, 7), 1, 6);
+  // From behind it belongs to the veranda: same plinth, beam and lacquer posts, only at the corners.
+  b.fill(10, 0, 0, 24, 0, 0, B.PlazaTile);
+  b.fill(10, MEZZ, 0, 24, MEZZ, 0, B.WoodDark);
+  for (const x of [10, 24]) {
+    b.set(x, 1, 0, B.Stone);
+    b.column(x, 0, 2, MEZZ, B.Vermilion);
+    b.set(x, 7, 0, B.GoldTrim);
+  }
   // The strongroom cuts a window bay short on either side: close what is left with planks.
   for (const x of [9, 25]) b.column(x, 2, 3, 6, B.WoodPlank);
-  b.carve(rect(11, 3, 23, 7), 1, 6);
-  // Jade niches behind the three pedestals, framed in gold.
-  for (const x of [13, 17, 21]) {
-    b.fill(x - 1, 2, 2, x + 1, 5, 2, B.WardedWall);
-    b.set(x, 6, 2, B.GoldTrim);
-    b.fill(x - 1, 0, 3, x + 1, 0, 5, B.WardedWall);
+  // Jade niches behind the three pedestals, headed in gold.
+  for (const x of [13, MID, 21]) {
+    b.fill(x - 1, 2, 0, x + 1, 5, 0, B.WardedWall);
+    b.set(x, 6, 0, B.GoldTrim);
+    b.fill(x - 1, 0, 1, x + 1, 0, 2, B.WardedWall);
   }
-  b.fill(11, 0, 6, 23, 0, 6, B.GoldTrim);
-  // Spirit lamps sunk flush in the side walls: nothing stands in the room but the pedestals.
-  for (const x of [10, 24]) b.set(x, 4, 5, B.SpiritLantern);
+  // Ceremonial carpet: a runner in from the gate, meeting a gold-hemmed cross aisle before the manuals.
+  b.fill(11, 0, 3, 23, 0, 6, B.GoldTrim);
+  b.fill(12, 0, 4, 22, 0, 5, B.Vermilion);
+  b.fill(15, 0, 6, 19, 0, 8, B.GoldTrim);
+  b.fill(16, 0, 4, 18, 0, 8, B.Vermilion);
+  // Warm sconces on gold brackets in the two far corners; the rest of the room stays clear.
+  for (const x of [11, 23]) {
+    b.set(x, 3, 1, B.GoldTrim);
+    b.set(x, 4, 1, B.Lantern);
+  }
 
   // ---- ward lattice: every opening is one voxel, far too small for a body
   b.fill(11, 1, 8, 23, 6, 8, (x, y) => {
@@ -202,10 +225,11 @@ function hall(b: BlueprintBuilder): void {
   b.fill(15, 0, 9, 19, 0, 19, B.GoldTrim);
   b.fill(16, 0, 9, 18, 0, 19, B.Vermilion);
 
-  // ---- librarian's counter: a shallow U facing the door
-  b.fill(14, 1, 12, 20, 1, 12, B.WoodDark);
-  for (const x of [14, 20]) b.set(x, 1, 11, B.WoodDark);
-  for (const x of [15, 17, 19]) b.set(x, 1, 12, B.Vermilion);
+  // ---- twin counters either side of the carpet, so nothing stands between the door and the gate
+  for (const x0 of [10, 21]) {
+    b.fill(x0, 1, 10, x0 + 3, 1, 10, B.Vermilion);
+    for (const x of [x0, x0 + 3]) b.set(x, 1, 10, B.WoodDark);
+  }
 
   // ---- ceiling: dark grid over warm panels, rising to a stepped caisson above the hall
   const well = rect(12, 7, 22, 15);
@@ -254,7 +278,7 @@ export interface LibraryAnchor {
 export interface LibraryAnchors<A = LibraryAnchor> {
   /** Just inside the great door. */
   entrance: A;
-  /** Behind the counter, between the public and the vault gate. */
+  /** Behind the west counter, beside the vault gate. */
   librarianDesk: A;
   /** Where the historian writes, behind the chronicle desk. */
   historianDesk: A;
@@ -274,11 +298,11 @@ const at = (x: number, y: number, z: number, facing: SocketSide): LibraryAnchor 
 
 export const LIBRARY_ANCHORS: LibraryAnchors = {
   entrance: at(MID, 1, 18, 'N'),
-  librarianDesk: at(MID, 1, 11, 'S'),
+  librarianDesk: at(12, 1, 9, 'S'),
   historianDesk: at(28, 1, 6, 'S'),
   readingSpots: [at(5, 1, 11, 'W'), at(5, 1, 14, 'W'), at(29, 1, 11, 'E'), at(29, 1, 14, 'E')],
   royalVaultDoor: at(MID, 1, 9, 'N'),
-  royalManualPedestals: [at(13, 1, 6, 'N'), at(MID, 1, 6, 'N'), at(21, 1, 6, 'N')],
+  royalManualPedestals: [at(13, 1, 4, 'N'), at(MID, 1, 4, 'N'), at(21, 1, 4, 'N')],
   copyingCorner: at(5, 1, 7, 'W'),
   observatory: at(MID, MEZZ + 1, 8, 'N'),
 };
@@ -300,9 +324,9 @@ const UP = MEZZ + 1;
 
 export const LIBRARY_PROP_PLACEMENTS: readonly LibraryProp[] = [
   // Vault.
-  prop('royal_manual_pedestal', 12.5, 1, 3, 0, 'royal_manual_1'),
-  prop('royal_manual_pedestal', 16.5, 1, 3, 0, 'royal_manual_2'),
-  prop('royal_manual_pedestal', 20.5, 1, 3, 0, 'royal_manual_3'),
+  prop('royal_manual_pedestal', 12.5, 1, 1, 0, 'royal_manual_1'),
+  prop('royal_manual_pedestal', 16.5, 1, 1, 0, 'royal_manual_2'),
+  prop('royal_manual_pedestal', 20.5, 1, 1, 0, 'royal_manual_3'),
   // West wing: copying corner, then the alcoves.
   prop('tall_ladder_bookshelf', 3, 1, 3),
   prop('seal_stamp_cabinet', 7, 1, 3),
@@ -320,9 +344,9 @@ export const LIBRARY_PROP_PLACEMENTS: readonly LibraryProp[] = [
   prop('reading_alcove_table', 30, 1, 10, 1),
   prop('reading_alcove_table', 30, 1, 13, 1),
   prop('scholar_lantern_stand', 30, 1, 17),
-  // On the librarian's counter.
-  prop('wax_sealed_tome_stack', 14, 2, 12, 1),
-  prop('wax_sealed_tome_stack', 20, 2, 12),
+  // On the counters.
+  prop('wax_sealed_tome_stack', 10, 2, 10, 1),
+  prop('wax_sealed_tome_stack', 24, 2, 10),
   // Mezzanine: stacks along the walls, the armillary on its dais.
   prop('celestial_armillary_sphere', 16, UP + 1, 4),
   prop('tall_ladder_bookshelf', 4, UP, 4),
@@ -330,9 +354,9 @@ export const LIBRARY_PROP_PLACEMENTS: readonly LibraryProp[] = [
   prop('tall_ladder_bookshelf', 23, UP, 4),
   prop('tall_ladder_bookshelf', 27, UP, 4),
   prop('tall_ladder_bookshelf', 4, UP, 7, 3),
-  prop('tall_ladder_bookshelf', 4, UP, 11, 3),
+  prop('hanging_scroll_rack', 4, UP, 11, 3),
   prop('tall_ladder_bookshelf', 29, UP, 7, 1),
-  prop('tall_ladder_bookshelf', 29, UP, 11, 1),
+  prop('hanging_scroll_rack', 30, UP, 11, 1),
   prop('scholar_lantern_stand', 12.5, UP, 4),
   prop('scholar_lantern_stand', 20.5, UP, 4),
   prop('wax_sealed_tome_stack', 14, UP, 9, 1),

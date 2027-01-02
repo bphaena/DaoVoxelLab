@@ -243,13 +243,13 @@ const CUTS = [
   ['sliced through the hall', { slice: 13 }, 0.18, 0.2, 33], ['sliced inside the vault', { slice: 8 }, 0.0, 0.16, 33],
 ];
 const VIEWS = [
-  ['the hall from the great door', [17.5, 2.7, 19.6, 17.5, 4.6, 8]], ['the vault gate over the counter', [17.5, 3, 16.6, 17.5, 3.2, 5]],
-  ['inside the vault', [22.6, 3.2, 7.6, 15, 2, 3]], ['west wing: copying corner and alcoves', [9.4, 3, 14.4, 4.4, 2, 5]],
-  ["east wing: the historian's desk", [25.4, 2.8, 12.6, 29, 2, 4.5]], ['stairs to the mezzanine', [18.8, 2.7, 14, 8, 6.6, 17.6]],
+  ['the hall from the great door', [17.5, 2.7, 19.6, 17.5, 4.6, 8]], ['the foyer, stairs and counters', [17.5, 8.4, 18.6, 17.5, 1.6, 9]],
+  ['the vault from its gate', [17.5, 2.7, 7.9, 17.5, 2.1, 1]], ['across the vault', [22.8, 3, 7.7, 14, 1.9, 1.4]], ['west wing: copying corner and alcoves', [9.4, 3, 14.4, 4.4, 2, 5]],
+  ["east wing: the historian's desk", [25.4, 2.8, 12.6, 29, 2, 4.5]], ['stairs to the mezzanine', [17.5, 2.7, 14, 6.5, 5.4, 18]], ['the quarter landing', [5.5, 8.7, 18.4, 7.5, 9, 9]],
   ['the loge and the armillary', [9.6, 11.4, 13.4, 19, 10.6, 4.6]], ['the hall from the loge', [13.8, 11.6, 9.4, 21, 7, 20]],
-  ['caisson and wheel lamp', [20.4, 2.6, 17.4, 16.6, 14.6, 10.4]],
+  ['caisson and wheel lamp', [20.4, 2.6, 17.4, 16.6, 14.6, 10.4]], ['back to the great door from the gate', [17.5, 2.7, 9.3, 17.5, 3.6, 19]],
 ];
-const inner = () => sheet(3, 1120, VIEWS.map(([name, v], i) => ({ caption: 'Inside  ·  ' + name, draw: building(() => { archive({ staff: ![0, 1, 7].includes(i) }); return inside(v, false); }) })));
+const inner = () => sheet(3, 1120, VIEWS.map(([name, v], i) => ({ caption: 'Inside  ·  ' + name, draw: building(() => { archive({ staff: [4, 5].includes(i) }); return inside(v, false); }) })));
 
 const SHEETS = {
   'golden-hour': () => outside(false),
