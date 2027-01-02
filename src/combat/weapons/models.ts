@@ -65,7 +65,7 @@ function boxModel(key: string): HeldModel | null {
     group.add(muzzle);
     group.rotation.x = 0.14;
   } else return null;
-  return { group, muzzle, tip, base: null, update: () => {} };
+  return { group, leftGroup: null, muzzle, tip, base: null, leftTip: null, leftBase: null, offhand: null, update: () => {} };
 }
 
 /** The held model for an item key, or null for fists / an unknown key. */

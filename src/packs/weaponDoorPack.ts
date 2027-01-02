@@ -10,13 +10,20 @@ import type { DoorModel } from '../voxel/doors/model';
 
 /** A weapon (or pair) or a launcher as the player's hand holds it. */
 export interface HeldModel {
-  /** Hangs at the right hand, points along -Z, pitched up by `rotation.x` alone. */
+  /** Hangs at the right hand, points along -Z, pitched up by `rotation.x` alone. (Until the hands carry their own items, a pair's left item rides inside this group too.) */
   group: THREE.Group;
+  /** Left-hand item of a pair (`rig.left`), or null. */
+  leftGroup: THREE.Group | null;
   /** Where rockets leave (launchers only). */
   muzzle: THREE.Object3D | null;
-  /** The ends of the blade, for trails. */
+  /** The ends of the right blade, for trails. */
   tip: THREE.Object3D | null;
   base: THREE.Object3D | null;
+  /** The ends of the left blade (`L:tip`, `L:base`), or null. */
+  leftTip: THREE.Object3D | null;
+  leftBase: THREE.Object3D | null;
+  /** Where the off hand holds a two-handed weapon (the authored `offhand` socket), or null. */
+  offhand: THREE.Object3D | null;
   /** Secondary motion (tassels, spinning cores) at `time` seconds. */
   update(time: number): void;
 }
@@ -57,9 +64,13 @@ function held(key: string): HeldModel | null {
   }
   return {
     group,
+    leftGroup: rig.left,
     muzzle: rig.sockets.get('muzzle') ?? null,
     tip: rig.sockets.get('tip') ?? null,
     base: rig.sockets.get('base') ?? null,
+    leftTip: rig.sockets.get('L:tip') ?? null,
+    leftBase: rig.sockets.get('L:base') ?? null,
+    offhand: rig.sockets.get('offhand') ?? null,
     update: (time) => rig.update(time),
   };
 }

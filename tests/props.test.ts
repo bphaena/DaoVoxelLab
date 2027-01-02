@@ -1,5 +1,5 @@
 /**
- * Micro-voxel props: the 24-piece catalog (plus doors and loose props), the quarter-scale mesher, placement and shattering.
+ * Micro-voxel props: the 24-piece catalog (plus doors, loose props and the school-dojo pack's two), the quarter-scale mesher, placement and shattering.
  */
 import { describe, expect, it } from 'vitest';
 import { PROPS, getProp } from '../src/voxel/props/catalog';
@@ -40,13 +40,14 @@ function volume(m: MicroMesh): number {
 }
 
 describe('prop catalog', () => {
-  it('holds exactly the 24 designed props, the two doors the door field keeps its books with, and the four loose props', () => {
+  it('holds exactly the 24 designed props, the two doors the door field keeps its books with, the four loose props and the dojo pack\'s two', () => {
     const DOORS = ['swing_door', 'swing_door_tall'];
     const LOOSE = ['small_table', 'storage_barrel', 'wooden_crate', 'wooden_stool'];
-    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS, ...LOOSE].sort());
+    const DOJO = ['technique_stele', 'technique_workbench'];
+    expect(PROPS.map((p) => p.id).sort()).toEqual([...IDS, ...DOORS, ...LOOSE, ...DOJO].sort());
     expect(PROPS.filter((p) => p.category === 'door').map((p) => p.id).sort()).toEqual(DOORS);
     expect(PROPS.filter((p) => p.category === 'loose').map((p) => p.id).sort()).toEqual(LOOSE);
-    expect(new Set(PROPS.map((p) => p.name)).size).toBe(30);
+    expect(new Set(PROPS.map((p) => p.name)).size).toBe(32);
     expect(() => getProp('ikea_shelf')).toThrow(/unknown prop/);
   });
 

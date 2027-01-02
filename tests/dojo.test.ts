@@ -27,6 +27,8 @@ import { VoxelWorld } from '../src/voxel/VoxelWorld';
 vi.mock('../src/voxel/props/catalog', async (original) => {
   const real = await original<typeof import('../src/voxel/props/catalog')>();
   const { DOJO_PROPS: extra } = await import('../src/voxel/dojo/props');
+  // The catalog spreads `DOJO_PROPS` itself since M2 Step 0.3: the patch stands down, as the gallery's does.
+  if (extra.every((p) => real.PROPS.includes(p))) return real;
   return { PROPS: [...real.PROPS, ...extra], getProp: (id: string) => extra.find((p) => p.id === id) ?? real.getProp(id) };
 });
 const realCatalog = await vi.importActual<typeof import('../src/voxel/props/catalog')>('../src/voxel/props/catalog');
@@ -279,7 +281,8 @@ describe('furniture', () => {
   it('names only props that exist: the catalog\'s own, or this pack\'s two', () => {
     const own = new Set(DOJO_PROPS.map((p) => p.id)), real = new Set(realCatalog.PROPS.map((p) => p.id));
     expect([...own].sort()).toEqual(['technique_stele', 'technique_workbench']);
-    for (const id of own) expect(real.has(id), `${id} clashes with the catalog`).toBe(false);
+    // In the catalog once at most, and then as this pack's own definition (no other prop took the id).
+    for (const def of DOJO_PROPS) expect(realCatalog.PROPS.filter((p) => p.id === def.id).every((p) => p === def) && realCatalog.PROPS.filter((p) => p.id === def.id).length <= 1, `${def.id} clashes with the catalog`).toBe(true);
     for (const p of dojo.propPlacements) {
       expect(own.has(p.propId) || real.has(p.propId), p.propId).toBe(true);
       expect([p.x, p.y, p.z].every((v) => Number.isInteger(v * 8))).toBe(true);
