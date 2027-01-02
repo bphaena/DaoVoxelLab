@@ -7,6 +7,7 @@
  *   node scripts/m2-shots.cjs --gate a           # Gate A scenes -> docs/screenshots/m2-gate-a/*.jpg
  *   node scripts/m2-shots.cjs --gate a a05,a11   # only some
  *   node scripts/m2-shots.cjs --gate c1          # Gate C part one: six sanity pictures -> docs/screenshots/m2-gate-c1/*.jpg
+ *   node scripts/m2-shots.cjs --gate c2          # Gate C part two: seven sanity pictures -> docs/screenshots/m2-gate-c2/*.jpg
  *   node scripts/m2-shots.cjs --url http://localhost:5181/?shot=1 --gate a
  *
  * Every scene runs in a fresh page, paused and stepped through window.__dao (`ctx`, `paused`,
@@ -34,7 +35,7 @@ const GATE = opt('--gate', 'a');
 /** Gate B: also write every cell of a sheet as its own file into this folder (for a close look; not the repo). */
 const CELLS = opt('--cells', null);
 const ONLY = args[0] ? args[0].split(',') : null;
-const DIRS = { base: 'm2-baseline', a: 'm2-gate-a', b: 'm2-gate-b', c: 'm2-gate-c', c1: 'm2-gate-c1' };
+const DIRS = { base: 'm2-baseline', a: 'm2-gate-a', b: 'm2-gate-b', c: 'm2-gate-c', c1: 'm2-gate-c1', c2: 'm2-gate-c2' };
 const VIEW = { width: 1280, height: 720 };
 
 /** Installed after the shared helpers: what the M2 scenes add. */
@@ -1263,6 +1264,302 @@ const GATES = {
   },
 };
 
+/**
+ * Gate C, part two: the school's people, the stele, the workbench, the dummies, the Counter
+ * Clash and the feint. Seven sanity pictures; a scene that is a strip plays `Z.frames[i]()`.
+ * (A readout's pop is a CSS animation on wall time: `H.holdReadout` holds it steady for the shot.)
+ */
+const C2 = () => {
+  const { ctx } = __dao, H = window.H;
+  const sc = () => ctx.village.debug.school, world = () => sc().bench.realm.world;
+  /** First free spot `dist` from an anchor (feet and head clear, a floor under it). */
+  H.beside = (a, dist, order = [[0, 1], [1, 0], [-1, 0], [0, -1]]) => {
+    for (const [dx, dz] of order) {
+      const x = a.x + dx * dist, z = a.z + dz * dist;
+      for (const y of [a.y, a.y - 1, a.y + 1]) if (!ctx.world.isSolid(x, y, z) && !ctx.world.isSolid(x, y + 1, z) && ctx.world.isSolid(x, y - 1, z)) return H.V(x + 0.5, y, z + 0.5);
+    }
+    return H.V(a.x + 0.5, a.y, a.z + dist + 0.5);
+  };
+  /** A disciple: joined, `days` of bouts won on the books, every manual the rank opens read. */
+  H.disciple = (rich) => {
+    const w = world();
+    w.joinSchool('cloud_crane');
+    if (rich) for (const [kind, id] of [['master', 'shen'], ['senior', 'ru'], ['senior', 'kang'], ['senior', 'mei']]) w.schoolSpar('cloud_crane', { kind, id }, true, 3);
+    return w.state.player.schools.cloud_crane;
+  };
+  /** Write `runes` into slot `tab` at the workbench, as the panel does. Returns the readout. */
+  H.write = (tab, runes, keepOpen) => {
+    const wb = ctx.village.workbench;
+    sc().bench.setOpen(true);
+    wb.dispatch({ type: 'tab', i: tab });
+    wb.dispatch({ type: 'clear' });
+    for (const rune of runes) wb.dispatch({ type: 'place', rune });
+    const r = wb.view.readout, out = r ? { name: r.name, is: r.intent, answers: r.answers, refusal: wb.view.refusal } : { refusal: wb.view.refusal };
+    if (!keepOpen) { wb.dispatch({ type: 'set' }); sc().bench.setOpen(false); }
+    H.run(0.1);
+    return out;
+  };
+  /** In front of the centre dummy, Force Lance (Thrust, Forward, Force) in slot C. */
+  H.atDummy = () => {
+    H.time(10 * 60);
+    H.disciple(false);
+    world().readManual('cloud_crane', 'crane_1');
+    const lance = H.write(0, ['thrust', 'forward', 'force']);
+    const d = H.dojo().anchors.dummySpots[1], dummy = sc().dummies[1];
+    const at = H.V(d.x + 0.5, d.y, d.z + 4.5);
+    const face = () => H.stand(at, H.V(dummy.position.x, dummy.position.y + 0.2, dummy.position.z));
+    face();
+    H.run(0.3);
+    const clashes = [];
+    ctx.events.on('counterClash', (e) => clashes.push({ intent: e.intent, m: e.multiplier, steps: e.steps, punished: e.punished }));
+    return { d, dummy, at, face, lance, clashes };
+  };
+  H.readout = () => (document.querySelector('.dv-counter') || {}).textContent || '';
+  /** The readout's pop runs on wall time; for a picture it is held a third of the way in, where it is steady. */
+  H.holdReadout = () => {
+    const e = document.querySelector('.dv-counter');
+    if (e) { e.style.animationDelay = '-0.45s'; e.style.animationPlayState = 'paused'; }
+  };
+};
+
+const GATE_C2 = {
+  'c2-01-shen-disciples-and-the-plate': {
+    setup: () => {
+      const { ctx } = __dao, L = H.dojo(), a = L.anchors, c = a.sparringCenter, m = a.masterSpot;
+      H.time(10 * 60);
+      window.Z = {
+        frames: [
+          () => {
+            // South of the ring, where the plate used to read the gorge.
+            H.stand(H.V(c.x + 0.5, c.y + 0.5, c.z + 7.5), H.V(c.x + 0.5, c.y + 1.2, c.z));
+            H.run(1.2);
+            H.look(H.V(c.x + 0.5, c.y + 1.4, c.z));
+            H.play();
+            const place = ctx.village.hud.place, p = ctx.player.state.position;
+            return { at: [H.r1(p.x), H.r1(p.y), H.r1(p.z)], place, fail: place === 'Cloud-Crane Mountain Dojo' ? undefined : `the plate reads "${place}"` };
+          },
+          () => {
+            // The Technique Hall, from its open east side: Master Shen on the dais, the disciples about him.
+            const shen = ctx.village.debug.school.master.fighter;
+            H.stand(H.V(m.x + 6.5, m.y - 1, m.z + 0.5), H.V(m.x + 0.5, m.y + 1.2, m.z + 0.5));
+            H.run(0.8);
+            H.look(H.V(m.x + 0.5, m.y + 1.2, m.z + 0.5));
+            H.cam(H.V(m.x + 12.5, m.y + 1.9, m.z + 0.5), H.V(m.x + 0.5, m.y + 0.9, m.z + 0.5));
+            const members = ctx.village.debug.school.disciples.members;
+            const place = ctx.village.hud.place;
+            return { master: shen.label, masterAt: [H.r1(shen.position.x), H.r1(shen.position.y), H.r1(shen.position.z)], disciples: members.map((x) => x.def.name), fail: place === 'Cloud-Crane Mountain Dojo' ? undefined : `in the hall the plate reads "${place}"` };
+          },
+        ],
+      };
+      return {};
+    },
+    strip: { frames: 2, each: 'Z.frames[i]()', label: 'the plate in the court · Master Shen on the dais' },
+  },
+  'c2-02-town-branch-senior-disciple': {
+    setup: () => {
+      const { ctx } = __dao, mei = ctx.village.debug.dojo;
+      H.time(10 * 60);
+      const at = H.dojoSpot(2.8), chest = () => H.V(mei.feet.x, mei.feet.y + 1.2, mei.feet.z);
+      H.stand(at, chest());
+      H.run(0.5);
+      H.look(chest());
+      window.Z = {
+        frames: [
+          () => {
+            const to = H.V(mei.feet.x - at.x, 0, mei.feet.z - at.z).normalize(), right = H.V(-to.z, 0, to.x);
+            H.cam(at.clone().addScaledVector(to, -1.6).addScaledVector(right, 1.7).add(H.V(0, 2.0, 0)), chest().addScaledVector(to, -0.8));
+            return { label: mei.label, prompt: mei.inReach() ? mei.prompt().text : null };
+          },
+          () => {
+            mei.open();
+            H.run(0.2);
+            H.play();
+            return { open: mei.panelOpen, fail: mei.panelOpen ? undefined : 'her board did not open' };
+          },
+        ],
+      };
+      return {};
+    },
+    strip: { frames: 2, each: 'Z.frames[i]()', label: 'Senior Disciple Mei in Emerald Hollow\'s dojo yard · her board' },
+  },
+  'c2-03-technique-stele-manuals': () => {
+    const { ctx } = __dao, L = H.dojo(), s = L.anchors.steleSpot, sc = ctx.village.debug.school;
+    H.time(10 * 60);
+    const m = H.disciple(true);
+    const at = H.beside(s, 2);
+    H.stand(at, H.V(s.x + 0.5, s.y + 1.2, s.z + 0.5));
+    H.run(0.5);
+    H.look(H.V(s.x + 0.5, s.y + 1.2, s.z + 0.5));
+    sc.openStele();
+    H.run(0.2);
+    H.play();
+    return { rank: m.rank, standing: m.standing, open: sc.board.isOpen, at: [at.x, at.y, at.z] };
+  },
+  'c2-04-rune-workbench': {
+    setup: () => {
+      const { ctx } = __dao, L = H.dojo(), b = L.anchors.workbenchSpot, sc = ctx.village.debug.school;
+      H.time(10 * 60);
+      H.disciple(true);
+      for (const id of ['crane_1', 'crane_2']) sc.bench.realm.world.readManual('cloud_crane', id);
+      const at = H.V(b.x + 0.5, b.y, b.z + 0.5);
+      const bench = sc.bench.slots.reduce((v, p) => v.add(p), H.V(0, 0, 0)).multiplyScalar(1 / sc.bench.slots.length);
+      H.stand(at, bench);
+      H.run(0.5);
+      H.look(bench);
+      window.Z = {
+        frames: [
+          () => {
+            const r = H.write(0, ['bolt', 'split', 'wind', 'speed'], true);
+            H.play();
+            return { ...r, sockets: sc.bench.slots.length, draws: sc.bench.drawCalls };
+          },
+          () => {
+            // The bench itself while the panel is open (the panel left out of the picture): the
+            // slots of the four socketed runes lit in their families' colours.
+            for (const e of document.querySelectorAll('.dv-wb')) e.style.visibility = 'hidden';
+            const to = H.V(at.x - bench.x, 0, at.z - bench.z).normalize();
+            H.cam(H.V(bench.x + to.x * 1.9 - to.z * 1.1, bench.y + 1.5, bench.z + to.z * 1.9 + to.x * 1.1), H.V(bench.x, bench.y - 0.1, bench.z));
+            return { lit: sc.bench.drawCalls };
+          },
+        ],
+      };
+      return {};
+    },
+    strip: { frames: 2, each: 'Z.frames[i]()', label: 'the panel · the bench\'s rune slots, lit while it is open', wait: 400 },
+  },
+  'c2-05-centre-dummy-shows-and-a-written-technique': {
+    setup: () => {
+      const { ctx } = __dao;
+      const A = H.atDummy(), c = A.dummy;
+      window.Z = {
+        frames: [
+          () => {
+            c.cycle(); // Heavy Smash
+            H.until(() => c.show.showing, 5);
+            H.run(0.3);
+            A.face();
+            H.play();
+            return { shows: c.intent, open: !!c.openArt(), slotC: ctx.game.skills.names[0], lance: A.lance };
+          },
+          () => {
+            // Between two showings: the written technique on its way, seen from the side.
+            H.until(() => !c.show.showing, 5);
+            H.run(0.4);
+            A.face();
+            const cast = ctx.combat.castSkill(0);
+            H.run(0.12);
+            H.cam(H.V(A.d.x + 4.2, A.d.y + 2.3, A.d.z + 5.2), H.V(c.position.x, c.position.y + 0.1, c.position.z + 1.6));
+            const shot = { cast, clashes: A.clashes.length };
+            return shot;
+          },
+        ],
+      };
+      return {};
+    },
+    strip: { frames: 2, each: 'Z.frames[i]()', label: 'the dummy shows Heavy Smash · Force Lance, written at the workbench' },
+  },
+  'c2-06-counter-clash-chain': {
+    setup: () => {
+      const { ctx } = __dao;
+      const A = H.atDummy(), c = A.dummy;
+      c.cycle(); // Heavy Smash, which Thrust answers
+      H.holdReadout();
+      /** Answer every showing until the chain stands at `mult`. */
+      const chainTo = (mult) => {
+        for (let i = 0; i < 8 && !A.clashes.some((e) => e.m >= mult); i++) {
+          H.until(() => c.show.showing && !!c.openArt(), 6);
+          H.run(0.3);
+          A.face();
+          const n = A.clashes.length;
+          ctx.combat.castSkill(0);
+          H.until(() => A.clashes.length > n, 1.5);
+          if (!A.clashes.some((e) => e.m >= mult)) H.until(() => !c.show.showing, 4);
+        }
+        A.face();
+        H.play();
+        const last = A.clashes[A.clashes.length - 1];
+        return { multiplier: last && last.m, clashes: A.clashes.length, dummy: c.clashes, plate: c.tally.text(), readout: H.readout(), fail: last && last.m === mult ? undefined : `the chain stands at ${last && last.m}, not ${mult}` };
+      };
+      window.Z = { frames: [() => chainTo(1.75), () => chainTo(2.5)] };
+      return { lance: A.lance };
+    },
+    strip: { frames: 2, each: 'Z.frames[i]()', label: 'Counter Clash: the second in a row, and the cap', wait: 300 },
+  },
+  'c2-07-master-shen-feints': {
+    setup: () => {
+      const { ctx } = __dao, L = H.dojo(), c = L.anchors.sparringCenter, sc = ctx.village.debug.school;
+      H.time(10 * 60);
+      H.disciple(false);
+      for (const id of ['crane_1']) sc.bench.realm.world.readManual('cloud_crane', id);
+      const lance = H.write(0, ['thrust', 'forward', 'force']), crescent = H.write(1, ['slash', 'forward']);
+      H.stand(H.V(c.x + 0.5, c.y, c.z + 3.5), H.V(c.x + 0.5, c.y + 1, c.z - 3));
+      const f = sc.master.fighter, st = ctx.player.state, log = [];
+      ctx.events.on('counterClash', (e) => log.push({ intent: e.intent, m: e.multiplier, steps: e.steps, punished: e.punished }));
+      sc.master.startSpar();
+      H.until(() => f.fighting, 20);
+      const cd = (i) => ctx.game.skills.cooldown[i] <= 0;
+      /** One thirtieth of the bout, facing him, the bout kept alive; `act(art)` may throw something. */
+      const beat = (act) => {
+        const p = f.position;
+        H.stand(st.position.clone(), H.V(p.x, p.y + 0.2, p.z));
+        st.strain = Math.min(st.strain, 40);
+        f.strain = Math.min(f.strain, 100);
+        const art = f.openArt();
+        if (art && st.stagger <= 0) act(art);
+        H.run(1 / 30);
+        return art;
+      };
+      const told = (extra) => ({ feints: f.feints, log: log.slice(-3), readout: H.readout(), ...extra });
+      H.holdReadout();
+      /** Over the player's right shoulder, closer to him than the game's own lens. */
+      const view = () => {
+        const p = st.position, q = f.position;
+        const to = H.V(q.x - p.x, 0, q.z - p.z).normalize(), right = H.V(-to.z, 0, to.x);
+        H.cam(p.clone().addScaledVector(to, -1.1).addScaledVector(right, 1.4).add(H.V(0, 1.9, 0)), H.V(q.x, q.y + 0.5, q.z).addScaledVector(to, -0.6));
+      };
+      window.Z = {
+        frames: [
+          () => {
+            // The habit: the lance into every art it answers, until he reads it. Then hold, and watch the swap.
+            let seen = false;
+            for (let i = 0; i < 3600 && f.sparring && !seen; i++) {
+              const art = beat((a) => { if (!a.reads && a.intent !== 'qi_projectile' && cd(0)) ctx.combat.castSkill(0); });
+              seen = !!(art && art.reads && art.chained);
+            }
+            H.run(0.08);
+            view();
+            const art = f.openArt();
+            return told({ swapped: seen, art: art && { intent: art.intent, chained: !!art.chained }, fail: seen ? undefined : 'he never feinted' });
+          },
+          () => {
+            // The habitual lance into the art behind the bait: read.
+            let read = false;
+            for (let i = 0; i < 1800 && f.sparring && !read; i++) {
+              beat((a) => { if (a.reads && cd(0)) ctx.combat.castSkill(0); });
+              read = log.some((e) => e.punished);
+            }
+            view();
+            return told({ read, fail: read ? undefined : 'the lance was never read' });
+          },
+          () => {
+            // The next bait answered with the other technique, after the swap: a chained counter.
+            let chained = false;
+            for (let i = 0; i < 3600 && f.sparring && !chained; i++) {
+              beat((a) => { if (a.chained && a.intent === 'qi_projectile' && cd(1)) ctx.combat.castSkill(1); });
+              chained = log.some((e) => !e.punished && e.steps >= 2 && e.intent === 'qi_projectile');
+            }
+            view();
+            return told({ chained, fail: chained ? undefined : 'no chained counter' });
+          },
+        ],
+      };
+      return { lance, crescent };
+    },
+    strip: { frames: 3, each: 'Z.frames[i]()', label: 'the glyph changes at the swap · READ · the chained counter', wait: 300 },
+  },
+};
+GATES.c2 = GATE_C2;
+
 /** Six (or n) pictures on one sheet, three to a row, each over a caption bar with its number. */
 const sheet = async (browser, shots, file, label) => {
   const cols = Math.min(3, shots.length), rows = Math.ceil(shots.length / cols);
@@ -1306,6 +1603,7 @@ const main = async () => {
       await page.evaluate(() => { window.__dao.paused = true; });
       await page.evaluate(`(${HELPERS.toString()})()`);
       await page.evaluate(`(${M2.toString()})()`);
+      if (GATE === 'c2') await page.evaluate(`(${C2.toString()})()`);
       let info;
       if (typeof scene === 'object' && scene.grid) {
         await page.evaluate(`(${GATE_B.toString()})()`);
@@ -1335,7 +1633,7 @@ const main = async () => {
           const step = await run(`((i) => (${scene.strip.each}))(${i})`);
           if (step && typeof step === 'object') info = { ...info, ...step };
           await page.evaluate(() => { __dao.render(); });
-          await page.waitForTimeout(120);
+          await page.waitForTimeout(scene.strip.wait ?? 120);
           shots.push(await page.screenshot({ type: 'jpeg', quality: 88, timeout: 300000 }));
         }
         if (scene.check) info = { ...info, ...(await run(scene.check)) };
@@ -1343,7 +1641,7 @@ const main = async () => {
       } else {
         info = await run(typeof scene === 'object' ? scene.setup : scene);
         await page.evaluate(() => { __dao.render(); });
-        await page.waitForTimeout(350);
+        await page.waitForTimeout((typeof scene === 'object' && scene.wait) || 350);
         await page.screenshot({ path: file, type: 'jpeg', quality: 86, timeout: 300000 });
       }
       taken++;
