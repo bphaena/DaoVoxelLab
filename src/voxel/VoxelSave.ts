@@ -25,6 +25,7 @@ import type { Rotation } from './prefabs/schema';
 import type { PropField } from './props/field';
 import type { VoxelWorld } from './VoxelWorld';
 import type { LooseRow } from './props/loose';
+import type { Vec3i } from '../types';
 
 /** One building stamped on the sealed world (a commission). */
 export interface StampRecord {
@@ -216,6 +217,22 @@ export function checkVoxelSave(data: unknown, world: VoxelWorld): string | null 
 
 // ------------------------------------------------------------------ load
 
+/** Inclusive bounds of a set of voxel keys (`world.index`), or null for none. */
+function changedBox(world: VoxelWorld, keys: Iterable<number>): { min: Vec3i; max: Vec3i } | null {
+  const sx = world.sizeX, layer = world.sizeX * world.sizeZ;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const i of keys) {
+    const y = Math.floor(i / layer), rem = i - y * layer, z = Math.floor(rem / sx), x = rem - z * sx;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+    if (z < z0) z0 = z;
+    if (z > z1) z1 = z;
+  }
+  return x1 < x0 ? null : { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } };
+}
+
 /**
  * Make the voxel world what the file says. Bypasses voxel change listeners for the chunk data
  * (as a reset does), so the caller re-syncs what it tracks besides the registry: lantern light,
@@ -233,16 +250,21 @@ export function loadVoxels(p: VoxelParts, data: VoxelSaveData): void {
   p.loose?.reset();
   prefabs.resync();
   // 2. The commissions, whole, in the order they were first registered.
+  const written: { min: Vec3i; max: Vec3i }[] = [];
   for (const s of data.stamps) {
     const bp = getAnyPrefab(s.blueprint);
     const stamp = stampBlueprint(world, bp, { x: s.origin[0], y: s.origin[1], z: s.origin[2] }, s.rot as Rotation);
     registerStamp(prefabs, world, stamp, s.name);
     p.stamps.record(s);
+    const box = changedBox(world, stamp.previous.keys());
+    if (box) written.push(box);
   }
   // 3. The voxels as they were saved: craters, half-raised walls, mined veins, cut crops. The
   //    file holds only chunks that differ from the sealed world, so that goes back underneath
   //    first (a lot that is still only staked is, voxel for voxel, the meadow it stands on).
-  world.restoreBox({ x: 0, y: 0, z: 0 }, { x: world.sizeX - 1, y: world.sizeY - 1, z: world.sizeZ - 1 });
+  //    Since step 1 only the stamps have written, so only their own boxes need it: a save
+  //    without commissions restores nothing here, and the whole world is restored once per load.
+  for (const box of written) world.restoreBox(box.min, box.max);
   world.importEdits(data.chunks.map(([ck, text]) => [ck, fromBase64(text)] as const));
   prefabs.resync();
   // 4. What hangs on the voxels.

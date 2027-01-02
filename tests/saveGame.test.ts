@@ -3,7 +3,7 @@
  * world, a loaded session is the saved one (voxels, cracks, props, doors, commissions, sims,
  * societies) and carries on as it would have, and a file that cannot be loaded changes nothing.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadRealm, saveRealm, checkRealmSave } from '../src/bridge/realmSave';
 import { WorldBridge } from '../src/bridge/WorldBridge';
 import { Realm } from '../src/npc/realm/Realm';
@@ -361,6 +361,41 @@ describe('a session, saved and loaded', () => {
     expect(prefabs.prefabs.length).toBe(prefabs.generated + 2);
     load(B, file);
     expect(prefabs.prefabs.length).toBe(prefabs.generated + 1);
+    expect(stateOf(B)).toEqual(saved);
+  });
+
+  it('restores the whole world once per load, and loading twice is loading once', () => {
+    const { world, parts } = B;
+    const whole = (min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }): boolean =>
+      min.x === 0 && min.y === 0 && min.z === 0 && max.x === world.sizeX - 1 && max.y === world.sizeY - 1 && max.z === world.sizeZ - 1;
+    const spy = vi.spyOn(world, 'restoreBox');
+    try {
+      load(B, file);
+      const once = stateOf(B);
+      expect(once).toEqual(saved);
+      // One pass over the whole world, then one over each commission's own box and no more.
+      expect(spy.mock.calls.filter(([min, max]) => whole(min, max))).toHaveLength(1);
+      expect(spy.mock.calls).toHaveLength(1 + file.voxel.stamps.length);
+      const lot = B.prefabs.prefabs[lotId];
+      for (const [min, max] of spy.mock.calls.filter(([a, b]) => !whole(a, b))) {
+        expect(max.x - min.x).toBeLessThan(40);
+        expect(max.z - min.z).toBeLessThan(40);
+        expect(min.x <= lot.max.x && max.x >= lot.min.x && min.z <= lot.max.z && max.z >= lot.min.z).toBe(true);
+      }
+      spy.mockClear();
+      load(B, file);
+      expect(stateOf(B)).toEqual(once);
+      expect(spy.mock.calls.filter(([min, max]) => whole(min, max))).toHaveLength(1);
+      expect(saveVoxels(parts).chunks).toEqual(saveVoxels(A.parts).chunks);
+      // A save without commissions restores nothing besides that one pass.
+      spy.mockClear();
+      loadVoxels(parts, { ...file.voxel, stamps: [] });
+      expect(spy.mock.calls).toHaveLength(1);
+      expect(whole(spy.mock.calls[0][0], spy.mock.calls[0][1])).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    load(B, file);
     expect(stateOf(B)).toEqual(saved);
   });
 
