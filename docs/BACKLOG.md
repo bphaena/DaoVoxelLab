@@ -28,13 +28,21 @@ as an M3 prerequisite, `wall-trim-pack` and `fast-boss-pack` are recorded with t
 commits, and the custodian list no longer repeats what M2 ships. The test counts quoted for
 those branches are the owner's.
 
-Contents: [M3](#m3--two-flagship-dungeons) · [M4](#m4--founding-growth-housing--living-economy) ·
-[Phase 2.3+](#phase-23--world-seasons-factions--scale) · [Hooks M2 leaves](#hooks-m2-leaves-for-these) ·
+Revised 2027-01-02 (second pass, before M2 Gate B) with the owner's brainstorm decisions and
+the new shelf branches. Every branch quoted below with a commit and the word **verified** was
+checked by the owner (tests, build, visual QA); the commit ids were read back from the remote
+with `git ls-remote` on that date and match. None of those branches is merged, and nothing in
+this pass is scheduled: the entries record what was decided so that the plan that takes each
+one up starts from it.
+
+Contents: [M3](#m3--two-flagship-dungeons--aerial-combat) · [M4](#m4--founding-growth-housing--living-economy) ·
+[Phase 2.3+](#phase-23--world-seasons-factions--scale) ·
+[Deep History](#phase-23--deep-history-step-5) · [Hooks M2 leaves](#hooks-m2-leaves-for-these) ·
 [Unsorted](#unsorted)
 
 ---
 
-## M3 — Two Flagship Dungeons
+## M3 — Two Flagship Dungeons & Aerial Combat
 
 ### Prerequisite: a taller world (`sizeY` 64 → 128)
 
@@ -68,6 +76,61 @@ and have to move with it:
   - Strains: every smashed ceiling is block damage, so the dragon needs its own `BLOCK_POWER`
     entry, and the tower must register with `PrefabRegistry` so it can be rebuilt (see the
     regeneration cycle below).
+- **Bottom-Up Dragon Spire Breach** (owner's decision, 2027-01-02). Source:
+  `origin/spire-dungeon-pack` — **verified at 83843bb**. The fight is staged from the bottom,
+  not the top:
+  1. **Stage 1** is fought in the **Underground Vault** beneath the tower.
+  2. **Stage 2**: the Sky-Breaker Dragon blasts **straight up** through all five ceiling seals,
+     which are aligned one above the other for exactly this:
+     `Vault → F1 → F2 → F3 → F4 → Open-Sky Ruined Crown`. The player follows it up the shaft
+     it has just made, and the fight ends as aerial combat over the crown.
+  - Strains: the five seals are block damage (the dragon's own `BLOCK_POWER` entry, above)
+    and part of a registered prefab, so the regeneration cycle can put them back; the shaft
+    needs the taller world; the aerial stage needs the flight work below.
+
+### Aerial sword-riding combat
+
+- **Flying Sword proficiency.** Riding the sword is a skill that grows: from a "baby deer"
+  wobble at the start to a "magical F-35" at mastery (the owner's phrase: *fighter jet meets
+  skateboard*).
+- **Passive airborne Qi regeneration**, so a fight can stay in the air.
+- **A dedicated `AerialLockOn` mode** that does not break while the player is flying (M2's
+  lock-on anchor is the base it extends).
+- **Grapple slingshot speed bursts**: the grapple flings a rider, and the speed it gives is
+  the input to the next item.
+- **Kinetic Sword Slash**: a slash whose damage scales with the rider's velocity, stated as
+  **damage per u/s** of speed.
+- **A pluggable `FlightStyle` interface from day one**, so the sword is only the first
+  style. The others plug into the same seam: **Flying Clouds**, **Air-Running**, **Ice-Path
+  Running** and **Summonable Flying Mounts** (a mount that dies goes on a cooldown before it
+  can be summoned again). Source for the mounts: `origin/aerial-mounts-pack` — **verified at
+  0d42603**.
+  - Strains: no undocumented mechanics (proficiency, airborne Qi regeneration and the
+    per-speed damage each need a README entry and a number in code before any line names
+    them); power against hardness (if a Kinetic Slash can mark blocks it needs a
+    `BLOCK_POWER` entry: see body impacts below).
+
+### Character weight and body durability (anime wall-smash and craters)
+
+- Every fighter gets a documented **`mass`** and **`bodyHardness`**, and block damage gains
+  a **`BLOCK_POWER.bodyImpact`** entry.
+- **High-speed knockback** (a boss slam, a heavy Force technique, a Kinetic Slash above a
+  speed threshold) throws a body hard enough that it **punches a body-sized hole through
+  Light and Medium walls**, or **cracks Heavy stone and leaves a crater in the ground**. The
+  outcome is decided by `BLOCK_HARDNESS`, like every other source of block damage, and the
+  hole goes through `PrefabRegistry`, so Builders repair it.
+- The flight of the body uses **swept collision**, and it recovers to a place it can stand
+  through **`nearestStandable`**, so nobody ends up inside a wall.
+  - Strains: this changes a stated invariant (`CLAUDE.md`: "Only launchers and the Stone
+    Guardian breach Medium and above"). The plan that takes it up rewrites that line and
+    the README together; until then the invariant stands as written.
+
+### Spacious fast-boss arenas
+
+- **Purpose-built, spacious arenas** for acrobatic and hovering bosses, which do not fit the
+  town-scale rooms. Source: `origin/loot-and-arenas-pack` — **verified at 2c88303**: the
+  **Spirit-Peach Ridge Clearing**, the **Sunken Eclipse Sanctum**, and ten loot, relic and
+  shop props. (The three `fast-boss-pack` rigs parked under M4 are the obvious tenants.)
 
 ### The Spirit-Tree Climb
 
@@ -89,6 +152,21 @@ and have to move with it:
   two boss-drop blades.
 - **Boss-learned Technique Scrolls.** Each boss drops a scroll that teaches its signature
   Technique Rune at the Technique Workbench. M2 reserves the hook (see the last section).
+- **Hybrid closed-loop Boss Hoards** (owner's decision, 2027-01-02): the answer to where a
+  fountain's contents come from.
+  - A real **`bossHoards` wallet in `WorldState`**, counted by the Ledger like every other
+    purse, so the books still read `books balance ✓`.
+  - It is **fed by what monsters actually take**: monster raids and road ambushes pay their
+    plunder into the hoard of the boss they answer to. Optionally a town treasury posts a
+    **Clearing Bounty**, which is treasury coin paid out on the clear, not minted.
+  - A cleared boss **erupts in a Loot Fountain** holding the hoard's coin and goods,
+    **Qi-ripened spirit materials** (the "Ripening Loot" layer of the regeneration cycle),
+    **Legendaries** and the **Boss Technique Scroll**.
+  - Legendaries: `origin/legendary-weapons-pack` — **verified at 4f84b5e**, six boss weapons,
+    one per weapon class (class-complete).
+  - Strains: closed-loop coin and goods. Spirit materials and Legendaries are goods, so each
+    needs a recipe that consumed inputs (Qi over days is the stated input for ripening; the
+    plan must say what a Legendary consumes).
 
 ### The regeneration cycle
 
@@ -145,6 +223,84 @@ Parked, not scheduled for a merge yet:
 - **Prefab blueprint editing**, so that a player's changes become the building's blueprint and
   **Builders repair back to the player's version**, not the original.
 - **Two ways to place props:** *snap-placed* (NPCs and players) and *free-placed* (players only).
+- **Custom Prefab Maker / Editor and blueprint import / export** (owner's decision,
+  2027-01-02; it supersedes and widens "Prefab blueprint editing" above). **Prefabs stay the
+  core building unit.** An in-world editor with a **world-seed preview** (the prefab shown
+  as the generator would stamp it) and **JSON blueprint import and export**; Builders repair
+  to the **player-edited blueprint**.
+- **Two founding paces.** *Governor mode*: fast, paid for in coin, the town builds itself.
+  *City-State mode*: hands-on, the player places and edits.
+  - Strains: destructible and repairable (an imported blueprint must register with
+    `PrefabRegistry` under a unique name and pass the spacious-interior checks before it
+    can be stamped); closed-loop goods (a blueprint costs its materials).
+
+### Settlers and immigration
+
+- **Organic settler migration under an immigration policy.** People come because of
+  **recruitment**, **Notice Boards** and **travelling rumours of the town's immigration
+  policy**. Who comes depends on the policy: **unhappy migrants from other towns**,
+  **non-criminal wanderers and orphaned heirs**, and, **if the gates are wide open,
+  unsavoury and outlaw types** as well.
+  - Strains: the rumours are social-engine facts that travel, not a global flag; a person
+    who moves takes their coin with them (closed loop).
+
+### Player estates, room stewards and interactable props
+
+- **Room Stewards / Castle Maids.** Extend M2's `src/sim/tidy.ts` (the keeper of a place)
+  so that a player estate assigns **a maid or steward per room**. Their duties: **refill
+  burning candles** (candles burn down, and wax is bought: a closed-loop wax sink), **fix
+  and tidy props**, and **prepare and serve meals**. Estate source:
+  `origin/player-manor-estate-pack` (1624ee3).
+- **Interactable props.** `origin/interactable-props-pack` — **verified at dd843e7**:
+  **hinged chests**, and **display crates and barrels whose contents are visible**. The
+  same pack carries the seated poses the mahjong table below uses.
+  - Strains: nothing halts the economy (each duty needs a headless resolution and a
+    deadline, as tidying has); a chest's contents are goods in a stash the Ledger counts.
+
+### Tavern nights
+
+- **Nightly Tavern Mahjong.** Animated, **seated** Mahjong as the tavern's centrepiece
+  every night, with **open seats the player can drop into**. Sources: `origin/mahjong-inn`
+  (the game, already listed under branch merges) and `interactable-props-pack` (the poses).
+- **Staggered bedtimes.** NPCs go to bed by schedule at different hours, so the room
+  empties gradually instead of all at once.
+  - Strains: closed-loop coin if stakes are real (a stake moves between purses; nothing is
+    minted or lost).
+
+### Mail (regular and magical)
+
+- **Extend `dispatchCourier`** (`src/sim/world/caravan.ts`) into a mail system:
+  - **Mundane mail**: horse couriers, and **Carrier Birds** that fly and **can be
+    intercepted**.
+  - **Magical Mail**: faster and warded (**spirit cranes**, **jade slips**).
+- **Letters.** Anything that can be **asked in Lego Dialogue can be sent by letter**.
+- **Parcels.** Anything that can be **sold can be shipped, for a fee**, closed-loop.
+- **Security matches the payload.** **Royal Orders and rare secrets travel with elite
+  couriers and escorts, never with scrubs**; an ordinary letter goes with whoever is riding.
+  - Strains: nothing halts the economy (every letter and parcel needs a deadline and a
+    headless resolution, lost and intercepted included); closed-loop coin and goods (the fee
+    pays the carrier; an intercepted parcel is in somebody's stash, not gone).
+
+### World "Event Seeds" (evolving threats → dungeons → city sieges)
+
+- **Undeveloped wilds sprout evolving footprints in three stages.** Left alone, a seed
+  **escalates**: into a **lair**, then a **boss sanctum**, then **hoard raids** and finally a
+  **city siege**. Sources: `origin/event-seed-thunder-pack` — **verified at 43eb589**, and
+  `origin/event-seed-wyvern-pack` — **verified at 0fb9fde**.
+  - Strains: nothing halts the economy (each stage needs a headless clock and resolution);
+    the raids feed M3's `bossHoards`; a siege is block damage through `BLOCK_POWER` and
+    `BLOCK_HARDNESS` on registered prefabs.
+
+### Additional verified shelf packs
+
+Parked with the others; each gets its own adapter seam in `src/packs/` when a plan takes it.
+
+- `origin/library-archive-pack` — **verified at d35e8cb**: the **Grand Imperial Archive**,
+  the **Royal Manual Vault** and ten scholarly props. (The Deep History items on historians,
+  librarians and vaulted manuals are its use.)
+- `origin/rival-dojos-pack` — **verified at 345a2bc**: the **Iron-Fist Foundry** and the
+  **Bamboo-Mist Sword Pavilion**. (Compounds for M2's `SCHOOLS` table: "More schools and
+  sects" in the hooks table.)
 
 ### Shops, fashion and decor as wage sinks
 
@@ -229,6 +385,70 @@ is not repeated here. What M4 adds on top of that role:
 - **Layered anime paper-doll portraits**, when external PNG art packs are ready.
   - Note: this would be the project's first external image asset; everything drawn so far is
     generated in code.
+
+---
+
+## Phase 2.3+ / Deep History (Step 5)
+
+`docs/ROADMAP.md` Step 5, "Deep History & Generations". Owner's decisions of 2027-01-02.
+
+### Deep-time cultivation and closed-door meditation
+
+- **A 500–1,000 year ascension arc.**
+- **Stepped closed-door meditation**: seclusions of **10 → 25 → 50 → 100 years**. Short
+  sessions are what advance a cultivator early (late on they only recharge);
+  **multi-decade seclusions are mandatory in the late game**.
+- **Affinity and Calamity Sense interrupts.** A cultivator in seclusion senses when someone
+  they are bound to, or the world itself, is in danger, and must choose: **break the
+  seclusion and forfeit its progress, or let the world burn and rebuild afterwards**.
+- **A multi-resolution seclusion simulation**: the economy advances in **monthly or seasonal**
+  steps and the social drama in **weekly or bi-weekly** steps while the player is secluded,
+  run in a **Web Worker** (and natively in a future desktop build).
+  - Strains: headless purity is what makes this possible (the sims already run without a
+    clock or the DOM); the coarse steps must conserve coin and goods exactly as the fine
+    ones do, and must resolve every deadline they step over.
+
+### Aging, families and rejuvenation
+
+- **Family trees** for NPCs and the player; **human life cycles** (birth, aging, death).
+- **Cultivation extends lifespan**, and a **breakthrough rejuvenates appearance**.
+  - Strains: closed-loop coin (an estate is inherited, never deleted).
+
+### Historians, librarians and royal-vaulted manuals
+
+- **Tax-funded Historians** record events into **Books**.
+- **Librarians** buy, copy, sort and sell books, and **archive skill manuals**.
+- **Rare and one-time-use manuals are locked in Royal Vaults by decree.**
+- Buildings: `library-archive-pack` (M4, above).
+  - Strains: closed-loop coin and goods (a copy consumes paper and ink and a scribe's time;
+    the historian's wage is tax coin); a one-time-use manual is a good that a recipe
+    consumes.
+
+### Kin investigation and flashbulb memory
+
+- **Tiered causal pruning.** Milestone `Fact.causeId` chains are kept permanently; lesser
+  chains are pruned by tier.
+- **Kin investigation.** Close kin who did not witness an event **investigate on their
+  own**: they question witnesses and read the Chronicles to reconstruct the `Why?` chain,
+  then pin it, **lies and cover-ups preserved as they were told**.
+- **Flashbulb memory.** A `{ at, doing }` snapshot is taken for everyone at the moment of a
+  milestone event, so a person can answer *"Where were you?"*, with **trait-driven regret
+  clauses**.
+  - Strains: venue-aware prose (the answer names a real place and activity from the
+    snapshot); no undocumented mechanics.
+
+### The calamity cycle, god trials and the prosperity cap
+
+- **A world calamity every 500–1,500 years**: an escalating calamity boss. **Failure wipes
+  about 90 % of the world and loses libraries and crafts** (which is what the historians and
+  vaults are a hedge against); **backup heroes exist**, so the world is not lost with the
+  player.
+- **God Trials / Choices** that are not combat.
+- **Post-ascension stewardship** of the world, up to a **maturity power cap at 4,000–5,000
+  years**.
+- **Alternate Dimensions / Secret Realms**: dives that skip months or years of world time.
+  - Strains: nothing halts the economy (a wipe is a headless resolution with books that
+    still balance: what is destroyed is recorded as destroyed, not silently dropped).
 
 ---
 
