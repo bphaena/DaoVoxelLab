@@ -46,6 +46,25 @@ export interface ArtStats {
   /** Multiplier when the blow lands on the victim's back. */
   backstab?: number;
   swing: SwingKind | 'kick';
+  /** The art's payoff: what the blow looks and feels like where it lands. Data only (see `Melee.landArt`). */
+  fx?: ArtFx;
+}
+
+export interface ArtFx {
+  /** Upward speed given to the fighter at the wind-up (Ground Pound's hop). */
+  vault?: number;
+  /** Shockwave rings, 60 ms apart, sized by the art's reach. */
+  rings?: number;
+  /** Dust puffs around the impact, on the ground the art struck. */
+  dust?: number;
+  /** Extra upward speed on everything hit (added to `lift`). */
+  pop?: number;
+  /** Sends a standing target up and holds it `hang` seconds at the top: the air juggle's opener. */
+  launch?: { lift: number; hang: number };
+  /** Added screen shake. */
+  quake?: number;
+  /** A scorch mark on the ground (drawn, not carved: no block is touched). */
+  scuff?: boolean;
 }
 
 export interface ClassStats {
@@ -76,13 +95,13 @@ export const CLASS_STATS: Record<CombatClass, ClassStats> = {
   unarmed: {
     name: 'Fists', hits: 4, cadence: 0.2, reach: 2.4, cone: 90, damage: 9, knock: 2.5, lift: 1.2, strain: 10, weight: 'light', blockPower: 2, lunge: 2.2, swing: 'punch',
     finisher: { damage: 1.5, knock: 2, lift: 2.2, strain: 1.5, weight: 'medium' },
-    heavy: { name: 'Palm Strike', shape: 'cone', damage: 2.2, strain: 2.4, reach: 2.8, cone: 70, knock: 7, lift: 2.5, weight: 'medium', swing: 'punch' },
+    heavy: { name: 'Palm Strike', shape: 'cone', damage: 2.2, strain: 2.4, reach: 2.8, cone: 70, knock: 7, lift: 2.5, weight: 'medium', swing: 'punch', fx: { rings: 1, pop: 1 } },
     dashArt: { name: 'Flying Kick', shape: 'cone', damage: 2.4, strain: 3, reach: 3.2, cone: 80, knock: 10, lift: 3, weight: 'heavy', travel: 5, swing: 'kick' },
   },
   jian: {
     name: 'Jian', hits: 3, cadence: 0.28, reach: 4.8, cone: 110, damage: 28, knock: 4.5, lift: 2.2, strain: 14, weight: 'medium', blockPower: 6, lunge: 3, swing: 'slash',
     finisher: { damage: 1.6, knock: 8 / 4.5, lift: 4.5, strain: 22 / 14, weight: 'finisher', wave: true },
-    heavy: { name: 'Piercing Thrust', shape: 'cone', damage: 1.8, strain: 1.8, reach: 6.4, cone: 28, knock: 7, lift: 1.5, weight: 'heavy', swing: 'thrust' },
+    heavy: { name: 'Piercing Thrust', shape: 'cone', damage: 1.8, strain: 1.8, reach: 6.4, cone: 28, knock: 7, lift: 1.5, weight: 'heavy', swing: 'thrust', fx: { quake: 0.06 } },
     dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 4.8, cone: 120, knock: 6, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
   },
   twin_daggers: {
@@ -94,25 +113,25 @@ export const CLASS_STATS: Record<CombatClass, ClassStats> = {
   dao: {
     name: 'Ring-Guard Dao', hits: 3, cadence: 0.36, reach: 4.4, cone: 130, damage: 36, knock: 6, lift: 2.4, strain: 20, weight: 'medium', blockPower: 8, lunge: 3, swing: 'slash',
     finisher: { damage: 1.5, knock: 1.6, lift: 4, strain: 1.5, weight: 'finisher' },
-    heavy: { name: 'Rising Cleave', shape: 'cone', damage: 1.7, strain: 1.7, reach: 4.6, cone: 120, knock: 5, lift: 7, weight: 'heavy', swing: 'heavy' },
+    heavy: { name: 'Rising Cleave', shape: 'cone', damage: 1.7, strain: 1.7, reach: 4.6, cone: 120, knock: 5, lift: 7, weight: 'heavy', swing: 'heavy', fx: { dust: 3, launch: { lift: 9, hang: 0.35 } } },
     dashArt: { name: 'Dash-and-Slash', shape: 'cone', damage: 1.5, strain: 1.5, reach: 4.4, cone: 130, knock: 7, lift: 2, weight: 'medium', travel: 6, swing: 'slash' },
   },
   greatsword: {
     name: 'Zhanmadao', hits: 2, cadence: 0.62, reach: 5.2, cone: 140, damage: 62, knock: 10, lift: 3, strain: 38, weight: 'heavy', blockPower: 14, lunge: 2.4, swing: 'heavy',
     finisher: { damage: 1.3, knock: 1.3, lift: 5, strain: 1.3, weight: 'finisher' },
-    heavy: { name: 'Overhead Cleave', shape: 'cone', damage: 1.6, strain: 1.8, blockPower: 24 / 14, reach: 5.4, cone: 60, knock: 12, lift: 3, weight: 'finisher', swing: 'heavy' },
+    heavy: { name: 'Overhead Cleave', shape: 'cone', damage: 1.6, strain: 1.8, blockPower: 24 / 14, reach: 5.4, cone: 60, knock: 12, lift: 3, weight: 'finisher', swing: 'heavy', fx: { rings: 1, dust: 14, quake: 0.35, scuff: true } },
     dashArt: null,
   },
   spear: {
     name: 'Red-Tassel Spear', hits: 3, cadence: 0.4, reach: 6.4, cone: 50, damage: 32, knock: 6, lift: 2, strain: 18, weight: 'medium', blockPower: 7, lunge: 2.6, swing: 'thrust',
     finisher: { damage: 1.5, knock: 1.5, lift: 3.5, strain: 1.5, weight: 'finisher' },
-    heavy: { name: 'Sweeping Arc', shape: 'cone', damage: 1.3, strain: 1.5, reach: 6.4, cone: 160, knock: 9, lift: 2.5, weight: 'heavy', swing: 'slash' },
+    heavy: { name: 'Sweeping Arc', shape: 'cone', damage: 1.3, strain: 1.5, reach: 6.4, cone: 160, knock: 9, lift: 2.5, weight: 'heavy', swing: 'slash', fx: { dust: 6 } },
     dashArt: { name: 'Lunge', shape: 'cone', damage: 1.6, strain: 1.5, reach: 9, cone: 30, knock: 8, lift: 2, weight: 'heavy', travel: 5, swing: 'thrust' },
   },
   staff: {
     name: 'Bo Staff', hits: 4, cadence: 0.32, reach: 5.4, cone: 150, damage: 20, knock: 7, lift: 2.2, strain: 26, weight: 'medium', blockPower: 9, lunge: 2.6, swing: 'slash',
     finisher: { damage: 1.5, knock: 1.5, lift: 4, strain: 1.4, weight: 'finisher' },
-    heavy: { name: 'Ground Pound', shape: 'ring', damage: 1.5, strain: 1.8, blockPower: 0, reach: 3, cone: 360, knock: 8, lift: 5, weight: 'heavy', swing: 'heavy' },
+    heavy: { name: 'Ground Pound', shape: 'ring', damage: 1.5, strain: 1.8, blockPower: 0, reach: 3, cone: 360, knock: 8, lift: 5, weight: 'heavy', swing: 'heavy', fx: { vault: 4.2, rings: 2, dust: 10, pop: 2, quake: 0.18, scuff: true } },
     dashArt: { name: 'Vault Kick', shape: 'cone', damage: 1.5, strain: 2, reach: 3.6, cone: 90, knock: 10, lift: 4, weight: 'heavy', travel: 5.5, swing: 'kick' },
   },
 };

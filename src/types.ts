@@ -458,6 +458,12 @@ export interface DamageInfo {
   unblockable?: boolean;
   /** Which way the swing travels, -1 .. +1: turns the knock sideways. */
   side?: number;
+  /**
+   * Air juggle (a launch or a re-lift): `impulse.y` takes over the victim's vertical speed
+   * instead of adding to it, and the victim hangs `hang` seconds at the top of the rise. Sent
+   * only to a target that reports `airborne`.
+   */
+  air?: { hang: number };
 }
 
 /** Anything a slash, skill or projectile can hurt: masters, villagers, guards, monsters. */
@@ -483,6 +489,11 @@ export interface CombatTarget {
   readonly maxStrain?: number;
   /** Body yaw (yaw 0 faces -Z), for a blow in the back. */
   readonly yaw?: number;
+  /**
+   * Off the ground right now. Only a target that can be juggled reports it: the Stone Guardian,
+   * the masters and anything that takes no knock leave it undefined and ignore a launch.
+   */
+  readonly airborne?: boolean;
   takeDamage(amount: number, info?: DamageInfo): void;
 }
 

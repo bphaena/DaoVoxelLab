@@ -195,6 +195,98 @@ export function weightOf(damage: number): Weight {
   return damage >= 50 ? 'heavy' : damage >= 25 ? 'medium' : 'light';
 }
 
+// ------------------------------------------------------------------ air juggle
+
+/**
+ * Air juggle. A launching art sends a target up and holds it a moment at the top; every hit that
+ * finds it in the air lifts it again, a little less each time, four times at most per airtime.
+ * Every one of those speeds is capped so the rise ends under the ceiling.
+ */
+export const JUGGLE = {
+  /** Upward speed of the first hit on an airborne target, and what each further one keeps of it. */
+  relift: 3.2,
+  decay: 0.7,
+  /** Re-lifts per airtime: the next hit lands with no lift and the target falls. */
+  maxHits: 4,
+  /** The rise ends at least this far (voxels) below the first solid voxel over the head. */
+  clearance: 0.25,
+  /** How far up (voxels) a ceiling is looked for; nothing that near is open sky. */
+  scan: 8,
+  /** The gravity the cap is worked out for (a walking body's). */
+  gravity: 30,
+} as const;
+
+/** The upward speed of a hit on a target already in the air, after `hitsInAir` earlier ones. */
+export function juggleLift(hitsInAir: number): number {
+  return JUGGLE.relift * JUGGLE.decay ** Math.max(0, hitsInAir);
+}
+
+/**
+ * `lift` (upward speed) capped so a body with `headroom` voxels of free space over its head
+ * stops rising `JUGGLE.clearance` short of the ceiling. Open sky (`Infinity`) is no cap.
+ */
+export function clampLift(lift: number, headroom: number, gravity: number = JUGGLE.gravity): number {
+  if (!(lift > 0)) return 0;
+  if (!(headroom < Infinity)) return lift;
+  const rise = Math.max(0, headroom - JUGGLE.clearance);
+  return Math.min(lift, Math.sqrt(2 * gravity * rise));
+}
+
+/**
+ * Free space (voxels) between `head` (the top of a body, world y) and the first solid voxel over
+ * it in the column of `x`, `z`; `Infinity` when `JUGGLE.scan` voxels up are all clear.
+ */
+export function headroomOver(solid: (x: number, y: number, z: number) => boolean, x: number, head: number, z: number): number {
+  const cx = Math.floor(x), cz = Math.floor(z), y0 = Math.floor(head);
+  for (let i = 0; i <= JUGGLE.scan; i++) if (solid(cx, y0 + i, cz)) return Math.max(0, y0 + i - head);
+  return Infinity;
+}
+
+export interface AirBlow {
+  /** The hit's own upward speed. */
+  lift: number;
+  /** An art's extra upward speed on everything it hits. */
+  pop?: number;
+  /** A launching art: the speed it sends a standing target up with, and the pause at the top. */
+  launch?: { lift: number; hang: number } | null;
+  /** What the target reports. `undefined`: it cannot be juggled (a boss, a master). */
+  airborne: boolean | undefined;
+  /** Re-lifts it has taken this airtime. */
+  hitsInAir: number;
+  /** Free space over its head (see `headroomOver`). */
+  headroom: number;
+  /** The Feel Tuner's knock scale. */
+  scale?: number;
+}
+
+export interface AirResult {
+  lift: number;
+  /** The lift takes over the target's vertical speed (a launch, a re-lift) instead of adding to it. */
+  takeover: boolean;
+  /** Seconds the target hangs at the top of the rise. */
+  hang: number;
+  hitsInAir: number;
+}
+
+/** What the upward part of a blow does to its target. */
+export function airBlow(b: AirBlow): AirResult {
+  const k = b.scale ?? 1;
+  // Its own rule: the hit's lift as it is, through the ceiling cap only if an art added to it.
+  const plain = (): AirResult => ({ lift: b.pop ? clampLift((b.lift + b.pop) * k, b.headroom) : b.lift * k, takeover: false, hang: 0, hitsInAir: 0 });
+  if (b.airborne === undefined) return plain();
+  if (b.airborne) {
+    // One more re-lift, or (past the last) an ordinary blow with nothing under it.
+    if (b.hitsInAir >= JUGGLE.maxHits) return { lift: 0, takeover: false, hang: 0, hitsInAir: b.hitsInAir };
+    return { lift: clampLift(juggleLift(b.hitsInAir) * k, b.headroom), takeover: true, hang: 0, hitsInAir: b.hitsInAir + 1 };
+  }
+  if (b.launch) {
+    const want = b.launch.lift * k, lift = clampLift(want, b.headroom);
+    // (Under a ceiling that cut the rise short there is no pause at the top.)
+    return { lift, takeover: true, hang: lift < want ? 0 : b.launch.hang, hitsInAir: 0 };
+  }
+  return plain();
+}
+
 /** What a target's `takeDamage` is handed, as far as the impact model cares. */
 export interface HitInfo {
   from?: Vec3Like;

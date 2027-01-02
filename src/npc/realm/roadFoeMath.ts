@@ -17,6 +17,12 @@ import type { CampKind, CaravanKind, WorldReport } from '../../sim/world';
 export type FoeKind = 'bandit' | 'acolyte' | 'elder' | 'wolf' | 'boar';
 export type FoeBrainKind = 'melee' | 'caster' | 'charger';
 
+/**
+ * Who an air juggle can send up: the rank and file. A Spirit Boar takes no knock at all and a
+ * Cultist Elder is a camp's master; neither reports being airborne, so a launch does nothing to them.
+ */
+export const JUGGLED: Record<FoeKind, boolean> = { bandit: true, acolyte: true, wolf: true, elder: false, boar: false };
+
 export interface FoeStats {
   /** Entity-pack id and the name on its plate. */
   entity: string;

@@ -149,6 +149,36 @@ Jade & Gold ×1.8 (and adds a little Strain and knockback). Fists take no materi
 
 The **Kick** (`X`) works with anything in hand: 14 damage, a long shove, and 45 Strain that a block stance cannot stop.
 
+Each Heavy leaves its own mark where it lands:
+
+| Heavy | On top of the hit |
+| --- | --- |
+| Palm Strike | One shock ring at chest height; what it hits is popped a little higher. |
+| Piercing Thrust | A straight lance of light to full reach and a short jolt of the camera. |
+| Cross Cut | Two crossing ribbons; the hit-stop comes on the second cut. |
+| Rising Cleave | Launches whoever it hits (see **Air juggle**), with dust under their feet. |
+| Overhead Cleave | A shock ring, a fan of dust, a scorch mark on the ground and the hardest camera shake short of a rocket; the blade bounces off the ground. |
+| Sweeping Arc | A ribbon across the whole sweep and dust along the arc. |
+| Ground Pound | You hop as the staff comes up and come down with it: two shock rings, a circle of dust and a scorch mark, and everything in the ring is popped higher. |
+
+A scorch mark is drawn on the ground and fades within 9 s. It breaks nothing.
+
+### Air juggle
+
+The dao's **Rising Cleave** sends a foe straight up and holds it at the top of the rise for 0.35 s. While a foe is
+in the air, every melee hit of yours (a combo hit, a Heavy, a Dash art, a kick, with any weapon) lifts it again
+instead of knocking it up by the hit's own amount: the first re-lift is the strongest and each one after keeps 70%
+of the last.
+
+- **Four re-lifts an airtime.** The fifth hit lands as an ordinary blow with no lift, and the foe falls. The count
+  starts again when it lands.
+- **Who can be juggled.** Goblins, slingers, slimes, Bandit Marauders, Cultist Acolytes and Wilderness Wolves. The
+  Stone Guardian, the Dojo's masters, a Cultist Elder and a Spirit Boar cannot be launched or re-lifted; how much of
+  an ordinary hit's lift each of them takes is its own rule, as before.
+- **Ceilings.** Indoors a launch, a re-lift and a Heavy's extra pop are cut down so the rise stops at least a quarter
+  of a voxel under the first solid voxel over the foe's head (looked for up to 8 voxels; open sky is no limit). A
+  launch that was cut down skips the pause at the top.
+
 ### Gauges
 
 | Gauge | Where | What it does |

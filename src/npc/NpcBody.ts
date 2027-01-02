@@ -94,6 +94,8 @@ export const AGILE_HOP_REACH = 4.6;
 export const AGILE_HOP_UP = 3;
 export const AGILE_HOP_DOWN = 4;
 const AGILE_HOP_COOLDOWN = 0.7;
+/** Off the ground this long before the body counts as in the air. */
+const AIR_GRACE = 0.06;
 /** A hop across is worth it when it saves at least this many cells of walking (and at least half the way). */
 const AGILE_SHORTCUT_SAVING = 4;
 const AGILE_POCKET_CELLS = 700;
@@ -131,6 +133,9 @@ export class NpcBody {
   private readonly pos = new Vec();
   private readonly vel = new Vec();
   private readonly knock = new Vec();
+  /** Seconds of a launch's pause at the top still to come, and seconds off the ground so far. */
+  private hang = 0;
+  private airTime = 0;
   private readonly speed: number;
   private readonly gravity: number;
   private readonly move = createMoveResult();
@@ -223,6 +228,7 @@ export class NpcBody {
     this.hopT = this.hopDur = 0;
     this.onGround = false;
     this.wasOnGround = true;
+    this.hang = this.airTime = 0;
     this.airborneFromY = this.pos.y;
     this.resetWatchdog();
     if (this.goal) this.plan();
@@ -253,6 +259,21 @@ export class NpcBody {
       return;
     }
     this.plan();
+  }
+
+  /**
+   * Sent up (an air juggle's launch or re-lift): `vy` takes over the vertical speed instead of
+   * adding to it, and the body hangs `hang` seconds at the top of the rise before it falls.
+   */
+  launch(vy: number, hang = 0): void {
+    if (!Number.isFinite(vy + hang)) return;
+    this.vel.y = vy;
+    this.hang = Math.max(0, hang);
+  }
+
+  /** In the air for more than a step's worth of time (stepping off a kerb is not a flight). */
+  get inAir(): boolean {
+    return this.airTime > AIR_GRACE;
   }
 
   /** Knockback: horizontal part decays with friction, vertical part is added to the fall velocity. */
@@ -398,7 +419,12 @@ export class NpcBody {
     }
     this.vel.x = wantX + this.knock.x;
     this.vel.z = wantZ + this.knock.z;
-    this.vel.y -= this.gravity * dt;
+    const vy = this.vel.y - this.gravity * dt;
+    if (this.hang > 0 && vy <= 0) {
+      // The top of a launch: held there a moment.
+      this.hang -= dt;
+      this.vel.y = 0;
+    } else this.vel.y = vy;
     if (this.vel.y < -50) this.vel.y = -50;
     // A voxel was placed on top of the body (repair, construction): rise out of it.
     if (depenetrate(world, this.pos as unknown as Vector3, NPC_RADIUS, NPC_HEIGHT)) {
@@ -408,6 +434,8 @@ export class NpcBody {
     }
     moveAndSlide(world, this.pos as unknown as Vector3, this.vel as unknown as Vector3, dt, NPC_RADIUS, NPC_HEIGHT, MOVE_OPTS, this.move);
     this.onGround = this.move.onGround;
+    this.airTime = this.onGround ? 0 : this.airTime + dt;
+    if (this.onGround && this.vel.y <= 0) this.hang = 0;
 
     if (this.onGround) {
       if (!this.wasOnGround) {

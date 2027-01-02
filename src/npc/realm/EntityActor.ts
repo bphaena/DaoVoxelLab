@@ -57,6 +57,8 @@ export class EntityActor implements CombatTarget {
   hits = 0;
   /** Called on every blow that lands (after `hp` is taken off a mortal actor). */
   onHit: ((actor: EntityActor, amount: number, info?: DamageInfo) => void) | null = null;
+  /** Off the ground (air juggle); left undefined by whoever owns an actor that cannot be sent up. */
+  airborne: boolean | undefined = undefined;
   /** Called once when a mortal actor's `hp` runs out. */
   onDeath: ((actor: EntityActor, info?: DamageInfo) => void) | null = null;
 

@@ -52,7 +52,7 @@ import type { CaravanPart, CaravanView, CaravanViews } from './CaravanViews';
 import { EntityActor } from './EntityActor';
 import type { Realm } from './Realm';
 import {
-  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
+  BLINK, FOES, FOE_STRAFE, FoeBrain, GRAB, JUGGLED, ROAD_FOES, RUNE, ambushLabel, blinkSpots, dueRunes, inRune, placeRune, runeSpot, ambushToast, canGoLive, carrierPhrase, fightVerdict, garrisonSize, partyKinds, pickLot, pickShadows, pickTarget,
   runnerIndex, spawnPoint, strikeBy, trailEscape, trailSpawn, verdictReport,
   type FightTally, type FoeIntent, type RuneHazard, type FoeKind, type FoeSense, type FoeStats, type FoeTarget, type TargetChoice, type TargetSense, type Verdict,
 } from './roadFoeMath';
@@ -475,7 +475,11 @@ export class RoadFoes {
     const out = foe.actor.outcome;
     if (!out) return;
     const k = out.knock;
-    if ((k.x !== 0 || k.y !== 0 || k.z !== 0) && foe.kind !== 'boar') foe.body.impulse(k.x, Math.min(8, k.y), k.z);
+    // A launch or a re-lift takes over the vertical speed (already capped under the ceiling).
+    if (info?.air && info.impulse && !out.blocked && foe.actor.airborne !== undefined) {
+      foe.body.impulse(k.x, 0, k.z);
+      foe.body.launch(info.impulse.y, info.air.hang);
+    } else if ((k.x !== 0 || k.y !== 0 || k.z !== 0) && foe.kind !== 'boar') foe.body.impulse(k.x, Math.min(8, k.y), k.z);
     if (out.react === 'guardBreak' || out.react === 'stagger') foe.brain.stagger(out.reactTime);
     else if (out.react !== 'none') foe.brain.reel(out.reactTime);
     if (this.ctx.hud) showOutcome(this.ctx, foe.actor.position, out, foe.stats.label);
@@ -1435,6 +1439,8 @@ export class RoadFoes {
     const body = foe.body, actor = foe.actor, st = foe.stats;
     if (dt > 0) {
       body.update(dt);
+      // Who can be juggled: the rank and file. A boar takes no knock and an elder is no one's toy.
+      if (JUGGLED[foe.kind]) actor.airborne = body.inAir;
       if (foe.drain <= 0) {
         foe.drain = 0.5;
         body.drainEvents();

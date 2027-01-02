@@ -23,7 +23,8 @@ import { aimQuaternion, coneArc, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
 import { CRATER, inCone } from './combatMath';
 import { QI_CYAN, WHITE_HOT } from './gfx';
-import { IMPACT, type Weight } from './impact';
+import { IMPACT, airBlow, headroomOver, type Weight } from './impact';
+import { Scuffs } from './Scuff';
 import { CLASS_STATS, DASH_ART_QI, DASH_ART_WINDOW, HEAVY_QI, KICK, statsOf, type ArtStats, type ResolvedStats } from './weapons/classes';
 import { dashMove, heavyMove, kickMove, lightMove } from './anim';
 import { ART_RECOVERY, DASH_ART_TIME, HEAVY_WINDUP, MULTI_HIT_GAP, dashTiming, heavyTiming, kickTiming, lightTiming } from './strikeTiming';
@@ -57,6 +58,28 @@ interface Strike {
   side: 1 | -1;
   blockPower: number;
   backstab?: number;
+  /** An art's payoff on the ones it hits: extra lift, a launch, dust under whoever it sends up. */
+  pop?: number;
+  launch?: { lift: number; hang: number };
+  dustUnder?: number;
+  /** Lands without hit-stop (the first of a two-hit art: the stop belongs to the second). */
+  quiet?: boolean;
+}
+
+/** Stone dust. */
+const DUST = 0xb8b0a4;
+/** Seconds between an art's shockwave rings. */
+const RING_GAP = 0.06;
+/** How far below the chest the ground is looked for under an art's dust and rings. */
+const GROUND_SCAN = 5;
+
+interface QueuedRing {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  color: number;
 }
 
 /** A strike that lands a moment after it was thrown (kick, Heavy, a Dash art's arrival). */
@@ -116,6 +139,11 @@ export class Melee {
   private cutCos = 0.57;
 
   private readonly scars: Scar[] = [];
+  /** Scorch marks on the ground, and the rings an art still has to throw. */
+  readonly scuffs: Scuffs;
+  private readonly ringQueue: QueuedRing[] = [];
+  /** Re-lifts each target has taken this airtime (air juggle); forgotten when it lands. */
+  private readonly juggled = new Map<CombatTarget, number>();
   private scarCursor = 0;
   private readonly scarX = new THREE.Vector3();
   private readonly scarY = new THREE.Vector3();
@@ -134,6 +162,7 @@ export class Melee {
   private waveSerial = 0;
 
   constructor(private readonly kit: CombatKit) {
+    this.scuffs = new Scuffs(kit.ctx.scene);
     this.waveMesh = new THREE.Mesh(kit.arcs.crescent, makeArcMaterial(QI_CYAN));
     this.waveMesh.visible = false;
     this.waveMesh.frustumCulled = false;
@@ -370,17 +399,53 @@ export class Melee {
         crit = true;
       }
       const k = ctx.tuning.knockScale;
-      this.fwd.multiplyScalar(o.knock * k).setY(o.lift * k);
-      m.takeDamage(dmg, { crit, from: this.chest, impulse: this.fwd, source: 'player', weight: o.weight, strain: o.strain, unblockable: o.unblockable, side: o.side });
+      // The upward part: a launch, a re-lift of one already in the air, or the hit's own lift.
+      const inAir = m.airborne;
+      const up = airBlow({
+        lift: o.lift, pop: o.pop, launch: o.launch, airborne: inAir, hitsInAir: this.juggled.get(m) ?? 0, scale: k,
+        headroom: inAir !== undefined || o.pop ? headroomOver(this.solid, m.position.x, m.position.y + Math.max(0.9, m.hitRadius), m.position.z) : Infinity,
+      });
+      if (up.takeover) this.juggled.set(m, up.hitsInAir);
+      if (up.takeover && !inAir && o.dustUnder) this.puffs(m.position.x, m.position.y, m.position.z, o.dustUnder, 0.45);
+      this.fwd.multiplyScalar(o.knock * k).setY(up.lift);
+      m.takeDamage(dmg, {
+        crit, from: this.chest, impulse: this.fwd, source: 'player', weight: o.weight, strain: o.strain, unblockable: o.unblockable, side: o.side,
+        air: up.takeover ? { hang: up.hang } : undefined,
+      });
       ctx.voxel.fx.flash(m.position, WHITE_HOT, 1.4, 0.12);
       hits++;
     }
     if (cuts) hits += projectiles.destroyEnemyInCone(this.chest, this.dir, o.reach, cos);
     if (hits > 0) {
-      this.onHit(o.weight);
+      this.onHit(o.weight, o.quiet);
     }
     return hits;
   }
+
+  private readonly solid = (x: number, y: number, z: number): boolean => this.kit.ctx.world.isSolid(x, y, z);
+
+  /** The top of the ground under a point (looked for from `y` down), or null over a pit or inside a wall. */
+  private groundUnder(x: number, y: number, z: number): number | null {
+    const w = this.kit.ctx.world, cx = Math.floor(x), cz = Math.floor(z), y0 = Math.floor(y);
+    if (w.isSolid(cx, y0, cz)) return null;
+    for (let i = 1; i <= GROUND_SCAN; i++) if (w.isSolid(cx, y0 - i, cz)) return y0 - i + 1;
+    return null;
+  }
+
+  /** `count` puffs of dust in a circle of `radius` around a point, each on the ground under it. */
+  private puffs(x: number, y: number, z: number, count: number, radius: number, from = 0, span = Math.PI * 2, spread = 0): void {
+    const fx = this.kit.ctx.voxel.fx;
+    for (let i = 0; i < count; i++) {
+      const a = from + span * (span >= Math.PI * 2 - 1e-6 ? i / count : count > 1 ? i / (count - 1) : 0.5);
+      // (A fan's puffs stand at three depths; an arc's and a circle's on one line.)
+      const r = radius * (1 - spread * ((i * 2) % 3) * 0.5);
+      const px = x - Math.sin(a) * r, pz = z - Math.cos(a) * r;
+      const g = this.groundUnder(px, y, pz);
+      if (g === null) continue;
+      fx.burst({ position: this.puffAt.set(px, g + 0.12, pz), color: DUST, count: 2, speed: 2.4, life: 0.75, size: 0.5, gravity: 0.25, glow: false });
+    }
+  }
+  private readonly puffAt = new THREE.Vector3();
 
   // ------------------------------------------------------------------ kick
 
@@ -465,6 +530,9 @@ export class Melee {
     // (Released from the coil the charge was held in.)
     const move = heavyMove(st.cls), timing = heavyTiming(move.marks.anticipate, art.hits ?? 1);
     held.play(move, timing.duration, timing.from);
+    // Ground Pound: a hop as the staff comes up.
+    const vault = art.fx?.vault ?? 0;
+    if (vault > 0 && ctx.player.state.onGround && !ctx.player.state.flying) ctx.player.applyImpulse(this.v.set(0, vault, 0));
     ctx.audio.play('slash', 1, 0.62);
     ctx.hud.toast(art.name, '#bfe9ff');
     return true;
@@ -559,15 +627,13 @@ export class Melee {
     const ring = art.shape === 'ring';
     const side: 1 | -1 = (art.hits ?? 1) - p.hitsLeft === 1 ? -1 : 1;
     const color = st.cls === 'unarmed' ? FIST_COLOR : QI_CYAN;
+    const thrust = art.swing === 'thrust' || art.swing === 'punch' || art.swing === 'kick';
     if (ring) {
-      // Ground Pound: the strike is a ring around the feet.
+      // Ground Pound: the strike is a ring around the feet. (The hop comes down with the staff.)
+      if (art.fx?.vault && !state.onGround && !state.flying) state.velocity.y = Math.min(state.velocity.y, -art.fx.vault * 3);
       this.chest.y = state.position.y + 0.6;
-      const feet = this.v.set(state.position.x, state.position.y + 0.1, state.position.z);
-      ctx.voxel.fx.shockwave(feet, color, art.reach, 0.32);
-      ctx.voxel.fx.burst({ position: feet, color: 0xb8b0a4, count: 14, speed: 4, life: 0.7, size: 0.5, gravity: 0.4, glow: false });
       ctx.audio.play('hit', 0.9, 0.55);
     } else {
-      const thrust = art.swing === 'thrust' || art.swing === 'punch' || art.swing === 'kick';
       arcs.spawn({
         origin: this.chest, dir: this.dir,
         roll: thrust ? Math.PI / 2 : art.lift > 5 ? Math.PI / 2 - 0.15 : side * 0.3,
@@ -579,6 +645,35 @@ export class Melee {
       projectiles.emitBurst(this.v, color, 18, 11, 0.32, 0.14, 0.1, this.dir, 0.6);
     }
     const o = this.artStrike(st, art, side);
+    // Two hits: the stop belongs to the second.
+    o.quiet = p.hitsLeft > 1;
+    // The art's payoff, read off its row: rings, dust, pop, launch, quake, scuff. Adding an art is adding data.
+    const fx = art.fx;
+    if (fx) {
+      const yaw = Math.atan2(-this.dir.x, -this.dir.z);
+      const px = state.position.x, pz = state.position.z;
+      // Where it lands: around the feet, out along a thrust at chest height, or on the ground ahead of a cut.
+      const ahead = ring ? 0 : art.reach * 0.45;
+      const ix = px + this.dir.x * ahead, iz = pz + this.dir.z * ahead;
+      const floor = this.groundUnder(ix, this.chest.y + 0.4, iz);
+      const iy = thrust ? this.chest.y + this.dir.y * ahead : floor === null ? null : floor + 0.1;
+      if (fx.rings && iy !== null) {
+        const radius = art.reach * (ring ? 1 : thrust ? 0.5 : 0.45);
+        for (let i = 0; i < fx.rings; i++) this.ringQueue.push({ t: i * RING_GAP, x: ix, y: iy, z: iz, radius, color });
+      }
+      if (fx.dust) {
+        const half = (Math.min(360, art.cone) / 2) * (Math.PI / 180);
+        // Under whoever a launch sends up; in a circle round a ring; along a wide sweep; in a fan ahead of a chop.
+        if (fx.launch) o.dustUnder = fx.dust;
+        else if (ring) this.puffs(px, this.chest.y + 0.4, pz, fx.dust, art.reach * 0.7);
+        else if (art.cone >= 120) this.puffs(px, this.chest.y + 0.4, pz, fx.dust, art.reach * 0.75, yaw - half, half * 2);
+        else this.puffs(px, this.chest.y + 0.4, pz, fx.dust, art.reach * 0.85, yaw - half, half * 2, 0.55);
+      }
+      if (fx.pop) o.pop = fx.pop;
+      if (fx.launch) o.launch = fx.launch;
+      if (fx.quake) ctx.player.addShake(fx.quake);
+      if (fx.scuff && floor !== null) this.scuffs.add(this.v.set(ix, floor, iz), ring ? art.reach * 0.6 : 1.5);
+    }
     const hits = this.strike(o, st.cls !== 'unarmed' && !ring);
     ctx.player.addShake(IMPACT.shake[art.weight] * 0.8);
     if (!ring) {
@@ -639,12 +734,12 @@ export class Melee {
   onWallStrike: ((at: THREE.Vector3, normal: THREE.Vector3, power: number, spread: boolean) => void) | null = null;
 
   /** Something was struck: hit marker, the thud, and hit-stop and shake by the blow's weight. */
-  private onHit(weight: Weight): void {
+  private onHit(weight: Weight, quiet = false): void {
     const ctx = this.kit.ctx;
     ctx.game.crosshair.hitMarker = 0.15;
     ctx.audio.play('hit', 1, weight === 'light' ? 1.15 : weight === 'medium' ? 1 : 0.85);
     ctx.player.addShake(IMPACT.shake[weight]);
-    ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop[weight] * ctx.tuning.hitStopScale);
+    if (!quiet) ctx.game.hitStop = Math.max(ctx.game.hitStop, IMPACT.hitStop[weight] * ctx.tuning.hitStopScale);
   }
 
   /** Third combo hit: a flying qi crescent. It cuts foes and bursts into sparks on stone (no crater). */
@@ -705,6 +800,17 @@ export class Melee {
       }
     }
 
+    // An art's rings go out one after another.
+    for (let i = this.ringQueue.length - 1; i >= 0; i--) {
+      const r = this.ringQueue[i];
+      if ((r.t -= dt) > 0) continue;
+      this.kit.ctx.voxel.fx.shockwave(this.v.set(r.x, r.y, r.z), r.color, r.radius, 0.32);
+      this.ringQueue.splice(i, 1);
+    }
+    this.scuffs.update(dt);
+    // Air juggle: a target that has landed (or died) starts its count again.
+    for (const m of this.juggled.keys()) if (!m.alive || !m.airborne) this.juggled.delete(m);
+
     for (const sc of this.scars) {
       if (sc.life <= 0) continue;
       sc.life -= dt;
@@ -739,6 +845,9 @@ export class Melee {
     this.buffered = 0;
     this.pending = null;
     this.artTarget = null;
+    this.ringQueue.length = 0;
+    this.juggled.clear();
+    this.scuffs.clear();
     this.waveMesh.visible = false;
     this.wave = null;
     for (const sc of this.scars) {

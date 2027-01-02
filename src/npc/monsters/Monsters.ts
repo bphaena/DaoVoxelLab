@@ -184,6 +184,11 @@ export class Mob implements CombatTarget {
     return this.goblin || this.slinger ? this.body.yaw : undefined;
   }
 
+  /** Off the ground (air juggle). The Stone Guardian is never sent up, and says nothing. */
+  get airborne(): boolean | undefined {
+    return this.kind === 'guardian' ? undefined : this.body.inAir;
+  }
+
   get centerY(): number {
     return this.kind === 'guardian' ? 2.3 : this.kind === 'mini' ? 0.3 : this.kind === 'slime' ? 0.45 : 0.95;
   }
@@ -208,7 +213,11 @@ export class Mob implements CombatTarget {
     const imp = info?.impulse;
     if (imp && this.kind !== 'guardian') {
       const k = this.kind === 'mini' ? 1.25 : 1;
-      this.body.impulse(imp.x * k, Math.min(9, imp.y * k), imp.z * k);
+      // A launch or a re-lift takes over the vertical speed (already capped under the ceiling).
+      if (info?.air) {
+        this.body.impulse(imp.x * k, 0, imp.z * k);
+        this.body.launch(imp.y, info.air.hang);
+      } else this.body.impulse(imp.x * k, Math.min(9, imp.y * k), imp.z * k);
     }
     if (out.react !== 'none') {
       this.goblin?.stagger(out.reactTime);
