@@ -488,7 +488,11 @@ One loop, closed end to end: **act → be seen → be talked about → court →
   cause they know of (a vow, a feud, a punishment, a repair that is wanted, a change of stance or tariff between the
   towns, a robbery on the road), a gold **Why?** follow-up asks for it, and the answer is the cause the sim recorded:
   a secret behind it is guarded like any other secret, and someone who never learned the cause is not offered the
-  chip. What you say is heard by whoever
+  chip. **Where is X?** is answered from what that villager can honestly know: that X is right there (said for a
+  room indoors, for the open air outside), that they watched X walk out that day and where X said they were going,
+  that X ought to be here at this hour and is not, that X is on the road, or X's usual places in the order of the
+  hour (work first by day, home first after dark). They never send you to the place the two of you are standing in,
+  and only someone who was there to see X leave says so. What you say is heard by whoever
   is standing there, remembered, believed or doubted, and repeated. Lies can be caught. Village business lives in the
   same panel: the Elder's **Village jobs** board, the blacksmith's **Donate your pouch** (the `Y` quick key at the forge
   still works), a guard's **Pay the fine / Surrender / Bribe**, the seat-holder's **Ask to step down** /

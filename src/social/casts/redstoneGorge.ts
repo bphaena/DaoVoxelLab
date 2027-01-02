@@ -16,7 +16,8 @@ import type { Place, PlaceId } from '../types';
 
 /** Ids match the sim's PlaceId strings; names are the sim layout's. A fresh list each call. */
 export function redstoneGorgePlaces(): Place[] {
-  const P = (id: PlaceId, name: string, kind: Place['kind'], blurb: string): Place => ({ id, name, kind, ownerId: null, blurb });
+  /** `open` = under the sky (the terraces, the pine stand, the square, the gate, the lanes). */
+  const P = (id: PlaceId, name: string, kind: Place['kind'], blurb: string, open = false): Place => ({ id, name, kind, ownerId: null, blurb, open });
   return [
     P('inn', 'Ember Kettle Inn', 'public', 'Hot broth, cold looks, and every rumor the road brings in.'),
     P('hall', 'Red Anvil Hall', 'public', 'The town hall. The Forge-Matron judges there, under her own anvil.'),
@@ -27,15 +28,15 @@ export function redstoneGorgePlaces(): Place[] {
     P('scripture', 'Ancestor Shrine', 'home', 'Incense, name-tablets, and the Assayer and his scales.'),
     P('teahouse', 'Slag-Heap Teahouse', 'public', 'Bitter tea with a view of the tailings.'),
     P('barn', 'Rock Granary', 'work', "The town's grain, behind stone, and the mason's yard."),
-    P('farm', 'Terrace Plots', 'work', 'A few stubborn fields cut into the gorge wall.'),
+    P('farm', 'Terrace Plots', 'work', 'A few stubborn fields cut into the gorge wall.', true),
     P('farmstead', 'Terrace Cottage', 'home', 'Home of the only farmer in town.'),
-    P('woods', 'Scrub Pine Stand', 'work', 'Thin pines, and never enough of them for the forge.'),
+    P('woods', 'Scrub Pine Stand', 'work', 'Thin pines, and never enough of them for the forge.', true),
     P('lodge', 'Gorge Sawpit', 'home', 'Sawdust, pit-props, and the woodcutter.'),
     P('mine', 'Deep Vein Mine', 'work', 'The reason anyone lives here.'),
     P('bunkhouse', "Miners' Row", 'home', 'Home of the miners.'),
-    P('plaza', 'Anvil Square', 'public', 'The square, the old anvil, and the Gorge Notice Board.'),
-    P('gate', 'West Gate', 'public', 'Where the Trade Road leaves the gorge.'),
-    P('road', 'the gorge lanes', 'public', 'Between one door and the next.'),
+    P('plaza', 'Anvil Square', 'public', 'The square, the old anvil, and the Gorge Notice Board.', true),
+    P('gate', 'West Gate', 'public', 'Where the Trade Road leaves the gorge.', true),
+    { ...P('road', 'the gorge lanes', 'public', 'Between one door and the next.', true), way: true },
   ];
 }
 

@@ -176,6 +176,8 @@ export function createState(seed: number, places: Place[]): SocialState {
       conversations: 0, gossip: 0, reports: 0, liesCaught: 0, friendships: 0, rivalries: 0,
       romances: 0, weddings: 0, duels: 0, scandals: 0, peaceMade: 0,
     },
+    sightings: {},
+    afield: {},
   };
   addPerson(state, {
     name: 'You', short: 'you', role: 'Wandering Cultivator', sex: 'x', attractedTo: 'x', status: 40,

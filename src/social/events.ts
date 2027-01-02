@@ -9,6 +9,7 @@ import { finishDuel } from './legoTalk';
 import { actOnCrime, onLearn } from './react';
 import { badgeText, log, person, placeOf, presentAt, shiftMood, peekTie } from './ties';
 import type { Badge, Fact, PersonId, PlaceId, SocialState, WorldEvent } from './types';
+import { noteDeparture } from './whereabouts';
 
 function hasPlace(state: SocialState, id: PlaceId): boolean {
   for (let i = 0; i < state.places.length; i++) if (state.places[i].id === id) return true;
@@ -149,6 +150,8 @@ export function applyWorldEvent(state: SocialState, ev: WorldEvent): Fact | null
     case 'moved': {
       const p = person(state, ev.personId);
       if (hasPlace(state, ev.place)) {
+        const from = ev.from ?? p.at;
+        if (from !== ev.place) noteDeparture(state, ev.personId, from, ev.said ?? null);
         p.at = ev.place;
         p.group = -1 - ev.personId; // standing alone until they join someone's circle by speaking
       }

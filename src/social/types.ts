@@ -126,6 +126,23 @@ export interface Place {
   kind: 'work' | 'home' | 'public';
   ownerId: PersonId | null;
   blurb: string;
+  /** Under the sky (a square, a street, a field): "right there, out in the open", not "under this roof". */
+  open: boolean;
+  /** Not somewhere to be but the way between (the roads): two people "at" it are not together. */
+  way?: boolean;
+}
+
+/**
+ * The last time anyone saw a person walk out of a place (whereabouts.ts). `said` is where they
+ * SAID they were going (null = nothing); only the `witnesses` may speak of it.
+ */
+export interface Sighting {
+  left: PlaceId;
+  day: number;
+  /** `talkCount` when it happened: the order of things within a day. */
+  tick: number;
+  said: PlaceId | null;
+  witnesses: PersonId[];
 }
 
 // ---------------------------------------------------------------- facts
@@ -401,7 +418,8 @@ export type WorldEvent =
   | { type: 'weird'; actorId: PersonId; witnesses?: PersonId[] }
   | { type: 'duel_result'; winnerId: PersonId; loserId: PersonId; witnesses?: PersonId[] }
   | { type: 'death'; personId: PersonId }
-  | { type: 'moved'; personId: PersonId; place: PlaceId };
+  /** `from` (default: where they are) and `said` (what they announced on leaving; default: nothing) feed whereabouts.ts. */
+  | { type: 'moved'; personId: PersonId; place: PlaceId; from?: PlaceId; said?: PlaceId | null };
 
 /** Social -> world. Drain with drainEffects() once per frame or tick. */
 export type SocialEffect =
@@ -465,6 +483,14 @@ export interface SocialState {
   heat: Record<number, number>;
   talkCount: number;
   stats: SocialStats;
+  /** Person id -> their latest departure that anyone saw (whereabouts.ts). */
+  sightings: Record<number, Sighting>;
+  /**
+   * Person id -> where they are to be found, when that is not what `at` says: out among the plots,
+   * the trees or the veins (the host has those on the roads), or moved since `at` was last brought
+   * up to date. A host that knows fills it; only whereabouts.ts reads it (`standingAt`).
+   */
+  afield: Record<number, PlaceId>;
   /**
    * Set by a host world that has institutions of its own (absent in the stand-alone engine):
    *  - `courts`: a charge against a villager goes to a real court. The guard who hears it files it

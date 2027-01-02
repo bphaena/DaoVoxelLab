@@ -11,7 +11,8 @@ import type { Place, PlaceId } from '../types';
 
 /** Places from MILESTONE1_PLAN.md section 2.3 (ids match the sim's PlaceId strings). A fresh list each call: states own their places. */
 export function emeraldHollowPlaces(): Place[] {
-  const P = (id: PlaceId, name: string, kind: Place['kind'], blurb: string): Place => ({ id, name, kind, ownerId: null, blurb });
+  /** `open` = under the sky (the fields, the wood, the quarry face). */
+  const P = (id: PlaceId, name: string, kind: Place['kind'], blurb: string, open = false): Place => ({ id, name, kind, ownerId: null, blurb, open });
   return [
     P('inn', 'Drunken Crane Inn', 'public', 'Supper, wages and every rumor in the valley.'),
     P('hall', 'Jade Cloud Pavilion', 'public', 'The town hall. The Elder holds court there.'),
@@ -22,11 +23,11 @@ export function emeraldHollowPlaces(): Place[] {
     P('scripture', 'Moonlit Scripture Hall', 'home', 'Scrolls, dust and the Steward.'),
     P('teahouse', 'Plum Blossom Teahouse', 'public', 'Quiet tea and builders arguing about joinery.'),
     P('barn', 'Harvest Barn', 'work', "The village's grain and the builders' timber yard."),
-    P('farm', 'Wheat Fields', 'work', 'Twelve plots either side of the south road.'),
+    P('farm', 'Wheat Fields', 'work', 'Twelve plots either side of the south road.', true),
     P('farmstead', 'Farmstead Cottage', 'home', 'Home of the farmers.'),
-    P('woods', 'Whispering Pine Wood', 'work', 'Pines, bamboo and the sound of axes.'),
+    P('woods', 'Whispering Pine Wood', 'work', 'Pines, bamboo and the sound of axes.', true),
     P('lodge', "Woodcutters' Lodge", 'home', 'Home of the Lin brothers.'),
-    P('mine', 'Hollow Quarry', 'work', 'Six iron veins in a red cliff.'),
+    P('mine', 'Hollow Quarry', 'work', 'Six iron veins in a red cliff.', true),
     P('bunkhouse', "Miners' Bunkhouse", 'home', 'Home of the miners.'),
     P('cave', 'Hollow of the Stone Guardian', 'public', 'Monsters. Nobody sensible goes in.'),
   ];

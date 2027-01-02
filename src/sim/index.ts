@@ -55,7 +55,7 @@ export { DAY, clockString, dayOf, minuteOfDay, phaseOf } from './clock';
 export {
   GOODS, auditGoods, anyNegative, circulatingGoods, coinTotal, emptyStock, goodsBalanced, harvestYieldOf, reserveOf, totalGoods, walletsTotal,
 } from './goods';
-export { plotStage, plotFraction, treeStage, veinOre, nodePos, nodeLabel } from './nodes';
+export { plotStage, plotFraction, treeStage, veinOre, nodePos, nodeLabel, nodePlace } from './nodes';
 export type { TreeStage } from './nodes';
 export { CAST, FLAG, villagerPosition, travelMinutes } from './villagers';
 export type { CastEntry, CastSpec } from './villagers';

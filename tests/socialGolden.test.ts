@@ -27,6 +27,27 @@
  * chronicle, how many times anyone spoke, where the seeded RNG stands, the next fact id, every
  * counter, every card played, and the hash of the whole state with only the reason fields taken
  * off its facts.
+ *
+ * And once more for the truthful "Where is X?" (M2 plan, section 9.2; whereabouts.ts). The state
+ * now carries who saw whom leave (`sightings`), who is out in a field (`afield`), and for every
+ * place whether it is under the sky (`Place.open`, and `way` on the roads). All of it is read
+ * only when someone is asked where a person is, so every hash of the whole state moved and
+ * nothing else did:
+ *   FRESH  1: [4275896024, 1375623930, 18969] -> [1693950954, 2819331964, 19201]
+ *          2: [1586816543, 2148218221, 18969] -> [2159898413,  843169307, 19201]
+ *          3: [  57353675, 4095948707, 18969] -> [ 969997302, 3247146621, 19201]
+ *         42: [4188388704, 1475703567, 18970] -> [2919209248, 1831516585, 19202]
+ *     (232 characters longer: `"open":false` on thirteen places and `"open":true` on the fields,
+ *     the wood and the quarry, then `"sightings":{},"afield":{}`)
+ *   SOAK   1: state 1128257768 -> 359832295;  7: state 531052905 -> 2440138336
+ *     (chronicle hash, fact count and chronicle length as recorded)
+ *   BRIDGE 1: '38584678ae6fd1d9:1b3ec3c3:157' / 2119327369 -> '38584678ae6fd1d9:55fe702e:157' / 108890968
+ *          5: '158d0a661924f626:5749dc87:157' /  897523181 -> '158d0a661924f626:6d5bd19d:157' / 1293008036
+ *     (the sim half of each hash, and the sim hashes, as recorded)
+ *   the other builders: 4022008698 -> 2575867045 (random village), 838497351 -> 986302148 (ghost)
+ * `UNMOVED` is untouched: with the where-only fields taken off as well (`WHERE_FIELDS`,
+ * `sightings`, `afield`), the chronicle, every counter, the RNG and the bare state hash are the
+ * ones recorded before the "Why?" chains.
  */
 import { describe, expect, it } from 'vitest';
 import { SocialBridge } from '../src/bridge';
@@ -41,22 +62,25 @@ const h = (s: string): number => {
 };
 
 const FRESH: Record<number, [number, number, number]> = {
-  1: [4275896024, 1375623930, 18969],
-  2: [1586816543, 2148218221, 18969],
-  3: [57353675, 4095948707, 18969],
-  42: [4188388704, 1475703567, 18970],
+  1: [1693950954, 2819331964, 19201],
+  2: [2159898413, 843169307, 19201],
+  3: [969997302, 3247146621, 19201],
+  42: [2919209248, 1831516585, 19202],
 };
 const SOAK: Record<number, [number, number, number, number]> = {
-  1: [1128257768, 3875696848, 57, 2810],
-  7: [531052905, 3469341237, 67, 2821],
+  1: [359832295, 3875696848, 57, 2810],
+  7: [2440138336, 3469341237, 67, 2821],
 };
 const BRIDGE: Record<number, [string, number, string]> = {
-  1: ['38584678ae6fd1d9:1b3ec3c3:157', 2119327369, '38584678ae6fd1d9'],
-  5: ['158d0a661924f626:5749dc87:157', 897523181, '158d0a661924f626'],
+  1: ['38584678ae6fd1d9:55fe702e:157', 108890968, '38584678ae6fd1d9'],
+  5: ['158d0a661924f626:6d5bd19d:157', 1293008036, '158d0a661924f626'],
 };
 
 /** The fields a fact carries to say why it happened and who set it in motion: data, read only when someone asks "Why?". */
 const WHY_FIELDS = ['cause', 'causeId', 'since', 'instigator', 'instigatorName'];
+
+/** What a place carries for "Where is X?" alone: read only when someone asks. */
+const WHERE_FIELDS = ['open', 'way'];
 
 /** Everything about a society that would differ if anyone had acted differently. */
 interface Behaviour {
@@ -81,8 +105,12 @@ const tally = (keys: string[]): string => {
 };
 
 function behaviour(st: S.SocialState): Behaviour {
-  const plain = JSON.parse(S.serialize(st)) as { facts: Record<string, unknown>[] };
+  const plain = JSON.parse(S.serialize(st)) as { facts: Record<string, unknown>[]; places: Record<string, unknown>[]; sightings?: unknown; afield?: unknown };
   for (const f of plain.facts) for (const k of WHY_FIELDS) delete f[k];
+  // What "Where is X?" reads (whereabouts.ts): who saw whom leave, who is out in a field, which places are under the sky.
+  delete plain.sightings;
+  delete plain.afield;
+  for (const p of plain.places) for (const k of WHERE_FIELDS) delete p[k];
   return {
     chronicle: h(S.chronicleText(st)), entries: st.chronicleCount, talks: st.talkCount, rng: st.rng, nextFactId: st.nextFactId,
     facts: st.facts.length, effects: st.effects.length, bare: h(JSON.stringify(plain)),
@@ -91,7 +119,7 @@ function behaviour(st: S.SocialState): Behaviour {
   };
 }
 
-/** Recorded from the engine before the "Why?" chains went in, and not since. */
+/** Recorded from the engine before the "Why?" chains went in, and not since (not for "Where is X?" either). */
 const UNMOVED: Record<string, Behaviour> = {
   'alone 1': {
     chronicle: 3875696848, entries: 2810, talks: 2780, rng: -989992586, nextFactId: 58,
@@ -159,7 +187,7 @@ describe('Emerald Hollow golden', () => {
   }, 20_000);
 
   it('the other builders still make what they made', () => {
-    expect(S.stateHash(S.createRandomVillage(9, 14))).toBe(4022008698);
-    expect(S.stateHash(S.createGhostScenario(4).state)).toBe(838497351);
+    expect(S.stateHash(S.createRandomVillage(9, 14))).toBe(2575867045);
+    expect(S.stateHash(S.createGhostScenario(4).state)).toBe(986302148);
   });
 });

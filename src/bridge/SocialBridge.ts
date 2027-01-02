@@ -24,15 +24,15 @@
  *
  * Pure: imports only src/sim and src/social. Deterministic: same seed + same calls = same village.
  */
-import type { CourtCase, Election, Party, SimEvent, VillageSim } from '../sim';
-import { DAY, PLAYER, TREASURY, dayOf, minuteOfDay } from '../sim';
+import type { CourtCase, Election, Party, SimEvent, VillageSim, Villager } from '../sim';
+import { DAY, PLAYER, TREASURY, dayOf, minuteOfDay, nodePlace } from '../sim';
 import type {
   Block, Fact, FactVerb, Part, PersonId, Reply, SocialEffect, SocialState, SocietySpec, Stance, Suggestion, Suggestions,
 } from '../social';
 import {
   EMERALD_HOLLOW_SOCIETY, actNpc, actOnCrime, addFact, adjustTie, applyWorldEvent, believes, createSociety, deserialize, div,
-  drainEffects, endOfDay, factText, followUps, isCrime, learnFact, log, onLearn, openCrimeOf, partsText, peekTie, roleClassOf,
-  rngShuffle, serialize, societyOf, speak, stanceOf, stateHash, suggestBlocks, tellFact,
+  drainEffects, endOfDay, factText, followUps, isCrime, isWay, learnFact, log, noteDeparture, onLearn, openCrimeOf, partsText, peekTie, roleClassOf,
+  rngShuffle, serialize, societyOf, speak, standingAt, stanceOf, stateHash, suggestBlocks, tellFact,
 } from '../social';
 
 // ------------------------------------------------------------------ ids
@@ -205,6 +205,8 @@ export class SocialBridge {
     if (society && 'bridge' in society) {
       this.social = deserialize(society.social);
       this.st = JSON.parse(society.bridge) as BridgeState;
+      this.markOpenAir(societyOf(sim.name) ?? EMERALD_HOLLOW_SOCIETY);
+      this.markWays();
     } else {
       this.social = society && 'people' in society ? society
         : createSociety(society ?? societyOf(sim.name) ?? EMERALD_HOLLOW_SOCIETY, sim.state.seed);
@@ -229,8 +231,9 @@ export class SocialBridge {
     }
     for (let i = 0; i < EXTRA_PLACES.length; i++) {
       const x = EXTRA_PLACES[i];
-      if (!this.hasPlace(x.id)) soc.places.push({ id: x.id, name: this.simPlaceName(x.id) ?? x.name, kind: 'public', ownerId: null, blurb: x.blurb });
+      if (!this.hasPlace(x.id)) soc.places.push({ id: x.id, name: this.simPlaceName(x.id) ?? x.name, kind: 'public', ownerId: null, blurb: x.blurb, open: true });
     }
+    this.markWays();
     for (let i = 0; i < S.villagers.length; i++) {
       const v = S.villagers[i], p = soc.people[i + 1];
       if (this.hasPlace(v.home)) p.home = v.home;
@@ -263,6 +266,28 @@ export class SocialBridge {
   }
 
   // ---------------------------------------------------------------- places + clock
+
+  /** The roads are the way between places, not a place: nobody "at" them is with anybody (whereabouts.ts). */
+  private markWays(): void {
+    const P = this.social.places;
+    for (let i = 0; i < P.length; i++) if (P[i].id === ROAD || P[i].id === AFAR) P[i].way = true;
+  }
+
+  /**
+   * A society saved before places knew whether they were under the sky: take it from the town's
+   * spec, and the street places the bridge adds are all out of doors.
+   */
+  private markOpenAir(spec: SocietySpec): void {
+    const fresh = spec.places(), P = this.social.places;
+    for (let i = 0; i < P.length; i++) {
+      let open = false;
+      for (let k = 0; k < EXTRA_PLACES.length; k++) if (EXTRA_PLACES[k].id === P[i].id) open = true;
+      for (let k = 0; k < fresh.length; k++) if (fresh[k].id === P[i].id) open = fresh[k].open;
+      if (P[i].id === AFAR) open = true;
+      // `deserialize` gives an old save's places `open: false`; a new save already carries the truth, and this agrees with it.
+      P[i].open = open;
+    }
+  }
 
   private hasPlace(id: string): boolean {
     const P = this.social.places;
@@ -314,16 +339,40 @@ export class SocialBridge {
     if (this.social.world) this.social.world.hush = this.social.day <= HUSH_DAYS ? HUSH_EARLY : HUSH_LATE;
   }
 
+  /**
+   * Keep up with where everyone is to be found, and write down who saw whom leave. Run on every
+   * sync (the social engine's own `at` is only brought up to date when somebody speaks, and a walk
+   * to the barn and back fits between two conversations): `afield` holds where a villager is
+   * whenever that is not what `at` says, so `standingAt` is always the sim's truth, and the people
+   * a departure is seen by are the people standing there at that minute.
+   */
+  private track(): void {
+    const V = this.sim.state.villagers, soc = this.social;
+    for (let i = 0; i < V.length; i++) {
+      const p = soc.people[i + 1];
+      const was = standingAt(soc, p.id), now = this.foundAt(V[i], was);
+      if (now === was) continue;
+      if (p.alive) noteDeparture(soc, p.id, was, this.boundFor(V[i], now));
+      if (now === p.at) delete soc.afield[p.id];
+      else soc.afield[p.id] = now;
+    }
+  }
+
   /** Copy the sim's truth (purses, whereabouts) into the social engine. */
   private mirror(): void {
     const S = this.sim.state, soc = this.social;
     const evening = soc.phase === 'evening';
+    this.track();
     let seat = 0;
     for (let i = 0; i < S.villagers.length; i++) {
       const v = S.villagers[i], p = soc.people[i + 1];
       p.coin = v.coin;
       const at = v.at ? this.place(v.at) : ROAD;
+      // Where they are to be found stays the truth whatever `at` is about to become.
+      const found = standingAt(soc, p.id);
       p.at = at;
+      if (found === at) delete soc.afield[p.id];
+      else soc.afield[p.id] = found;
       if (at === ROAD) p.group = -1 - p.id; // walking alone
       else if (v.planKind === 'jailed') p.group = 950;
       else if (evening && at === 'inn') p.group = 100 + div(seat++, 4); // supper tables of four
@@ -333,6 +382,31 @@ export class SocialBridge {
     me.coin = S.player.coin;
     me.at = this.hasPlace(this.st.playerPlace) ? this.st.playerPlace : ROAD;
     if (soc.playerAway) me.group = -1; // no circle here has them in it
+  }
+
+  /**
+   * Where someone looking for a villager would find them: the place they are in, else the field,
+   * wood or mine whose plot, tree or vein they are working (the sim has those "at" nowhere), else
+   * the roads. Walking from one row to the next of the field they were already in is still being
+   * in that field (`was` = where they were found last).
+   */
+  private foundAt(v: Villager, was: string): string {
+    if (v.at) return this.place(v.at);
+    const node = v.travel ? v.travel.node : v.actionNode;
+    const field = node ? this.place(nodePlace(node)) : ROAD;
+    return field !== ROAD && (!v.travel || was === field) ? field : ROAD;
+  }
+
+  /**
+   * Where a villager who has just left is bound, as they would have said on their way out: where
+   * they have already got to, else the place their walk ends at (or the field their walk ends
+   * in). Null when the plan names none (a patrol point, a trouble spot). Always the truth in this build.
+   */
+  private boundFor(v: Villager, found: string): string | null {
+    if (found !== ROAD) return found;
+    const t = v.travel;
+    const to = !t ? ROAD : t.place ? this.place(t.place) : t.node ? this.place(nodePlace(t.node)) : ROAD;
+    return to === ROAD ? null : to;
   }
 
   /** Tell the bridge where the player is standing (a sim place id, or null for the open road). They are in this town. */
@@ -349,7 +423,7 @@ export class SocialBridge {
    */
   setPlayerAway(): void {
     const soc = this.social;
-    if (!this.hasPlace(AFAR)) soc.places.push({ id: AFAR, name: 'the far end of the road', kind: 'public', ownerId: null, blurb: 'Out of sight and out of earshot.' });
+    if (!this.hasPlace(AFAR)) soc.places.push({ id: AFAR, name: 'the far end of the road', kind: 'public', ownerId: null, blurb: 'Out of sight and out of earshot.', open: true, way: true });
     soc.playerAway = true;
     this.st.playerPlace = AFAR;
     const me = soc.people[soc.playerId];
@@ -557,6 +631,7 @@ export class SocialBridge {
   /** Catch the society up to the sim's clock. Call after the sim has ticked (any number of minutes). */
   sync(): void {
     const now = this.sim.state.minute, st = this.st;
+    this.track();
     for (let m = st.minute + 1; m <= now; m++) {
       const mod = minuteOfDay(m);
       if (mod === 0) {
@@ -1031,6 +1106,11 @@ export class SocialBridge {
     return this.run(() => {
       const soc = this.social;
       soc.people[soc.playerId].group = soc.people[vid + 1].group;
+      // Face to face: a villager the sim has between places (crossing the hall, stopped in the
+      // square) is, for what they say, standing where the player stands. "Where is X?" then never
+      // sends the player to the room the two of them are in.
+      const here = this.st.playerPlace;
+      if (isWay(soc, standingAt(soc, vid + 1)) && !isWay(soc, here)) soc.afield[vid + 1] = here;
       return speak(soc, soc.playerId, vid + 1, block, { private: !!opts.private, witnesses: opts.private ? [] : this.pids(opts.witnesses) ?? [] });
     });
   }

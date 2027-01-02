@@ -18,8 +18,9 @@ import {
   SECRET_HELD, STANCE_LINES, STORY_LINES, TRAIT_CLAUSES, TRAIT_PLAIN, YOU_LINES, YOU_STORY, type VoiceLines, type YouKind,
 } from './stanceLines';
 import { hasKin, isBloodKin, nameOf, peekTie, person, placeOf, spouseOf } from './ties';
+import { isOpenAir, standingAt, whereKnowledge } from './whereabouts';
 import type {
-  Fact, Part, PersonId, SliderId, SocialState, StanceDelivery, StanceKind, StanceTone,
+  Fact, Part, PersonId, PlaceId, SliderId, SocialState, StanceDelivery, StanceKind, StanceTone,
 } from './types';
 
 export interface PersonStance {
@@ -186,6 +187,8 @@ interface Slots {
   /** Who told them (only for "how do you know that?"). */
   source?: Part | null;
   fact?: Fact;
+  /** The place a "where are they?" answer names ({p1}, {P1}). */
+  p1?: PlaceId;
 }
 
 const tx = (text: string): Part => ({ t: 'text', text });
@@ -318,6 +321,8 @@ export function renderLine(line: string, q: Slots): Part[] {
       case 'work': push([placePart(q.state, person(q.state, q.aboutId).work)], false); break;
       case 'Work': push([placePart(q.state, person(q.state, q.aboutId).work)], true); break;
       case 'home': push([placePart(q.state, person(q.state, q.aboutId).home)], false); break;
+      case 'Home': push([placePart(q.state, person(q.state, q.aboutId).home)], true); break;
+      case 'p1': case 'P1': if (q.p1 !== undefined) push([placePart(q.state, q.p1)], slot === 'P1'); else text += 'somewhere'; break;
       case 'he': case 'him': case 'his': case 'himself': case 'hes': text += pro[slot]; break;
       case 'He': case 'Him': case 'His': case 'Hes': text += upper(pro[slot.toLowerCase() as 'he']); break;
       case 's': text += many ? '' : 's'; break;
@@ -459,10 +464,31 @@ function plainSlots(state: SocialState, speakerId: PersonId, aboutId: PersonId, 
   return { state, speakerId, listenerId: -1, aboutId, link: null, crime: null, story: null, bystander: null, fond: true, salt };
 }
 
+/**
+ * "Where is X?" What the speaker can honestly say (whereabouts.ts), in their own voice: never the
+ * place they are standing in unless X is there, and "I saw them leave" only from one who did.
+ */
 export function voiceWhere(state: SocialState, speakerId: PersonId, aboutId: PersonId, salt: number): Part[] {
+  const w = whereKnowledge(state, speakerId, aboutId);
   const X = person(state, aboutId);
-  const key = !X.alive ? 'dead' : X.at === person(state, speakerId).at ? 'here' : X.work === X.home ? 'one' : 'two';
-  return renderLine(pick(WHERE_LINES[key][person(state, speakerId).voice], salt, 37), plainSlots(state, speakerId, aboutId, salt));
+  const q = plainSlots(state, speakerId, aboutId, salt);
+  let key: keyof typeof WHERE_LINES;
+  if (w.k === 'dead') key = 'dead';
+  else if (w.k === 'here') key = isOpenAir(state, standingAt(state, speakerId)) ? 'here_out' : 'here_in';
+  else if (w.k === 'saw_leave') {
+    key = w.said === null ? 'left_unsaid' : 'saw_leave';
+    if (w.said !== null) q.p1 = w.said;
+  } else if (w.k === 'absent_here') {
+    key = w.tryPlace === null ? 'absent_lost' : 'absent_here';
+    if (w.tryPlace !== null) q.p1 = w.tryPlace;
+  } else if (w.k === 'road') key = 'road';
+  else if (w.later !== null) key = w.now === X.work ? 'two' : 'two_eve';
+  else if (X.work === X.home) key = 'one';
+  else {
+    key = 'now_only';
+    q.p1 = w.now;
+  }
+  return renderLine(pick(WHERE_LINES[key][person(state, speakerId).voice], salt, 37), q);
 }
 
 /** "How do you know that?": first-hand, from someone, or not true at all. */

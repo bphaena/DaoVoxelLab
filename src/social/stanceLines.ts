@@ -1055,14 +1055,73 @@ export const CRIME_TALK: Partial<Record<FactVerb, { deed: readonly string[]; tel
 
 // ---------------------------------------------------------------- where they are, and how it is known
 
-export const WHERE_LINES: Record<'here' | 'one' | 'two' | 'dead', VoiceLines> = {
-  here: V(
+/**
+ * "Where is X?" (whereabouts.ts picks the row). A row is said wherever its case arises, so:
+ * `here_in` is only said under a roof and `here_out` only under the sky, and neither names a
+ * thing one town has and another lacks; `{p1}` is the one place a row may name, and it is never
+ * the place the speaker stands in.
+ */
+export const WHERE_LINES: Record<'here_in' | 'here_out' | 'saw_leave' | 'left_unsaid' | 'absent_here' | 'absent_lost' | 'road' | 'one' | 'two' | 'two_eve' | 'now_only' | 'dead', VoiceLines> = {
+  here_in: V(
     ["{n}? Right here. Turn your head."],
-    ["Unless my eyes deceive me, {n} is in this very room."],
+    ["Unless my eyes deceive me, {n} is under this very roof."],
     ["{n}'s RIGHT THERE! Are you blind?"],
     ["{n} is closer than you'd like, if you were planning on being discreet."],
     ["Lift up your eyes, friend: {n} is here among us."],
     ["Um, {n} is just over there. Don't point."],
+  ),
+  here_out: V(
+    ["{n}? Right there, out in the open. Use your eyes."],
+    ["Unless my eyes deceive me, {n} is standing in plain view, not twenty paces off."],
+    ["{n}'s RIGHT THERE, out in the open! Are you blind?"],
+    ["{n} is standing in plain sight, which is the last place anyone thinks to look."],
+    ["Lift up your eyes, friend: {n} stands under the same sky as we do, a few steps off."],
+    ["Um, {n} is just over there, out in the open. Don't point."],
+  ),
+  // The speaker watched them go, and heard where to ({p1}).
+  saw_leave: V(
+    ["{n} walked off a while back. Said {he} {was} headed for {p1}."],
+    ["I watched {n} take {his} leave not long since, bound, by {his} own account, for {p1}."],
+    ["{n} just LEFT! Off to {p1}, {he} said! Run and you'll catch {him}!"],
+    ["{n} slipped away not long ago, and was good enough to say where: {p1}. I make a note of such things."],
+    ["{n} went out from among us a little while ago, and told us {he} {was} going to {p1}."],
+    ["{n} left a little while ago. {He} said {p1}. I wasn't listening, I just heard."],
+  ),
+  // The speaker watched them go; nothing was said.
+  left_unsaid: V(
+    ["{n} walked off a while back. Didn't say where."],
+    ["I watched {n} take {his} leave not long since, though {he} did not trouble to name a destination."],
+    ["{n} just LEFT! Not a word about where! How should I know?"],
+    ["{n} slipped away not long ago and named no destination, which is a habit I respect."],
+    ["{n} went out from among us a little while ago, and only Heaven was told where."],
+    ["{n} left a little while ago. {He} didn't say where, and I, um, didn't ask."],
+  ),
+  // Where the speaker stands is where they ought to be at this hour; {p1} is their other place.
+  absent_here: V(
+    ["{n} ought to be here. {He} {is}n't. Try {p1}."],
+    ["By rights {n} should be found here at this hour, and yet, as you observe, {he} {is} not. I would inquire at {p1}."],
+    ["{n} SHOULD be here, and {he} {is}n't! Try {p1}!"],
+    ["This is where {n} is meant to be at this hour, and I notice {he} {is}n't. {P1} would be my next wager."],
+    ["This is {n}'s place at this hour, yet {he} {is} not in it. Seek {him} at {p1}."],
+    ["{n} is usually here by now. {He} {is}n't, though. Maybe {p1}? I'm only guessing."],
+  ),
+  // The same, for someone who has no other place.
+  absent_lost: V(
+    ["{n} ought to be here. {He} {is}n't, and that's all I can tell you."],
+    ["By rights {n} should be found here at this hour, and I confess I cannot account for {his} absence."],
+    ["{n} SHOULD be here, and {he} {is}n't! Don't ask ME where {he} went!"],
+    ["This is where {n} is meant to be, and {he} {is}n't. I would pay to know where, and I don't pay lightly."],
+    ["This is {n}'s place, yet {he} {is} not in it, and it is not given to me to know where {he} {has} gone."],
+    ["{n} is usually here. {He} {is}n't just now, and I, um, don't know why."],
+  ),
+  // On the way to a place they named when they set out.
+  road: V(
+    ["{n}'s on the move, somewhere between one door and the next. So I hear."],
+    ["{n} is abroad at present, I am told, somewhere between one threshold and another."],
+    ["{n}'s out on the road somewhere, last I heard! Do I look like {his} keeper?"],
+    ["{n} is between places just now, or so the talk runs, and a moving mark is the hardest to find."],
+    ["{n} is on the road, by what I hear, and the road keeps its own hours."],
+    ["I think {n} is walking somewhere just now. That's what I heard. I don't know where to."],
   ),
   one: V(
     ["{n} lives and works at {work}. Never far from it."],
@@ -1079,6 +1138,24 @@ export const WHERE_LINES: Record<'here' | 'one' | 'two' | 'dead', VoiceLines> = 
     ["{n} is at {work} while the sun's up and at {home} when it isn't, and I'll not ask why you want to know."],
     ["{n} labors at {work} until dusk, and takes {his} rest at {home}."],
     ["{n} works at {work}, and goes home to {home}. I could show you. Or, um, just point."],
+  ),
+  // The same two places, said after dark: home first.
+  two_eve: V(
+    ["{n}? {Home} at this hour, {work} come morning."],
+    ["Now that the lanterns are lit, {n} may be found at {home}, and by daylight at {work}."],
+    ["Bang on the door at {home}, and if {n} isn't in, try {work} in the morning!"],
+    ["{n} is at {home} once the sun's down and at {work} while it's up, and I'll not ask why you want to know."],
+    ["{n} takes {his} rest at {home} at this hour, and labors at {work} from the morning."],
+    ["{n} goes home to {home} in the evening, and works at {work} by day. I could show you. Or, um, just point."],
+  ),
+  // One place only ({p1}): the other is where the speaker stands, and they are not here.
+  now_only: V(
+    ["{n}? Try {p1}."],
+    ["At this hour I should look for {n} at {p1}."],
+    ["{n}? {P1}! Where else, at this hour?"],
+    ["At this hour, {p1}. {n} keeps regular habits, which makes {him} easy to find."],
+    ["At this hour {n} is most often at {p1}."],
+    ["{n} is probably at {p1} about now. I think."],
   ),
   dead: V(
     ["{n}'s in the ground. You can visit."],

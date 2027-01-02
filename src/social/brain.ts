@@ -17,6 +17,7 @@ import {
   attractionOk, chemistry, committedElsewhere, countMemories, emit, hasKin, isBloodKin, kinKinds, kinSince, log, nameOf,
   peekTie, person, placeOf, recalls, remember, removeKin, spouseOf,
 } from './ties';
+import { isWay, recordDeparture, witnessesAt } from './whereabouts';
 import type { Block, Fact, FactId, FlatterTone, MemoryEntry, MockTarget, Motive, Person, PersonId, PlaceId, Reason, Reply, SocialState, SpeakCtx } from './types';
 
 export type CardId =
@@ -522,6 +523,18 @@ export function positionPeople(state: SocialState): void {
     const p = state.people[i];
     if (p.alive && !p.isPlayer) npcs.push(p);
   }
+  // Everyone sets out at once: who was standing where is read before anybody moves, and each
+  // departure is written down with the truth of where that person went (whereabouts.ts).
+  const from: PlaceId[] = [], seenBy: PersonId[][] = [];
+  for (let i = 0; i < npcs.length; i++) {
+    from.push(npcs[i].at);
+    seenBy.push(witnessesAt(state, npcs[i].at, npcs[i].id));
+  }
+  const noteAll = (): void => {
+    for (let i = 0; i < npcs.length; i++) {
+      if (npcs[i].at !== from[i] && !isWay(state, from[i])) recordDeparture(state, npcs[i].id, from[i], npcs[i].at, seenBy[i]);
+    }
+  };
   if (state.phase === 'day') {
     for (let i = 0; i < npcs.length; i++) {
       const p = npcs[i];
@@ -532,6 +545,7 @@ export function positionPeople(state: SocialState): void {
       }
       p.group = placeIndex(state, p.at);
     }
+    noteAll();
     return;
   }
   const inn = supperPlace(state);
@@ -546,6 +560,7 @@ export function positionPeople(state: SocialState): void {
   }
   rngShuffle(state, diners);
   for (let i = 0; i < diners.length; i++) diners[i].group = 100 + div(i, 4);
+  noteAll();
 }
 
 /** Everyone takes one turn, in seeded order. */

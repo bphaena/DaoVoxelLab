@@ -39,7 +39,7 @@ export {
 export type { LineKey, RoleClass } from './voices';
 // Two different questions: `stanceOf(state, a, b)` (ties.ts) is the one-word attitude the 3D world reacts to;
 // `personStanceOf(state, speaker, target, witnesses)` (stance.ts) is the full opinion a reply is voiced from.
-export { blockerOf, isAllyOf, secretBondOf, stanceOf as personStanceOf, voiceStance } from './stance';
+export { blockerOf, isAllyOf, secretBondOf, stanceOf as personStanceOf, voiceStance, voiceWhere } from './stance';
 export type { PersonStance } from './stance';
 export {
   CROOK_VEILED, DEFIANT, GRIEF_HELD, HUSH_ALLY, HUSH_CROOK, HUSH_LOVER, HUSH_RIVAL, LOVER_DENIED, PRAISE_NEARBY, SECRET_HELD,
@@ -63,6 +63,8 @@ export { REASONS, REASON_KEYS, clauseOf, inMouth, motiveClause, topKey, topReaso
 export type { ReasonKey } from './reasons';
 export type { CardId, CardOption } from './brain';
 export { applyWorldEvent, stakeholders } from './events';
+export { isOpenAir, isWay, noteDeparture, placesNamed, recordDeparture, standingAt, whereKnowledge, witnessesAt } from './whereabouts';
+export type { Where } from './whereabouts';
 
 /** Take everything the social layer wants the world to do, and clear the queue. */
 export function drainEffects(state: SocialState): SocialEffect[] {
@@ -113,6 +115,10 @@ export function deserialize(json: string): SocialState {
     ...plain,
     people: plain.people.map((p) => ({ ...p, aired: p.aired ?? {}, knownFacts: new Set(p.knownFacts), disbelieved: new Set(p.disbelieved), unsure: new Set(p.unsure) })),
     facts: plain.facts.map((f) => ({ ...f, knowerIds: new Set(f.knowerIds) })),
+    // States saved before whereabouts.ts: nobody has been seen leaving, and every place is indoors until its host says otherwise.
+    places: plain.places.map((p) => (p.open === undefined ? { ...p, open: false } : p)),
+    sightings: plain.sightings ?? {},
+    afield: plain.afield ?? {},
   };
 }
 
