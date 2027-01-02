@@ -1153,6 +1153,22 @@ Why each of the three corrections:
   `uNightTint`: the tint is driven by `voxLum`, so the dark bars of a lattice and the mortar of
   a wall are no longer cooled as if they were bright plaster.
 
+As built (Gate B3), two things differ from the sketch above and both are pinned by
+`tests/chunkMaterial.test.ts`:
+
+- **The lookup is `textureLod`, at a level worked out from the same two derivatives**
+  (`0.5 * log2(max(dot(dux, dux), dot(duy, duy)) * 256.0)`: the longer footprint axis in texels,
+  which is what `textureGrad` computes on a sampler without anisotropy). The rule is unchanged:
+  the derivatives are those of the continuous `baseUv`, and there is no implicit-derivative
+  lookup. The call changed because the container's software rasteriser runs `textureGrad`
+  several times slower (+7.7 % of a frame at the Emerald plaza, against +2.2 % for this form);
+  on a GPU the two cost the same. Gate B's seam sheets (b07, b08) check it, with an
+  implicit-derivative control that must fail.
+- **The tiles fade out with distance** (`voxTexel = uTexel * (1 - smoothstep(48, 112, dist))`),
+  as the per-voxel checker and the seams already did, and the sample is skipped where that is
+  0. Mips alone left the Emerald plaza's far field at 2.09 / 255 (lattice screens and roofs
+  still resolve at 60 to 100 voxels at 1280 × 720); with the fade the worst station is under 1.
+
 Other notes:
 
 - `vVoxData.y`'s existing readers use `variance`; everything else in the shader is untouched.

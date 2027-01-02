@@ -30,6 +30,8 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
 const URL = opt('--url', 'http://localhost:5173/?shot=1');
 const GATE = opt('--gate', 'a');
+/** Gate B: also write every cell of a sheet as its own file into this folder (for a close look; not the repo). */
+const CELLS = opt('--cells', null);
 const ONLY = args[0] ? args[0].split(',') : null;
 const DIRS = { base: 'm2-baseline', a: 'm2-gate-a', b: 'm2-gate-b', c: 'm2-gate-c' };
 const VIEW = { width: 1280, height: 720 };
@@ -511,6 +513,420 @@ async function tileSheet(page, file, origin) {
   return info;
 }
 
+/**
+ * Gate B: installed after the shared helpers. Every picture here is the WebGL canvas itself (no
+ * HUD), taken twice from one frozen frame: block texture off (`uTexel` 0) and on (1). Nothing is
+ * stepped between the two, so the only difference on screen is the tiles.
+ */
+const GATE_B = async () => {
+  const { ctx, THREE } = __dao;
+  const H = window.H, W = ctx.world, V = H.V;
+  const B = (window.B = { cells: [] });
+  B.ID = (await import('/src/voxel/blocks.ts')).BlockId;
+  B.T = await import('/src/voxel/textures/index.ts');
+
+  let texelU = null;
+  /** The Tuner's value and the uniform itself: the uniform is only copied from the Tuner on a step. */
+  B.texel = (v) => {
+    ctx.tuning.blockTexture = v;
+    if (!texelU) ctx.scene.traverse((o) => { for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) if (m.userData && m.userData.uTexel) texelU = m.userData.uTexel; });
+    if (texelU) texelU.value = v;
+    return !!texelU;
+  };
+  B.look = (eye, at, settle = 4) => {
+    ctx.voxel.debugCamera(eye, at);
+    for (let i = 0; i < settle; i++) __dao.step(1 / 60);
+    ctx.voxel.finishDayNightTransition();
+    __dao.render();
+  };
+  /** Render, and hand back the frame as a JPEG and (with `pixels`) as bytes, top row first. */
+  B.frame = (pixels = false, quality = 0.9) => {
+    // The buildings' floating name labels are not part of any surface: every Gate B frame is drawn without them.
+    const names = ctx.scene.getObjectByName('building-labels');
+    if (names) names.visible = false;
+    __dao.render();
+    const out = { url: ctx.renderer.domElement.toDataURL('image/jpeg', quality) };
+    if (pixels) {
+      const gl = ctx.renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      const raw = new Uint8Array(w * h * 4);
+      ctx.renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      out.w = w; out.h = h; out.px = raw; // bottom row first: `B.at` flips
+    }
+    return out;
+  };
+  B.pair = (eye, at, pixels = false) => {
+    B.look(eye, at);
+    B.texel(0); const flat = B.frame(pixels);
+    B.texel(1); const tiles = B.frame(pixels);
+    return { flat, tiles };
+  };
+  const lum = (px, i) => px[i] * 0.3 + px[i + 1] * 0.5 + px[i + 2] * 0.2;
+  /** Byte offset of pixel (x, y), y counted from the top of the picture. */
+  B.at = (f, x, y) => ((f.h - 1 - y) * f.w + x) * 4;
+  /** Rays through the picture the camera has just drawn: `dir(fx, fy)`, both 0..1, y down. */
+  B.rays = () => {
+    const cam = ctx.camera;
+    cam.updateMatrixWorld();
+    const o = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    return { o, dir: (fx, fy) => new THREE.Vector3(fx * 2 - 1, 1 - fy * 2, 0.5).applyMatrix4(cam.projectionMatrixInverse).applyMatrix4(cam.matrixWorld).sub(o).normalize() };
+  };
+  /** A grey picture out of one number per pixel (0..255 after `gain`), as a JPEG. `tint(i)` may colour a pixel. */
+  B.heat = (w, h, value, gain, tint) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d'), img = g.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const v = Math.min(255, value[i] * gain), t = tint ? tint(i) : null;
+      img.data[i * 4] = t ? t[0] : v; img.data[i * 4 + 1] = t ? t[1] : v; img.data[i * 4 + 2] = t ? t[2] : v; img.data[i * 4 + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.9);
+  };
+
+  /** The hour, set once: every skip runs the village on to that time of day. */
+  B.time = (mod) => { if (B.mod !== mod) { H.time(mod); B.mod = mod; } };
+
+  // ------------------------------------------------------------------ finding a surface to look at
+  /** Exposed faces of the given blocks in a box, each scored by how much of the same surface lies around it. */
+  B.faces = (names, box, kind, min) => {
+    const set = new Set(names.map((n) => B.ID[n])), out = [];
+    const N = kind === 'top' ? [[0, 1, 0]] : [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+    const [x0, y0, z0, x1, y1, z1] = box;
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      if (!set.has(W.getBlock(x, y, z))) continue;
+      for (const n of N) {
+        if (W.getBlock(x + n[0], y + n[1], z + n[2]) !== 0) continue;
+        const t = kind === 'top' ? [1, 0, 0] : [n[2], 0, -n[0]], b = kind === 'top' ? [0, 0, 1] : [0, 1, 0];
+        const ra = 3, rb = kind === 'top' ? 3 : 2;
+        let s = 0;
+        for (let i = -ra; i <= ra; i++) for (let j = -rb; j <= rb; j++) {
+          const qx = x + t[0] * i + b[0] * j, qy = y + t[1] * i + b[1] * j, qz = z + t[2] * i + b[2] * j;
+          if (set.has(W.getBlock(qx, qy, qz)) && W.getBlock(qx + n[0], qy + n[1], qz + n[2]) === 0) s++;
+        }
+        if (s >= min) out.push({ x, y, z, n, s });
+      }
+    }
+    return out.sort((p, q) => q.s - p.s || p.y - q.y || p.z - q.z || p.x - q.x);
+  };
+  /** An eye `dist` voxels off one of the faces with a clear line to it and to the surface around it. */
+  B.eyeFor = (cands, dist, kind) => {
+    const dirs = [];
+    if (kind === 'top') for (const el of [0.55, 0.75, 0.38, 1.0]) for (let k = 0; k < 8; k++) dirs.push([el, k * Math.PI / 4 + 0.4]);
+    else for (const el of [0.1, 0.22, 0.38, 0.55, 0.75]) for (const yaw of [0.32, -0.32, 0.6, -0.6, 0.06]) dirs.push([el, yaw]);
+    // Cast from the surface out to the eye: an eye above the top of the world is still an eye.
+    const clear = (eye, p) => {
+      const d = eye.clone().sub(p), len = d.length();
+      return !W.raycast(p.x, p.y, p.z, d.x, d.y, d.z, len);
+    };
+    for (const [el, yaw] of dirs) for (const c of cands.slice(0, 500)) {
+      const fc = V(c.x + 0.5 + c.n[0] * 0.5, c.y + 0.5 + c.n[1] * 0.5, c.z + 0.5 + c.n[2] * 0.5);
+      const a = kind === 'top' ? yaw : Math.atan2(c.n[0], c.n[2]) + yaw;
+      const d = V(Math.cos(el) * Math.sin(a), Math.sin(el), Math.cos(el) * Math.cos(a));
+      const eye = fc.clone().addScaledVector(d, dist);
+      if (eye.x < 2 || eye.z < 2 || eye.x > W.sizeX - 2 || eye.z > W.sizeZ - 2) continue;
+      if (eye.y < W.sizeY && !H.roomy(eye, 1)) continue;
+      // The face itself and four points of the surface round it: a post in the way fails the view.
+      const t = kind === 'top' ? V(1, 0, 0) : V(c.n[2], 0, -c.n[0]), b = kind === 'top' ? V(0, 0, 1) : V(0, 1, 0);
+      const out = fc.clone().addScaledVector(V(c.n[0], c.n[1], c.n[2]), 0.05);
+      if (!clear(eye, out)) continue;
+      let seen = 0;
+      for (const [i, j] of [[-1.4, 0], [1.4, 0], [0, -0.9], [0, 0.9]]) if (clear(eye, out.clone().addScaledVector(t, i).addScaledVector(b, j))) seen++;
+      if (seen >= 3) return { eye, at: fc, score: c.s };
+    }
+    return null;
+  };
+
+  B.BOX = { emerald: [30, 4, 30, 226, 50, 226], redstone: [540, 2, 100, 730, 60, 284] };
+  B.SURFACES = {
+    planks: { ids: ['WoodPlank'], kind: 'side', min: 12 },
+    'dark timber': { ids: ['WoodDark'], kind: 'side', min: 10 },
+    'plaster (course line)': { ids: ['Plaster', 'PlasterWarm'], kind: 'side', min: 9 },
+    'brick oven': { ids: ['Brick'], kind: 'side', min: 3 },
+    cobble: { ids: ['Cobble'], kind: 'top', min: 30 },
+    'fortress wall': { ids: ['FortressStone'], kind: 'side', min: 4 },
+    'slate roof': { ids: ['RoofSlate'], kind: 'top', min: 6 },
+    'paper screens': { ids: ['PaperScreen'], kind: 'side', min: 10 },
+    grass: { ids: ['Grass'], kind: 'top', min: 45 },
+    foliage: { ids: ['PineLeaves'], kind: 'side', min: 10 },
+    'red rock': { ids: ['RedRock'], kind: 'side', min: 24 },
+    'red sand': { ids: ['RedSand'], kind: 'top', min: 45 },
+    'mesa strata': { ids: ['RedRockDark'], kind: 'side', min: 14 },
+  };
+  /** Plan one sheet: every named surface at every distance. Returns how many cells, and which found no view. */
+  B.plan = (region, mod, names, dists = [3, 12, 60]) => {
+    const when = mod === 720 ? 'noon' : mod === 0 ? 'midnight' : `${Math.floor(mod / 60)}:${String(mod % 60).padStart(2, '0')}`;
+    const missing = [];
+    for (const name of names) {
+      const s = B.SURFACES[name], cands = B.faces(s.ids, B.BOX[region], s.kind, s.min);
+      for (const d of dists) {
+        const v = B.eyeFor(cands, d, s.kind);
+        if (!v) missing.push(`${name} at ${d}`);
+        B.cells.push({ cap: `${name} · ${d} voxels · ${when}`, v, mod });
+      }
+    }
+    return { cells: B.cells.length, missing, fail: missing.length ? `no clear view of: ${missing.join(', ')}` : undefined };
+  };
+  B.cell = (i) => {
+    const c = B.cells[i];
+    B.time(c.mod);
+    if (!c.v) return { cap: `${c.cap} (no clear view)` };
+    const p = B.pair(c.v.eye, c.v.at);
+    return { cap: c.cap, a: p.flat.url, b: p.tiles.url };
+  };
+
+  // ------------------------------------------------------------------ test surfaces for the seam checks
+  /** A brick wall (mode 2, running bond) 48 wide and 14 high, and a meadow (mode 3, mirrored) 96 square, built in clear air. */
+  B.build = (what) => {
+    for (const [x, y, z] of B.built || []) W.setBlock(x, y, z, 0);
+    B.built = [];
+    const put = (x0, y0, z0, x1, y1, z1, id) => {
+      for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+        if (W.getBlock(x, y, z) !== 0) throw new Error(`the test surface would cut into the world at ${x},${y},${z}`);
+        W.setBlock(x, y, z, id);
+        B.built.push([x, y, z]);
+      }
+    };
+    if (what === 'wall') {
+      put(104, 44, 128, 151, 57, 128, B.ID.Brick);
+      // u along +x, v up; seen from +z.
+      B.surface = { origin: V(104, 44, 129), u: V(1, 0, 0), v: V(0, 1, 0), n: V(0, 0, 1), size: [48, 14], centre: V(128, 51, 129), tile: 'brick' };
+    } else {
+      put(80, 46, 80, 175, 46, 175, B.ID.Grass);
+      B.surface = { origin: V(80, 47, 80), u: V(1, 0, 0), v: V(0, 0, 1), n: V(0, 1, 0), size: [96, 96], centre: V(128, 47, 128), tile: 'grass' };
+    }
+    for (let i = 0; i < 6; i++) __dao.step(1 / 60);
+    __dao.render();
+    const t = B.T.TILES[B.surface.tile];
+    let lo = 255, hi = 0;
+    for (let k = 0; k < t.variants; k++) { const px = B.T.drawTile(t.layer + k); for (let i = 0; i < px.length; i += 4) { lo = Math.min(lo, px[i]); hi = Math.max(hi, px[i]); } }
+    B.surface.contrast = (hi - lo) / 128;
+    return { tile: B.surface.tile, layer: t.layer, tileContrast: Math.round(B.surface.contrast * 1000) / 1000 };
+  };
+  /** Face-on (`graze` false) or at 80 degrees off the normal, `dist` voxels from the middle of the test surface. */
+  B.surfaceEye = (dist, graze) => {
+    const s = B.surface, a = graze ? (80 * Math.PI) / 180 : 0;
+    // Face-on is a hair off the normal, so a column of pixels is never exactly a column of texels.
+    const tilt = graze ? 0 : 0.012;
+    return s.centre.clone().addScaledVector(s.n, dist * Math.cos(a)).addScaledVector(s.u, dist * Math.sin(a) + dist * tilt).addScaledVector(s.v, dist * tilt * 0.7);
+  };
+  /**
+   * For every pixel that shows the test surface: where on it the pixel lands, and whether the
+   * pixel straddles a voxel boundary (`edge`) or lies inside one voxel (`inner`).
+   */
+  B.classify = (f) => {
+    const s = B.surface, r = B.rays(), kind = new Uint8Array(f.w * f.h);
+    const hit = (fx, fy) => {
+      const d = r.dir(fx, fy), den = d.dot(s.n);
+      if (Math.abs(den) < 1e-6) return null;
+      const t = s.origin.clone().sub(r.o).dot(s.n) / den;
+      if (t <= 0) return null;
+      const p = r.o.clone().addScaledVector(d, t).sub(s.origin);
+      return [p.dot(s.u), p.dot(s.v)];
+    };
+    const m = 0.75; // a margin inside the surface: its outer rim is lit and shaded differently
+    for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+      const c = hit((x + 0.5) / f.w, (y + 0.5) / f.h);
+      if (!c || c[0] < m || c[1] < m || c[0] > s.size[0] - m || c[1] > s.size[1] - m) continue;
+      const l = hit(x / f.w, (y + 0.5) / f.h), rr = hit((x + 1) / f.w, (y + 0.5) / f.h), u = hit((x + 0.5) / f.w, y / f.h), d = hit((x + 0.5) / f.w, (y + 1) / f.h);
+      if (!l || !rr || !u || !d) continue;
+      const cells = [l, rr, u, d].map((q) => `${Math.floor(q[0])},${Math.floor(q[1])}`);
+      kind[y * f.w + x] = cells.every((q) => q === cells[0]) ? 1 : 2;
+    }
+    return kind;
+  };
+  /** Run `fn` with the chunk shader's source patched (`edits`: [from, to] pairs), then put the shipped one back. */
+  B.withShader = (key, edits, fn) => {
+    let mat = null;
+    ctx.scene.traverse((o) => { if (o.material && o.material.userData && o.material.userData.uTexel) mat = o.material; });
+    const compile = mat.onBeforeCompile, cacheKey = mat.customProgramCacheKey;
+    mat.onBeforeCompile = (shader, renderer) => {
+      compile(shader, renderer);
+      for (const [from, to] of edits) {
+        if (!shader.fragmentShader.includes(from)) throw new Error(`the chunk shader no longer has: ${from}`);
+        shader.fragmentShader = shader.fragmentShader.replace(from, to);
+      }
+    };
+    mat.customProgramCacheKey = () => `dao-voxel-opaque-${key}`;
+    mat.needsUpdate = true;
+    try { return fn(); } finally {
+      mat.onBeforeCompile = compile; mat.customProgramCacheKey = cacheKey; mat.needsUpdate = true;
+      __dao.render();
+    }
+  };
+  /** Not shipped. The same tiles with no per-cell change to the lookup: a uv that never jumps has no seam to get wrong. */
+  B.CONTINUOUS = [['voxMode == 2.0', 'voxMode == 20.0'], ['voxMode == 3.0', 'voxMode == 30.0']];
+  /** Not shipped. The mistake the shader's explicit gradients are there to prevent. */
+  B.IMPLICIT = [['textureLod(uTiles, vec3(tuv, voxTile), voxLod)', 'texture(uTiles, vec3(tuv, voxTile))']];
+  /**
+   * What the tiles do to one view of the test surface: textured minus flat, per pixel, with the
+   * generic voxel seam switched off in both, on the pixels that straddle a voxel boundary
+   * (`edge`) and on those inside a voxel (`inner`). `flatEdge` / `flatInner` are the shares of
+   * those pixels where the tile does as good as nothing (under four tenths of its mean inside).
+   */
+  B.seamStats = (dist, graze) => {
+    const s = B.surface, eye = B.surfaceEye(dist, graze), seam = ctx.voxel.entityUniforms.uSeam, was = seam.value;
+    seam.value = 0;
+    const p = B.pair(eye, s.centre, true), kind = B.classify(p.tiles);
+    seam.value = was;
+    const w = p.tiles.w, h = p.tiles.h, delta = new Float32Array(w * h);
+    let nIn = 0, nEdge = 0, sIn = 0, flatSum = 0;
+    const rows = new Float64Array(h), rowN = new Uint32Array(h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const k = kind[y * w + x];
+      if (!k) continue;
+      const i = B.at(p.tiles, x, y), lt = lum(p.tiles.px, i), lf = lum(p.flat.px, i), d = Math.abs(lt - lf);
+      delta[y * w + x] = d;
+      if (k === 1) { nIn++; sIn += d; } else nEdge++;
+      flatSum += lf; rows[y] += lt; rowN[y]++;
+    }
+    const n = nIn + nEdge, inner = nIn ? sIn / nIn : 0, nothing = inner * 0.4;
+    let zIn = 0, zEdge = 0;
+    for (let i = 0; i < w * h; i++) if (kind[i] && delta[i] < nothing) { if (kind[i] === 1) zIn++; else zEdge++; }
+    let rowStep = 0;
+    for (let y = 1; y < h; y++) if (rowN[y] > w * 0.2 && rowN[y - 1] > w * 0.2) rowStep = Math.max(rowStep, Math.abs(rows[y] / rowN[y] - rows[y - 1] / rowN[y - 1]));
+    return { p, pixels: n, inner, flatInner: zIn / Math.max(1, nIn), flatEdge: zEdge / Math.max(1, nEdge), rowStep, rowLimit: s.contrast * (n ? flatSum / n : 0) };
+  };
+  /** How much more often the tile goes flat on a voxel boundary than it does with a continuous uv. */
+  B.SEAM_LIMIT = 0.06;
+  const r2 = (v) => Math.round(v * 100) / 100, pct = (v) => `${Math.round(v * 100)} %`;
+  /**
+   * The seam check of one view (plan 8.5, check 6). A lookup whose derivative spikes at a cell
+   * boundary falls to a small mip there, which is all but flat 128: the tile vanishes along voxel
+   * boundaries, in rows and columns a pixel or two wide. How often a boundary pixel is flat
+   * depends on the tile and the distance too, so the view is shot twice: with the shipped shader
+   * and with the per-cell uv changes taken out (continuous uv, which cannot have the fault). The
+   * shipped one may not be flat on boundaries more often than that reference. And no row of
+   * pixels may step from its neighbour by more than the tile's own contrast.
+   */
+  B.seam = (dist, graze, label, edits) => {
+    const ref = B.withShader('continuous', B.CONTINUOUS, () => B.seamStats(dist, graze));
+    const got = edits ? B.withShader('control', edits, () => B.seamStats(dist, graze)) : B.seamStats(dist, graze);
+    const excess = (got.flatEdge - got.flatInner) - (ref.flatEdge - ref.flatInner);
+    const m = { view: label, pixels: got.pixels, tileDelta: r2(got.inner), flatOnBoundaries: r2(got.flatEdge), flatInside: r2(got.flatInner), referenceOnBoundaries: r2(ref.flatEdge), referenceInside: r2(ref.flatInner), excess: r2(excess), limit: B.SEAM_LIMIT, rowStep: r2(got.rowStep), rowLimit: r2(got.rowLimit) };
+    const bad = [];
+    if (got.pixels < 2000) bad.push('the surface is barely in view');
+    if (excess > B.SEAM_LIMIT) bad.push(`the tile goes flat on voxel boundaries (${pct(got.flatEdge)} of boundary pixels; ${pct(ref.flatEdge)} with a continuous uv)`);
+    if (got.rowStep > got.rowLimit) bad.push(`a row of pixels steps by ${m.rowStep} (limit ${m.rowLimit})`);
+    return { cap: `${label} · flat on boundaries ${pct(got.flatEdge)} (continuous uv ${pct(ref.flatEdge)}), excess ${m.excess} ≤ ${B.SEAM_LIMIT} · row step ${m.rowStep} ≤ ${m.rowLimit}${bad.length ? ' · FAIL' : ''}`, a: got.p.flat.url, b: got.p.tiles.url, m, fail: bad.length ? `${label}: ${bad.join('; ')}` : undefined };
+  };
+  /** What the check is for: the same view with implicit derivatives (NOT the shipped shader). It must fail. */
+  B.control = (dist, graze, label) => {
+    const out = B.seam(dist, graze, label, B.IMPLICIT), caught = !!out.fail;
+    // Shown four times life size, the shipped shader on the left: the fault is a line one pixel wide.
+    const seam = ctx.voxel.entityUniforms.uSeam, was = seam.value;
+    seam.value = 0;
+    out.a = B.pair(B.surfaceEye(dist, graze), B.surface.centre).tiles.url;
+    seam.value = was;
+    out.zoom = 4; out.la = 'shipped (x4)'; out.lb = 'implicit derivatives (x4)';
+    return { ...out, cap: `CONTROL, not shipped: implicit derivatives · ${label} · excess ${out.m.excess} · ${caught ? 'caught, as it must be' : 'NOT CAUGHT'}`, m: { ...out.m, control: true, caught }, fail: caught ? undefined : `${label}: the seam check did not catch implicit derivatives` };
+  };
+
+  // ------------------------------------------------------------------ shimmer under a slow pan
+  /**
+   * Two seconds of a slow pan (1.5 degrees a second, 30 frames a second: under half a pixel a
+   * frame) across the test surface from 60 voxels, with the tiles off and on. Shimmer is light
+   * that changes from frame to frame faster than the picture moves: the mean change between
+   * consecutive frames, per pixel of the surface, is reported for both.
+   */
+  B.shimmer = (label) => {
+    const s = B.surface, frames = 60, per = ((1.5 / 30) * Math.PI) / 180;
+    // A wall is faced. A floor is seen from 40 degrees above it, the way a walker on a rise sees
+    // a meadow: from straight overhead a sideways look would spin the picture, not pan it.
+    const eye = s.n.y > 0.5 ? s.centre.clone().addScaledVector(s.n, 60 * Math.sin(0.7)).addScaledVector(s.v, 60 * Math.cos(0.7)) : B.surfaceEye(60, false);
+    const run = (texel) => {
+      B.texel(texel);
+      let prev = null, first = null, kind = null, acc = null, total = 0, n = 0, peak = 0;
+      for (let i = 0; i <= frames; i++) {
+        const a = (i - frames / 2) * per, at = s.centre.clone().addScaledVector(s.u, Math.tan(a) * 60);
+        ctx.voxel.debugCamera(eye, at);
+        const f = B.frame(true);
+        if (!first) { first = f.url; kind = B.classify(f); acc = new Float32Array(f.w * f.h); }
+        if (prev) for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+          if (!kind[y * f.w + x]) continue;
+          const k = B.at(f, x, y), d = Math.abs(lum(f.px, k) - lum(prev.px, k));
+          acc[y * f.w + x] += d / frames; total += d; n++; if (d > peak) peak = d;
+        }
+        prev = f;
+      }
+      return { first, mean: total / Math.max(1, n), peak, heat: B.heat(prev.w, prev.h, acc, 48, (i) => (kind[i] ? null : [18, 24, 44])) };
+    };
+    B.look(eye, s.centre);
+    const flat = run(0), tiles = run(1), r2 = (v) => Math.round(v * 100) / 100;
+    const m = { view: label, frames, flatMean: r2(flat.mean), tilesMean: r2(tiles.mean), added: r2(tiles.mean - flat.mean), flatPeak: r2(flat.peak), tilesPeak: r2(tiles.peak) };
+    // The tiles may add at most 1.5 levels of 255 of frame-to-frame change on average.
+    const fail = m.added > 1.5 ? `${label}: the tiles add ${m.added} / 255 of frame-to-frame change under a slow pan` : undefined;
+    return [
+      { cap: `${label} · 60 voxels · first frame of the pan`, a: flat.first, b: tiles.first, m, fail },
+      { cap: `flat: change per frame x48 · mean ${m.flatMean} / 255, peak ${m.flatPeak}`, img: flat.heat },
+      { cap: `tiles: change per frame x48 · mean ${m.tilesMean} / 255, peak ${m.tilesPeak}${fail ? ' · FAIL' : ''}`, img: tiles.heat },
+    ];
+  };
+
+  // ------------------------------------------------------------------ the far field
+  B.STATIONS = [
+    { name: 'Emerald plaza', eye: [128, 11.7, 150], look: [128, 12, 104] },
+    { name: 'Redstone forge yard', eye: [642, 10.7, 190], look: [642, 11, 180] },
+    { name: 'Trade Road midpoint', eye: [400, 20.7, 300], look: [440, 18, 305] },
+    { name: "Guardian's cave", eye: [221, 26.7, 34], look: [221, 27, 22] },
+    // Two of the four stand indoors or in a yard and see nothing 60 voxels off, so two long views as well.
+    { name: 'Emerald Hollow, long view', eye: [128, 34, 236], look: [128, 12, 120] },
+    { name: 'Redstone Gorge, long view', eye: [585, 44, 130], look: [680, 14, 220] },
+  ];
+  /**
+   * One station: the same frozen frame with the tiles off and on. Every second pixel is traced
+   * into the voxel world; where the world is hit more than 60 voxels away, the two frames may
+   * differ by less than 2 / 255 on average (mean of |difference| over the three channels).
+   */
+  B.far = (i, mod) => {
+    B.time(mod);
+    const when = mod === 720 ? 'noon' : 'midnight';
+    const st = B.STATIONS[i], eye = V(...st.eye);
+    // The M1 stations are where a walker stands; an eye in rock moves up to the first clear cell.
+    while (W.isSolid(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z)) && eye.y < W.sizeY) eye.y += 1;
+    const p = B.pair(eye, V(...st.look), true), f = p.tiles, r = B.rays();
+    const delta = new Float32Array(f.w * f.h), zone = new Uint8Array(f.w * f.h);
+    let nFar = 0, sFar = 0, nNear = 0, sNear = 0, peak = 0;
+    for (let y = 0; y < f.h; y += 2) for (let x = 0; x < f.w; x += 2) {
+      const d = r.dir((x + 0.5) / f.w, (y + 0.5) / f.h), hit = W.raycast(r.o.x, r.o.y, r.o.z, d.x, d.y, d.z, 400);
+      const k = B.at(f, x, y), dl = (Math.abs(f.px[k] - p.flat.px[k]) + Math.abs(f.px[k + 1] - p.flat.px[k + 1]) + Math.abs(f.px[k + 2] - p.flat.px[k + 2])) / 3;
+      const dist = hit ? Math.hypot(hit.px - r.o.x, hit.py - r.o.y, hit.pz - r.o.z) : -1;
+      const z = dist > 60 ? 2 : dist >= 0 ? 1 : 0;
+      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (x + ox < f.w && y + oy < f.h) { delta[(y + oy) * f.w + x + ox] = dl; zone[(y + oy) * f.w + x + ox] = z; }
+      if (z === 2) { nFar++; sFar += dl; if (dl > peak) peak = dl; } else if (z === 1) { nNear++; sNear += dl; }
+    }
+    const r2 = (v) => Math.round(v * 100) / 100, farMean = nFar ? sFar / nFar : 0;
+    const m = { station: st.name, when, farPixels: nFar * 4, farShare: r2((nFar * 4) / (f.w * f.h)), farMean: r2(farMean), farPeak: r2(peak), nearMean: r2(nNear ? sNear / nNear : 0) };
+    const fail = farMean >= 2 ? `${st.name}, ${when}: pixels beyond 60 voxels change by ${m.farMean} / 255` : undefined;
+    // Beyond 60 voxels: the difference x32 in grey. Nearer: the same in dim blue (not judged). Sky: black.
+    const heat = B.heat(f.w, f.h, delta, 32, (k) => (zone[k] === 2 ? null : zone[k] === 1 ? [0, Math.min(90, delta[k] * 8), Math.min(140, 30 + delta[k] * 12)] : [0, 0, 0]));
+    return [
+      { cap: `${st.name} · ${when} · beyond 60 voxels: mean ${m.farMean} / 255 (limit 2)${nFar ? '' : ' · nothing that far in view'}${fail ? ' · FAIL' : ''}`, a: p.flat.url, b: p.tiles.url, m, fail },
+      { cap: `difference x32, grey beyond 60 voxels (${Math.round(m.farShare * 100)} % of the frame), blue nearer`, img: heat },
+    ];
+  };
+};
+
+/**
+ * A sheet of Gate B cells, each a true 1280 x 720 frame shown 1 : 1 (640 x 360 at device scale 2).
+ * A cell with two pictures is split down the middle: texture off on the left, on on the right.
+ */
+const gridSheet = async (browser, cells, file, { cols = 3, title = '' }) => {
+  const w = 640, h = 360, bar = 22, head = title ? 28 : 0, rows = Math.ceil(cells.length / cols);
+  const page = await browser.newPage({ viewport: { width: cols * w, height: head + rows * (h + bar) }, deviceScaleFactor: 2 });
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const z = (c) => (c.zoom ? ` style="transform:scale(${c.zoom});image-rendering:pixelated"` : '');
+  const html = cells.map((c) => {
+    const view = c.a && c.b ? `<img${z(c)} src="${c.a}"><img${z(c)} class="t" src="${c.b}"><i></i><s class="l">${esc(c.la || 'texture off')}</s><s class="r">${esc(c.lb || 'texture on')}</s>` : c.img ? `<img src="${c.img}">` : '';
+    return `<div class="c"><div class="v">${view}</div><b${/FAIL|NOT CAUGHT|no clear view/.test(c.cap) ? ' class="bad"' : ''}>${esc(c.cap)}</b></div>`;
+  }).join('');
+  await page.setContent(`<style>body{margin:0;background:#111}h1{margin:0;height:${head}px;padding-left:8px;font:600 14px/${head}px system-ui;color:#f1e9d2;background:#26231f;white-space:nowrap;overflow:hidden}.g{display:grid;grid-template-columns:repeat(${cols},${w}px)}.c{width:${w}px;height:${h + bar}px}.v{position:relative;width:${w}px;height:${h}px;overflow:hidden;background:#000}.v img{position:absolute;left:0;top:0;width:${w}px;height:${h}px;display:block}.v .t{clip-path:inset(0 0 0 50%)}.v i{position:absolute;left:${w / 2}px;top:0;width:1px;height:${h}px;background:rgba(255,255,255,.6)}.v s{position:absolute;top:4px;font:600 11px system-ui;color:#fff;text-decoration:none;text-shadow:0 0 3px #000,0 0 3px #000}.l{right:${w / 2 + 6}px}.r{left:${w / 2 + 6}px}b{display:block;height:${bar}px;padding-left:8px;font:600 12px/${bar}px system-ui;color:#e8e2d0;background:#1b1a18;white-space:nowrap;overflow:hidden}b.bad{color:#ff9a86}</style>${title ? `<h1>${esc(title)}</h1>` : ''}<div class="g">${html}</div>`);
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: file, type: 'jpeg', quality: 84 });
+  await page.close();
+};
+
 const GATES = {
   // The four perf stations at noon, before M2 touches anything: the "before" of every later pair.
   base: {
@@ -747,6 +1163,33 @@ const GATES = {
     // ---------------------------------------------------------------- B1 the tiles themselves
     // No game in this one: the page imports src/voxel/textures and paints what it is given.
     'b01-tile-contact-sheet': { page: tileSheet },
+    // ---------------------------------------------------------------- B3 texture off against on
+    // One row per surface: 3, 12 and 60 voxels away. The script finds each view itself (an exposed
+    // face of that block with a clear line to the eye), so the sheets follow the world if it changes.
+    'b02-emerald-noon-timber-plaster-brick-cobble': { dsf: 1, grid: { cols: 3, title: 'Emerald Hollow, noon · block texture off | on · 3, 12 and 60 voxels', setup: `B.plan('emerald', 720, ['planks', 'dark timber', 'plaster (course line)', 'brick oven', 'cobble'])`, each: `B.cell(i)` } },
+    'b03-emerald-noon-fortress-roof-paper-grass-foliage': { dsf: 1, grid: { cols: 3, title: 'Emerald Hollow, noon · block texture off | on · 3, 12 and 60 voxels', setup: `B.plan('emerald', 720, ['fortress wall', 'slate roof', 'paper screens', 'grass', 'foliage'])`, each: `B.cell(i)` } },
+    'b04-emerald-midnight-timber-plaster-brick-cobble': { dsf: 1, grid: { cols: 3, title: 'Emerald Hollow, midnight · block texture off | on · 3, 12 and 60 voxels', setup: `B.plan('emerald', 0, ['planks', 'dark timber', 'plaster (course line)', 'brick oven', 'cobble'])`, each: `B.cell(i)` } },
+    'b05-emerald-midnight-fortress-roof-paper-grass-foliage': { dsf: 1, grid: { cols: 3, title: 'Emerald Hollow, midnight (the paper screens are lit) · block texture off | on · 3, 12 and 60 voxels', setup: `B.plan('emerald', 0, ['fortress wall', 'slate roof', 'paper screens', 'grass', 'foliage'])`, each: `B.cell(i)` } },
+    'b06-redstone-gorge-noon-and-midnight': { dsf: 1, grid: { cols: 3, title: 'Redstone Gorge, noon then midnight · block texture off | on · 3, 12 and 60 voxels', setup: `(B.plan('redstone', 720, ['red rock', 'red sand', 'mesa strata']), B.plan('redstone', 0, ['red rock', 'red sand', 'mesa strata']))`, each: `B.cell(i)` } },
+    // ---------------------------------------------------------------- B3 seams (plan 8.5, check 6)
+    // A brick wall and a meadow built by the script in clear air over the town, so nothing but the
+    // shader draws on them. The last cells are a control: the same view with implicit derivatives,
+    // which is NOT what ships, to show that the check catches the flat line it is there to catch.
+    'b07-seams-mode-2-brick-wall': { dsf: 1, grid: { cols: 3, title: 'Seams, mode 2 (running bond): a 48 x 14 brick wall at 8, 24 and 60 voxels, face-on and grazing (80°) · texture off | on', setup: `(B.time(720), { ...B.build('wall'), cells: 9 })`, each: `[
+      () => B.seam(8, false, 'face-on, 8 voxels'), () => B.seam(24, false, 'face-on, 24 voxels'), () => B.seam(60, false, 'face-on, 60 voxels'),
+      () => B.seam(8, true, 'grazing, 8 voxels'), () => B.seam(24, true, 'grazing, 24 voxels'), () => B.seam(60, true, 'grazing, 60 voxels'),
+      () => B.control(8, false, 'face-on, 8'), () => B.control(24, false, 'face-on, 24'), () => B.control(24, true, 'grazing, 24'),
+    ][i]()` } },
+    'b08-seams-mode-3-meadow': { dsf: 1, grid: { cols: 3, title: 'Seams, mode 3 (hash and mirror): a 96 x 96 meadow at 8, 24 and 60 voxels, face-on and grazing (80°) · texture off | on', setup: `(B.time(720), { ...B.build('meadow'), cells: 9 })`, each: `[
+      () => B.seam(8, false, 'face-on, 8 voxels'), () => B.seam(24, false, 'face-on, 24 voxels'), () => B.seam(60, false, 'face-on, 60 voxels'),
+      () => B.seam(8, true, 'grazing, 8 voxels'), () => B.seam(24, true, 'grazing, 24 voxels'), () => B.seam(60, true, 'grazing, 60 voxels'),
+      () => B.control(8, false, 'face-on, 8'), () => B.control(24, false, 'face-on, 24'), () => B.control(24, true, 'grazing, 24'),
+    ][i]()` } },
+    'b09-shimmer-slow-pan-at-60-voxels': { dsf: 1, grid: { cols: 3, title: 'Shimmer: a 2 s slow pan (1.5°/s, 60 frames) at 60 voxels · first frame, then the mean change from frame to frame with texture off and on', setup: `(B.time(720), { cells: 2 })`, each: `[
+      () => (B.build('wall'), B.shimmer('brick wall (mode 2)')), () => (B.build('meadow'), B.shimmer('meadow (mode 3), from 40° above')),
+    ][i]()` } },
+    // ---------------------------------------------------------------- B3 the far field (plan 8.5, check 3)
+    'b10-far-field-stations-and-long-views': { dsf: 1, grid: { cols: 4, title: 'Far field: the four M1 stations and two long views, at noon then midnight · texture off | on, then the difference beyond 60 voxels (limit: mean 2 / 255)', setup: `({ cells: 12 })`, each: `B.far(i % 6, i < 6 ? 720 : 0)` } },
   },
   c: {},
 };
@@ -772,8 +1215,8 @@ const main = async () => {
   let errors = 0, taken = 0;
   for (const [name, scene] of Object.entries(scenes)) {
     if (ONLY && !ONLY.some((o) => name.startsWith(o))) continue;
-    const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 2 });
-    page.setDefaultTimeout(600000);
+    const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: (typeof scene === 'object' && scene.dsf) || 2 });
+    page.setDefaultTimeout(1800000);
     page.on('console', (m) => { if (m.type() === 'error') { errors++; console.log('[console.error]', m.text()); } });
     page.on('pageerror', (e) => { errors++; console.log('[pageerror]', e.message); });
     const run = (code) => page.evaluate(typeof code === 'string' ? code : `(${code.toString()})()`);
@@ -795,7 +1238,28 @@ const main = async () => {
       await page.evaluate(`(${HELPERS.toString()})()`);
       await page.evaluate(`(${M2.toString()})()`);
       let info;
-      if (typeof scene === 'object' && scene.strip) {
+      if (typeof scene === 'object' && scene.grid) {
+        await page.evaluate(`(${GATE_B.toString()})()`);
+        info = await run(scene.grid.setup);
+        const cells = [], rows = [], fails = info.fail ? [info.fail] : [];
+        for (let i = 0; i < (info.cells ?? 0); i++) {
+          const out = await run(`((i) => (${scene.grid.each}))(${i})`);
+          for (const c of Array.isArray(out) ? out : [out]) {
+            if (CELLS) for (const k of ['a', 'b', 'img']) if (c[k]) fs.writeFileSync(path.join(CELLS, `${name.slice(0, 3)}-${String(cells.length).padStart(2, '0')}-${{ a: 'off', b: 'on', img: 'map' }[k]}.jpg`), Buffer.from(c[k].split(',')[1], 'base64'));
+            cells.push(c);
+            if (c.m) rows.push(c.m);
+            if (c.fail) fails.push(c.fail);
+          }
+        }
+        await gridSheet(browser, cells, file, scene.grid);
+        info = { ...info, captions: CELLS ? cells.map((c) => c.cap) : undefined, rows: rows.length ? rows : undefined, fail: fails.length ? fails.join(' | ') : undefined };
+        if (rows.length) {
+          // The numbers behind the sheet, kept beside it.
+          const at = path.join(OUT, 'checks.json'), all = fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : {};
+          all[name] = { ...info, cells: undefined, captions: undefined, rows };
+          fs.writeFileSync(at, JSON.stringify(all, null, 2) + '\n');
+        }
+      } else if (typeof scene === 'object' && scene.strip) {
         info = await run(scene.setup);
         const shots = [];
         for (let i = 0; i < (scene.strip.frames ?? 6) && !(info && info.fail); i++) {

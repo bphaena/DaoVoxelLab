@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { BLOCKS, BLOCK_COUNT, BlockId } from '../src/voxel/blocks';
-import { VOXEL_EMISSIVE_FRAGMENT, createChunkMaterials, createTileTexture, supportsTileArray, voxelColorFragment } from '../src/voxel/ChunkMaterial';
+import { TILE_FADE_END, TILE_FADE_START, VOXEL_EMISSIVE_FRAGMENT, createChunkMaterials, createTileTexture, supportsTileArray, voxelColorFragment } from '../src/voxel/ChunkMaterial';
 import { meshChunk, type MeshArrays } from '../src/voxel/ChunkMesher';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
 import { BLOCK_TILE_PACKED, FACE_BOTTOM, FACE_SIDE, FACE_TOP, blockTileCode, unpackTile } from '../src/voxel/textures/blockTiles';
@@ -83,7 +83,12 @@ describe('the chunk shader', () => {
     const duy = at('vec2 duy = dFdy(baseUv);');
     const mode2 = at('voxMode == 2.0');
     const mode3 = at('voxMode == 3.0');
-    const sample = at('textureGrad(uTiles, vec3(tuv, voxTile), dux, duy)');
+    // The mip comes from those derivatives and nothing else: an explicit level, never an implicit one.
+    const lod = at('float voxLod = 0.5 * log2(max(max(dot(dux, dux), dot(duy, duy)) * 256.0, 1e-8));');
+    const sample = at('textureLod(uTiles, vec3(tuv, voxTile), voxLod)');
+    expect(TILE_SIZE * TILE_SIZE).toBe(256);
+    expect(duy).toBeLessThan(lod);
+    expect(lod).toBeLessThan(sample);
     expect(base).toBeLessThan(dux);
     expect(dux).toBeLessThan(duy);
     expect(duy).toBeLessThan(mode2);
@@ -92,7 +97,7 @@ describe('the chunk shader', () => {
     // The modes move `tuv`, never `baseUv`.
     expect(src).not.toMatch(/\bbaseUv(\.[xy]+)?\s*[+\-*/]=/);
     expect(src.split('baseUv =').length - 1).toBe(1);
-    // One sample of the array per fragment, with explicit gradients: no implicit-derivative lookup.
+    // One sample of the array per fragment, at an explicit level: no implicit-derivative lookup.
     expect(src.split('uTiles').length - 1).toBe(1);
     expect(src).not.toMatch(/\btexture\s*\(/);
     expect(VOXEL_EMISSIVE_FRAGMENT).not.toContain('uTiles');
@@ -111,7 +116,7 @@ describe('the chunk shader', () => {
 
   it('rule 3: multiplies tile detail after the lift and before the night tint and the AO', () => {
     const lift = at('diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.86));');
-    const detail = at('diffuseColor.rgb *= mix(1.0, voxDetail.r, uTexel);');
+    const detail = at('diffuseColor.rgb *= mix(1.0, voxDetail.r, voxTexel);');
     const warm = at('(voxDetail.g - 1.0)');
     const lum = at('float voxLum =');
     const tint = at('uNightTint');
@@ -122,7 +127,24 @@ describe('the chunk shader', () => {
     expect(lum).toBeLessThan(tint);
     expect(tint).toBeLessThan(ao);
     // A tile with its own joints takes the generic seam away before the seam is applied.
-    expect(at('voxLine *= 1.0 - voxT.a * uTexel;')).toBeLessThan(at('diffuseColor.rgb *= 1.0 - voxLine * uSeam'));
+    expect(at('voxLine *= 1.0 - voxT.a * voxTexel;')).toBeLessThan(at('diffuseColor.rgb *= 1.0 - voxLine * uSeam'));
+  });
+
+  it('fades the tiles out with distance and skips the sample where they do nothing', () => {
+    expect(TILE_FADE_START).toBeGreaterThanOrEqual(40);
+    expect(TILE_FADE_END).toBeGreaterThan(TILE_FADE_START + 32);
+    const dist = at('float voxDist = length(vViewPosition);');
+    const fade = at(`float voxTexel = uTexel * (1.0 - smoothstep(${TILE_FADE_START.toFixed(1)}, ${TILE_FADE_END.toFixed(1)}, voxDist));`);
+    const branch = at('if (voxTexel > 0.0) {');
+    expect(src.split('float voxDist').length - 1).toBe(1);
+    expect(dist).toBeLessThan(fade);
+    expect(fade).toBeLessThan(branch);
+    // The derivatives are taken outside the branch: inside it they would be undefined.
+    expect(at('vec2 duy = dFdy(baseUv);')).toBeLessThan(branch);
+    expect(branch).toBeLessThan(at('textureLod('));
+    // `uTexel` reaches the picture only through the faded value: at 0 the shader is the flat one.
+    expect(src.split('uTexel').length - 1).toBe(1);
+    expect(voxelColorFragment(false)).not.toContain('if (voxTexel');
   });
 
   it('reads the variance back out of the packed float', () => {
@@ -134,7 +156,7 @@ describe('the chunk shader', () => {
   it('compiles without the sampler where the array is not to be had', () => {
     const flat = voxelColorFragment(false);
     expect(flat).not.toContain('uTiles');
-    expect(flat).not.toContain('textureGrad');
+    expect(flat).not.toContain('textureLod');
     expect(flat).toContain('float voxTileEmis = 1.0;');
     expect(flat).toContain('float variance = fract(vVoxData.y) - 0.25;');
   });
@@ -170,7 +192,7 @@ describe('createChunkMaterials', () => {
     expect(m.opaque.userData.uTexel).toBe(m.uniforms.uTexel);
     const opaque = compile(m.opaque, THREE.ShaderLib.lambert);
     expect(opaque.fragmentShader).toContain('uniform mediump sampler2DArray uTiles;');
-    expect(opaque.fragmentShader.split('textureGrad(').length - 1).toBe(1);
+    expect(opaque.fragmentShader.split('textureLod(uTiles').length - 1).toBe(1);
     expect(opaque.fragmentShader.indexOf('float voxTileEmis = 1.0;')).toBeLessThan(opaque.fragmentShader.indexOf('mix(1.0, voxTileEmis, voxPaper)'));
     expect(opaque.uniforms.uTexel).toBe(m.uniforms.uTexel);
     // No new attribute: the vertex stage is what it was.

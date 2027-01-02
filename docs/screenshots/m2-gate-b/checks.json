@@ -1,0 +1,396 @@
+{
+  "b07-seams-mode-2-brick-wall": {
+    "tile": "brick",
+    "layer": 43,
+    "tileContrast": 0.438,
+    "rows": [
+      {
+        "view": "face-on, 8 voxels",
+        "pixels": 889036,
+        "tileDelta": 8.46,
+        "flatOnBoundaries": 0.08,
+        "flatInside": 0.16,
+        "referenceOnBoundaries": 0.04,
+        "referenceInside": 0.16,
+        "excess": 0.05,
+        "limit": 0.06,
+        "rowStep": 20.48,
+        "rowLimit": 39.6
+      },
+      {
+        "view": "face-on, 24 voxels",
+        "pixels": 199416,
+        "tileDelta": 8.28,
+        "flatOnBoundaries": 0.09,
+        "flatInside": 0.17,
+        "referenceOnBoundaries": 0.04,
+        "referenceInside": 0.17,
+        "excess": 0.04,
+        "limit": 0.06,
+        "rowStep": 20.42,
+        "rowLimit": 40.34
+      },
+      {
+        "view": "face-on, 60 voxels",
+        "pixels": 31712,
+        "tileDelta": 4.02,
+        "flatOnBoundaries": 0.38,
+        "flatInside": 0.18,
+        "referenceOnBoundaries": 0.34,
+        "referenceInside": 0.18,
+        "excess": 0.05,
+        "limit": 0.06,
+        "rowStep": 9.4,
+        "rowLimit": 43.51
+      },
+      {
+        "view": "grazing, 8 voxels",
+        "pixels": 486148,
+        "tileDelta": 8.11,
+        "flatOnBoundaries": 0.48,
+        "flatInside": 0.17,
+        "referenceOnBoundaries": 0.44,
+        "referenceInside": 0.17,
+        "excess": 0.04,
+        "limit": 0.06,
+        "rowStep": 14.72,
+        "rowLimit": 38.31
+      },
+      {
+        "view": "grazing, 24 voxels",
+        "pixels": 427078,
+        "tileDelta": 8.2,
+        "flatOnBoundaries": 0.39,
+        "flatInside": 0.18,
+        "referenceOnBoundaries": 0.36,
+        "referenceInside": 0.19,
+        "excess": 0.05,
+        "limit": 0.06,
+        "rowStep": 17.7,
+        "rowLimit": 40.21
+      },
+      {
+        "view": "grazing, 60 voxels",
+        "pixels": 7560,
+        "tileDelta": 1.03,
+        "flatOnBoundaries": 0.55,
+        "flatInside": 0.33,
+        "referenceOnBoundaries": 0.56,
+        "referenceInside": 0.27,
+        "excess": -0.07,
+        "limit": 0.06,
+        "rowStep": 0,
+        "rowLimit": 42.62
+      },
+      {
+        "view": "face-on, 8",
+        "pixels": 889036,
+        "tileDelta": 8.38,
+        "flatOnBoundaries": 0.31,
+        "flatInside": 0.17,
+        "referenceOnBoundaries": 0.04,
+        "referenceInside": 0.16,
+        "excess": 0.27,
+        "limit": 0.06,
+        "rowStep": 20.48,
+        "rowLimit": 39.6,
+        "control": true,
+        "caught": true
+      },
+      {
+        "view": "face-on, 24",
+        "pixels": 199416,
+        "tileDelta": 8.01,
+        "flatOnBoundaries": 0.35,
+        "flatInside": 0.19,
+        "referenceOnBoundaries": 0.04,
+        "referenceInside": 0.17,
+        "excess": 0.29,
+        "limit": 0.06,
+        "rowStep": 20.42,
+        "rowLimit": 40.34,
+        "control": true,
+        "caught": true
+      },
+      {
+        "view": "grazing, 24",
+        "pixels": 427078,
+        "tileDelta": 8.14,
+        "flatOnBoundaries": 0.53,
+        "flatInside": 0.18,
+        "referenceOnBoundaries": 0.36,
+        "referenceInside": 0.19,
+        "excess": 0.17,
+        "limit": 0.06,
+        "rowStep": 17.72,
+        "rowLimit": 40.21,
+        "control": true,
+        "caught": true
+      }
+    ]
+  },
+  "b08-seams-mode-3-meadow": {
+    "tile": "grass",
+    "layer": 58,
+    "tileContrast": 0.367,
+    "rows": [
+      {
+        "view": "face-on, 8 voxels",
+        "pixels": 921600,
+        "tileDelta": 2.7,
+        "flatOnBoundaries": 0.34,
+        "flatInside": 0.3,
+        "referenceOnBoundaries": 0.34,
+        "referenceInside": 0.3,
+        "excess": 0,
+        "limit": 0.06,
+        "rowStep": 0.34,
+        "rowLimit": 49.07
+      },
+      {
+        "view": "face-on, 24 voxels",
+        "pixels": 921600,
+        "tileDelta": 2.65,
+        "flatOnBoundaries": 0.34,
+        "flatInside": 0.3,
+        "referenceOnBoundaries": 0.34,
+        "referenceInside": 0.3,
+        "excess": 0,
+        "limit": 0.06,
+        "rowStep": 0.51,
+        "rowLimit": 49.05
+      },
+      {
+        "view": "face-on, 60 voxels",
+        "pixels": 455534,
+        "tileDelta": 1.31,
+        "flatOnBoundaries": 0.41,
+        "flatInside": 0.32,
+        "referenceOnBoundaries": 0.41,
+        "referenceInside": 0.32,
+        "excess": 0,
+        "limit": 0.06,
+        "rowStep": 0.37,
+        "rowLimit": 50.48
+      },
+      {
+        "view": "grazing, 8 voxels",
+        "pixels": 544568,
+        "tileDelta": 2.68,
+        "flatOnBoundaries": 0.68,
+        "flatInside": 0.3,
+        "referenceOnBoundaries": 0.68,
+        "referenceInside": 0.3,
+        "excess": 0,
+        "limit": 0.06,
+        "rowStep": 6.17,
+        "rowLimit": 49.04
+      },
+      {
+        "view": "grazing, 24 voxels",
+        "pixels": 516680,
+        "tileDelta": 2.45,
+        "flatOnBoundaries": 0.58,
+        "flatInside": 0.27,
+        "referenceOnBoundaries": 0.59,
+        "referenceInside": 0.27,
+        "excess": 0,
+        "limit": 0.06,
+        "rowStep": 2.32,
+        "rowLimit": 49.01
+      },
+      {
+        "view": "grazing, 60 voxels",
+        "pixels": 346704,
+        "tileDelta": 2.1,
+        "flatOnBoundaries": 0.56,
+        "flatInside": 0.27,
+        "referenceOnBoundaries": 0.56,
+        "referenceInside": 0.27,
+        "excess": -0.01,
+        "limit": 0.06,
+        "rowStep": 4.14,
+        "rowLimit": 49.92
+      },
+      {
+        "view": "face-on, 8",
+        "pixels": 921600,
+        "tileDelta": 2.65,
+        "flatOnBoundaries": 0.63,
+        "flatInside": 0.31,
+        "referenceOnBoundaries": 0.34,
+        "referenceInside": 0.3,
+        "excess": 0.28,
+        "limit": 0.06,
+        "rowStep": 0.33,
+        "rowLimit": 49.07,
+        "control": true,
+        "caught": true
+      },
+      {
+        "view": "face-on, 24",
+        "pixels": 921600,
+        "tileDelta": 2.51,
+        "flatOnBoundaries": 0.66,
+        "flatInside": 0.34,
+        "referenceOnBoundaries": 0.34,
+        "referenceInside": 0.3,
+        "excess": 0.28,
+        "limit": 0.06,
+        "rowStep": 0.53,
+        "rowLimit": 49.05,
+        "control": true,
+        "caught": true
+      },
+      {
+        "view": "grazing, 24",
+        "pixels": 516680,
+        "tileDelta": 2.36,
+        "flatOnBoundaries": 0.78,
+        "flatInside": 0.3,
+        "referenceOnBoundaries": 0.59,
+        "referenceInside": 0.27,
+        "excess": 0.16,
+        "limit": 0.06,
+        "rowStep": 2.3,
+        "rowLimit": 49.01,
+        "control": true,
+        "caught": true
+      }
+    ]
+  },
+  "b09-shimmer-slow-pan-at-60-voxels": {
+    "rows": [
+      {
+        "view": "brick wall (mode 2)",
+        "frames": 60,
+        "flatMean": 0.32,
+        "tilesMean": 1.47,
+        "added": 1.15,
+        "flatPeak": 72.2,
+        "tilesPeak": 75.8
+      },
+      {
+        "view": "meadow (mode 3), from 40° above",
+        "frames": 60,
+        "flatMean": 0.27,
+        "tilesMean": 0.98,
+        "added": 0.72,
+        "flatPeak": 70.3,
+        "tilesPeak": 70.3
+      }
+    ]
+  },
+  "b10-far-field-stations-and-long-views": {
+    "rows": [
+      {
+        "station": "Emerald plaza",
+        "when": "noon",
+        "farPixels": 61216,
+        "farShare": 0.07,
+        "farMean": 0.92,
+        "farPeak": 10.67,
+        "nearMean": 4.39
+      },
+      {
+        "station": "Redstone forge yard",
+        "when": "noon",
+        "farPixels": 0,
+        "farShare": 0,
+        "farMean": 0,
+        "farPeak": 0,
+        "nearMean": 3.3
+      },
+      {
+        "station": "Trade Road midpoint",
+        "when": "noon",
+        "farPixels": 54216,
+        "farShare": 0.06,
+        "farMean": 0.31,
+        "farPeak": 9,
+        "nearMean": 2.55
+      },
+      {
+        "station": "Guardian's cave",
+        "when": "noon",
+        "farPixels": 0,
+        "farShare": 0,
+        "farMean": 0,
+        "farPeak": 0,
+        "nearMean": 2.99
+      },
+      {
+        "station": "Emerald Hollow, long view",
+        "when": "noon",
+        "farPixels": 295064,
+        "farShare": 0.32,
+        "farMean": 0.5,
+        "farPeak": 9,
+        "nearMean": 2.61
+      },
+      {
+        "station": "Redstone Gorge, long view",
+        "when": "noon",
+        "farPixels": 326848,
+        "farShare": 0.35,
+        "farMean": 0.36,
+        "farPeak": 8.67,
+        "nearMean": 1.78
+      },
+      {
+        "station": "Emerald plaza",
+        "when": "midnight",
+        "farPixels": 61216,
+        "farShare": 0.07,
+        "farMean": 0.9,
+        "farPeak": 12,
+        "nearMean": 2.67
+      },
+      {
+        "station": "Redstone forge yard",
+        "when": "midnight",
+        "farPixels": 0,
+        "farShare": 0,
+        "farMean": 0,
+        "farPeak": 0,
+        "nearMean": 2.87
+      },
+      {
+        "station": "Trade Road midpoint",
+        "when": "midnight",
+        "farPixels": 54216,
+        "farShare": 0.06,
+        "farMean": 0.15,
+        "farPeak": 3.67,
+        "nearMean": 1.16
+      },
+      {
+        "station": "Guardian's cave",
+        "when": "midnight",
+        "farPixels": 0,
+        "farShare": 0,
+        "farMean": 0,
+        "farPeak": 0,
+        "nearMean": 1.41
+      },
+      {
+        "station": "Emerald Hollow, long view",
+        "when": "midnight",
+        "farPixels": 295064,
+        "farShare": 0.32,
+        "farMean": 0.23,
+        "farPeak": 8.67,
+        "nearMean": 1.1
+      },
+      {
+        "station": "Redstone Gorge, long view",
+        "when": "midnight",
+        "farPixels": 326848,
+        "farShare": 0.35,
+        "farMean": 0.29,
+        "farPeak": 7.67,
+        "nearMean": 1.44
+      }
+    ]
+  }
+}

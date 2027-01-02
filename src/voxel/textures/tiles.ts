@@ -157,12 +157,13 @@ const plank: Draw = (c) => {
     }
     c.rect(0, y0, N - 1, y0, -30, -6); // the seam under the board
     c.rect(0, y0 + 3, N - 1, y0 + 3, 5); // its upper edge catches the light
-    // A butt joint on about half the boards, with a nail either side.
+    // A butt joint on about half the boards, with a nail either side (a texel clear of the
+    // joint: touching it, the three read as a cross).
     if (c.rnd() < 0.55) {
       const jx = 2 + Math.floor(c.rnd() * 12);
       c.rect(jx, y0 + 1, jx, y0 + 3, -22, -4);
-      c.add(jx - 1, y0 + 2, -30);
-      c.add(jx + 1, y0 + 2, -30);
+      c.add(jx - 2, y0 + 2, -18);
+      c.add(jx + 2, y0 + 2, -18);
     }
   }
 };
@@ -645,7 +646,11 @@ export interface TileFamily {
 interface FamilySpec {
   variants: 1 | 4;
   draw: Draw;
-  /** Multiplier on what the routine painted in R: the knob B3 turns when a surface reads noisy or flat. */
+  /**
+   * Multiplier on what the routine painted in R: the knob B3 turns when a surface reads noisy or
+   * flat. Turned down after the Gate B sheets for the surfaces that were busy at 12 voxels
+   * (cobble and pavers over a whole plaza, roof laps, lattice bars by day, needle and leaf sprays).
+   */
   contrast: number;
 }
 
@@ -665,17 +670,17 @@ const SPECS = {
   bambooTop: { variants: 1, draw: bambooTop, contrast: 1 },
   stone: { variants: 4, draw: masonry(5, -26, 4), contrast: 1 },
   caveStone: { variants: 4, draw: masonry(4, -30, 7), contrast: 1 },
-  cobble: { variants: 4, draw: cobble(false), contrast: 1 },
-  cobbleMossy: { variants: 4, draw: cobble(true), contrast: 1 },
+  cobble: { variants: 4, draw: cobble(false), contrast: 0.7 },
+  cobbleMossy: { variants: 4, draw: cobble(true), contrast: 0.7 },
   brick: { variants: 1, draw: brick, contrast: 1 },
   ashlar: { variants: 1, draw: ashlar(false), contrast: 1 },
   ashlarWarded: { variants: 1, draw: ashlar(true), contrast: 1 },
-  roofTile: { variants: 1, draw: roofTile, contrast: 1 },
+  roofTile: { variants: 1, draw: roofTile, contrast: 0.8 },
   roofRidge: { variants: 1, draw: roofRidge, contrast: 1 },
-  paper: { variants: 1, draw: paper, contrast: 1 },
+  paper: { variants: 1, draw: paper, contrast: 0.75 },
   plaster: { variants: 4, draw: plaster(true), contrast: 1 },
   plasterPlain: { variants: 1, draw: plaster(false), contrast: 1 },
-  paver: { variants: 4, draw: paver, contrast: 1 },
+  paver: { variants: 4, draw: paver, contrast: 0.7 },
   grass: { variants: 1, draw: grass, contrast: 1 },
   turfBank: { variants: 4, draw: turfBank, contrast: 1 },
   soil: { variants: 1, draw: soil, contrast: 1 },
@@ -685,8 +690,8 @@ const SPECS = {
   strata: { variants: 1, draw: strata(26), contrast: 1 },
   strataDark: { variants: 1, draw: strata(34), contrast: 1 },
   rockTop: { variants: 1, draw: rockTop, contrast: 1 },
-  bambooLeaves: { variants: 1, draw: leaves('blade'), contrast: 1 },
-  pineNeedles: { variants: 1, draw: leaves('needle'), contrast: 1 },
+  bambooLeaves: { variants: 1, draw: leaves('blade'), contrast: 0.8 },
+  pineNeedles: { variants: 1, draw: leaves('needle'), contrast: 0.75 },
   blossom: { variants: 1, draw: leaves('petal'), contrast: 1 },
   thatch: { variants: 1, draw: thatch, contrast: 1 },
   lacquer: { variants: 1, draw: lacquer, contrast: 1 },

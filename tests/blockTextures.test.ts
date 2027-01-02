@@ -163,7 +163,7 @@ describe('the tiles', () => {
 });
 
 /** FNV-1a of the 131,072 atlas bytes. Re-record it (the failing test prints the new value) when a tile is retuned. */
-const ATLAS_FINGERPRINT = 2746473073;
+const ATLAS_FINGERPRINT = 1296823675;
 
 describe('the atlas', () => {
   it('is 128 layers of 16 x 16 RGBA8, sampled as the plan says', () => {
