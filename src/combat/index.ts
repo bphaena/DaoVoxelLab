@@ -213,6 +213,8 @@ export function createCombat(ctx: GameContext): ICombat {
     kit.arcs.clear();
     trail.clear();
     slash.reset();
+    // (A change of weapon leaves the scorch marks where they are; putting the town back does not.)
+    slash.scuffs.clear();
     lock.reset();
     rocket.reset();
     hammer.reset();

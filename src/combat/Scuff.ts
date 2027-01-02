@@ -10,7 +10,8 @@ export const SCUFF = {
   /** Seconds a mark stays, the last `fade` of them spent fading. */
   life: 9,
   fade: 3,
-  opacity: 0.62,
+  /** The scene is lit well past white and tone-mapped after, so soot has to be near opaque to read. */
+  opacity: 0.9,
 } as const;
 
 /** How dark a mark `age` seconds old is (0..`SCUFF.opacity`). */

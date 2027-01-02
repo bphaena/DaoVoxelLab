@@ -847,7 +847,6 @@ export class Melee {
     this.artTarget = null;
     this.ringQueue.length = 0;
     this.juggled.clear();
-    this.scuffs.clear();
     this.waveMesh.visible = false;
     this.wave = null;
     for (const sc of this.scars) {

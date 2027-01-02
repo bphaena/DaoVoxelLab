@@ -191,6 +191,7 @@ export class PlayerAvatar {
   private lastReach: { shoulder: Euler3; elbow: number } | null = null;
   private readonly qa = new Quaternion();
   private readonly qb = new Quaternion();
+  private readonly qc = new Quaternion();
   private readonly euler = new Euler();
   /** Worn sleeves, cut at the elbow so the lower half follows the forearm (null: not a sleeve). */
   private readonly sleeves = new Map<Object3D, Mesh[] | null>();
@@ -791,9 +792,19 @@ export class PlayerAvatar {
     this.gripW = damp(this.gripW, twoHands ? 1 : 0, turning ? 40 : 18, dt);
     if (this.aimW < 0.001 && this.gripW < 0.001) return;
     this.root.updateMatrixWorld(true);
+    let held: Vector3 | null = null;
+    let heldW = 0;
     if (this.aimW >= 0.001) {
       // The grip's world rotation: the body's yaw, pitched with the look; the pose's wrist is the recoil on top.
-      const want = this.qb.copy(this.root.quaternion).multiply(this.qa.setFromEuler(this.euler.set(clamp(pitch * 0.6, -0.6, 0.6), 0, 0))).multiply(this.gripR.quaternion);
+      const tilt = this.qc.setFromEuler(this.euler.set(clamp(pitch * 0.6, -0.6, 0.6), 0, 0));
+      if (!this.offSocket) {
+        // The supporting hand rides the tube as it tips about the grip.
+        const pivot = this.gripR.getWorldPosition(this.scratch2);
+        const turn = this.qa.copy(this.root.quaternion).multiply(tilt).multiply(this.qb.copy(this.root.quaternion).invert());
+        held = this.handL.getWorldPosition(this.scratch).sub(pivot).applyQuaternion(turn).add(pivot);
+        heldW = this.aimW;
+      }
+      const want = this.qb.copy(this.root.quaternion).multiply(tilt).multiply(this.gripR.quaternion);
       this.handR.getWorldQuaternion(this.qa).invert().multiply(want);
       this.gripR.quaternion.slerp(this.qa, this.aimW);
       this.gripR.updateMatrixWorld(true);
@@ -801,11 +812,15 @@ export class PlayerAvatar {
     if (this.gripW >= 0.001 && this.offSocket) {
       // Where the off hand holds the shaft: its socket, slid along the weapon's length.
       const along = this.scratch2.set(0, 0, -this.slideNow).applyQuaternion(this.gripR.getWorldQuaternion(this.qa));
-      const at = this.torso.worldToLocal(this.offSocket.getWorldPosition(this.scratch).add(along));
+      held = this.offSocket.getWorldPosition(this.scratch).add(along);
+      heldW = this.gripW;
+    }
+    if (held) {
+      const at = this.torso.worldToLocal(held);
       const r = reach([at.x + RIG.shoulderX, at.y - RIG.shoulderY, at.z], -1, { near: this.lastReach ?? undefined });
       this.lastReach = r;
-      this.armL.quaternion.slerp(setQ(this.qa, shoulderQuat(-1, r.shoulder)), this.gripW);
-      this.foreL.rotation.x += (r.elbow - this.foreL.rotation.x) * this.gripW;
+      this.armL.quaternion.slerp(setQ(this.qa, shoulderQuat(-1, r.shoulder)), heldW);
+      this.foreL.rotation.x += (r.elbow - this.foreL.rotation.x) * heldW;
     } else this.lastReach = null;
   }
 

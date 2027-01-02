@@ -45,6 +45,16 @@ const M2 = () => {
       ...o,
     };
     ctx.combat.registerTarget(t);
+    // Something to see: a wooden post with a straw-bound head, standing where the target is.
+    const body = new THREE.Group();
+    const wood = new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), straw = new THREE.MeshLambertMaterial({ color: 0xc9a968 });
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.1, 0.2), wood); shaft.position.y = -0.75;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.62, 0.38), straw); head.position.y = 0.05;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.42), wood); band.position.y = 0.05;
+    for (const m of [shaft, head, band]) { m.castShadow = true; body.add(m); }
+    body.position.copy(t.position);
+    t.position = body.position;
+    ctx.scene.add(body);
     return t;
   };
   /**
@@ -122,7 +132,13 @@ const M2 = () => {
     for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
     ctx.combat.setLoadout(key ? { primary: key, hand: 'primary' } : { hand: 'fists' });
     H.run(0.5); window.S.A.face();
-    return H.form(0, [['dash', t]]);
+    const S = window.S, at = ctx.player.state.position.clone();
+    const r = H.form(0, [['dash', t]]);
+    // (A Dash art carries its owner off: the camera goes the same way.)
+    const by = ctx.player.state.position.clone().sub(at); by.y = 0;
+    if (!S.eye) { S.eye = ctx.camera.position.clone(); S.aimAt = S.eye.clone().add(ctx.camera.getWorldDirection(H.V(0, 0, 0)).multiplyScalar(3)); }
+    H.cam(S.eye.clone().add(by), S.aimAt.clone().add(by));
+    return r;
   };
   /** Ribbons of the long weapons, one sheet: two zhanmadao frames, two spear, two staff. */
   H.trailTour = (i) => {
@@ -136,6 +152,37 @@ const M2 = () => {
     if (i === 4) swap('staff:wood_bronze');
     return H.form(0, [[['light', .5], ['heavy', .34], ['light', .36], ['heavy', .34], ['light', .4], ['heavy', .34]][i]]);
   };
+  /** A two-handed weapon at rest, then part-way through its first light strike (`t` of the move). */
+  H.gripTour = (i, list) => {
+    const [key, t] = list[i], rig = ctx.player.rig;
+    for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
+    ctx.combat.setLoadout({ primary: key, hand: 'primary' });
+    ctx.game.activeSlot = 0;
+    H.run(0.7); window.S.A.face();
+    if (t > 0) return H.form(0, [['light', t]]);
+    H.run(0.3);
+    return { hold: key };
+  };
+  /** The launcher aimed level, up and down; then two worn looks mid-cut with the jian; then the plain robe. */
+  H.holdTour = (i) => {
+    const S = window.S, A = S.A, rig = ctx.player.rig, dbg = ctx.village.debug;
+    const L = dbg.realm.world.state.player.loadout;
+    for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
+    if (i < 3) {
+      ctx.game.activeSlot = 3;
+      const up = [0, 0.5, -0.45][i];
+      const aim = A.at.clone().addScaledVector(A.fwd, 6).add(H.V(0, 1.5 + Math.tan(up) * 6, 0));
+      H.stand(A.at, aim); H.run(0.5, () => H.look(aim));
+      return { slot: 'launcher', pitch: Math.round(ctx.player.state.pitch * 100) / 100 };
+    }
+    ctx.game.activeSlot = 0;
+    const look = [null, null, null, 'jade_sect_robes', 'royal_brocade', 'blacksmith_apron'][i];
+    if (!L.unlocked.includes(look)) { L.unlocked.push(look); L.unlocked.sort(); }
+    dbg.gear.dispatch({ type: 'look', id: look });
+    H.run(0.5); A.face();
+    const r = H.form(0, [['light', 0.42]]);
+    return { ...r, outfit: L.looks.outfit, fail: L.looks.outfit === look ? undefined : 'the look is not worn' };
+  };
   /** Every Heavy's payoff on one sheet: [loadout key, t] per frame, the crescent and the ribbons left in. */
   H.payoffTour = (i, list) => {
     const [key, t] = list[i], rig = ctx.player.rig;
@@ -143,6 +190,92 @@ const M2 = () => {
     ctx.combat.setLoadout(key ? { primary: key, hand: 'primary' } : { hand: 'fists' });
     H.run(0.5); window.S.A.face();
     return H.form(0, [['heavy', t]]);
+  };
+  // ------------------------------------------------------------------ talk
+  const solid = (x, y, z) => ctx.world.isSolid(Math.floor(x), Math.floor(y), Math.floor(z));
+  H.talkHud = () => ctx.village.society;
+  H.talkLog = (n = 3) => H.talkHud().talk.log.slice(-n).map((l) => `${l.who}: ${l.parts.map((q) => q.text).join('')}`);
+  H.key = (code) => {
+    for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+    __dao.advance(0.05);
+    for (const t of [window, document]) t.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+    __dao.advance(0.12);
+  };
+  /** Stand in front of a villager where [E] would talk to them (not to a board or a bench nearby). */
+  H.faceVillager = (vid, name) => {
+    const b = ctx.village.debug.runtime.actors[vid].body.position;
+    for (const dist of [2.0, 1.6, 2.6]) for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, x = b.x + Math.sin(a) * dist, z = b.z + Math.cos(a) * dist;
+      const fy = Math.floor(b.y + 0.01);
+      if (solid(x, fy, z) || solid(x, fy + 1, z) || !solid(x, fy - 1, z)) continue;
+      if (!ctx.world.lineOfSight(x, fy + 1.5, z, b.x, b.y + 1.4, b.z)) continue;
+      ctx.player.teleport(H.V(x, fy + 0.05, z), Math.atan2(-(b.x - x), -(b.z - z)), -0.05);
+      ctx.input.releaseAll();
+      __dao.advance(0.4);
+      const pr = ctx.village.hud.prompt;
+      if (pr && pr.text === `Talk to ${name}`) return true;
+    }
+    return false;
+  };
+  /**
+   * "Where is `about`?", asked of the first villager who stands where `pick(place)` says (and is
+   * not `about`), at `mod` minutes into the day. The talk panel is left open for the picture.
+   */
+  H.askWhere = (about, mod, pick) => {
+    const dbg = ctx.village.debug, st = dbg.society.bridge.social;
+    H.play();
+    H.time(mod); H.run(3);
+    const X = st.people.find((q) => q.name === about);
+    const placeOf = (id) => { const at = st.afield[id] ?? st.people.find((q) => q.id === id).at; return st.places.find((pl) => pl.id === at); };
+    const xAt = placeOf(X.id);
+    const folk = st.people.filter((q) => q.alive && q.id !== X.id && dbg.runtime.actors[q.id - 1]).filter((q) => { const pl = placeOf(q.id); return pl && pick(pl, q); });
+    for (const who of folk) {
+      if (!H.faceVillager(who.id - 1, who.name)) continue;
+      const here = placeOf(who.id);
+      H.key('KeyE'); __dao.advance(0.3);
+      if (!H.talkHud().talk.open) continue;
+      H.talkHud().dispatch({ type: 'say', block: { verb: 'ask_about', topic: { t: 'person', id: X.id, aspect: 'where' } } });
+      __dao.advance(0.4);
+      const lines = H.talkLog(3), answer = lines.filter((l) => l.startsWith('them:')).pop() ?? '';
+      return { asked: who.name, standingIn: here.name, open: here.open, about: `${about} is at ${xAt ? xAt.name : '?'}`, lines, answer, here: here.name };
+    }
+    return { fail: 'nobody there would talk' };
+  };
+  // ------------------------------------------------------------------ the inn, its stools and its keeper
+  const INN = { x0: 72, z0: 98, x1: 100, z1: 114 };
+  const inInn = (q) => q.x >= INN.x0 && q.x <= INN.x1 && q.z >= INN.z0 && q.z <= INN.z1;
+  /** Kick over up to `n` stools of the Drunken Crane Inn, walking up to each as a brawler would. */
+  H.innBrawl = (n = 3) => {
+    const F = ctx.voxel.props, W = ctx.world;
+    const free = (x, y, z) => !W.isSolid(Math.floor(x), Math.floor(y), Math.floor(z)) && !W.isSolid(Math.floor(x), Math.floor(y) + 1, Math.floor(z)) && W.isSolid(Math.floor(x), Math.floor(y) - 1, Math.floor(z));
+    const kicked = [];
+    const stools = F.props.filter((q) => q.propId === 'wooden_stool' && !q.shattered && !q.away && inInn(q));
+    for (const q of stools) {
+      if (kicked.length >= n) break;
+      const at = H.V(q.x + 0.5, q.y, q.z + 0.5);
+      let best = null;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        // Room to stand on one side and for the stool to fly on the other.
+        let ok = free(at.x + dx * 1.4, at.y, at.z + dz * 1.4);
+        for (let k = 1; k <= 3 && ok; k++) ok = free(at.x - dx * k, at.y, at.z - dz * k);
+        if (ok) { best = [dx, dz]; break; }
+      }
+      if (!best) continue;
+      ctx.player.teleport(H.V(at.x + best[0] * 1.4, at.y + 0.05, at.z + best[1] * 1.4), 0, 0);
+      H.look(at.clone().add(H.V(0, 0.5, 0))); H.run(0.3);
+      ctx.player.state.stamina = 9;
+      H.look(at.clone().add(H.V(0, 0.5, 0)));
+      if (ctx.combat.kick()) { H.run(0.5); if (q.away) kicked.push(q); }
+    }
+    return kicked;
+  };
+  /** The inn's prefab id, its keeper's villager id and what the sim has her doing. */
+  H.innKeeper = () => {
+    const rt = ctx.village.debug.runtime, S = rt.sim.state;
+    const st = ctx.village.debug.society.bridge.social;
+    const who = st.people.find((q) => q.name === 'Madam Hu');
+    const v = S.villagers[who.id - 1];
+    return { vid: who.id - 1, v, body: rt.actors[who.id - 1].body, name: who.name };
   };
   // ------------------------------------------------------------------ air juggle
   /** A lone bandit at its camp, by day: the one the Rising Cleave is shown on. */
@@ -306,7 +439,7 @@ const GATES = {
       setup: `(() => {
         const { ctx } = __dao;
         H.time(9 * 60);
-        const A = H.arena(6, 'jian:wood_bronze'); H.play();
+        const A = H.arena(6, 'jian:wood_bronze', undefined, -2.5); H.play();
         H.run(0.5); A.face();
         const ok = ctx.combat.lockOn();
         window.S = { A, y0: A.post.position.y, t: 0, lo: 9, hi: -9 };
@@ -330,7 +463,7 @@ const GATES = {
       setup: `(() => {
         const { ctx } = __dao;
         H.time(9 * 60);
-        const A = H.arena(6, 'jian:wood_bronze'); H.play();
+        const A = H.arena(6, 'jian:wood_bronze', undefined, -2.5); H.play();
         H.run(0.5); A.face();
         const ok = ctx.combat.lockOn();
         H.run(1.2);
@@ -406,34 +539,91 @@ const GATES = {
     },
     'a24-trail-jian': {
       setup: `H.formSetup('jian:wood_bronze', { fx: true })`,
-      strip: { label: 'jian ribbon: it is where the blade was', each: `H.form(i, [['light', .3], ['', .5], ['light', .3], ['', .5], ['light', .3], ['', .5]])` },
+      strip: { label: 'jian: the ribbon is where the blade was (the arc ahead is the crescent)', each: `H.form(i, [['light', .3], ['', .5], ['light', .3], ['', .5], ['light', .3], ['', .5]])` },
     },
     'a25-trail-twin-daggers': {
       setup: `H.formSetup('twin_daggers:wood_bronze', { fx: true, side: 1.7, front: 1.3 })`,
-      strip: { label: 'twin daggers: a ribbon on each hand', each: `H.form(i, [['light', .5], ['light', .5], ['light', .5], ['light', .5], ['light', .4], ['heavy', .46]])` },
+      strip: { label: 'twin daggers: a ribbon on each hand (the arc ahead is the crescent)', each: `H.form(i, [['light', .5], ['light', .5], ['light', .5], ['light', .5], ['light', .4], ['heavy', .46]])` },
     },
     'a26-trail-heavies': {
       setup: `H.formSetup('greatsword:wood_bronze', { fx: true, side: 2.6, front: 1.8, up: 1.7 })`,
       strip: { label: 'ribbons: zhanmadao arc, Overhead Cleave, then the spear and the staff', each: `H.trailTour(i)` },
     },
+    // ---------------------------------------------------------------- A2 "Where is X?"
+    // Asked under the Pavilion's own roof while the Elder is out: the answer must not send the
+    // asker to the Jade Cloud Pavilion, and must not say he is "here".
+    'a03-where-is-elder-bai-asked-in-his-pavilion': `(() => {
+      const r = H.askWhere('Elder Bai Songhe', 9 * 60 + 20, (pl) => pl.name === 'Jade Cloud Pavilion');
+      if (r.fail) return r;
+      const bad = /Jade Cloud Pavilion/.test(r.answer.replace(/^[^:]*:/, ''));
+      return { ...r, fail: /is at Jade Cloud Pavilion/.test(r.about) ? 'the Elder was in after all' : bad ? 'the answer names the room the speaker stands in' : undefined };
+    })()`,
+    // The same question out of doors: no "under this roof", no "in this very room".
+    'a04-where-is-elder-bai-asked-out-of-doors': `(() => {
+      const r = H.askWhere('Elder Bai Songhe', 9 * 60 + 20, (pl) => pl.open && !pl.way);
+      if (r.fail) return r;
+      const bad = /this (very )?room|this roof|these walls/i.test(r.answer);
+      return { ...r, fail: !r.open ? 'the speaker was indoors' : bad ? 'an indoor line was said under the sky' : undefined };
+    })()`,
+    // ---------------------------------------------------------------- A3 kicked props and the keeper
+    'a05-inn-brawl-stools-kicked-across-the-room': `(() => {
+      const { ctx } = __dao;
+      H.play();
+      H.time(9 * 60 + 30); H.run(2);
+      const rt = ctx.village.debug.runtime;
+      const kicked = H.innBrawl(3);
+      if (kicked.length === 0) return { fail: 'no stool could be kicked' };
+      const K = H.innKeeper();
+      const c = kicked.reduce((a, q) => a.add(H.V(q.away.pos.x, q.away.pos.y, q.away.pos.z)), H.V(0, 0, 0)).multiplyScalar(1 / kicked.length);
+      H.cam(H.V(Math.min(98, c.x + 6.5), 13.6, Math.max(100, Math.min(112, c.z + 4.5))), H.V(c.x, 10.6, c.z));
+      window.S = { kicked, K, c };
+      return { kicked: kicked.length, away: ctx.voxel.props.props.filter((q) => q.away).length, keeper: K.name, action: K.v.action, builds: rt.sim.state.jobs ? rt.sim.state.jobs.filter((j) => j.kind === 'repair').length : 0 };
+    })()`,
+    'a06-innkeeper-tidies-a-kicked-stool': `(() => {
+      const { ctx } = __dao;
+      H.play();
+      H.time(9 * 60 + 30); H.run(2);
+      const kicked = H.innBrawl(3);
+      if (kicked.length === 0) return { fail: 'no stool could be kicked' };
+      const K = H.innKeeper(), F = ctx.voxel.props;
+      const away = () => kicked.filter((q) => q.away).length;
+      // Out of her way: the player waits by the door while she works.
+      ctx.player.teleport(H.V(97.5, 10.05, 106.5), 0, 0);
+      const near = () => kicked.some((q) => q.away && Math.hypot(q.away.pos.x - K.body.position.x, q.away.pos.z - K.body.position.z) < 1.7);
+      const t = H.until(() => K.v.action === 'tidy' && near(), 90);
+      H.run(0.6);
+      const b = K.body.position;
+      H.cam(H.V(Math.min(98, b.x + 4.2), 12.6, Math.max(100, Math.min(112, b.z + 3.6))), H.V(b.x, 10.9, b.z));
+      const left = away();
+      return { kicked: kicked.length, waited: Math.round(t * 10) / 10, action: K.v.action, stillDown: left, fail: t < 0 ? 'the keeper never came to tidy' : undefined };
+    })()`,
+    // ---------------------------------------------------------------- A4/A5 holds that must not have changed
+    'a07-launcher-aim-and-outfits-at-the-elbow': {
+      setup: `H.formSetup('jian:wood_bronze', { side: 1.9, front: 1.9, up: 1.5, lookUp: 1.15, ahead: 0.3 })`,
+      strip: { label: 'launcher level, up, down · three outfits mid-cut: the sleeve bends at the elbow', each: `H.holdTour(i)` },
+    },
+    'a08-off-hand-grip-spear-staff-greatsword': {
+      setup: `H.formSetup('spear:wood_bronze', { side: 1.7, front: 1.8, up: 1.45, lookUp: 1.15, ahead: 0.3 })`,
+      strip: { label: 'two hands on the shaft: spear, bo staff, zhanmadao (at rest, then mid-strike)', each: `H.gripTour(i, [['spear:wood_bronze', 0], ['spear:wood_bronze', .3], ['staff:wood_bronze', 0], ['staff:wood_bronze', .3], ['greatsword:wood_bronze', 0], ['greatsword:wood_bronze', .4]])` },
+    },
     // ---------------------------------------------------------------- A7 payoff and air juggle
     'a27-payoff-ground-pound': {
-      setup: `H.formSetup('staff:wood_bronze', { fx: true, shift: -3, side: 4.2, front: 3.0, up: 2.6, lookUp: 0.5, ahead: 0.2 })`,
+      setup: `H.formSetup('staff:wood_bronze', { fx: true, shift: -2, side: 4.2, front: 3.0, up: 2.6, lookUp: 0.5, ahead: 0.2 })`,
       strip: { label: 'Ground Pound: the hop, two rings, a circle of dust, the scorch', each: `H.form(i, [['heavy', .2], ['', .27], ['', .37], ['', .42], ['', .5], ['', .9]])` },
     },
     'a28-payoff-overhead-cleave': {
-      setup: `H.formSetup('greatsword:wood_bronze', { fx: true, shift: -3, side: 4.4, front: 3.4, up: 2.4, lookUp: 0.5, ahead: 1.2 })`,
+      setup: `H.formSetup('greatsword:wood_bronze', { fx: true, shift: -2, side: 4.4, front: 3.4, up: 2.4, lookUp: 0.5, ahead: 1.2 })`,
       strip: { label: 'Overhead Cleave: ring, fan of dust, scorch, the bounce', each: `H.form(i, [['heavy', .2], ['', .3], ['', .36], ['', .4], ['', .46], ['', .6]])` },
     },
     'a29-payoff-tour': {
-      setup: `H.formSetup('', { fx: true, shift: -3, side: 4.6, front: 3.2, up: 2.4, lookUp: 0.8, ahead: 1.0 })`,
+      setup: `H.formSetup('', { fx: true, shift: -2, side: 4.6, front: 3.2, up: 2.4, lookUp: 0.8, ahead: 1.0 })`,
       strip: { label: 'payoffs: Palm Strike, Piercing Thrust, Cross Cut, Rising Cleave, Sweeping Arc, Ground Pound', each: `H.payoffTour(i, [['', .42], ['jian:wood_bronze', .38], ['twin_daggers:wood_bronze', .5], ['dao:wood_bronze', .4], ['spear:wood_bronze', .42], ['staff:wood_bronze', .44]])` },
     },
     // What is left on the flags a second after the dust: the Ground Pound's scorch under the feet, the
     // Overhead Cleave's where the blade came down. Nothing is broken; both fade within 9 s.
     'a33-scorch-marks-left-behind': `(() => {
       const { ctx } = __dao;
-      H.formSetup('staff:wood_bronze', { fx: true, shift: -3 });
+      H.formSetup('staff:wood_bronze', { fx: true, shift: -2 });
       H.form(0, [['heavy', .95]]);
       H.run(0.9);
       ctx.combat.setLoadout({ primary: 'greatsword:wood_bronze', hand: 'primary' });
