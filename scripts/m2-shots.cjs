@@ -12,6 +12,7 @@
  * `advance`, `step`, `render`), at device scale 2. A scene is either
  *
  *   a string             one picture: the script is evaluated, then the page is shot
+ *   { page }             a page of its own, with no game in it (Gate B's tile contact sheet)
  *   { setup, strip }     a motion strip: `setup` is evaluated once, then `strip.each` before each
  *                        of `strip.frames` pictures (six unless said), which are laid out on one
  *                        sheet, left to right and top to bottom, each with its frame number
@@ -424,6 +425,92 @@ const M2 = () => {
   return true;
 };
 
+/**
+ * Gate B's contact sheet: the 256 x 128 sheet of all 128 layers, once per channel (R detail, G warm /
+ * cool, B emissive mask, A own seams), and under it every textured block as the shader will shade
+ * it: its palette colour times R, shifted by G, side face then top face, 3 x 3 voxels each with the
+ * block's own variant mode (hash of four, running bond, mirror).
+ */
+async function tileSheet(page, file, origin) {
+  await page.setViewportSize({ width: 1600, height: 1410 });
+  await page.goto(origin + '/package.json', { waitUntil: 'load' });
+  const info = await page.evaluate(async () => {
+    const T = await import('/src/voxel/textures/index.ts');
+    const { BLOCKS, BLOCK_COUNT } = await import('/src/voxel/blocks.ts');
+    const { BLOCK_LINEAR, BLOCK_TOP_LINEAR } = await import('/src/voxel/ChunkMesher.ts');
+    const atlas = T.buildTileAtlas(), sheet = T.buildContactSheet(atlas);
+    document.body.innerHTML = '';
+    document.body.style.cssText = 'margin:0;background:#141311;color:#e8e2d0;font:600 13px system-ui;padding:10px;width:1580px';
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(2,780px);gap:6px 12px';
+    document.body.appendChild(grid);
+    const panel = (title, px) => {
+      const box = document.createElement('div');
+      box.innerHTML = `<div style="height:20px">${title}</div>`;
+      const c = document.createElement('canvas');
+      c.width = T.SHEET_WIDTH; c.height = T.SHEET_HEIGHT;
+      c.style.cssText = 'width:768px;height:384px;image-rendering:pixelated;display:block;border:1px solid #333';
+      const g = c.getContext('2d'), img = g.createImageData(T.SHEET_WIDTH, T.SHEET_HEIGHT);
+      for (let i = 0; i < sheet.length; i += 4) { const [r, gg, b] = px(sheet[i], sheet[i + 1], sheet[i + 2], sheet[i + 3]); img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b; img.data[i + 3] = 255; }
+      g.putImageData(img, 0, 0);
+      box.appendChild(c); grid.appendChild(box);
+    };
+    panel(`R · detail luminance (128 = x1.0) · ${T.TILE_LAYERS_USED} of ${T.TILE_LAYERS} layers drawn, the rest flat`, (r) => [r, r, r]);
+    panel('G · warm (amber) / cool (blue) shift, 128 = none', (r, g) => { const w = (g - 128) / 128; return [128 + w * 340, 128 + w * 60, 128 - w * 380].map((v) => Math.max(0, Math.min(255, v))); });
+    panel('B · emissive mask (only the paper screen: bars dark, panes lit)', (r, g, b) => [b, b * 0.8, b * 0.45]);
+    panel('A · white where a tile draws its own seams (the generic voxel seam is left out there)', (r, g, b, a) => [a * 0.85 + 20, a * 0.85 + 20, a * 0.85 + 20]);
+    // ---- every textured block, shaded the way the fragment shader does it
+    const title = document.createElement('div');
+    title.style.cssText = 'margin:10px 0 4px';
+    title.textContent = 'Every textured block: side face | top face, 3 x 3 voxels, palette colour x R, shifted by G, with its variant mode (H hash of four, R running bond, M mirror)';
+    document.body.appendChild(title);
+    const blocks = document.createElement('div');
+    blocks.style.cssText = 'display:grid;grid-template-columns:repeat(7,1fr);gap:6px';
+    document.body.appendChild(blocks);
+    const hash = (x, y, s) => { let h = Math.imul(x * 374761393 + y * 668265263 + s * 974711, 1274126177); h ^= h >>> 13; h = Math.imul(h, 1274126177); return ((h >>> 0) % 4096) / 4096; };
+    const srgb = (c) => { c = Math.max(0, Math.min(1, c)); return 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055); };
+    const V = 3, S = 16, MODES = ['', 'H', 'R', 'M'];
+    let shown = 0;
+    for (let id = 1; id < BLOCK_COUNT; id++) {
+      const row = T.BLOCK_TILES[id];
+      if (!(row.side & T.TILE_MASK) && !(row.top & T.TILE_MASK)) continue;
+      shown++;
+      const box = document.createElement('div');
+      const c = document.createElement('canvas');
+      c.width = V * S * 2 + 4; c.height = V * S;
+      c.style.cssText = 'width:100%;image-rendering:pixelated;display:block';
+      const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
+      [['side', BLOCK_LINEAR], ['top', BLOCK_TOP_LINEAR]].forEach(([face, lin], f) => {
+        const code = row[face], mode = code >> T.TILE_BITS;
+        for (let py = 0; py < V * S; py++)
+          for (let px = 0; px < V * S; px++) {
+            const cx = Math.floor(px / S), cy = Math.floor((V * S - 1 - py) / S);
+            let tile = code & T.TILE_MASK, tx = px % S, ty = (V * S - 1 - py) % S;
+            const n1 = hash(cx, cy, 1 + id), n2 = hash(cx, cy, 2 + id);
+            if (mode === 1) tile += Math.floor(n1 * 4);
+            else if (mode === 2) tx = (tx + (cy % 2) * 8) % S;
+            else if (mode === 3) { if (n1 >= 0.5) tx = S - 1 - tx; if (n2 >= 0.5) ty = S - 1 - ty; }
+            const o = tile * T.TILE_BYTES + (tx + ty * S) * 4, w = (atlas.data[o + 1] - 128) / 128;
+            const at = (f * (V * S + 4) + px + py * c.width) * 4;
+            for (let k = 0; k < 3; k++) img.data[at + k] = srgb(Math.pow(lin[id * 3 + k], 0.86) * (atlas.data[o] / 128) * (1 + w * T.WARM_COOL[k]) * 0.82);
+            img.data[at + 3] = 255;
+          }
+      });
+      g.putImageData(img, 0, 0);
+      box.appendChild(c);
+      const cap = document.createElement('div');
+      cap.style.cssText = 'font-weight:500;font-size:12px;white-space:nowrap;overflow:hidden';
+      cap.textContent = `${id} ${BLOCKS[id].name} · ${MODES[row.side >> T.TILE_BITS] || 'S'}|${MODES[row.top >> T.TILE_BITS] || 'S'}`;
+      box.appendChild(cap);
+      blocks.appendChild(box);
+    }
+    return { layers: T.TILE_LAYERS, used: T.TILE_LAYERS_USED, sheet: `${T.SHEET_WIDTH}x${T.SHEET_HEIGHT}`, blocks: shown, height: document.body.scrollHeight };
+  });
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: file, type: 'jpeg', quality: 93, fullPage: true });
+  return info;
+}
+
 const GATES = {
   // The four perf stations at noon, before M2 touches anything: the "before" of every later pair.
   base: {
@@ -656,7 +743,11 @@ const GATES = {
       strip: { label: 'Dash arts: fists, jian, twin daggers, dao, spear, bo staff', each: `H.dashArts(i, [['', .45], ['jian:wood_bronze', .45], ['twin_daggers:wood_bronze', .45], ['dao:wood_bronze', .55], ['spear:wood_bronze', .45], ['staff:wood_bronze', .42]])` },
     },
   },
-  b: {},
+  b: {
+    // ---------------------------------------------------------------- B1 the tiles themselves
+    // No game in this one: the page imports src/voxel/textures and paints what it is given.
+    'b01-tile-contact-sheet': { page: tileSheet },
+  },
   c: {},
 };
 
@@ -688,6 +779,15 @@ const main = async () => {
     const run = (code) => page.evaluate(typeof code === 'string' ? code : `(${code.toString()})()`);
     const file = path.join(OUT, `${name}.jpg`);
     try {
+      // A scene that is a page of its own (no game in it): it is handed the page and shoots it itself.
+      if (typeof scene === 'object' && scene.page) {
+        const info = await scene.page(page, file, new (require('url').URL)(URL).origin);
+        taken++;
+        if (info && info.fail) errors++;
+        console.log(info && info.fail ? 'FAILED' : 'saved', path.relative(process.cwd(), file), JSON.stringify(info));
+        await page.close();
+        continue;
+      }
       await page.goto(URL, { waitUntil: 'load' });
       await page.waitForFunction(() => !!window.__dao, null, { timeout: 120000 });
       await page.waitForTimeout(1200);
