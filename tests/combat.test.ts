@@ -25,6 +25,7 @@ import { PathService } from '../src/npc/Pathfinder';
 import { BlockId } from '../src/voxel/blocks';
 import { VoxelWorld } from '../src/voxel/VoxelWorld';
 import { BLOCK_POWER, CRATER, SLAM_KNOCK, slamKnock } from '../src/combat/combatMath';
+import { compileForm } from '../src/sim/techniques';
 
 const finite = (v: Vector3) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 
@@ -456,13 +457,15 @@ describe('destruction tiers', () => {
   });
 
   it('the sources of the sword and the three skills never call a voxel-removing function', () => {
-    const raw = import.meta.glob('../src/combat/{Melee,Skills}.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-    expect(Object.keys(raw)).toHaveLength(2);
+    const raw = import.meta.glob(['../src/combat/{Melee,Skills}.ts', '../src/combat/techniques/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(raw).length).toBeGreaterThanOrEqual(7);
     for (const [file, src] of Object.entries(raw)) {
       expect(/\.explode\(|carveSphere\(|setBlock\(/.test(src), file).toBe(false);
-      // Every projectile they fire is tier 0.
-      for (const m of src.matchAll(/craterRadius:\s*([^,\n]+)/g)) expect(m[1].trim(), file).toMatch(/^CRATER\.(swordWave|crescentWave)$/);
+      // Every projectile they fire is tier 0: the sword's wave, and a technique's own block power (never a blast).
+      for (const m of src.matchAll(/craterRadius:\s*([^,\n]+)/g)) expect(m[1].trim(), file).toMatch(/^CRATER(\.(swordWave|crescentWave)|\[spec\.blockPower\])$/);
     }
+    expect(BLOCK_POWER.techniqueForce.kind).toBe('melee');
+    expect(BLOCK_POWER.techniqueQi.kind).toBe('melee');
   });
 });
 
@@ -486,13 +489,11 @@ describe('C slam knockback', () => {
     expect(Number.isFinite(c.y) && c.y > 0).toBe(true);
   });
 
-  it('the slam is wide and hits hard', async () => {
-    const raw = import.meta.glob('../src/combat/Skills.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-    const src = Object.values(raw)[0];
-    const num = (name: string) => Number(new RegExp(`export const ${name} = ([0-9.]+)`).exec(src)![1]);
-    expect(num('SLAM_RADIUS')).toBeGreaterThanOrEqual(6.5);
-    expect(num('SLAM_RADIUS')).toBeLessThanOrEqual(7.5);
-    expect(num('SLAM_DAMAGE')).toBeGreaterThanOrEqual(55);
+  it('the slam is wide and hits hard', () => {
+    const slam = compileForm('qi_shockwave_slam')!;
+    expect(slam.emit.radius).toBeGreaterThanOrEqual(6.5);
+    expect(slam.emit.radius).toBeLessThanOrEqual(7.5);
+    expect(slam.hit.damage).toBeGreaterThanOrEqual(55);
   });
 });
 

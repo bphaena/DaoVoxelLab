@@ -47,7 +47,7 @@ function boot(): void {
     mousePanel: false,
     interactPrompt: false,
     perfMode: params.has('perf'),
-    skills: { unlocked: [false, false, false], cooldown: [0, 0, 0] },
+    skills: { unlocked: [false, false, false], cooldown: [0, 0, 0], names: ['', '', ''] },
     hitStop: 0,
     handWeapon: 'Jian',
     handLauncher: 'Qi Launcher',

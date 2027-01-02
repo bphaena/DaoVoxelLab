@@ -24,6 +24,7 @@ import type { DoorField } from './voxel/doors/field';
 import type { StampLog, VoxelSaveData, WorldFingerprint } from './voxel/VoxelSave';
 import type { LooseProps } from './voxel/props/loose';
 import type { ChipResult } from './voxel/blast';
+import type { TechniqueSpec } from './sim/techniques';
 
 export type { VoxelRecord, VoxelHit } from './voxel/VoxelWorld';
 export type { Tuning } from './tuning';
@@ -98,8 +99,11 @@ export interface GameState {
   interactPrompt: boolean;
   /** Launched with ?perf=1: show the perf readout. (main) */
   perfMode: boolean;
-  /** Qi skills C / V / Q: taught yet? + cooldown remaining as 0..1 (0 = ready). (village teaches, combat fires) */
-  skills: { unlocked: boolean[]; cooldown: number[] };
+  /**
+   * The technique slots C / V / Q: taught yet? + cooldown remaining as 0..1 (0 = ready) + the name
+   * of the technique in each slot ('' for an empty one). (village teaches, combat fires and names)
+   */
+  skills: { unlocked: boolean[]; cooldown: number[]; names: string[] };
   /** Seconds of hit-stop left: the main loop crawls while this is > 0. (combat) */
   hitStop: number;
   /** What the fighter has in hand, for the hotbar's first slot ("Fists", a weapon's name). (combat) */
@@ -588,8 +592,10 @@ export interface ICombat {
   lockCycle(dir: 1 | -1): void;
   /** Stand the dojo's ranged masters down (sparring, lesson panel). */
   setMastersPassive(on: boolean): void;
-  /** Cast Qi skill 0 (C Slam) / 1 (V Crescent Wave) / 2 (Q Thunder Palm) as if its key was pressed. */
+  /** Cast the technique in slot 0 (C) / 1 (V) / 2 (Q) as if its key was pressed. */
   castSkill(index: number): boolean;
+  /** Put compiled techniques in the three slots (null empties one). The hotbar names them from `GameState.skills.names`. */
+  setTechniques(specs: readonly (TechniqueSpec | null)[]): void;
   /** Reads ctx.input (hotbar keys, LMB/RMB, scroll, R, G), ticks weapons, projectiles, masters. */
   update(dt: number): void;
   selectSlot(slot: number): void;

@@ -3,8 +3,14 @@ import { HOTBAR_SLOTS, type GameState } from '../types';
 import { clamp01, el, finite } from './dom';
 import { SLOT_ICONS } from './icons';
 
-/** [key, short name] of the three Qi skills (see combat/Skills.ts; cooldowns arrive as 0..1 fractions). */
-const SKILLS: [string, string][] = [['C', 'Slam'], ['V', 'Wave'], ['Q', 'Palm']];
+/** Keys of the three technique slots (see combat/Skills.ts; names and 0..1 cooldowns arrive in `GameState.skills`). */
+const SKILL_KEYS = ['C', 'V', 'Q'];
+
+/** What fits under a slot: the last word of a technique's name ("Crescent Sword Wave" → "Wave"). */
+export function slotLabel(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return words.length ? words[words.length - 1] : '';
+}
 
 interface Slot {
   root: HTMLElement;
@@ -18,7 +24,7 @@ export class Hotbar {
   private readonly slots: Slot[] = [];
   private lastActive = -1;
   private lastHint = '';
-  private readonly skills: { root: HTMLElement; cd: HTMLElement; locked: boolean | null; lastCd: number }[] = [];
+  private readonly skills: { root: HTMLElement; cd: HTMLElement; glyph: HTMLElement; label: HTMLElement; name: string | null; locked: boolean | null; lastCd: number }[] = [];
 
   constructor(parent: HTMLElement) {
     const root = el('div', 'dv-hotbar', parent);
@@ -39,13 +45,13 @@ export class Hotbar {
 
     // Qi skills sit to the right of the tools: locked until the Dojo Master teaches them.
     el('i', 'dv-hot-gap', row);
-    SKILLS.forEach(([key, name]) => {
+    SKILL_KEYS.forEach((key) => {
       const slot = el('div', 'dv-slot dv-skill', row);
       const cd = el('i', 'dv-slot-cd', slot);
       el('span', 'dv-slot-key', slot, key);
-      el('span', 'dv-skill-glyph', slot, name[0]);
-      el('span', 'dv-slot-name', slot, name);
-      this.skills.push({ root: slot, cd, locked: null, lastCd: 0 });
+      const glyph = el('span', 'dv-skill-glyph', slot, '');
+      const label = el('span', 'dv-slot-name', slot, '');
+      this.skills.push({ root: slot, cd, glyph, label, name: null, locked: null, lastCd: 0 });
     });
   }
 
@@ -79,7 +85,16 @@ export class Hotbar {
 
     for (let i = 0; i < this.skills.length; i++) {
       const s = this.skills[i];
-      const locked = !(all || game.skills.unlocked[i]);
+      // The slot is named for the technique in it.
+      const name = game.skills.names?.[i] ?? '';
+      if (name !== s.name) {
+        s.name = name;
+        const short = slotLabel(name);
+        s.label.textContent = short || '—';
+        s.glyph.textContent = short ? short[0] : '·';
+        s.root.title = name;
+      }
+      const locked = !name || !(all || game.skills.unlocked[i]);
       if (locked !== s.locked) {
         s.locked = locked;
         s.root.classList.toggle('is-locked', locked);

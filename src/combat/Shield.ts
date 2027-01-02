@@ -117,6 +117,8 @@ void main() {
 export class Shield {
   /** setShield(true) from code — behaves like RMB held. */
   forced = false;
+  /** Seconds the shield stands by itself: a technique's guard (`brace`). */
+  private braced = 0;
   private broken = false;
   private fade = 0; // 0 hidden .. 1 fully up (visual)
   private ripple = 0;
@@ -262,6 +264,7 @@ export class Shield {
     state.shieldActive = false;
     this.broken = true;
     this.forced = false;
+    this.braced = 0;
     state.stagger = Math.max(state.stagger, PLAYER_BREAK_STAGGER);
     state.shieldLock = SHIELD_LOCK;
     state.strain = state.maxStrain * IMPACT.breakReset;
@@ -299,8 +302,10 @@ export class Shield {
     state.shieldLock = Math.max(0, state.shieldLock - dt);
     state.strainIdle += dt;
     if (state.stagger <= 0) state.strain = stepStrain(state.strain, state.strainIdle, dt);
-    const want = (held || this.forced) && state.hp > 0 && state.stagger <= 0 && state.shieldLock <= 0;
-    if (!held && !this.forced) this.broken = false;
+    this.braced = Math.max(0, this.braced - dt);
+    const up = held || this.forced || this.braced > 0;
+    const want = up && state.hp > 0 && state.stagger <= 0 && state.shieldLock <= 0;
+    if (!up) this.broken = false;
 
     if (want && !state.shieldActive && !this.broken && state.qi > 1) {
       state.shieldActive = true;
@@ -349,6 +354,14 @@ export class Shield {
       ring.material.uniforms.uOpacity.value = opacity * 0.7;
       ring.material.uniforms.uGold.value = gold;
     }
+  }
+
+  /** Raise the shield for `seconds` with no button held (a technique's guard). It drains Qi and breaks as any guard does. */
+  brace(seconds: number): void {
+    if (!(seconds > 0)) return;
+    this.braced = Math.max(this.braced, seconds);
+    this.broken = false;
+    this.update(0, false);
   }
 
   /** Programmatic on/off (ICombat.setShield). Applies immediately, not next frame. */

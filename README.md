@@ -109,7 +109,7 @@ Requires Node 20+.
 | `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
 | `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
 | `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
-| `Q` | **Thunder Palm** — point-blank burst with a big launch (Combat Level 3) |
+| `Q` | **Thunder Palm** — point-blank burst with a big launch; its bolt jumps from each foe it strikes to the two nearest others within 5 voxels for half damage (Combat Level 3) |
 | `I` | **Inventory** — a mouse panel: your six equipment slots (Primary, Secondary, Qi Launcher, Hat, Back, Robe), the 24-slot weapon bag, and what else you carry (Spoils, Pack, Job satchel, coin). **Drag** a weapon onto a slot or **double-click** it to equip it or put it away; click an item to read its numbers. The world keeps running while it is open, and a blow closes it. `I` or `Esc` closes |
 | `T` / `Y` | At a town's forge: open the smith's book to **commission** a weapon, **reforge** one or trade at the **shelf** / while the smith is working, **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |

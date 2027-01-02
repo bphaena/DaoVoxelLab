@@ -39,7 +39,7 @@ const SKILL_KEY = ['C', 'V', 'Q'];
 const SKILL_TEXT = [
   'Leap and crash down: a shockwave that hurls everything around you away. From the air it is a meteor.',
   'A wide crescent of sword qi that flies far and cuts through every foe in its path.',
-  'An open palm of thunder: blasts foes back and bursts incoming projectiles. Harms no building.',
+  'An open palm of thunder: blasts foes back, leaps to two more standing near them, and bursts incoming projectiles. Harms no building.',
 ];
 const BOLT_COLOR = 0xffe0a0;
 

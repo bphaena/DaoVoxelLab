@@ -122,7 +122,7 @@ export function createCombat(ctx: GameContext): ICombat {
   const shield = new Shield(kit);
   const rocket = new Rocket(kit);
   const hammer = new Hammer(kit);
-  const skills = new Skills(kit);
+  const skills = new Skills(kit, { brace: (seconds) => shield.brace(seconds) });
 
   /** Grapple slot primary: fire, or let go if already hooked. */
   function grapplePrimary(): void {
@@ -374,6 +374,7 @@ export function createCombat(ctx: GameContext): ICombat {
     heavy: () => slash.tryHeavy(),
     setMastersPassive: (on: boolean) => masters.setPassive(on),
     castSkill: (i: number) => skills.cast(i),
+    setTechniques: (specs) => skills.setTechniques(specs),
     update,
     selectSlot,
     primaryFire: () => primary(false),

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { blastFalloff, inCone, BLOCK_POWER, CRATER } from '../src/combat/combatMath';
 import { burstHit, coneHit, cosHalf, fanAngle, fanDir, lineHit, ringHit } from '../src/combat/hitVolume';
-import { Skills } from '../src/combat/Skills';
+import { DOJO_FORMS, SKILL_COST, SKILL_NAMES, Skills } from '../src/combat/Skills';
 import { TechniqueExecutor } from '../src/combat/techniques/TechniqueExecutor';
 import { ringDamage } from '../src/combat/techniques/deliveries';
 import { PROGRAM_TIME, RISE_DIVE, blinkReach, planCast } from '../src/combat/techniques/programs';
@@ -14,8 +14,6 @@ import { fakeCombat, type FakeCombat } from './helpers/fakeCombat';
 import LEGACY from './fixtures/legacySkills.json';
 
 const DT = 1 / 60;
-/** Set by `M2_RECORD_LEGACY=1`: write what Skills.ts does now to the fixture instead of holding it to the file. */
-const RECORD = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.M2_RECORD_LEGACY;
 
 describe('hit volumes (lifted from Melee.strike)', () => {
   it('a cone is the old reach test and inCone, in one call', () => {
@@ -155,8 +153,10 @@ describe('riders', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Frame-stepped parity: the three dojo skills as Skills.ts has always fired them, against the
-// same three as compiled forms run by the executor, in the same scene, frame for frame.
+// Frame-stepped parity. `fixtures/legacySkills.json` is what the three dojo skills did when
+// Skills.ts still fired each with code of its own (startSlam / fireWave / firePalm), recorded in
+// this scene frame by frame before that code was deleted. The same three, as compiled forms run
+// by the executor, must do the same.
 
 type Caster = { cast(i: number): boolean; update(dt: number): void };
 
@@ -170,8 +170,8 @@ function scene(f: FakeCombat): void {
   f.target('above', 0.5, f.floor + 5, -1);
 }
 
-function legacy(f: FakeCombat): Caster {
-  const s = new Skills(f.kit);
+function shell(f: FakeCombat): Caster {
+  const s = new Skills(f.kit, { brace: (k) => void f.braces.push(k) });
   return { cast: (i) => s.cast(i), update: (dt) => s.update(dt, false) };
 }
 
@@ -222,10 +222,8 @@ describe('parity with the three dojo skills', () => {
   const fixture = LEGACY as unknown as Record<string, ReturnType<typeof legacyView>>;
 
   for (const run of RUNS) {
-    it(`${run.name}: Skills.ts as it stands matches the recorded cast`, () => {
-      const view = JSON.parse(JSON.stringify(legacyView(record(legacy, run), true)));
-      if (RECORD) fixture[run.name] = view;
-      expect(view).toEqual(fixture[run.name]);
+    it(`${run.name}: the C / V / Q shell casts what the skill always cast`, () => {
+      expect(JSON.parse(JSON.stringify(legacyView(record(shell, run), false)))).toEqual(fixture[run.name]);
     });
 
     it(`${run.name}: the executor casts the same thing, frame for frame`, () => {
@@ -239,13 +237,6 @@ describe('parity with the three dojo skills', () => {
       }
     });
   }
-
-  it('writes the fixture when asked', async () => {
-    if (!RECORD) return;
-    const fs = 'node:fs';
-    const { writeFileSync } = (await import(/* @vite-ignore */ fs)) as { writeFileSync(path: URL, data: string): void };
-    writeFileSync(new URL('./fixtures/legacySkills.json', import.meta.url), `${JSON.stringify(fixture, null, 1)}\n`);
-  });
 
   it('the recorded casts are real: each hit something or threw something', () => {
     for (const run of RUNS) {
@@ -270,6 +261,57 @@ function castOnce(recipe: Recipe, setup?: (f: FakeCombat) => void, frames = 240)
   expect(ex.busy, spec.key).toBe(false);
   return { f, spec };
 }
+
+describe('the C / V / Q shell', () => {
+  const make = () => {
+    const f = fakeCombat();
+    const skills = new Skills(f.kit, { brace: () => {} });
+    return { f, skills, game: f.kit.ctx.game };
+  };
+
+  it('names its slots for the three dojo forms and charges their Qi and cooldowns', () => {
+    const { f, skills, game } = make();
+    expect(game.skills.names).toEqual(['Qi Shockwave Slam', 'Crescent Sword Wave', 'Thunder Palm']);
+    expect(SKILL_NAMES).toEqual(game.skills.names);
+    expect(SKILL_COST).toEqual([30, 20, 15]);
+    expect(skills.cast(1)).toBe(true);
+    expect(f.state.qi).toBe(f.state.maxQi - 20);
+    expect(f.spawned).toHaveLength(1);
+    skills.update(DT, false);
+    expect(game.skills.cooldown[1]).toBeCloseTo((2.5 - DT) / 2.5, 6);
+    expect(skills.cast(1), 'on cooldown').toBe(false);
+    expect(skills.cast(2)).toBe(true);
+    expect(f.state.qi).toBe(f.state.maxQi - 35);
+  });
+
+  it('holds every other slot while a slam is in the air, and spends nothing for a refused cast', () => {
+    const { f, skills } = make();
+    expect(skills.cast(0)).toBe(true);
+    expect(skills.slamming).toBe(true);
+    const qi = f.state.qi;
+    expect(skills.cast(1)).toBe(false);
+    expect(f.state.qi).toBe(qi);
+    for (let i = 0; i < 90; i++) f.step(DT, (dt) => skills.update(dt, false));
+    expect(skills.slamming).toBe(false);
+    expect(skills.cast(1)).toBe(true);
+    f.state.qi = 5;
+    expect(skills.cast(2)).toBe(false);
+    expect(f.toasts).toContain('NOT ENOUGH QI');
+  });
+
+  it('a slot not yet taught names what to learn; an emptied slot casts nothing', () => {
+    const { f, skills, game } = make();
+    game.skills.unlocked[2] = false;
+    expect(skills.cast(2)).toBe(false);
+    expect(f.toasts[0]).toBe('THUNDER PALM · LEARN IT FROM MASTER SHEN AT THE DOJO');
+    f.kit.ctx.tuning.unlockAllSkills = 1;
+    expect(skills.cast(2)).toBe(true);
+    skills.setTechniques([DOJO_FORMS[0], null, compile(['bolt', 'split'])]);
+    expect(game.skills.names).toEqual(['Qi Shockwave Slam', '', compile(['bolt', 'split']).name]);
+    expect(skills.cast(1)).toBe(false);
+    expect(skills.unlocked(1)).toBe(false);
+  });
+});
 
 describe('the executor, on recipes no form was written for', () => {
   it('a Thunder Palm chains to the two nearest others at half damage', () => {
