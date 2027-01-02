@@ -296,7 +296,7 @@ const vite = await createServer({
     resolveId: (id) => (id === VIRTUAL ? `\0${VIRTUAL}` : null),
     load: (id) => (id === `\0${VIRTUAL}` ? PAGE_SCRIPT : null),
     transform(code, id) {
-      if (path.normalize(id.split('?')[0]) !== CATALOG || code.includes('technique_workbench') || code.includes('DOJO_PROPS')) return null;
+      if (path.normalize(id.split('?')[0]).toLowerCase() !== CATALOG.toLowerCase() || code.includes('technique_workbench') || code.includes('DOJO_PROPS')) return null;
       const out = code.replace('...LOOSE_PROPS]', '...LOOSE_PROPS, ...DOJO_PROPS]');
       if (out === code) throw new Error('the prop catalog has changed shape: teach the gallery where to add DOJO_PROPS');
       return `import { DOJO_PROPS } from '/src/voxel/dojo/props.ts';\n${out}`;
