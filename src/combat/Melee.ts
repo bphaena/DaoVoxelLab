@@ -25,6 +25,8 @@ import { CRATER, inCone } from './combatMath';
 import { QI_CYAN, WHITE_HOT } from './gfx';
 import { IMPACT, type Weight } from './impact';
 import { CLASS_STATS, DASH_ART_QI, DASH_ART_WINDOW, HEAVY_QI, KICK, statsOf, type ArtStats, type ResolvedStats } from './weapons/classes';
+import { dashMove, heavyMove, kickMove, lightMove } from './anim';
+import { ART_RECOVERY, DASH_ART_TIME, HEAVY_WINDUP, MULTI_HIT_GAP, dashTiming, heavyTiming, kickTiming, lightTiming } from './strikeTiming';
 
 const COMBO_RESET = 0.9;
 const ARC_TIME = 0.18;
@@ -32,9 +34,6 @@ const WAVE_SPEED = 36;
 const WAVE_LIFE = 0.42;
 /** A click this long before the cooldown ends still counts (so a combo never eats an input). */
 const BUFFER = 0.18;
-/** A Heavy's wind-up once released, and the pause after any art before the next swing. */
-const HEAVY_WINDUP = 0.12;
-const ART_RECOVERY = 0.42;
 /** Pale steel for a bare-handed blow (Qi cyan belongs to blades). */
 const FIST_COLOR = 0xf2ead8;
 const cosHalf = (degrees: number): number => Math.cos((Math.min(360, degrees) / 2) * (Math.PI / 180));
@@ -224,6 +223,11 @@ export class Melee {
       this.holdTime += dt;
       const was = this.charge;
       this.charge = this.busy() ? 0 : Math.max(0, Math.min(1, (this.holdTime - chargeTime * 0.4) / (chargeTime * 0.6)));
+      // The body coils for the Heavy as the charge builds.
+      if (this.charge > 0) {
+        const coil = heavyMove(this.stats().cls);
+        this.kit.held.hold(coil, coil.marks.anticipate * this.charge);
+      } else this.kit.held.hold(null);
       if (this.charge >= 1 && was < 1) {
         // Charged: a glint and a rising note say "let go".
         ctx.audio.play('telegraph', 0.35, 1.9);
@@ -232,7 +236,7 @@ export class Melee {
       return;
     }
     // Released.
-    if (this.charge >= 1 && this.holdTime >= chargeTime) this.tryHeavy();
+    if (!(this.charge >= 1 && this.holdTime >= chargeTime && this.tryHeavy())) this.kit.held.hold(null);
     this.charge = 0;
     this.holdTime = 0;
   }
@@ -286,8 +290,8 @@ export class Melee {
       },
       state.position,
     );
-    held.swing(st.swing, side, Math.min(0.32, Math.max(0.14, st.cadence * 0.7)));
-    if (fists) this.pose(side > 0 ? 'punchR' : 'punchL', 0.2);
+    // The body throws the hit: this step of the class's form.
+    held.play(lightMove(st.cls, step), lightTiming(st.cadence).duration);
     ctx.audio.play('slash', fists ? 0.55 : 1, (finisher ? 0.8 : 1 + (step % 3) * 0.12) * (fists ? 1.5 : st.weight === 'heavy' ? 0.72 : 1));
     ctx.player.addShake(finisher ? 0.14 : 0.06);
 
@@ -390,8 +394,7 @@ export class Melee {
     this.pending = { t: KICK.windup, kind: 'kick', art: null, hitsLeft: 1 };
     ctx.player.faceLook(0.5);
     ctx.game.swingAge = 0;
-    this.pose('kick', KICK.windup + 0.22);
-    held.swing('kick', 1, KICK.windup + 0.2);
+    held.play(kickMove(), kickTiming().duration);
     ctx.audio.play('dash', 0.5, 1.5);
     return true;
   }
@@ -452,8 +455,9 @@ export class Melee {
     this.combo = 0;
     ctx.game.swingAge = 0;
     ctx.player.faceLook(0.6);
-    held.swing(art.swing === 'kick' ? 'kick' : art.swing, 1, HEAVY_WINDUP + 0.26);
-    if (st.cls === 'unarmed') this.pose('palm', HEAVY_WINDUP + 0.25);
+    // (Released from the coil the charge was held in.)
+    const move = heavyMove(st.cls), timing = heavyTiming(move.marks.anticipate, art.hits ?? 1);
+    held.play(move, timing.duration, timing.from);
     ctx.audio.play('slash', 1, 0.62);
     ctx.hud.toast(art.name, '#bfe9ff');
     return true;
@@ -470,7 +474,7 @@ export class Melee {
     // (The body turns to it, capped, in update(); the camera follows part of the way and is handed back.)
     flatForward(state.yaw, state.dashDirection);
     this.softTarget = target;
-    const time = 0.2;
+    const time = DASH_ART_TIME;
     if (target) this.onAssist?.(target, time + 0.13 * ((art.hits ?? 1) - 1) + 0.05);
     // Shadow Step ends on the far side of its target; the rest stop in front of it.
     const past = art.backstab && target ? Math.hypot(target.position.x - state.position.x, target.position.z - state.position.z) + target.hitRadius + 1.1 : travel;
@@ -491,8 +495,8 @@ export class Melee {
     this.buffered = 0;
     ctx.game.swingAge = 0;
     ctx.player.faceLook(0.6);
-    held.swing(art.swing === 'kick' ? 'kick' : art.swing, 1, time + 0.2);
-    if (art.swing === 'kick') this.pose('kick', time + 0.25);
+    const move = dashMove(this.stats().cls);
+    if (move) held.play(move, dashTiming(art.hits ?? 1).duration);
     ctx.audio.play('dash', 0.7, 1.25);
     ctx.hud.toast(art.name, '#bfe9ff');
     if (art.backstab && target) this.artTarget = target;
@@ -587,13 +591,6 @@ export class Melee {
     return inCone(this.dir, to, cosHalf(st.cone), 1.2);
   }
 
-  /** Pose the avatar's limbs for a blow thrown with the body. */
-  private pose(pose: 'punchR' | 'punchL' | 'palm' | 'kick', seconds: number): void {
-    const state = this.kit.ctx.player.state;
-    state.strikePose = pose;
-    state.strikeTime = state.strikeFor = Math.max(0.05, seconds);
-  }
-
   /** The blade meets stone: sparks off the surface, a puff of dust and a ring. Nothing is carved. */
   private strikeWall(finisher: boolean, roll: number, reach: number, how: 'edge' | 'point' | 'fist', power: number, spread = false): void {
     const { ctx, projectiles } = this.kit;
@@ -671,10 +668,6 @@ export class Melee {
     this.kickCooldown = Math.max(0, this.kickCooldown - dt);
     this.sinceSlash += dt;
     const state = this.kit.ctx.player.state;
-    if (state.strikeTime > 0) {
-      state.strikeTime = Math.max(0, state.strikeTime - dt);
-      if (state.strikeTime <= 0) state.strikePose = 'none';
-    }
     // A click just before the cooldown ended.
     if (this.buffered > 0) {
       this.buffered -= dt;
@@ -690,7 +683,7 @@ export class Melee {
       } else if ((p.t -= dt) <= 0) {
         if (p.kind === 'kick') this.landKick();
         else this.landArt(p);
-        if (--p.hitsLeft > 0) p.t = 0.13;
+        if (--p.hitsLeft > 0) p.t = MULTI_HIT_GAP;
         else this.pending = null;
       }
     }

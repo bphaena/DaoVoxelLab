@@ -1,21 +1,23 @@
 /**
- * HeldItems — small boxy tool meshes with emissive accents for the active hotbar slot,
- * parented to the player avatar root (contract in types.ts: the root's only rotation is
- * body yaw and the avatar faces local -Z; held weapon sits near local (0.38, 1.05, -0.35)).
+ * HeldItems — what the player's hands hold for the active hotbar slot, riding the avatar's grip
+ * sockets (`ctx.player.rig`): the arms carry it, and a swing is a martial move thrown by the whole
+ * body (`src/combat/anim`), not a turn of the item.
  *
- * Slots: 0 the weapon in hand (nothing for fists) · 1 grapple bracer · 2 flying sword (talisman
- * glow; hidden while the sword is under your feet) · 3 the Qi launcher · 4 repair hammer.
- * Slots 0 and 3 show the model of whatever is equipped (`setHand`, `setLauncher`).
+ * Slots: 0 the weapon in hand (nothing for fists; a pair is one item per hand) · 1 grapple bracer ·
+ * 2 flying sword (talisman glow; hidden while the sword is under your feet) · 3 the Qi launcher ·
+ * 4 repair hammer. Slots 0 and 3 show the model of whatever is equipped (`setHand`, `setLauncher`).
  */
 import * as THREE from 'three';
-import type { GameContext } from '../types';
+import type { GameContext, PlayerRigSeam } from '../types';
 import { QI_CYAN, QI_GOLD, glowMaterial, makeGlowSprite } from './gfx';
 import { heldModel } from './weapons/models';
+import { parseWeapon } from './weapons/classes';
+import { carryOf, toolCarry, type Carry, type Move } from './anim';
 import type { HeldModel } from '../packs/weaponDoorPack';
 
-export type SwingStyle = 'slash' | 'hammer' | 'recoil' | 'thrust' | 'punch' | 'kick' | 'heavy';
-const SLOT_HAND = 0, SLOT_LAUNCHER = 3;
+const SLOT_HAND = 0, SLOT_BRACER = 1, SLOT_TALISMAN = 2, SLOT_LAUNCHER = 3, SLOT_HAMMER = 4;
 
+/** Where the hands are on a player without a body to pose (the old fixed hold). */
 const HOLD = new THREE.Vector3(0.38, 1.05, -0.35);
 
 function box(
@@ -36,22 +38,30 @@ function box(
 }
 
 export class HeldItems {
-  private readonly root = new THREE.Group();
-  private readonly items: (THREE.Group | null)[] = [];
+  private readonly rig: PlayerRigSeam | null;
+  /** The right and the left grip socket. */
+  private readonly right: THREE.Object3D;
+  private readonly left: THREE.Object3D;
+  private readonly items: (THREE.Object3D | null)[] = [];
+  /** The left-hand item of a pair, by slot. */
+  private readonly lefts: (THREE.Object3D | null)[] = [null, null, null, null, null];
   /** What slots 0 and 3 hold: the item key and its model. */
   private readonly keys: (string | null)[] = [null, null, null, null, null];
   private readonly models: (HeldModel | null)[] = [null, null, null, null, null];
-  private readonly world = new THREE.Vector3();
   private shown = -1;
-  /** 1 -> 0 swing animation timer and its style. */
-  private swingT = 0;
-  private swingDur = 0.2;
-  private swingSide = 1;
-  private swingKind: SwingStyle = 'slash';
 
   constructor(private readonly ctx: GameContext) {
-    this.root.position.copy(HOLD);
-    ctx.player.object.add(this.root);
+    this.rig = ctx.player.rig ?? null;
+    if (this.rig) {
+      this.right = this.rig.gripR;
+      this.left = this.rig.gripL;
+    } else {
+      this.right = new THREE.Group();
+      this.right.position.copy(HOLD);
+      this.left = new THREE.Group();
+      this.left.position.set(-HOLD.x, HOLD.y, HOLD.z);
+      ctx.player.object.add(this.right, this.left);
+    }
 
     const dark = new THREE.MeshLambertMaterial({ color: 0x241c1c, emissive: 0x241c1c, emissiveIntensity: 0.1 });
     const wood = new THREE.MeshLambertMaterial({ color: 0x6b4226, emissive: 0x6b4226, emissiveIntensity: 0.1 });
@@ -64,7 +74,9 @@ export class HeldItems {
     this.items.push(null);
 
     // --- 1: grapple bracer — chunky forearm guard with a glowing hook emitter.
+    // (It lies along the forearm: the fist is at the origin, the elbow behind it along +Z.)
     const bracer = new THREE.Group();
+    bracer.position.set(0, 0, 0.2);
     box(bracer, dark, 0.22, 0.2, 0.42, 0, 0, -0.05);
     box(bracer, gold, 0.24, 0.06, 0.08, 0, 0.1, -0.2);
     box(bracer, gold, 0.24, 0.06, 0.08, 0, 0.1, 0.08);
@@ -99,14 +111,12 @@ export class HeldItems {
     const hammerGlow = makeGlowSprite(QI_GOLD, 1.1, 0.6);
     hammerGlow.position.set(0, 0.78, -0.3);
     hammer.add(hammerGlow);
-    hammer.rotation.x = -0.35;
     this.items.push(hammer);
 
     for (const it of this.items) {
       if (!it) continue;
       it.visible = false;
-      it.userData.baseRotX = it.rotation.x;
-      this.root.add(it);
+      this.right.add(it);
     }
   }
 
@@ -123,19 +133,21 @@ export class HeldItems {
   private setModel(slot: number, key: string | null): void {
     if (this.keys[slot] === key) return;
     this.keys[slot] = key;
-    const old = this.items[slot];
-    if (old) old.visible = false;
+    for (const old of [this.items[slot], this.lefts[slot]]) if (old) old.visible = false;
     const model = heldModel(key);
     this.models[slot] = model;
-    const group = model?.group ?? null;
-    if (group) {
-      if (group.parent !== this.root) {
-        group.userData.baseRotX = group.rotation.x;
-        this.root.add(group);
+    const group = model?.group ?? null, leftGroup = model?.leftGroup ?? null;
+    for (const [item, grip] of [[group, this.right], [leftGroup, this.left]] as const) {
+      if (!item) continue;
+      if (item.parent !== grip) {
+        // A weapon points where the wrist points it; a launcher keeps its own cant over the aim.
+        if (slot === SLOT_HAND && this.rig) item.rotation.x = 0;
+        grip.add(item);
       }
-      group.visible = this.shown === slot;
+      item.visible = this.shown === slot;
     }
     this.items[slot] = group;
+    this.lefts[slot] = leftGroup;
   }
 
   /** World position of the launcher's muzzle, or null when it has no model. */
@@ -152,73 +164,69 @@ export class HeldItems {
     return t.getWorldPosition(out);
   }
 
-  /** Kick off a swing / recoil animation on the visible item. */
-  swing(kind: SwingStyle, side = 1, duration = 0.2): void {
-    this.swingKind = kind;
-    this.swingSide = side;
-    this.swingDur = Math.max(0.05, duration);
-    this.swingT = 1;
+  /** World positions of the ends of the blade in `hand` (for its trail), or false with none in it. */
+  blade(hand: 'R' | 'L', base: THREE.Vector3, tip: THREE.Vector3): boolean {
+    const m = this.shown === SLOT_HAND ? this.models[SLOT_HAND] : null;
+    const b = hand === 'R' ? m?.base : m?.leftBase, t = hand === 'R' ? m?.tip : m?.leftTip;
+    if (!b || !t) return false;
+    b.getWorldPosition(base);
+    t.getWorldPosition(tip);
+    return true;
   }
 
-  update(dt: number): void {
+  /** Throw a move with the whole body, over `duration` seconds, from the normalised time `from`. */
+  play(move: Move, duration: number, from = 0): void {
+    this.rig?.play(move, duration, from);
+  }
+
+  /** Stand in `move` at the normalised time `t` (charging); null lets go. */
+  hold(move: Move | null, t = 0): void {
+    this.rig?.hold(move, t);
+  }
+
+  /** The move being thrown and how far through it is, or null. */
+  playing(): { move: Move; t: number } | null {
+    return this.rig?.playing() ?? null;
+  }
+
+  /** How the arms carry what the slot shows. */
+  private carryFor(slot: number): Carry | null {
+    if (slot === SLOT_HAND) {
+      const w = this.keys[SLOT_HAND] ? parseWeapon(this.keys[SLOT_HAND]!) : null;
+      return w ? carryOf(w.cls) : null;
+    }
+    if (slot === SLOT_BRACER) return toolCarry('bracer');
+    if (slot === SLOT_TALISMAN) return toolCarry('talisman');
+    if (slot === SLOT_LAUNCHER) return this.items[SLOT_LAUNCHER] ? toolCarry('launcher') : null;
+    if (slot === SLOT_HAMMER) return toolCarry('hammer');
+    return null;
+  }
+
+  update(_dt: number): void {
     const game = this.ctx.game;
     const state = this.ctx.player.state;
     let want = game.activeSlot;
     // The flying-sword slot shows nothing while you are actually riding the blade.
-    if (want === 2 && state.flying) want = -1;
+    if (want === SLOT_TALISMAN && state.flying) want = -1;
     if (state.hp <= 0) want = -1;
     if (want !== this.shown) {
-      const was = this.shown >= 0 ? this.items[this.shown] : null;
-      if (was) was.visible = false;
+      for (const was of this.shown >= 0 ? [this.items[this.shown], this.lefts[this.shown]] : []) if (was) was.visible = false;
       this.shown = want;
-      this.swingT = 0;
+      this.rig?.hold(null);
     }
+    const carry = this.carryFor(this.shown);
+    this.rig?.carry(carry?.pose ?? null, { left: carry?.left, aim: this.shown === SLOT_LAUNCHER, offhand: this.models[this.shown]?.offhand ?? null });
     if (this.shown < 0) return;
     const item = this.items[this.shown];
     // (Fists, or no launcher: the slot shows an empty hand.)
     if (!item) return;
     item.visible = true;
+    const left = this.lefts[this.shown];
+    if (left) left.visible = true;
     this.models[this.shown]?.update(game.time);
-    const base = item.userData.baseRotX as number;
-
-    this.swingT = Math.max(0, this.swingT - dt / this.swingDur);
-    const k = this.swingT; // 1 at swing start -> 0 at rest
-    const arc = Math.sin((1 - k) * Math.PI); // 0 -> 1 -> 0
-    const t = game.time;
-    // Idle: a gentle breathing bob so the tool never looks glued on.
-    item.position.set(0, Math.sin(t * 2.2) * 0.012, 0);
-    item.rotation.set(base, 0, 0);
-    if (k > 0) {
-      if (this.swingKind === 'slash') {
-        item.rotation.y = this.swingSide * (1.3 - 2.6 * (1 - k));
-        item.rotation.x = base - 0.5 * arc;
-        item.position.z = -0.25 * arc;
-      } else if (this.swingKind === 'hammer') {
-        // Raise, then slam forward.
-        item.rotation.x = base + 0.9 * k - 1.5 * arc;
-        item.position.z = -0.2 * arc;
-        item.position.y += 0.1 * arc;
-      } else if (this.swingKind === 'thrust') {
-        // Level the point and drive it forward.
-        item.rotation.x = base * (1 - arc);
-        item.position.z = -0.6 * arc;
-        item.rotation.y = this.swingSide * 0.12 * arc;
-      } else if (this.swingKind === 'heavy') {
-        // Hauled up over the shoulder, then brought down through the target.
-        item.rotation.x = base + 1.0 * k - 1.9 * arc;
-        item.rotation.y = this.swingSide * 0.35 * k;
-        item.position.z = -0.3 * arc;
-        item.position.y += 0.14 * arc;
-      } else if (this.swingKind === 'punch' || this.swingKind === 'kick') {
-        // The body does the work: the weapon is drawn back out of the way.
-        item.position.z = 0.12 * arc;
-        item.rotation.x = base + 0.3 * arc;
-      } else {
-        item.position.z = 0.16 * k;
-        item.rotation.x = base + 0.22 * k;
-      }
-    }
-    if (this.shown === 2) {
+    if (this.shown === SLOT_TALISMAN) {
+      // The talisman turns and bobs over the open hand.
+      const t = game.time;
       item.rotation.y = t * 1.5;
       item.position.y = 0.12 + Math.sin(t * 3) * 0.05;
     }

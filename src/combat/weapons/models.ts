@@ -28,33 +28,37 @@ function box(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, 
   parent.add(m);
 }
 
-/** A boxy stand-in: grip behind the fist, blade ahead of it. */
+/** A boxy stand-in: grip behind the fist, blade ahead of it. A pair is two of them, one per hand. */
 function boxModel(key: string): HeldModel | null {
   const group = new THREE.Group();
   group.name = `held:${key}`;
   const wood = new THREE.MeshLambertMaterial({ color: 0x6b4226 });
   const w = parseWeapon(key);
-  let tip: THREE.Object3D | null = null;
+  const ends = (): THREE.Object3D => new THREE.Object3D();
+  let tip: THREE.Object3D | null = null, base: THREE.Object3D | null = null;
+  let leftGroup: THREE.Group | null = null, leftTip: THREE.Object3D | null = null, leftBase: THREE.Object3D | null = null;
   let muzzle: THREE.Object3D | null = null;
   if (w) {
     const [blade, width, grip, aim] = BOX[w.cls];
     const tint = TINT[MATERIAL_TIERS.indexOf(w.tier)];
     const steel = new THREE.MeshLambertMaterial({ color: tint, emissive: tint, emissiveIntensity: 0.25 });
-    const hands = w.cls === 'twin_daggers' ? [0, -0.76] : [0];
-    for (const x of hands) {
-      const hand = new THREE.Group();
-      hand.position.x = x;
+    const from = grip > 1 ? -grip * 0.75 : -0.05;
+    const item = (hand: THREE.Group): [THREE.Object3D, THREE.Object3D] => {
       box(hand, wood, 0.07, 0.07, grip, grip > 1 ? -grip * 0.25 : 0.1);
-      const from = grip > 1 ? -grip * 0.75 : -0.05;
       box(hand, steel, width, 0.03, blade, from - blade / 2);
-      if (x === 0) {
-        tip = new THREE.Object3D();
-        tip.position.z = from - blade;
-        hand.add(tip);
-      }
-      group.add(hand);
+      const t = ends(), b = ends();
+      t.position.z = from - blade;
+      b.position.z = from;
+      hand.add(t, b);
+      hand.rotation.x = aim;
+      return [t, b];
+    };
+    [tip, base] = item(group);
+    if (w.cls === 'twin_daggers') {
+      leftGroup = new THREE.Group();
+      leftGroup.name = `held:${key}:L`;
+      [leftTip, leftBase] = item(leftGroup);
     }
-    group.rotation.x = aim;
   } else if (isLauncher(key)) {
     const dark = new THREE.MeshLambertMaterial({ color: 0x241c1c });
     const size = 0.24 + 0.05 * (Number(key.slice(-1)) - 1);
@@ -65,7 +69,7 @@ function boxModel(key: string): HeldModel | null {
     group.add(muzzle);
     group.rotation.x = 0.14;
   } else return null;
-  return { group, leftGroup: null, muzzle, tip, base: null, leftTip: null, leftBase: null, offhand: null, update: () => {} };
+  return { group, leftGroup, muzzle, tip, base, leftTip, leftBase, offhand: null, update: () => {} };
 }
 
 /** The held model for an item key, or null for fists / an unknown key. */

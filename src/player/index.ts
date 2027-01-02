@@ -293,6 +293,7 @@ export function createPlayer(ctx: GameContext): IPlayer {
     state,
     object: avatar.root,
     wardrobe: avatar,
+    rig: avatar,
 
     update(dt: number): void {
       if (!(dt > 0) || !Number.isFinite(dt)) dt = 0;

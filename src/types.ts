@@ -18,6 +18,7 @@ import type { GearHud } from './gearTypes';
 import type { PropField } from './voxel/props/field';
 import type { EntityUniforms } from './voxel/entities/material';
 import type { Weight } from './combat/impact';
+import type { BodyPose, Move } from './combat/anim';
 import type { Durability } from './voxel/Durability';
 import type { DoorField } from './voxel/doors/field';
 import type { StampLog, VoxelSaveData, WorldFingerprint } from './voxel/VoxelSave';
@@ -354,10 +355,34 @@ export interface PlayerWardrobeSeam {
   dress(on: { hat: boolean; back: boolean; robe: boolean }): void;
 }
 
+/**
+ * The avatar's hands and the poses laid over its stride (`src/combat/anim`), for whoever arms it:
+ * what is held is parented to a grip socket, and the arms are told how to carry it and what move to throw.
+ */
+export interface PlayerRigSeam {
+  /** The grip sockets: fist at the origin, what is held points along -Z with its edge to -Y. */
+  readonly gripR: Object3D;
+  readonly gripL: Object3D;
+  /**
+   * How the arms hold what is in hand between moves (null: empty hands). `left`: the pose is for the
+   * left arm too. `aim`: the right grip looks down the aim (a launcher). `offhand`: the held
+   * model's off-hand socket, for a pose that grips with both hands.
+   */
+  carry(pose: BodyPose | null, how?: { left?: boolean; aim?: boolean; offhand?: Object3D | null }): void;
+  /** Throw a move over `duration` seconds, from the normalised time `from`. */
+  play(move: Move, duration: number, from?: number): void;
+  /** Stand in `move` at normalised time `t` until told otherwise (a charge). Null lets go. */
+  hold(move: Move | null, t?: number): void;
+  /** The move being thrown and how far through it is (0..1), or null once it has ended. */
+  playing(): { move: Move; t: number } | null;
+}
+
 export interface IPlayer {
   readonly state: PlayerState;
   /** Where worn looks are hung (cosmetic). */
   readonly wardrobe?: PlayerWardrobeSeam;
+  /** The hands and the pose layer (absent on a player without a body, as in headless tests). */
+  readonly rig?: PlayerRigSeam;
   /**
    * Root visual object of the player avatar. Contract: its position is the feet position
    * and its ONLY rotation is rotation.y = body facing yaw (avatar faces local -Z). Banking /

@@ -22,6 +22,8 @@ import { aimQuaternion, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
 import { BLOCK_POWER, CRATER, blastFalloff, inCone, slamKnock } from './combatMath';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
+import { lightMove, type Move } from './anim';
+import { statsOf } from './weapons/classes';
 
 export const SKILL_KEYS = ['KeyC', 'KeyV', 'KeyQ'] as const;
 export const SKILL_NAMES = ['Qi Shockwave Slam', 'Crescent Sword Wave', 'Thunder Palm'] as const;
@@ -285,11 +287,17 @@ export class Skills {
 
   // ------------------------------------------------------------------ C: slam
 
+  /** The move a skill is cast with: a cut of the weapon in hand, or an open palm with anything else out. */
+  private castMove(step: number): Move {
+    const { ctx, hand } = this.kit;
+    return ctx.game.activeSlot === 0 && hand ? lightMove(statsOf(hand).cls, step) : lightMove('unarmed', 2);
+  }
+
   private startSlam(): void {
     const { ctx, held } = this.kit;
     const state = ctx.player.state;
     this.slamFrom = state.position.y;
-    held.swing('slash', 1, 0.42);
+    held.play(this.castMove(0), 0.42);
     ctx.audio.play('boost', 0.9, 1.5);
     if (state.flying) ctx.player.toggleFlyingSword(false);
     if (state.onGround) {
@@ -427,7 +435,7 @@ export class Skills {
       radius: 1.25 * wide, damage: WAVE_DAMAGE * this.kit.swordMult, craterRadius: CRATER.crescentWave, splashRadius: 2.7, color: QI_CYAN,
       life: WAVE_RANGE / WAVE_SPEED, pierce: true,
     });
-    held.swing('slash', -1, 0.3);
+    held.play(this.castMove(1), 0.3);
     arcs.spawn({ origin: this.chest, dir: this.dir, roll: 0.15, radius: 5.2, color: QI_CYAN, duration: 0.24, sweep: -1 }, state.position);
     ctx.audio.play('slash', 1, 0.6);
     ctx.audio.play('boost', 0.5, 1.6);
@@ -463,7 +471,7 @@ export class Skills {
       hits++;
     }
     hits += projectiles.destroyEnemyInCone(this.chest, this.dir, PALM_RANGE, PALM_COS);
-    held.swing('slash', 1, 0.25);
+    held.play(lightMove('unarmed', 2), 0.3);
     const palm = this.v.copy(this.chest).addScaledVector(this.dir, 1.1);
     const fx = ctx.voxel.fx;
     this.forkFrom.copy(this.chest).addScaledVector(this.dir, 0.7); // from the hand itself

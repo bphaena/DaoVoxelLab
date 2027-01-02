@@ -10,9 +10,9 @@ import type { DoorModel } from '../voxel/doors/model';
 
 /** A weapon (or pair) or a launcher as the player's hand holds it. */
 export interface HeldModel {
-  /** Hangs at the right hand, points along -Z, pitched up by `rotation.x` alone. (Until the hands carry their own items, a pair's left item rides inside this group too.) */
+  /** Right-hand item (`rig.right`): mounts to the right grip. Points along -Z, pitched up by `rotation.x` alone. */
   group: THREE.Group;
-  /** Left-hand item of a pair (`rig.left`), or null. */
+  /** Left-hand item of a pair (`rig.left`), aimed the same way, or null: mounts to the left grip. */
   leftGroup: THREE.Group | null;
   /** Where rockets leave (launchers only). */
   muzzle: THREE.Object3D | null;
@@ -58,13 +58,22 @@ function held(key: string): HeldModel | null {
     return null;
   }
   const group = heldGroup(rig);
+  // A pair comes back as two items, one per hand, each aimed as the single group is.
+  let leftGroup: THREE.Group | null = null;
+  if (rig.left) {
+    leftGroup = new THREE.Group();
+    leftGroup.name = `${group.name}:L`;
+    rig.left.position.set(0, 0, 0);
+    leftGroup.add(rig.left);
+    leftGroup.rotation.x = group.rotation.x;
+  }
   for (const node of rig.nodes) {
     const mesh = node as THREE.Mesh;
     if (mesh.isMesh) mesh.castShadow = true;
   }
   return {
     group,
-    leftGroup: rig.left,
+    leftGroup,
     muzzle: rig.sockets.get('muzzle') ?? null,
     tip: rig.sockets.get('tip') ?? null,
     base: rig.sockets.get('base') ?? null,

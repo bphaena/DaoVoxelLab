@@ -5,14 +5,19 @@
  *
  * IPlayer.object contract: `root.position` = feet, `root.rotation.y` = body yaw and nothing
  * else — all leaning / banking / stance turning happens on inner groups, so other modules can
- * parent held items and the shield directly to `root`.
+ * parent the shield directly to `root`.
+ *
+ * Martial moves (`src/combat/anim`) are laid over the locomotion: a waist pivot carries the torso,
+ * arms and head; each arm is an upper arm and a forearm; each hand ends in a grip socket, and what
+ * is held rides there. `carry()` says how the arms hold a thing between moves, `play()` throws a move.
  */
 import {
-  AdditiveBlending, BoxGeometry, Color, CylinderGeometry, Group, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, Object3D, Vector3,
+  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, Color, CylinderGeometry, Euler, Group, Matrix3, Matrix4,
+  Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, Vector3,
 } from 'three';
 import type { GameContext } from '../types';
 import type { PlayerState } from './PlayerState';
+import { RIG, reach, restPose, samplePose, shoulderQuat, wristQuat, type BodyPose, type Euler3, type Move, type Quat } from '../combat/anim';
 
 const ROBE = 0xf3efe4;
 const ROBE_SHADE = 0xdcd6c6;
@@ -26,9 +31,30 @@ const SCARF = 0xd9452e;
 const GOLD = 0xe9b949;
 const QI_CYAN = 0x6ff2e0;
 
-const HIP_Y = 0.86;
-const SHOULDER_Y = 1.38;
+const HIP_Y = RIG.hipY;
+const SHOULDER_Y = RIG.waistY + RIG.shoulderY;
 const LEAN_PIVOT_Y = 0.9;
+/** A move eases in from whatever the body was doing over this long, and out again after it ends. */
+const MOVE_IN = 0.06;
+const MOVE_LINGER = 0.1;
+const MOVE_OUT = 0.22;
+/** Body channels a move drives besides the arms: see `bodyNow`. */
+const B_HIP = 0, B_WAIST_YAW = 1, B_WAIST_PITCH = 2, B_WAIST_ROLL = 3, B_LEAN = 4, B_LIFT = 5, B_CROUCH = 6, B_HEAD = 7, B_LEG_L = 8, B_LEG_R = 9, B_COUNT = 10;
+
+/** One arm's pose: the shoulder, how far the elbow is bent, and the grip socket in the hand. */
+interface ArmPose {
+  shoulder: Quaternion;
+  elbow: number;
+  wrist: Quaternion;
+}
+const armPose = (): ArmPose => ({ shoulder: new Quaternion(), elbow: 0, wrist: new Quaternion() });
+function copyArm(from: ArmPose, to: ArmPose): void {
+  to.shoulder.copy(from.shoulder);
+  to.elbow = from.elbow;
+  to.wrist.copy(from.wrist);
+}
+const setQ = (q: Quaternion, a: Quat): Quaternion => q.set(a[0], a[1], a[2], a[3]);
+const smooth = (k: number): number => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 const GHOST_COUNT = 6;
 const GHOST_LIFE = 0.28;
 
@@ -83,6 +109,12 @@ export class PlayerAvatar {
   private readonly tails: Group[] = [];
   private readonly scarf: Group[] = [];
   private readonly handR = new Object3D();
+  private readonly handL = new Object3D();
+  private readonly foreL = new Group();
+  private readonly foreR = new Group();
+  /** The grip sockets: what a hand holds is parented here (fist at the origin, pointing along -Z, edge to -Y). */
+  readonly gripR = new Group();
+  readonly gripL = new Group();
   /** The feet-space group everything of the body hangs in. */
   private readonly body = new Group();
   /** Own parts a worn look replaces: the bun under a hat, the scarf's trail under a back piece, the robe's skirt and trim under an outfit. */
@@ -109,7 +141,6 @@ export class PlayerAvatar {
   private flyBlend = 0;
   private airBlend = 0;
   private grappleBlend = 0;
-  private readyBlend = 0;
   private wallBlend = 0;
   private liftY = 0;
   private readonly prevVel = new Vector3();
@@ -118,6 +149,48 @@ export class PlayerAvatar {
   private fadeNow = 1;
   private readonly scratch = new Vector3();
   private readonly burstPos = new Vector3();
+
+  // ---- the stride's own arm swing (damped), before anything is carried or thrown
+  private aLx = 0;
+  private aLz = -0.08;
+  private aRx = 0;
+  private aRz = 0.08;
+  private legLx = 0;
+  private legRx = 0;
+  // ---- what the hands carry between moves
+  private carryPose: BodyPose | null = null;
+  private carryOn = false;
+  private carryLeft = false;
+  private carryAim = false;
+  private offSocket: Object3D | null = null;
+  private carryW = 0;
+  private carryLeftW = 0;
+  private aimW = 0;
+  private gripW = 0;
+  // ---- the move being thrown
+  private move: Move | null = null;
+  private moveT = 0;
+  private moveDur = 0.3;
+  private holdAt: number | null = null;
+  /** Let go of a held move: it fades from the pose it was held in. */
+  private freezeT: number | null = null;
+  private moveW = 0;
+  private readonly pose = restPose();
+  private readonly playState = { move: null as unknown as Move, t: 0 };
+  /** This frame's arms and body channels, and a copy taken when a move starts (it eases in from there). */
+  private readonly armR2 = armPose();
+  private readonly armL2 = armPose();
+  private readonly snapR = armPose();
+  private readonly snapL = armPose();
+  private readonly bodyNow = new Float64Array(B_COUNT);
+  private readonly snapBody = new Float64Array(B_COUNT);
+  private switchT = 1;
+  private lastReach: { shoulder: Euler3; elbow: number } | null = null;
+  private readonly qa = new Quaternion();
+  private readonly qb = new Quaternion();
+  private readonly euler = new Euler();
+  /** Worn sleeves, cut at the elbow so the lower half follows the forearm (null: not a sleeve). */
+  private readonly sleeves = new Map<Object3D, Mesh[] | null>();
 
   constructor(private readonly ctx: GameContext, private readonly state: PlayerState) {
     const robe = this.mat(ROBE, 0.85, 0x14130f);
@@ -180,7 +253,7 @@ export class PlayerAvatar {
     }
 
     // ---- torso
-    this.torso.position.set(0, 0.93, 0);
+    this.torso.position.set(0, RIG.waistY, 0);
     body.add(this.torso);
     this.box(this.torso, robe, 0.46, 0.5, 0.27, 0, 0.25, 0);
     this.ownRobe.push(
@@ -190,21 +263,28 @@ export class PlayerAvatar {
       this.box(this.torso, sash, 0.07, 0.3, 0.03, -0.08, -0.14, -0.16), // sash tassel
     );
 
-    // ---- arms (pivot at the shoulders), wide flowing sleeves
-    for (const [arm, x] of [[this.armL, -0.3], [this.armR, 0.3]] as const) {
-      arm.position.set(x, SHOULDER_Y, 0);
+    // ---- arms: upper arm from the shoulder, forearm from the elbow, wide flowing sleeves.
+    // (They, the head and the scarf hang from the torso group, which is the waist pivot.)
+    const arms = [[this.armL, this.foreL, this.handL, this.gripL, -1], [this.armR, this.foreR, this.handR, this.gripR, 1]] as const;
+    for (const [arm, fore, hand, grip, side] of arms) {
+      arm.position.set(side * RIG.shoulderX, RIG.shoulderY, 0);
       this.box(arm, robe, 0.15, 0.34, 0.17, 0, -0.14, 0);
+      fore.position.set(0, -RIG.upperArm, 0);
+      arm.add(fore);
       // (the wide sleeve and its cuff give way to a worn outfit's own sleeve)
-      this.ownRobe.push(this.box(arm, robeShade, 0.19, 0.24, 0.23, 0, -0.38, 0.01), this.box(arm, jade, 0.195, 0.04, 0.235, 0, -0.5, 0.01));
-      this.box(arm, skin, 0.1, 0.1, 0.1, 0, -0.56, 0);
-      body.add(arm);
+      this.ownRobe.push(this.box(fore, robeShade, 0.19, 0.24, 0.23, 0, -0.09, 0.01), this.box(fore, jade, 0.195, 0.04, 0.235, 0, -0.21, 0.01));
+      this.box(fore, skin, 0.09, 0.24, 0.09, 0, -0.12, 0);
+      this.box(fore, skin, 0.1, 0.1, 0.1, 0, -0.27, 0);
+      hand.position.set(0, -RIG.foreArm, 0);
+      fore.add(hand);
+      grip.name = side > 0 ? 'gripR' : 'gripL';
+      hand.add(grip);
+      this.torso.add(arm);
     }
-    this.handR.position.set(0, -0.58, 0);
-    this.armR.add(this.handR);
 
     // ---- head
-    this.head.position.set(0, 1.45, 0);
-    body.add(this.head);
+    this.head.position.set(0, 1.45 - RIG.waistY, 0);
+    this.torso.add(this.head);
     this.box(this.head, skin, 0.3, 0.3, 0.3, 0, 0.17, 0);
     this.box(this.head, hair, 0.34, 0.13, 0.34, 0, 0.31, 0.005); // hair cap
     this.box(this.head, hair, 0.34, 0.34, 0.09, 0, 0.17, 0.14); // back hair
@@ -218,12 +298,12 @@ export class PlayerAvatar {
     this.box(this.head, hair, 0.05, 0.035, 0.02, 0.075, 0.19, -0.155);
 
     // ---- scarf: neck band + a trailing chain of segments
-    this.box(body, scarf, 0.36, 0.08, 0.32, 0, 1.44, 0);
-    let parent: Object3D = body;
+    this.box(this.torso, scarf, 0.36, 0.08, 0.32, 0, 1.44 - RIG.waistY, 0);
+    let parent: Object3D = this.torso;
     // (short, broad and always drooping: it must read as cloth tied at the nape, never as a rod)
     for (let i = 0; i < 3; i++) {
       const seg = new Group();
-      if (i === 0) seg.position.set(0.07, 1.42, 0.15);
+      if (i === 0) seg.position.set(0.07, 1.42 - RIG.waistY, 0.15);
       else seg.position.set(0, 0, 0.19);
       this.box(seg, scarf, 0.2 - i * 0.035, 0.035, 0.2, 0, 0, 0.1);
       parent.add(seg);
@@ -278,6 +358,65 @@ export class PlayerAvatar {
     for (const o of this.ownHat) o.visible = !on.hat;
     for (const o of this.ownBack) o.visible = !on.back;
     for (const o of this.ownRobe) o.visible = !on.robe;
+  }
+
+  // ------------------------------------------------------------------ the pose seam (PlayerRigSeam)
+
+  /**
+   * How the arms hold what is in hand between moves (null: empty hands, they swing with the stride).
+   * `left`: the pose is for the left arm too. `aim`: the right grip looks down the player's aim (a
+   * launcher). `offhand`: the held model's off-hand socket, for poses that grip with both hands.
+   */
+  carry(pose: BodyPose | null, how: { left?: boolean; aim?: boolean; offhand?: Object3D | null } = {}): void {
+    if (pose) this.carryPose = pose;
+    this.carryOn = pose !== null;
+    this.carryLeft = pose !== null && !!how.left;
+    this.carryAim = pose !== null && !!how.aim;
+    this.offSocket = pose !== null ? how.offhand ?? null : null;
+  }
+
+  /** Throw a move over `duration` seconds, from the normalised time `from` (a Heavy starts at its coil). */
+  play(move: Move, duration: number, from = 0): void {
+    this.snapshot();
+    this.move = move;
+    this.moveDur = Math.max(0.05, duration);
+    this.moveT = clamp(from, 0, 1) * this.moveDur;
+    this.holdAt = this.freezeT = null;
+    this.moveW = 1;
+  }
+
+  /** Stand in `move` at the normalised time `t` until told otherwise (charging a Heavy). Null lets go. */
+  hold(move: Move | null, t = 0): void {
+    if (!move) {
+      if (this.holdAt !== null) {
+        this.freezeT = this.holdAt;
+        this.holdAt = null;
+        this.moveT = this.moveDur + MOVE_LINGER;
+      }
+      return;
+    }
+    if (this.move !== move || this.holdAt === null) {
+      this.snapshot();
+      this.move = move;
+      this.moveW = 1;
+      this.freezeT = null;
+    }
+    this.holdAt = clamp(t, 0, 1);
+  }
+
+  /** The move being thrown and how far through it is (0..1), or null once it has ended. */
+  playing(): { move: Move; t: number } | null {
+    if (!this.move || (this.holdAt === null && this.moveT >= this.moveDur)) return null;
+    this.playState.move = this.move;
+    this.playState.t = this.holdAt ?? this.moveT / this.moveDur;
+    return this.playState;
+  }
+
+  private snapshot(): void {
+    copyArm(this.armR2, this.snapR);
+    copyArm(this.armL2, this.snapL);
+    this.snapBody.set(this.bodyNow);
+    this.switchT = 0;
   }
 
   /** Snap facing (spawn / teleport). */
@@ -340,7 +479,6 @@ export class PlayerAvatar {
     this.airBlend = damp(this.airBlend, airborne ? 1 : 0, 12, dt);
     this.grappleBlend = damp(this.grappleBlend, grappling ? 1 : 0, 14, dt);
     this.wallBlend = damp(this.wallBlend, wallrun ? 1 : 0, 12, dt);
-    this.readyBlend = damp(this.readyBlend, 1, 10, dt);
     this.stretch = damp(this.stretch, dashing ? 1 : 0, dashing ? 30 : 9, dt);
     const fb = this.flyBlend, ab = this.airBlend, gb = this.grappleBlend, wb = this.wallBlend;
 
@@ -384,19 +522,12 @@ export class PlayerAvatar {
     // on the sword the rider stands a little above the collision feet so the blade fits underneath
     const liftTarget = fb * (0.26 + Math.sin(f.time * 2.6) * 0.03) - 0.085 * fb;
     this.liftY = damp(this.liftY, liftTarget, 14, dt);
-    this.lift.position.y = this.liftY + bob - this.stretch * 0.1;
-
-    this.lean.rotation.set(this.leanX, 0, this.leanZ);
     // surf stance: turn side-on to the direction of travel
     this.stanceYaw = damp(this.stanceYaw, fb * 1.15, 9, dt);
-    this.stance.rotation.y = this.stanceYaw;
-    // counter-rotate the head so the rider still looks where they fly
-    this.head.rotation.y = -this.stanceYaw * 0.85;
-    this.head.rotation.x = flying ? clamp(s.pitch * 0.4, -0.4, 0.4) : 0;
     // dash stretch
     this.stance.scale.set(1 - this.stretch * 0.1, 1 - this.stretch * 0.12, 1 + this.stretch * 0.38);
 
-    // ---- legs
+    // ---- legs: the stride's own swing
     const legSwing = swing * 0.95 * stride;
     const jumpTuck = ab * (1 - gb);
     const rising = clamp(v.y / 10, -1, 1);
@@ -405,27 +536,22 @@ export class PlayerAvatar {
     legLx += gb * 0.3;
     legRx += gb * -0.5;
     if (dashing) { legLx = 0.9; legRx = -0.7; }
-    this.legL.rotation.x = damp(this.legL.rotation.x, legLx * (1 - fb), 22, dt);
-    this.legR.rotation.x = damp(this.legR.rotation.x, legRx * (1 - fb), 22, dt);
-    // surf stance: feet planted wide along the blade
-    this.legL.rotation.z = -0.44 * fb;
-    this.legR.rotation.z = 0.44 * fb;
+    this.legLx = damp(this.legLx, legLx * (1 - fb), 22, dt);
+    this.legRx = damp(this.legRx, legRx * (1 - fb), 22, dt);
 
-    // ---- arms
+    // ---- arms: the stride's own swing (an empty hand's; a carried thing and a move come on top)
     const armSwing = swing * 0.8 * stride * (1 - sprint);
     let aLx = -armSwing - sprint * 1.15 + ab * -0.35;
     let aLz = -0.08 - ab * 0.45 - idle * 0.015;
-    // right hand stays near the held-item anchor (0.38, 1.05, -0.35) so weapons look gripped
-    let aRx = 0.78 * this.readyBlend + armSwing * 0.3 - sprint * 0.25;
-    let aRz = 0.06 + idle * 0.015;
-    if (dashing) { aLx = -1.3; aLz = -0.25; aRx = 0.2; }
+    let aRx = armSwing - sprint * 1.15 + ab * -0.35;
+    let aRz = 0.08 + ab * 0.45 + idle * 0.015;
+    if (dashing) { aLx = -1.3; aLz = -0.25; aRx = -1.3; aRz = 0.25; }
     if (wb > 0.01) { aLz -= wb * (s.wallSide < 0 ? 0.9 : 0.2); aRz += wb * (s.wallSide > 0 ? 0.9 : 0.2); }
     // flying: arms out for balance
     aLx = aLx * (1 - fb) + fb * 0.15;
     aLz = aLz * (1 - fb) + fb * (-1.05 + Math.sin(f.time * 3.1) * 0.06);
-    // (the right hand keeps to the held-item anchor, which sits back-and-out once the body turns side-on)
-    aRx = aRx * (1 - fb) + fb * -0.68;
-    aRz = aRz * (1 - fb) + fb * (0.51 + Math.sin(f.time * 2.7 + 1) * 0.04);
+    aRx = aRx * (1 - fb) + fb * 0.15;
+    aRz = aRz * (1 - fb) + fb * (1.05 + Math.sin(f.time * 2.7 + 1) * 0.06);
     // grapple: right arm reaches for the anchor
     if (gb > 0.01) {
       const dx = s.grappleAnchor.x - s.position.x, dz = s.grappleAnchor.z - s.position.z;
@@ -435,25 +561,33 @@ export class PlayerAvatar {
       aRz = aRz * (1 - gb);
       aLx = aLx * (1 - gb) + gb * -0.7;
     }
-    // A blow thrown with the body: the fist (or the boot) snaps out and comes back.
-    let snap = 20;
-    if (s.strikePose !== 'none' && s.strikeTime > 0) {
-      const k = 1 - s.strikeTime / Math.max(0.05, s.strikeFor); // 0 -> 1 through the blow
-      const out = Math.sin(Math.min(1, k * 1.35) * Math.PI); // out fast, back slower
-      snap = 60;
-      if (s.strikePose === 'punchR') { aRx = 0.5 + 1.1 * out; aRz = -0.1 * out; aLx = 0.55; aLz = 0.1; }
-      else if (s.strikePose === 'punchL') { aLx = 0.5 + 1.1 * out; aLz = 0.1 * out; aRx = 0.55; }
-      else if (s.strikePose === 'palm') { aRx = 0.3 + 1.3 * out; aLx = 0.3 + 1.3 * out; aRz = -0.18; aLz = 0.18; }
-      else { // kick: the right leg drives out level, arms fly back for balance
-        this.legR.rotation.x = 1.45 * out;
-        this.legL.rotation.x = -0.25 * out;
-        aLx = -0.7 * out; aRx = 0.3 - 0.6 * out; aLz = -0.5 * out;
-      }
-    }
-    this.armL.rotation.x = damp(this.armL.rotation.x, aLx, snap, dt);
-    this.armL.rotation.z = damp(this.armL.rotation.z, aLz, 20, dt);
-    this.armR.rotation.x = damp(this.armR.rotation.x, aRx, snap + 4, dt);
-    this.armR.rotation.z = damp(this.armR.rotation.z, aRz, 20, dt);
+    this.aLx = damp(this.aLx, aLx, 20, dt);
+    this.aLz = damp(this.aLz, aLz, 20, dt);
+    this.aRx = damp(this.aRx, aRx, 24, dt);
+    this.aRz = damp(this.aRz, aRz, 20, dt);
+    this.applyPose(dt, gb, fb);
+    const b = this.bodyNow;
+
+    this.lift.position.y = this.liftY + bob - this.stretch * 0.1 + b[B_LIFT] - b[B_CROUCH];
+    this.lean.rotation.set(this.leanX - b[B_LEAN], 0, this.leanZ);
+    this.stance.rotation.y = this.stanceYaw + b[B_HIP];
+    this.torso.rotation.set(-b[B_WAIST_PITCH], b[B_WAIST_YAW], b[B_WAIST_ROLL], 'YXZ');
+    // counter-rotate the head so the rider still looks where they fly, and a fighter at the foe while the trunk winds up
+    this.head.rotation.y = -this.stanceYaw * 0.85 - (b[B_HIP] + b[B_WAIST_YAW]) * 0.85 + b[B_HEAD];
+    this.head.rotation.x = (flying ? clamp(s.pitch * 0.4, -0.4, 0.4) : 0) + b[B_WAIST_PITCH] * 0.7;
+    this.legL.rotation.x = b[B_LEG_L];
+    this.legR.rotation.x = b[B_LEG_R];
+    // feet planted wide: along the blade when surfing, and to keep them on the ground when the body sinks
+    const splay = Math.max(0.44 * fb, Math.acos(clamp(1 - b[B_CROUCH] / HIP_Y, 0, 1)));
+    this.legL.rotation.z = -splay;
+    this.legR.rotation.z = splay;
+    this.armL.quaternion.copy(this.armL2.shoulder);
+    this.armR.quaternion.copy(this.armR2.shoulder);
+    this.foreL.rotation.x = this.armL2.elbow;
+    this.foreR.rotation.x = this.armR2.elbow;
+    this.gripL.quaternion.copy(this.armL2.wrist);
+    this.gripR.quaternion.copy(this.armR2.wrist);
+    this.solveHands(dt, s.pitch);
 
     // ---- cloth: skirt sway, coat tails + scarf streaming with speed
     const speed3 = Math.hypot(hs, v.y);
@@ -489,13 +623,19 @@ export class PlayerAvatar {
     const fade = Math.max(0, (this.fadeNow - 0.22) / 0.78);
     const transparent = fade < 0.985;
     this.lift.visible = fade > 0.02;
-    // things other modules hang on the player (held items) follow the same proximity cut
+    // things other modules hang on the player (the shield; what the hands hold) follow the same proximity cut
     const attachmentsVisible = this.fadeNow > 0.3;
     const kids = this.root.children;
     for (let i = 0; i < kids.length; i++) if (kids[i] !== this.lift) kids[i].visible = attachmentsVisible;
+    this.gripR.visible = this.gripL.visible = attachmentsVisible;
     // (worn looks are not in the fading materials: they leave a little before the body turns to glass)
     const wornVisible = this.fadeNow > 0.62;
-    for (let i = 0; i < this.worn.length; i++) this.worn[i].visible = wornVisible;
+    this.syncSleeves();
+    for (let i = 0; i < this.worn.length; i++) {
+      const halves = this.sleeves.get(this.worn[i]);
+      this.worn[i].visible = wornVisible && !halves;
+      if (halves) for (const h of halves) h.visible = wornVisible;
+    }
     const hurt = clamp(s.hurtTimer * 2.2, 0, 1);
     const parry = clamp(s.parryFlash * 3, 0, 1);
     for (let i = 0; i < this.materials.length; i++) {
@@ -548,8 +688,219 @@ export class PlayerAvatar {
     }
   }
 
+  /**
+   * This frame's arms and body channels: the stride's swing, then what is carried, then the move
+   * being thrown, eased in from wherever the body was when it started.
+   */
+  private applyPose(dt: number, grapple: number, fly: number): void {
+    const R = this.armR2, L = this.armL2, b = this.bodyNow;
+    // -- the stride
+    R.shoulder.setFromEuler(this.euler.set(this.aRx, 0, this.aRz));
+    L.shoulder.setFromEuler(this.euler.set(this.aLx, 0, this.aLz));
+    R.elbow = (0.12 + clamp(this.aRx, 0, 1.2) * 0.3) * (1 - grapple);
+    L.elbow = 0.12 + clamp(this.aLx, 0, 1.2) * 0.3;
+    // (reaching for the grapple, the bracer lies in line with the arm)
+    R.wrist.setFromEuler(this.euler.set(-Math.PI / 2 * grapple, 0, 0));
+    L.wrist.identity();
+    b.fill(0);
+    b[B_LEG_L] = this.legLx;
+    b[B_LEG_R] = this.legRx;
+
+    // -- what the hands carry
+    this.carryW = damp(this.carryW, this.carryOn ? 1 : 0, 16, dt);
+    this.carryLeftW = damp(this.carryLeftW, this.carryLeft ? 1 : 0, 16, dt);
+    const c = this.carryPose;
+    if (c && this.carryW > 0.001) {
+      const wr = this.carryW * (1 - grapple), wl = this.carryLeftW * (1 - fly);
+      this.layArm(R, 1, c.shoulderR, c.elbowR, c.wristR, 0, wr);
+      if (wl > 0.001) this.layArm(L, -1, c.shoulderL, c.elbowL, c.wristL, 0, wl);
+    }
+
+    // -- the move
+    const m = this.move;
+    if (m) {
+      let t: number;
+      if (this.holdAt !== null) t = this.holdAt;
+      else {
+        this.moveT += dt;
+        t = this.freezeT ?? Math.min(1, this.moveT / this.moveDur);
+        const over = this.moveT - this.moveDur - MOVE_LINGER;
+        if (over > 0) this.moveW = 1 - smooth(over / MOVE_OUT);
+      }
+      const w = this.moveW;
+      if (w <= 0) this.move = null;
+      else {
+        const p = samplePose(m, t, this.pose);
+        if (m.arms) {
+          this.layArm(R, 1, p.shoulderR, p.elbowR, p.wristR, p.spin, w);
+          this.layArm(L, -1, p.shoulderL, p.elbowL, p.wristL, 0, w);
+        }
+        b[B_HIP] = p.hipYaw * w;
+        b[B_WAIST_YAW] = p.waistYaw * w;
+        b[B_WAIST_PITCH] = p.waistPitch * w;
+        b[B_WAIST_ROLL] = p.waistRoll * w;
+        b[B_LEAN] = p.leanFwd * w;
+        b[B_LIFT] = p.lift * w;
+        b[B_CROUCH] = p.crouch * w;
+        b[B_HEAD] = p.headYaw * w;
+        const k = p.stride * w, right = p.lead === 'R';
+        b[B_LEG_L] += ((right ? p.legTrail : p.legLead) - b[B_LEG_L]) * k;
+        b[B_LEG_R] += ((right ? p.legLead : p.legTrail) - b[B_LEG_R]) * k;
+      }
+    }
+
+    // -- ease in from where the body was when the move began
+    if (this.switchT < 1) {
+      this.switchT = Math.min(1, this.switchT + dt / MOVE_IN);
+      const k = smooth(this.switchT);
+      if (k < 1) {
+        for (const [now, was] of [[R, this.snapR], [L, this.snapL]] as const) {
+          now.shoulder.copy(this.qa.copy(was.shoulder).slerp(now.shoulder, k));
+          now.wrist.copy(this.qa.copy(was.wrist).slerp(now.wrist, k));
+          now.elbow = was.elbow + (now.elbow - was.elbow) * k;
+        }
+        for (let i = 0; i < B_COUNT; i++) b[i] = this.snapBody[i] + (b[i] - this.snapBody[i]) * k;
+      }
+    }
+  }
+
+  /** Blend one arm toward a pose's joint angles by `w`. */
+  private layArm(arm: ArmPose, side: 1 | -1, shoulder: Euler3, elbow: number, wrist: Euler3, spin: number, w: number): void {
+    arm.shoulder.slerp(setQ(this.qa, shoulderQuat(side, shoulder)), w);
+    arm.elbow += (elbow - arm.elbow) * w;
+    arm.wrist.slerp(setQ(this.qa, wristQuat(side, wrist, spin)), w);
+  }
+
+  /**
+   * What depends on where the hands ended up: a launcher's grip looks down the aim, and the off
+   * hand of a two-handed hold goes to the weapon's own off-hand socket.
+   */
+  private solveHands(dt: number, pitch: number): void {
+    this.aimW = damp(this.aimW, this.carryAim ? 1 : 0, 16, dt);
+    const m = this.move;
+    const twoHands = this.offSocket !== null && ((m && m.arms ? m.offHand : this.carryPose?.offHand) === 'grip') && this.carryOn;
+    this.gripW = damp(this.gripW, twoHands ? 1 : 0, 18, dt);
+    if (this.aimW < 0.001 && this.gripW < 0.001) return;
+    this.root.updateMatrixWorld(true);
+    if (this.aimW >= 0.001) {
+      // The grip's world rotation: the body's yaw, pitched with the look; the pose's wrist is the recoil on top.
+      const want = this.qb.copy(this.root.quaternion).multiply(this.qa.setFromEuler(this.euler.set(clamp(pitch * 0.6, -0.6, 0.6), 0, 0))).multiply(this.gripR.quaternion);
+      this.handR.getWorldQuaternion(this.qa).invert().multiply(want);
+      this.gripR.quaternion.slerp(this.qa, this.aimW);
+      this.gripR.updateMatrixWorld(true);
+    }
+    if (this.gripW >= 0.001 && this.offSocket) {
+      const at = this.torso.worldToLocal(this.offSocket.getWorldPosition(this.scratch));
+      const r = reach([at.x + RIG.shoulderX, at.y - RIG.shoulderY, at.z], -1, { near: this.lastReach ?? undefined });
+      this.lastReach = r;
+      this.armL.quaternion.slerp(setQ(this.qa, shoulderQuat(-1, r.shoulder)), this.gripW);
+      this.foreL.rotation.x += (r.elbow - this.foreL.rotation.x) * this.gripW;
+    } else this.lastReach = null;
+  }
+
+  /**
+   * A worn sleeve is one straight piece hung from the shoulder. Cut it at the elbow and hang the
+   * lower half from the forearm, so a bent arm stays dressed. (Done once per sleeve; undone when it is taken off.)
+   */
+  private syncSleeves(): void {
+    for (const node of this.worn) {
+      if (this.sleeves.has(node)) continue;
+      const holder = node.parent;
+      const arm = holder?.parent === this.armL ? this.armL : holder?.parent === this.armR ? this.armR : null;
+      const mesh = node as Mesh;
+      if (!arm || !mesh.isMesh || !holder?.name.startsWith('gear:')) {
+        this.sleeves.set(node, null);
+        continue;
+      }
+      const fore = arm === this.armL ? this.foreL : this.foreR;
+      arm.updateWorldMatrix(true, false);
+      mesh.updateWorldMatrix(true, false);
+      const toArm = new Matrix4().copy(arm.matrixWorld).invert().multiply(mesh.matrixWorld);
+      const [upper, lower] = cutAt(mesh.geometry, toArm, -RIG.upperArm);
+      const halves: Mesh[] = [];
+      for (const [geo, parent] of [[upper, arm], [lower, fore]] as const) {
+        if (!geo) continue;
+        const half = new Mesh(geo, mesh.material);
+        half.name = `${node.name}:${parent === arm ? 'upper' : 'fore'}`;
+        half.castShadow = true;
+        parent.add(half);
+        halves.push(half);
+      }
+      this.sleeves.set(node, halves);
+    }
+    for (const [node, halves] of this.sleeves) {
+      if (this.worn.includes(node)) continue;
+      if (halves) for (const h of halves) {
+        h.removeFromParent();
+        h.geometry.dispose();
+      }
+      this.sleeves.delete(node);
+    }
+  }
+
   dispose(): void {
     for (const g of this.ghosts) this.ctx.scene.remove(g);
     for (const m of this.materials) m.dispose();
   }
+}
+
+/**
+ * Cut a mesh's geometry by the plane y = `cut` (after `matrix`): what is above stays where it
+ * is, what is below comes back measured from the cut, for a parent that sits there. Every
+ * attribute is carried across the cut.
+ */
+function cutAt(source: BufferGeometry, matrix: Matrix4, cut: number): [BufferGeometry | null, BufferGeometry | null] {
+  const names = Object.keys(source.attributes);
+  const attrs = names.map((n) => source.getAttribute(n) as BufferAttribute);
+  const sizes = attrs.map((a) => a.itemSize);
+  const stride = sizes.reduce((a, n) => a + n, 0);
+  const offsets = sizes.map((_, i) => sizes.slice(0, i).reduce((a, n) => a + n, 0));
+  const pi = names.indexOf('position'), ni = names.indexOf('normal');
+  const normalMatrix = new Matrix3().getNormalMatrix(matrix);
+  const v = new Vector3();
+  const index = source.getIndex();
+  const count = index ? index.count : attrs[pi].count;
+  const vertex = (i: number): number[] => {
+    const at = index ? index.getX(i) : i, out = new Array<number>(stride);
+    attrs.forEach((a, k) => {
+      for (let c = 0; c < sizes[k]; c++) out[offsets[k] + c] = a.getComponent(at, c);
+    });
+    v.fromArray(out, offsets[pi]).applyMatrix4(matrix).toArray(out, offsets[pi]);
+    if (ni >= 0) v.fromArray(out, offsets[ni]).applyMatrix3(normalMatrix).normalize().toArray(out, offsets[ni]);
+    return out;
+  };
+  const yAt = offsets[pi] + 1;
+  const above: number[] = [], below: number[] = [];
+  const clip = (tri: number[][], keepAbove: boolean, into: number[]): void => {
+    const poly: number[][] = [];
+    for (let i = 0; i < 3; i++) {
+      const a = tri[i], b = tri[(i + 1) % 3];
+      const da = keepAbove ? a[yAt] - cut : cut - a[yAt], db = keepAbove ? b[yAt] - cut : cut - b[yAt];
+      if (da >= 0) poly.push(a);
+      if (da >= 0 !== db >= 0) {
+        const k = da / (da - db);
+        poly.push(a.map((x, j) => x + (b[j] - x) * k));
+      }
+    }
+    for (let i = 1; i + 1 < poly.length; i++) into.push(...poly[0], ...poly[i], ...poly[i + 1]);
+  };
+  for (let i = 0; i + 2 < count; i += 3) {
+    const tri = [vertex(i), vertex(i + 1), vertex(i + 2)];
+    clip(tri, true, above);
+    clip(tri, false, below);
+  }
+  for (let i = yAt; i < below.length; i += stride) below[i] -= cut;
+  const build = (flat: number[]): BufferGeometry | null => {
+    if (flat.length === 0) return null;
+    const g = new BufferGeometry(), n = flat.length / stride;
+    names.forEach((name, k) => {
+      const data = new Float32Array(n * sizes[k]);
+      for (let i = 0; i < n; i++) for (let c = 0; c < sizes[k]; c++) data[i * sizes[k] + c] = flat[i * stride + offsets[k] + c];
+      g.setAttribute(name, new BufferAttribute(data, sizes[k]));
+    });
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    return g;
+  };
+  return [build(above), build(below)];
 }

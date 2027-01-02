@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { flatForward, flatRight, lookDirection } from '../types';
 import type { CombatKit } from './kit';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
+import { toolMove } from './anim';
 import { LAUNCHER_STATS, isLauncher, type LauncherStats } from './weapons/classes';
 
 const LIFETIME = 4;
@@ -106,7 +107,7 @@ export class Rocket {
     projectiles.emitBurst(this.muzzle, QI_GOLD, 12, 9, 0.3, 0.14, 0.1, this.dir, 0.45);
     projectiles.emitBurst(this.muzzle, WHITE_HOT, 6, 4, 0.2, 0.2, 0, this.dir, 0.3);
     ctx.player.addShake(0.16 * L.recoil);
-    held.swing('recoil', 1, 0.22 * L.recoil);
+    held.play(toolMove('recoil'), 0.3 * L.recoil);
     if (state.onGround && !state.flying) {
       // Small horizontal recoil kick (kept flat so it never pops you off the ground).
       this.kick.copy(flatForward(state.yaw, this.kick)).multiplyScalar(-1.3 * L.recoil);

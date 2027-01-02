@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import type { VoxelRecord } from '../types';
 import type { CombatKit } from './kit';
 import { QI_CYAN, QI_GOLD, WHITE_HOT } from './gfx';
+import { toolMove } from './anim';
 
 const CADENCE = 0.32;
 /** How far along the aim ray the hammer can reach (generous: roof craters are repairable from the street). */
@@ -28,7 +29,6 @@ export class Hammer {
   cooldown = 0;
   private rangeTimer = 0;
   private readonly toCam = new THREE.Vector3();
-  private swingSide = 1;
   private readonly aim = new THREE.Vector3();
   private readonly v = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
@@ -53,8 +53,7 @@ export class Hammer {
 
     // --- swing visual: the held hammer slams. No blade arc here (it reads as a sword slash); the
     // repair pop at the impact point carries the hit.
-    this.swingSide = -this.swingSide;
-    held.swing('hammer', this.swingSide, 0.24);
+    held.play(toolMove('hammer'), CADENCE * 0.9);
     ctx.audio.play('hammerSwing', 1, 0.95 + Math.random() * 0.1);
 
     // --- repair around the aim point, never inside the player's own body.
