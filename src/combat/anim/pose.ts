@@ -54,6 +54,8 @@ export interface BodyPose {
   headYaw: number;
   /** Whole turns of the right-hand item about the fist. Unbounded. */
   spin: number;
+  /** How far the off hand has slid along the shaft from its socket, toward the point positive (two-handed weapons). */
+  slide: number;
 }
 
 /** The figure's measurements the poses are solved against (the avatar is built to the same ones). */
@@ -66,6 +68,8 @@ export const RIG = {
   upperArm: 0.29,
   foreArm: 0.29,
   hipY: 0.86,
+  /** The height the whole body leans about. */
+  leanY: 0.9,
 } as const;
 
 /** Numeric channels in a fixed order, so a pose can be interpolated as a vector. */
@@ -73,20 +77,20 @@ export const CHANNELS = [
   'hipYaw', 'waistYaw', 'waistPitch', 'waistRoll',
   'shoulderR.0', 'shoulderR.1', 'shoulderR.2', 'elbowR', 'wristR.0', 'wristR.1', 'wristR.2',
   'shoulderL.0', 'shoulderL.1', 'shoulderL.2', 'elbowL', 'wristL.0', 'wristL.1', 'wristL.2',
-  'legLead', 'legTrail', 'stride', 'lift', 'crouch', 'leanFwd', 'headYaw', 'spin',
+  'legLead', 'legTrail', 'stride', 'lift', 'crouch', 'leanFwd', 'headYaw', 'spin', 'slide',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_COUNT = CHANNELS.length;
 export const SPIN = CHANNELS.indexOf('spin');
 
 const SHOULDER: [number, number][] = [[-1.5, 3.15], [-1.7, 3.0], [-2.4, 2.4]];
-const WRIST: [number, number][] = [[-2.35, 1.3], [-1.75, 1.75], [-2.0, 2.0]];
+const WRIST: [number, number][] = [[-2.7, 1.3], [-1.75, 1.75], [-2.0, 2.0]];
 /** Anatomical limits per channel, `[low, high]`, in `CHANNELS` order. */
 export const LIMITS: readonly (readonly [number, number])[] = [
   [-1.35, 1.35], [-1.3, 1.3], [-0.55, 1.0], [-0.55, 0.55],
   ...SHOULDER, [0, 2.65], ...WRIST,
   ...SHOULDER, [0, 2.65], ...WRIST,
-  [-1.6, 1.7], [-1.6, 1.7], [0, 1], [0, 0.7], [0, 0.4], [-0.5, 0.9], [-1.2, 1.2], [-Infinity, Infinity],
+  [-1.6, 1.7], [-1.6, 1.7], [0, 1], [0, 0.7], [0, 0.4], [-0.5, 0.9], [-1.2, 1.2], [-Infinity, Infinity], [-0.8, 0.8],
 ];
 
 export function restPose(): BodyPose {
@@ -94,7 +98,7 @@ export function restPose(): BodyPose {
     hipYaw: 0, waistYaw: 0, waistPitch: 0, waistRoll: 0,
     shoulderR: [0, 0, 0], elbowR: 0.15, wristR: [0, 0, 0],
     shoulderL: [0, 0, 0], elbowL: 0.15, wristL: [0, 0, 0],
-    offHand: 'free', lead: 'L', legLead: 0, legTrail: 0, stride: 0, lift: 0, crouch: 0, leanFwd: 0, headYaw: 0, spin: 0,
+    offHand: 'free', lead: 'L', legLead: 0, legTrail: 0, stride: 0, lift: 0, crouch: 0, leanFwd: 0, headYaw: 0, spin: 0, slide: 0,
   };
 }
 
@@ -104,7 +108,7 @@ export function poseToArray(p: BodyPose, out: number[] | Float64Array): void {
   out[8] = p.wristR[0]; out[9] = p.wristR[1]; out[10] = p.wristR[2];
   out[11] = p.shoulderL[0]; out[12] = p.shoulderL[1]; out[13] = p.shoulderL[2]; out[14] = p.elbowL;
   out[15] = p.wristL[0]; out[16] = p.wristL[1]; out[17] = p.wristL[2];
-  out[18] = p.legLead; out[19] = p.legTrail; out[20] = p.stride; out[21] = p.lift; out[22] = p.crouch; out[23] = p.leanFwd; out[24] = p.headYaw; out[25] = p.spin;
+  out[18] = p.legLead; out[19] = p.legTrail; out[20] = p.stride; out[21] = p.lift; out[22] = p.crouch; out[23] = p.leanFwd; out[24] = p.headYaw; out[25] = p.spin; out[26] = p.slide;
 }
 
 export function arrayToPose(a: ArrayLike<number>, out: BodyPose): void {
@@ -113,7 +117,7 @@ export function arrayToPose(a: ArrayLike<number>, out: BodyPose): void {
   out.wristR[0] = a[8]; out.wristR[1] = a[9]; out.wristR[2] = a[10];
   out.shoulderL[0] = a[11]; out.shoulderL[1] = a[12]; out.shoulderL[2] = a[13]; out.elbowL = a[14];
   out.wristL[0] = a[15]; out.wristL[1] = a[16]; out.wristL[2] = a[17];
-  out.legLead = a[18]; out.legTrail = a[19]; out.stride = a[20]; out.lift = a[21]; out.crouch = a[22]; out.leanFwd = a[23]; out.headYaw = a[24]; out.spin = a[25];
+  out.legLead = a[18]; out.legTrail = a[19]; out.stride = a[20]; out.lift = a[21]; out.crouch = a[22]; out.leanFwd = a[23]; out.headYaw = a[24]; out.spin = a[25]; out.slide = a[26];
 }
 
 export function copyPose(from: BodyPose, out: BodyPose): BodyPose {

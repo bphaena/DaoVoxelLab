@@ -4,10 +4,10 @@
  * (`BodyPose` vectors) with the two-bone solver. Interpolation then runs on the joint angles, so
  * an arm swings in arcs and a weapon never slides through the fist.
  */
-import { CHANNELS, CHANNEL_COUNT, LIMITS, arrayToPose, outOfLimits, restPose, type Euler3 } from './pose';
+import { CHANNELS, CHANNEL_COUNT, LIMITS, RIG, arrayToPose, outOfLimits, restPose, type Euler3 } from './pose';
 import { reach, shoulderQuat } from './reach';
 import { shoulderAt, torsoQuat, weaponPoint } from './fk';
-import { eulerOf, qBasis, qConj, qMul, qRot, qX, unwrap, vCross, vNorm, vReject, vScale, vSub, type Quat, type Vec3 } from './math';
+import { clamp, eulerOf, qBasis, qConj, qMul, qRot, qX, unwrap, vAdd, vCross, vDot, vNorm, vReject, vScale, vSub, type Quat, type Vec3 } from './math';
 
 /** Everything a keyframe may say. What it leaves out stays as the keyframe before had it. */
 export interface KeySpec {
@@ -23,8 +23,8 @@ export interface KeySpec {
   handR?: Vec3;
   bladeR?: Vec3;
   edgeR?: Vec3;
-  /** Where the right elbow would rather be (a direction from the shoulder, torso space). */
-  poleR?: Vec3;
+  /** Where the right elbow would rather be (a direction from the shoulder, torso space); null: wherever is natural. */
+  poleR?: Vec3 | null;
   /** The grip socket set directly instead of from `bladeR` (a launcher: a small turn on top of its aim). */
   wristR?: Euler3;
   /** Likewise the left (an empty hand has nothing to point). */
@@ -32,7 +32,7 @@ export interface KeySpec {
   handL?: Vec3;
   bladeL?: Vec3;
   edgeL?: Vec3;
-  poleL?: Vec3;
+  poleL?: Vec3 | null;
   legLead?: number;
   legTrail?: number;
   stride?: number;
@@ -49,6 +49,8 @@ export type Stance = Required<Omit<KeySpec, 't' | 'ease' | 'wristR' | 'wristL' |
 export interface BakeOptions {
   /** The off hand holds the weapon this far along it from the right fist (two-handed weapons), else it is free. */
   offAlong?: number | null;
+  /** How far either way along the shaft the off hand may slide from there to stay in reach: `[back, ahead]`. */
+  offSlide?: readonly [number, number];
 }
 
 /** A problem found while baking (a hand out of reach, a joint past its limit). Tests assert there are none. */
@@ -105,6 +107,11 @@ function solveWrist(side: 1 | -1, forearm: Quat, blade: Vec3, edge: Vec3, near: 
     w[0] = unwrap(w[0], near[0]);
     w[2] = unwrap(w[2], near[2]);
   } else w[0] = unwrap(w[0], -0.5);
+  // The roll is about the blade's own length: where the wrist cannot turn the edge that far, the
+  // hand leads with the back of the blade instead (half a turn less), and the blade lies the same.
+  const [lo, hi] = LIMITS[CHANNELS.indexOf('wristR.2')];
+  while (w[2] > hi) w[2] -= Math.PI;
+  while (w[2] < lo) w[2] += Math.PI;
   return w;
 }
 
@@ -112,7 +119,7 @@ function solveWrist(side: 1 | -1, forearm: Quat, blade: Vec3, edge: Vec3, near: 
 export function bakeStance(s: Stance, near: ArrayLike<number> | null, options: BakeOptions, issue: (what: string) => void): Float64Array {
   const a = new Float64Array(CHANNEL_COUNT);
   a[0] = s.hipYaw; a[1] = s.waistYaw; a[2] = s.waistPitch; a[3] = s.waistRoll;
-  a[18] = s.legLead; a[19] = s.legTrail; a[20] = s.stride; a[21] = s.lift; a[22] = s.crouch; a[23] = s.leanFwd; a[24] = s.headYaw; a[25] = s.spin;
+  a[18] = s.legLead; a[19] = s.legTrail; a[20] = s.stride; a[21] = s.lift; a[22] = s.crouch; a[23] = s.leanFwd; a[24] = s.headYaw; a[25] = s.spin; a[26] = 0;
   const torso = torsoQuat(s), inv = qConj(torso);
   const arm = (side: 1 | -1, hand: Vec3, blade: Vec3 | null, edge: Vec3, pole: Vec3 | null, at: number, label: string): void => {
     const target = qRot(inv, vSub(hand, shoulderAt(s, side)));
@@ -129,10 +136,24 @@ export function bakeStance(s: Stance, near: ArrayLike<number> | null, options: B
   arm(1, s.handR, s.wristR ? null : s.bladeR, s.edgeR, s.poleR, 4, 'right');
   if (s.wristR) { a[8] = s.wristR[0]; a[9] = s.wristR[1]; a[10] = s.wristR[2]; }
   if (options.offAlong != null) {
-    // Two hands on one weapon: the left goes where the shaft is.
+    // Two hands on one weapon: the left goes where the shaft is (as it lies between spins), sliding
+    // along it as far as it must, and no further, to stay within the arm's length.
     const pose = restPose();
     arrayToPose(a, pose);
-    arm(-1, weaponPoint(pose, 1, options.offAlong), null, s.edgeL, s.poleL, 11, 'off');
+    pose.spin = 0;
+    const socket = weaponPoint(pose, 1, options.offAlong), dir = vSub(weaponPoint(pose, 1, options.offAlong + 1), socket);
+    const from = vSub(socket, shoulderAt(s, -1)), [lo, hi] = options.offSlide ?? [0, 0];
+    // |from + k dir| <= r: the k nearest 0 that satisfies it, inside [lo, hi].
+    const r = (RIG.upperArm + RIG.foreArm) * 0.97, bq = vDot(from, dir), cq = vDot(from, from) - r * r;
+    let k = 0;
+    if (cq > 0) {
+      const disc = bq * bq - cq;
+      if (disc < 0) k = -bq;
+      else { const k1 = -bq - Math.sqrt(disc), k2 = -bq + Math.sqrt(disc); k = Math.abs(k1) < Math.abs(k2) ? k1 : k2; }
+      k = clamp(k, lo, hi);
+    }
+    a[26] = k;
+    arm(-1, vAdd(socket, vScale(dir, k)), null, s.edgeL, s.poleL, 11, 'off');
   } else {
     arm(-1, s.handL, s.wristL ? null : s.bladeL, s.edgeL, s.poleL, 11, 'left');
     if (s.wristL) { a[15] = s.wristL[0]; a[16] = s.wristL[1]; a[17] = s.wristL[2]; }

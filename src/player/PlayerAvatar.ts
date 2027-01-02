@@ -33,7 +33,7 @@ const QI_CYAN = 0x6ff2e0;
 
 const HIP_Y = RIG.hipY;
 const SHOULDER_Y = RIG.waistY + RIG.shoulderY;
-const LEAN_PIVOT_Y = 0.9;
+const LEAN_PIVOT_Y = RIG.leanY;
 /** A move eases in from whatever the body was doing over this long, and out again after it ends. */
 const MOVE_IN = 0.06;
 const MOVE_LINGER = 0.1;
@@ -185,6 +185,9 @@ export class PlayerAvatar {
   private readonly bodyNow = new Float64Array(B_COUNT);
   private readonly snapBody = new Float64Array(B_COUNT);
   private switchT = 1;
+  private slideNow = 0;
+  private spinNow = 0;
+  private readonly scratch2 = new Vector3();
   private lastReach: { shoulder: Euler3; elbow: number } | null = null;
   private readonly qa = new Quaternion();
   private readonly qb = new Quaternion();
@@ -707,6 +710,8 @@ export class PlayerAvatar {
     b[B_LEG_R] = this.legRx;
 
     // -- what the hands carry
+    this.slideNow = this.carryPose?.slide ?? 0;
+    this.spinNow = 0;
     this.carryW = damp(this.carryW, this.carryOn ? 1 : 0, 16, dt);
     this.carryLeftW = damp(this.carryLeftW, this.carryLeft ? 1 : 0, 16, dt);
     const c = this.carryPose;
@@ -734,6 +739,8 @@ export class PlayerAvatar {
         if (m.arms) {
           this.layArm(R, 1, p.shoulderR, p.elbowR, p.wristR, p.spin, w);
           this.layArm(L, -1, p.shoulderL, p.elbowL, p.wristL, 0, w);
+          this.slideNow += (p.slide - this.slideNow) * w;
+          this.spinNow = p.spin;
         }
         b[B_HIP] = p.hipYaw * w;
         b[B_WAIST_YAW] = p.waistYaw * w;
@@ -778,8 +785,10 @@ export class PlayerAvatar {
   private solveHands(dt: number, pitch: number): void {
     this.aimW = damp(this.aimW, this.carryAim ? 1 : 0, 16, dt);
     const m = this.move;
-    const twoHands = this.offSocket !== null && ((m && m.arms ? m.offHand : this.carryPose?.offHand) === 'grip') && this.carryOn;
-    this.gripW = damp(this.gripW, twoHands ? 1 : 0, 18, dt);
+    // (A shaft turning end over end has left the off hand: it waits where the shaft comes back to.)
+    const turning = Math.abs(this.spinNow - Math.round(this.spinNow)) > 0.06;
+    const twoHands = this.offSocket !== null && ((m && m.arms ? m.offHand : this.carryPose?.offHand) === 'grip') && this.carryOn && !turning;
+    this.gripW = damp(this.gripW, twoHands ? 1 : 0, turning ? 40 : 18, dt);
     if (this.aimW < 0.001 && this.gripW < 0.001) return;
     this.root.updateMatrixWorld(true);
     if (this.aimW >= 0.001) {
@@ -790,7 +799,9 @@ export class PlayerAvatar {
       this.gripR.updateMatrixWorld(true);
     }
     if (this.gripW >= 0.001 && this.offSocket) {
-      const at = this.torso.worldToLocal(this.offSocket.getWorldPosition(this.scratch));
+      // Where the off hand holds the shaft: its socket, slid along the weapon's length.
+      const along = this.scratch2.set(0, 0, -this.slideNow).applyQuaternion(this.gripR.getWorldQuaternion(this.qa));
+      const at = this.torso.worldToLocal(this.offSocket.getWorldPosition(this.scratch).add(along));
       const r = reach([at.x + RIG.shoulderX, at.y - RIG.shoulderY, at.z], -1, { near: this.lastReach ?? undefined });
       this.lastReach = r;
       this.armL.quaternion.slerp(setQ(this.qa, shoulderQuat(-1, r.shoulder)), this.gripW);

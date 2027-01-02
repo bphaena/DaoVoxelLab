@@ -1,15 +1,21 @@
 /**
  * Forward kinematics of the figure, pure: where a pose puts the hands and what they hold. The
- * frame is the figure's own (feet at the origin, facing -Z) with the pelvis turn applied; the
- * whole-body lean, lift and crouch are left out, since they carry everything alike.
+ * frame is the figure's own (feet at the origin, facing -Z). The whole body leans about a pivot
+ * at the hips and rides up and down (`lift`, `crouch`) before the pelvis turns and the waist
+ * twists over it, so a blade authored level stays level however far the body goes in behind it.
  */
 import { RIG, type BodyPose, type Euler3 } from './pose';
 import { shoulderQuat } from './reach';
 import { qEuler, qMul, qRot, qX, qY, qZ, vAdd, type Quat, type Vec3 } from './math';
 
-/** The torso's rotation (pelvis turn, then the waist). */
-export function torsoQuat(p: Pick<BodyPose, 'hipYaw' | 'waistYaw' | 'waistPitch' | 'waistRoll'>): Quat {
-  return qMul(qY(p.hipYaw), waistQuat(p));
+type Trunk = Pick<BodyPose, 'hipYaw' | 'waistYaw' | 'waistPitch' | 'waistRoll' | 'leanFwd' | 'lift' | 'crouch'>;
+
+/** The pelvis: the lean, then the turn. */
+const pelvisQuat = (p: Trunk): Quat => qMul(qX(-p.leanFwd), qY(p.hipYaw));
+
+/** The torso's rotation (lean, pelvis turn, then the waist). */
+export function torsoQuat(p: Trunk): Quat {
+  return qMul(pelvisQuat(p), waistQuat(p));
 }
 
 /** The waist pivot's own rotation, over the pelvis. */
@@ -17,9 +23,16 @@ export function waistQuat(p: Pick<BodyPose, 'waistYaw' | 'waistPitch' | 'waistRo
   return qMul(qMul(qY(p.waistYaw), qX(-p.waistPitch)), qZ(p.waistRoll));
 }
 
-export function shoulderAt(p: Pick<BodyPose, 'hipYaw' | 'waistYaw' | 'waistPitch' | 'waistRoll'>, side: 1 | -1): Vec3 {
+/** Where a point of the standing body (before any lean, lift or crouch) ends up. */
+export function bodyPoint(p: Trunk, v: Vec3): Vec3 {
+  const turned = qRot(qY(p.hipYaw), v);
+  const leant = qRot(qX(-p.leanFwd), [turned[0], turned[1] - RIG.leanY, turned[2]]);
+  return [leant[0], leant[1] + RIG.leanY + p.lift - p.crouch, leant[2]];
+}
+
+export function shoulderAt(p: Trunk, side: 1 | -1): Vec3 {
   const local = qRot(waistQuat(p), [side * RIG.shoulderX, RIG.shoulderY, 0]);
-  return qRot(qY(p.hipYaw), [local[0], local[1] + RIG.waistY, local[2]]);
+  return bodyPoint(p, [local[0], local[1] + RIG.waistY, local[2]]);
 }
 
 /** A grip socket's rotation in the forearm's space. `spin` is in turns. */

@@ -203,6 +203,151 @@ describe('the jian', () => {
   });
 });
 
+describe('the other five forms', () => {
+  const az = (p: Vec3): number => Math.atan2(-p[0], -p[2]);
+  /** How far round the figure a point of the weapon travels, in radians (the widest it gets from where it began). */
+  const sweep = (m: Move, along: number): number => {
+    const path = tipPath(m, along, 100);
+    let total = 0, lo = 0, hi = 0, prev = az(path[0]);
+    for (const p of path) {
+      let d = az(p) - prev;
+      d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+      total += d; prev = az(p);
+      lo = Math.min(lo, total); hi = Math.max(hi, total);
+    }
+    return hi - lo;
+  };
+  const heights = (m: Move, along: number): number[] => tipPath(m, along, 100).map((p) => p[1]);
+  const TIP: Record<Exclude<AnimClass, 'unarmed'>, number> = { jian: 1.5, twin_daggers: 0.81, dao: 1.61, greatsword: 1.9, spear: 2.24, staff: 1.3 };
+
+  it('no class borrows another class\'s moves', () => {
+    const seen = new Map<string, AnimClass>();
+    for (const cls of CLASSES) {
+      const set = MOVE_SETS[cls];
+      for (const id of [...set.light, set.heavy, set.dash, set.carry].filter((x): x is string => !!x)) {
+        expect(seen.get(id) ?? cls, id).toBe(cls);
+        seen.set(id, cls);
+      }
+    }
+  });
+
+  it('no blade goes through the floor the figure stands on', () => {
+    for (const cls of CLASSES) {
+      if (cls === 'unarmed') continue;
+      const set = MOVE_SETS[cls];
+      for (const id of [...set.light, set.heavy, set.dash].filter((x): x is string => !!x)) {
+        expect(Math.min(...heights(MOVES[id], TIP[cls])), id).toBeGreaterThan(0.05);
+      }
+    }
+  });
+
+  it('twin daggers: the hands take turns, and the left cuts as far as the right', () => {
+    const travel = (m: Move, side: 1 | -1): number => {
+      const path = tipPath(m, 0.81, 64, side);
+      let d = 0;
+      for (let i = 1; i < path.length; i++) d += vLen(vSub(path[i], path[i - 1]));
+      return d;
+    };
+    const right = travel(MOVES.dagger_1, 1), left = travel(MOVES.dagger_2, -1);
+    expect(MOVES.dagger_1.mirrored).toBe(false);
+    expect(MOVES.dagger_2.mirrored).toBe(true);
+    // (Not to the millimetre: the second cut starts where the first one ended, not from ready.)
+    expect(Math.abs(left - right)).toBeLessThan(0.25);
+    expect(right).toBeGreaterThan(1.2);
+    // The hand that is not cutting guards: it moves far less.
+    expect(travel(MOVES.dagger_1, -1)).toBeLessThan(right * 0.5);
+    // Cross Cut closes on its first hit and opens again on its second.
+    const pose = restPose(), [first, second] = heavyTiming(MOVES.dagger_heavy.marks.anticipate, 2).hits;
+    const gap = (t: number): number => { samplePose(MOVES.dagger_heavy, t, pose); return vLen(vSub(handFrame(pose, 1).at, handFrame(pose, -1).at)); };
+    expect(gap(MOVES.dagger_heavy.marks.anticipate)).toBeGreaterThan(0.9);
+    expect(gap(first)).toBeLessThan(0.25);
+    expect(gap(second + 0.02)).toBeGreaterThan(0.7);
+  });
+
+  it('dao: the sweeps carry the blade through a half turn, and the Rising Cleave ends over the head', () => {
+    expect(sweep(MOVES.dao_1, 1.61)).toBeGreaterThan(Math.PI * 0.9);
+    expect(sweep(MOVES.dao_2, 1.61)).toBeGreaterThan(Math.PI * 0.9);
+    const h = heights(MOVES.dao_heavy, 1.61);
+    expect(h[Math.round(MOVES.dao_heavy.marks.anticipate * 100)]).toBeLessThan(0.5);
+    expect(Math.max(...h)).toBeGreaterThan(3);
+    const pose = samplePose(MOVES.dao_heavy, heavyTiming(MOVES.dao_heavy.marks.anticipate).hits[0], restPose());
+    expect(pose.lift).toBeGreaterThan(0.08);
+  });
+
+  it('greatsword: the Overhead Cleave takes the blade behind the head and brings it to the ground in front', () => {
+    const m = MOVES.greatsword_heavy, path = tipPath(m, 1.9, 100);
+    const coil = path[Math.round(m.marks.anticipate * 100)];
+    expect(coil[1]).toBeGreaterThan(2.6);
+    expect(coil[2]).toBeGreaterThan(0.5);
+    const hit = weaponPoint(samplePose(m, heavyTiming(m.marks.anticipate).hits[0], restPose()), 1, 1.9);
+    expect(hit[1]).toBeLessThan(0.45);
+    expect(hit[2]).toBeLessThan(-1.8);
+    // It bounces: after the hit the point comes up and is put down again.
+    const after = heights(m, 1.9).slice(Math.round(m.marks.strikeOpen * 100) + 2, Math.round(m.marks.strikeClose * 100));
+    const low = Math.min(...after), bounce = Math.max(...after.slice(after.indexOf(low)));
+    expect(bounce - low).toBeGreaterThan(0.1);
+  });
+
+  it('spear: the Sweeping Arc covers 160 degrees at hip height, and the rear hand runs the shaft through the front one', () => {
+    expect(sweep(MOVES.spear_heavy, 2.24)).toBeGreaterThan((160 * Math.PI) / 180 - 0.02);
+    const m = MOVES.spear_heavy, h = heights(m, 2.24).slice(Math.round(m.marks.anticipate * 100), Math.round(m.marks.strikeClose * 100));
+    expect(Math.min(...h)).toBeGreaterThan(0.6);
+    expect(Math.max(...h)).toBeLessThan(1.25);
+    const pose = restPose();
+    const coil = samplePose(MOVES.spear_1, 0.14, pose).slide, out = samplePose(MOVES.spear_1, 0.38, pose).slide;
+    expect(coil - out).toBeGreaterThan(0.2);
+  });
+
+  it('bo staff: the spin is one whole turn with the off hand let go, and the Ground Pound leaves the ground before it comes down', () => {
+    const m = MOVES.staff_3, pose = restPose();
+    expect(samplePose(m, 0, pose).spin).toBe(0);
+    expect(samplePose(m, 1, pose).spin).toBe(1);
+    let last = 0;
+    for (let i = 0; i <= SAMPLES; i++) {
+      const spin = samplePose(m, i / SAMPLES, pose).spin;
+      expect(spin).toBeGreaterThanOrEqual(last - 1e-9);
+      last = spin;
+    }
+    const pound = MOVES.staff_heavy, at = heavyTiming(pound.marks.anticipate).hits[0];
+    const lifts = Array.from({ length: 101 }, (_, i) => samplePose(pound, i / 100, pose).lift);
+    const top = lifts.indexOf(Math.max(...lifts)) / 100;
+    expect(Math.max(...lifts)).toBeGreaterThan(0.25);
+    expect(top).toBeGreaterThan(pound.marks.anticipate);
+    expect(top).toBeLessThan(at);
+    expect(samplePose(pound, at, pose).lift).toBeLessThan(0.02);
+    expect(weaponPoint(samplePose(pound, at, pose), 1, 1.3)[1]).toBeLessThan(0.3);
+  });
+
+  it('two hands: at every keyframe the off hand is on the shaft, within the slide the weapon allows', () => {
+    const SLIDE: Partial<Record<AnimClass, readonly [number, number]>> = { greatsword: [-0.3, 0.26], spear: [-0.5, 0.25], staff: [-0.42, 0.24] };
+    const HILT: Partial<Record<AnimClass, number>> = { greatsword: 0.81, spear: 0.81, staff: 0.81 };
+    for (const cls of CLASSES) {
+      const set = MOVE_SETS[cls], range = SLIDE[cls];
+      const moves = [...set.light, set.heavy, set.dash].filter((x): x is string => !!x).map((id) => MOVES[id]);
+      if (!range) {
+        for (const m of moves) expect(m.offHand, m.id).toBe('free');
+        continue;
+      }
+      expect(carryOf(cls)!.pose.offHand).toBe('grip');
+      for (const m of moves) {
+        expect(m.offHand, m.id).toBe('grip');
+        const pose = restPose();
+        for (const t of m.times) {
+          samplePose(m, t, pose);
+          expect(pose.slide, `${m.id} @${t}`).toBeGreaterThanOrEqual(range[0] - 1e-9);
+          expect(pose.slide, `${m.id} @${t}`).toBeLessThanOrEqual(range[1] + 1e-9);
+          const along = m.offAlong! + pose.slide;
+          // On the weapon: between the butt and the point, and never on the same spot as the right hand.
+          expect(along, `${m.id} @${t}`).toBeGreaterThan(-HILT[cls]!);
+          expect(Math.abs(along), `${m.id} @${t}`).toBeGreaterThan(0.1);
+          const off = vLen(vSub(handFrame(pose, -1).at, weaponPoint({ ...pose, spin: 0 }, 1, along)));
+          expect(off, `${m.id} @${t}`).toBeLessThan(1e-3);
+        }
+      }
+    }
+  });
+});
+
 describe('reach (the two-bone solver)', () => {
   const fist = (r: { shoulder: [number, number, number]; elbow: number }, side: 1 | -1): Vec3 => {
     const q = shoulderQuat(side, r.shoulder);

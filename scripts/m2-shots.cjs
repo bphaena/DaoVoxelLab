@@ -67,6 +67,61 @@ const M2 = () => {
     const mid = A.at.clone().addScaledVector(A.fwd, 1.1);
     H.cam(mid.clone().addScaledVector(A.right, side).addScaledVector(A.fwd, -back).add(H.V(0, up, 0)), mid.clone().add(H.V(0, lookUp, 0)));
   };
+  /**
+   * A form, thrown in the arena with `key` in hand ('' for fists) and seen from the front quarter
+   * (`o.side` to the player's right, `o.front` ahead of them, `o.up` above their feet).
+   * `H.form(i, plan)` plays frame `i` of a strip: `plan[i]` is `[act, t]` — `act` is 'light', 'heavy',
+   * 'dash', 'kick' or '' (carry on with the move in hand) and `t` how far into the move to stop.
+   */
+  H.formSetup = (key, o = {}) => {
+    H.time(o.time ?? 10 * 60);
+    const A = H.arena(o.dist ?? 1.7, key, o.post);
+    const mid = A.at.clone().addScaledVector(A.fwd, o.ahead ?? 0.35);
+    H.cam(mid.clone().addScaledVector(A.right, o.side ?? 2.0).addScaledVector(A.fwd, o.front ?? 1.5).add(H.V(0, o.up ?? 1.45, 0)), mid.clone().add(H.V(0, o.lookUp ?? 1.0, 0)));
+    H.run(0.6); A.face();
+    // (A pose strip is read for the body: the crescent that would cover it is left out unless asked for.)
+    window.S = { A, seen: [], hits: 0, plain: o.fx !== true };
+    return { hand: ctx.combat.loadout.hand };
+  };
+  H.form = (i, plan) => {
+    const S = window.S, [act, t] = plan[i], rig = ctx.player.rig;
+    const st = ctx.player.state;
+    if (act) {
+      // Let the last move and its cooldown run out, then throw the next on a clean frame.
+      for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
+      S.A.face();
+      const before = S.A.post.log.length;
+      let ok = true;
+      if (act === 'light') { for (let k = 0; k < 90 && S.A.post.log.length === before; k++) { ctx.combat.primaryFire(); if (S.A.post.log.length === before && !rig.playing()) __dao.step(1 / 120); else break; } }
+      else if (act === 'heavy') {
+        // The real way in: the button held until the charge is full (the body coils), then let go.
+        st.qi = st.maxQi;
+        const input = ctx.input, down = input.mouseDown;
+        input.mouseDown = (b) => b === 0 || down.call(input, b);
+        for (let k = 0; k < 90; k++) __dao.step(1 / 120);
+        input.mouseDown = down;
+        __dao.step(1 / 240);
+        ok = /heavy/.test(rig.playing()?.move.id ?? '');
+      }
+      else if (act === 'kick') ok = ctx.combat.kick();
+      // (A Dash art is the click inside a dash: the scene says the dash has just begun.)
+      else if (act === 'dash') { st.qi = st.maxQi; st.timeSinceDash = 0; ctx.combat.primaryFire(); ok = !!rig.playing(); }
+      S.last = act; S.ok = ok;
+    }
+    for (let k = 0; k < 400; k++) { const p = rig.playing(); if (!p || p.t >= t) break; __dao.step(1 / 240); }
+    if (S.plain) ctx.scene.traverse((o) => { if (o.isMesh && o.material && o.material.uniforms && o.material.uniforms.uProgress) o.visible = false; });
+    const p = rig.playing();
+    S.seen.push(p ? `${p.move.id}@${p.t.toFixed(2)}` : 'rest');
+    return { moves: S.seen.slice(), hits: S.A.post.log.length, fail: act && S.ok === false ? `${act} was refused` : undefined };
+  };
+  /** One Dash art per frame, a different weapon each time: `list` rows are [loadout key, t]. */
+  H.dashArts = (i, list) => {
+    const [key, t] = list[i], rig = ctx.player.rig;
+    for (let k = 0; k < 240 && rig.playing(); k++) __dao.step(1 / 120);
+    ctx.combat.setLoadout(key ? { primary: key, hand: 'primary' } : { hand: 'fists' });
+    H.run(0.5); window.S.A.face();
+    return H.form(0, [['dash', t]]);
+  };
   /** Stand on the ground at (x, z), looking at `look`. */
   H.station = (x, z, look) => {
     const f = H.feet(x, z) || H.V(x, 12, z);
@@ -136,6 +191,64 @@ const GATES = {
         const ok = i < 5 || (Math.abs(S.seen[2] - 75) < 1.5 && Math.abs(S.seen[5]) < 2.5 && S.seen[5] > -0.5 && S.seen[3] < S.seen[2] && S.seen[4] < S.seen[3]);
         return { offDeg: S.seen.slice(), edge, locked: ctx.game.lockTarget === S.A.post, fail: ok ? undefined : 'the glance did not hold and swing back' };
       })()` },
+    },
+
+    // ---------------------------------------------------------------- A4 / A5 forms
+    'a10-form-fists': {
+      setup: `H.formSetup('', { side: 2.7, front: 0.5 })`,
+      strip: { label: 'fists: jab, cross, palm, front kick', each: `H.form(i, [['light', .3], ['light', .3], ['light', .34], ['light', .2], ['', .42], ['', .8]])` },
+    },
+    'a11-form-jian': {
+      setup: `H.formSetup('jian:wood_bronze')`,
+      strip: { label: 'jian: cut, backhand cut, thrust', each: `H.form(i, [['light', .12], ['', .4], ['light', .12], ['', .4], ['light', .18], ['', .42]])` },
+    },
+    'a13-form-twin-daggers': {
+      setup: `H.formSetup('twin_daggers:wood_bronze')`,
+      strip: { label: 'twin daggers: right, left, right, left, double cross', each: `H.form(i, [['light', .5], ['light', .5], ['light', .5], ['light', .5], ['light', .26], ['', .55]])` },
+    },
+    'a14-form-dao': {
+      setup: `H.formSetup('dao:wood_bronze')`,
+      strip: { label: 'dao: sweep, backhand sweep, overhead', each: `H.form(i, [['light', .17], ['', .5], ['light', .42], ['', .62], ['light', .22], ['', .47]])` },
+    },
+    'a15-form-greatsword': {
+      setup: `H.formSetup('greatsword:wood_bronze', { side: 2.4, front: 1.8 })`,
+      strip: { label: 'greatsword: two-hand arc and return', each: `H.form(i, [['light', .23], ['', .45], ['', .63], ['light', .3], ['', .58], ['', .97]])` },
+    },
+    'a16-form-spear': {
+      setup: `H.formSetup('spear:wood_bronze', { side: 2.8, front: 1.2 })`,
+      strip: { label: 'spear: thrust, high thrust, butt-end sweep', each: `H.form(i, [['light', .15], ['', .4], ['light', .43], ['light', .23], ['', .47], ['', .97]])` },
+    },
+    'a17-form-staff': {
+      setup: `H.formSetup('staff:wood_bronze', { side: 2.6, front: 1.4 })`,
+      strip: { label: 'bo staff: top end, butt end, spin, overhead', each: `H.form(i, [['light', .43], ['light', .45], ['light', .34], ['', .71], ['light', .23], ['', .47]])` },
+    },
+    'a12-heavy-jian-piercing-thrust': {
+      setup: `H.formSetup('jian:wood_bronze')`,
+      strip: { label: 'jian Heavy: Piercing Thrust', each: `H.form(i, [['heavy', .17], ['', .26], ['', .34], ['', .45], ['', .7], ['', .97]])` },
+    },
+    'a18-heavy-daggers-cross-cut': {
+      setup: `H.formSetup('twin_daggers:wood_bronze')`,
+      strip: { label: 'twin daggers Heavy: Cross Cut', each: `H.form(i, [['heavy', .16], ['', .25], ['', .33], ['', .44], ['', .52], ['', .97]])` },
+    },
+    'a19-heavy-dao-rising-cleave': {
+      setup: `H.formSetup('dao:wood_bronze')`,
+      strip: { label: 'dao Heavy: Rising Cleave', each: `H.form(i, [['heavy', .16], ['', .22], ['', .27], ['', .36], ['', .7], ['', .97]])` },
+    },
+    'a20-heavy-greatsword-overhead-cleave': {
+      setup: `H.formSetup('greatsword:wood_bronze', { side: 2.6, front: 1.6, up: 1.7 })`,
+      strip: { label: 'greatsword Heavy: Overhead Cleave', each: `H.form(i, [['heavy', .16], ['', .24], ['', .3], ['', .36], ['', .44], ['', .8]])` },
+    },
+    'a21-heavy-spear-sweeping-arc': {
+      setup: `H.formSetup('spear:wood_bronze', { side: 2.8, front: 2.0, up: 2.2 })`,
+      strip: { label: 'spear Heavy: Sweeping Arc', each: `H.form(i, [['heavy', .16], ['', .22], ['', .27], ['', .31], ['', .37], ['', .8]])` },
+    },
+    'a22-heavy-staff-ground-pound': {
+      setup: `H.formSetup('staff:wood_bronze', { side: 2.6, front: 1.4 })`,
+      strip: { label: 'bo staff Heavy: Ground Pound', each: `H.form(i, [['heavy', .16], ['', .22], ['', .28], ['', .37], ['', .7], ['', .97]])` },
+    },
+    'a23-dash-arts': {
+      setup: `H.formSetup('', { side: 2.4, front: 1.4 })`,
+      strip: { label: 'Dash arts: fists, jian, twin daggers, dao, spear, bo staff', each: `H.dashArts(i, [['', .45], ['jian:wood_bronze', .45], ['twin_daggers:wood_bronze', .45], ['dao:wood_bronze', .55], ['spear:wood_bronze', .45], ['staff:wood_bronze', .42]])` },
     },
   },
   b: {},
