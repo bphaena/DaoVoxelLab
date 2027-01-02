@@ -139,6 +139,15 @@ function makeVeins(): VeinLayout[] {
 
 /** Everything that is Emerald Hollow: the old 256 x 256 region (town, fields, woods, quarry, cave). */
 export const EMERALD_BOUNDS: RectXZ = { x0: 0, z0: 0, x1: REGION_SIZE - 1, z1: REGION_SIZE - 1 };
+/**
+ * The Cloud-Crane Mountain Dojo's seat on the east ridge and the trail up to its gate: Emerald
+ * Hollow's law, although both lie outside the town's box (the Border Stone is further down the
+ * road, at x = 300, z = 250). `tests/mountainDojo.test.ts` holds the compound and its trail inside.
+ */
+export const EMERALD_DOJO_GROUNDS: readonly RectXZ[] = [
+  { x0: 236, z0: 133, x1: 304, z1: 200 },
+  { x0: 258, z0: 200, x1: 290, z1: 240 },
+];
 /** Where the Trade Road meets the South Gate (its first waypoint). */
 export const EMERALD_GATE_ROAD = { x: 128, z: 186 };
 /** Where a raid pack leaves the cliff (matches the generated cave mouth). */
@@ -189,6 +198,7 @@ export function emeraldHollowLayout(): VillageLayout {
       veins: makeVeins(),
       patrol: PATROL,
       bounds: EMERALD_BOUNDS,
+      grounds: EMERALD_DOJO_GROUNDS.slice(),
       gateRoad: EMERALD_GATE_ROAD,
       caveMouth: EMERALD_CAVE_MOUTH,
       raidTargets: EMERALD_RAID_TARGETS.slice(),

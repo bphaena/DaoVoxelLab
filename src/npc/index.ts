@@ -31,6 +31,8 @@ import { NPC_HEIGHT, NPC_RADIUS } from './NpcBody';
 import { RoadFoes } from './realm/RoadFoes';
 import { TrailPacks } from './realm/TrailPacks';
 import { SettlementView } from './realm/SettlementView';
+import { School } from './dojo/School';
+import { placeAt } from './dojo/roster';
 import { GearHost } from './gear/GearHost';
 import { TechniqueHost } from './gear/TechniqueHost';
 
@@ -128,6 +130,8 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   });
   foes.onPackFoeDown = (pack, member) => trailPacks.fell(pack, member);
   foes.onStream = () => trailPacks.stream(player.state.position.x, player.state.position.z);
+  // ...and the school at the Mountain Dojo: the Master, his disciples, the stele.
+  const school = School.seated(ctx) ? new School(ctx, realm, hud) : null;
   const doorHands = new DoorHands(ctx, hud);
   // Every body the realm can show is built once now, so none of them is a slow frame on the road.
   for (const v of views) v?.prewarm();
@@ -251,6 +255,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   function afterRealm(): void {
     foes.reset();
     trailPacks.reset();
+    school?.reset();
     caravans.reset();
     realmPlayer.reset();
     for (let i = views.length - 1; i >= 0; i--) {
@@ -275,9 +280,10 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   // ------------------------------------------------------------------ save and load
   /** Why the game cannot be saved or loaded this moment, or null. A fight in the air is not in a save file. */
   function saveBlocked(): string | null {
+    if (school?.sparring) return 'Finish the spar first';
     for (const v of views) {
       if (!v || !v.hydrated) continue;
-      if (v.dojo?.sparring) return 'Finish the spar with Master Shen first';
+      if (v.dojo?.sparring) return 'Finish the spar first';
       if (v.society.duels.inBout) return 'Finish the duel first';
       if (v.guards.engaged > 0) return 'Not while the watch has its blades out for you';
       const raid = v.runtime.sim.state.cave.raid;
@@ -422,6 +428,7 @@ export function createVillage(ctx: GameContext): IVillageSystem {
   function refreshHud(dt: number): void {
     const sim = realm.hereSim, S = sim.state;
     hud.settlement = sim.name;
+    hud.place = placeAt(player.state.position.x, player.state.position.z, voxel.realm.mountainDojo);
     hud.day = dayOf(S.minute);
     hud.clock = clockString(S.minute - (S.minute % 5));
     hud.speed = realm.speed;
@@ -525,9 +532,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       get guards() {
         return hereView()?.guards;
       },
+      /** The town branch's senior disciple (where Master Shen used to stand). */
       get dojo() {
         return views.find((v) => v?.dojo)?.dojo ?? null;
       },
+      /** The Mountain Dojo: Master Shen, the disciples, the stele. */
+      school,
       pickups,
       summonRaid,
       skip,
@@ -584,8 +594,12 @@ export function createVillage(ctx: GameContext): IVillageSystem {
       foes.update(dt);
       pickups.update(dt);
       applyClock();
+      school?.update(dt);
+      // The school's board is the shared one: the town's job layer leaves it and the E key alone.
+      for (let i = 0; i < views.length; i++) if (views[i]) views[i]!.boardHeld = !!school?.panelOpen;
       if (here && here.active) here.interact(dt);
       else if (!hud.board.open) hud.prompt = null;
+      school?.interact();
       foes.interact();
       caravans.interact();
       // Doors: every villager body holds the ones it walks up to; the player's E comes last.

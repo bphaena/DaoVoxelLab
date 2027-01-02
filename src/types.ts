@@ -737,6 +737,8 @@ export interface LedgerTab {
 export interface VillageHudState {
   /** The town the player is in (whose coin, law, wants and Ledger the HUD shows). */
   settlement: string;
+  /** A named place under that town's law the player stands in (the Mountain Dojo): the plate shows it in the town's place. */
+  place?: string | null;
   day: number;
   clock: string;
   /** Sim speed multiplier (1 = 2 sim-minutes per second). 0 = frozen. */

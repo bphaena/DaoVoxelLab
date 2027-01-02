@@ -127,7 +127,7 @@ export class ControlsHint {
       'div',
       'dv-hint-moves',
       root,
-      `Qi skills: ${hintLine('fight', ['C', 'V', 'Q'])} (learn from Master Shen at the Dojo) · ${hintLine('system')}`,
+      `Qi skills: ${hintLine('fight', ['C', 'V', 'Q'])} (learned at the Dojo) · ${hintLine('system')}`,
     );
   }
 

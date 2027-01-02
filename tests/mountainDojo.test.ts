@@ -10,7 +10,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { findPath, isStandable } from '../src/npc/Pathfinder';
 import { schoolDojoPack, stubSchoolDojoPack } from '../src/packs/schoolDojoPack';
-import { defaultWorldSpec } from '../src/sim/world';
+import { placeAt } from '../src/npc/dojo/roster';
+import { EMERALD_DOJO_GROUNDS } from '../src/sim/layouts/emeraldHollow';
+import { TRADE_ROAD_BORDER, TRADE_ROAD_WAYPOINTS, createWorldSim, defaultWorldSpec, jurisdictionAt } from '../src/sim/world';
 import type { FacedCell, MountainDojoLandmark, Vec3i } from '../src/types';
 import { BlockId as B } from '../src/voxel/blocks';
 import { DOOR_PROP, frameAt } from '../src/voxel/doors/doorways';
@@ -503,4 +505,66 @@ describe('Mountain Dojo: generation', () => {
     // And the real pack is back.
     expect(schoolDojoPack()).not.toBeNull();
   }, T);
+});
+
+describe('Mountain Dojo: whose law, and what the HUD calls it', () => {
+  // The compound stands east of Emerald Hollow's town bounds (x <= 255) and west of the Border
+  // Stone (x = 300). Without the town's `grounds` the nearest stretch of road decided, and from
+  // the court that is the stretch past the stone: the HUD read REDSTONE GORGE.
+  const sim = createWorldSim();
+  const layouts = sim.settlements.map((s) => s.sim.layout);
+  const EMERALD = 0, REDSTONE = 1;
+  const law = (x: number, z: number, current: number): number => jurisdictionAt(layouts, sim.state.roads, x, z, current);
+
+  it('every cell of the ring, the compound and the seat is Emerald Hollow`s, whichever town the player came from', () => {
+    const d = dojoOf(WITH), ring = d.landmark.ring;
+    expect(sim.settlements[EMERALD].sim.name).toBe('Emerald Hollow');
+    expect(sim.settlements[REDSTONE].sim.name).toBe('Redstone Gorge');
+    let cells = 0;
+    for (const current of [EMERALD, REDSTONE]) {
+      for (let x = ring.min.x; x <= ring.max.x; x++) for (let z = ring.min.z; z <= ring.max.z; z++, cells++) expect(law(x + 0.5, z + 0.5, current), `ring ${x},${z}`).toBe(EMERALD);
+      for (const r of [d.rect, d.seat]) {
+        for (let x = r.x0; x <= r.x1; x++) for (let z = r.z0; z <= r.z1; z++) expect(law(x + 0.5, z + 0.5, current), `seat ${x},${z}`).toBe(EMERALD);
+      }
+    }
+    expect(cells).toBeGreaterThan(300);
+    // The spot the bug was seen from, through the realm sim the game asks.
+    expect(sim.jurisdictionAt(278, 168)).toBe(EMERALD);
+    expect(sim.setPlayerPos(278, 168)).toBe(EMERALD);
+  });
+
+  it('the whole Crane-Pine trail is walked under Emerald Hollow`s law', () => {
+    for (const t of dojoOf(WITH).landmark.trail) expect(law(t.x + 0.5, t.z + 0.5, EMERALD), `trail ${t.x},${t.z}`).toBe(EMERALD);
+  });
+
+  it('the grounds take no stretch of the Trade Road: the Border Stone still divides it', () => {
+    const border = TRADE_ROAD_WAYPOINTS[TRADE_ROAD_BORDER];
+    for (let i = 1; i < TRADE_ROAD_WAYPOINTS.length; i++) {
+      const a = TRADE_ROAD_WAYPOINTS[i - 1], b = TRADE_ROAD_WAYPOINTS[i];
+      for (let t = 0; t <= 1; t += 1 / 64) {
+        const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        expect(EMERALD_DOJO_GROUNDS.some((g) => inRect(g, x, z)), `road at ${x.toFixed(0)},${z.toFixed(0)}`).toBe(false);
+      }
+    }
+    expect(law(border.x - 40, border.z + 6, EMERALD)).toBe(EMERALD);
+    expect(law(border.x + 40, border.z - 12, REDSTONE)).toBe(REDSTONE);
+    expect(law(border.x + 40, border.z - 12, EMERALD)).toBe(REDSTONE);
+    // And the grounds hold the compound, its seat and every trail cell off the road's own verge.
+    const held = (x: number, z: number): boolean => x <= 255 || EMERALD_DOJO_GROUNDS.some((g) => inRect(g, x, z));
+    const d = dojoOf(WITH);
+    for (const r of [d.rect, d.seat]) for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1]]) expect(held(x, z), `${x},${z}`).toBe(true);
+    for (const t of d.landmark.trail) if (t.z <= 240) expect(held(t.x, t.z), `trail ${t.x},${t.z}`).toBe(true);
+  });
+
+  it('the town plate reads the dojo`s name inside the compound and the town`s outside it', () => {
+    const d = dojoOf(WITH), ring = d.landmark.ring;
+    for (let x = ring.min.x; x <= ring.max.x; x++) for (let z = ring.min.z; z <= ring.max.z; z++) expect(placeAt(x + 0.5, z + 0.5, d)).toBe(NAME);
+    expect(placeAt(278, 168, d)).toBe(NAME);
+    const a = d.landmark.anchors;
+    for (const c of [a.masterSpot, a.workbenchSpot, a.steleSpot, a.sparringCenter, ...a.discipleSpots, ...a.dummySpots]) expect(placeAt(c.x + 0.5, c.z + 0.5, d)).toBe(NAME);
+    expect(placeAt(d.rect.x0 - 2, d.rect.z0 + 4, d)).toBeNull();
+    expect(placeAt(d.landmark.trail[0].x, d.landmark.trail[0].z, d)).toBeNull();
+    expect(placeAt(128, 128, d)).toBeNull();
+    expect(placeAt(278, 168, null)).toBeNull();
+  });
 });

@@ -73,7 +73,7 @@ export class VillagePlate {
   }
 
   update(h: VillageHudState): void {
-    setText(this.town, h.settlement);
+    setText(this.town, h.place || h.settlement);
     setText(this.day, `DAY ${h.day}`);
     setText(this.clock, h.clock);
     setText(this.speed, SPEED_LABEL(h.speed));

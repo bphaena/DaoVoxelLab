@@ -67,7 +67,7 @@ export class Skills {
     if (!spec || !this.unlocked(i)) {
       if (this.lockedToast <= 0) {
         this.lockedToast = 2.5;
-        ctx.hud.toast(`${(spec?.name ?? SKILL_NAMES[i]).toUpperCase()} · LEARN IT FROM MASTER SHEN AT THE DOJO`, '#c9c2b0');
+        ctx.hud.toast(`${(spec?.name ?? SKILL_NAMES[i]).toUpperCase()} · LEARN IT AT THE DOJO`, '#c9c2b0');
         ctx.audio.play('ui', 0.6, 0.6);
       }
       return false;

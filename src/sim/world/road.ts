@@ -134,6 +134,7 @@ export const BORDER_HYSTERESIS = 6;
 /**
  * Which settlement's law applies at (x, z).
  *   1. Inside a settlement's bounds: that settlement (the nearest plaza if bounds overlap).
+ *      Failing that, inside a settlement's outlying `grounds`: that settlement.
  *   2. Otherwise the nearest road decides: before its border line it is `a`'s, after it `b`'s.
  *      Within `BORDER_HYSTERESIS` of the line the current jurisdiction is kept, so standing on the
  *      Border Stone does not flicker.
@@ -152,6 +153,11 @@ export function jurisdictionAt(
     }
   }
   if (inside >= 0) return inside;
+  for (let i = 0; i < layouts.length; i++) {
+    const grounds = layouts[i].grounds;
+    if (!grounds) continue;
+    for (let g = 0; g < grounds.length; g++) if (inRect(grounds[g], x, z)) return i;
+  }
   let road: Road | null = null, at = { s: 0, dist: Infinity };
   for (let i = 0; i < roads.length; i++) {
     const p = projectOnto(roads[i], x, z);

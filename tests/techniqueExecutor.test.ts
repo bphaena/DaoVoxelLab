@@ -303,7 +303,7 @@ describe('the C / V / Q shell', () => {
     const { f, skills, game } = make();
     game.skills.unlocked[2] = false;
     expect(skills.cast(2)).toBe(false);
-    expect(f.toasts[0]).toBe('THUNDER PALM · LEARN IT FROM MASTER SHEN AT THE DOJO');
+    expect(f.toasts[0]).toBe('THUNDER PALM · LEARN IT AT THE DOJO');
     f.kit.ctx.tuning.unlockAllSkills = 1;
     expect(skills.cast(2)).toBe(true);
     skills.setTechniques([DOJO_FORMS[0], null, compile(['bolt', 'split'])]);

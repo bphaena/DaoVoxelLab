@@ -30,7 +30,7 @@ import { PlayerJobs } from '../PlayerJobs';
 import { Monsters } from '../monsters/Monsters';
 import type { Pickups } from '../Pickups';
 import { Guards } from '../Guards';
-import { DojoMaster } from '../DojoMaster';
+import { TownBranch } from '../dojo/Disciples';
 import { RaidAlerts } from '../RaidAlerts';
 import type { Realm, RealmTown } from './Realm';
 
@@ -59,7 +59,7 @@ export interface SettlementViewDeps {
   hud: VillageHudState;
   society: SocietyHud;
   pickups: Pickups;
-  /** The settlement the Dojo stands in also keeps its master. */
+  /** The settlement with the town dojo also keeps the school's branch there: a senior disciple. */
   dojo: boolean;
   /** Name of the town with the Dojo, for a line spoken elsewhere. */
   dojoTown: string;
@@ -81,7 +81,7 @@ export class SettlementView {
   /** This town's alarm (the realm shows the nearest one). */
   readonly alarm: { alert: VillageAlert | null; compass: VillageHudState['compass'] };
   readonly monsters: Monsters | null;
-  readonly dojo: DojoMaster | null;
+  readonly dojo: TownBranch | null;
   /** Every avatar is built: guards, talk and duels can run. */
   ready = false;
   /** The player is in this town (and it has bodies). */
@@ -112,7 +112,7 @@ export class SettlementView {
     this.monsters = cave ? new Monsters(ctx, runtime, deps.pickups, cave) : null;
     if (this.monsters) runtime.raidHost = this.monsters;
     this.guards = new Guards(ctx, runtime, this.monsters, this.avatarsRef);
-    this.dojo = deps.dojo ? new DojoMaster(ctx, runtime, hud) : null;
+    this.dojo = deps.dojo ? new TownBranch(ctx, runtime, hud, realm) : null;
     this.dojo?.setPresent(false);
     this.society = new Society({
       ctx, runtime, vhud: hud, hud: deps.society, avatars: this.avatarsRef, jobs: this.jobs, guards: this.guards,
@@ -201,7 +201,7 @@ export class SettlementView {
     if (!on) {
       this.jobs.sleep();
       this.society.sleep();
-      if (this.hud.board.open && !this.dojo?.panelOpen) this.hud.board.open = false;
+      if (this.hud.board.open && !this.dojo?.panelOpen && !this.boardHeld) this.hud.board.open = false;
       this.hud.prompt = null;
       this.hud.job = null;
     }
@@ -361,7 +361,7 @@ export class SettlementView {
           ctx.audio.play('repairComplete', 0.8, 1.4);
           const cfg = this.runtime.sim.config, P = this.runtime.sim.state.player;
           if (cfg.skillLevels.some((lv, i) => lv <= e.level && !P.skills[i])) {
-            toast(this.dojo ? 'Master Shen has a new skill to teach you' : `Master Shen in ${this.dojoTown} has a new skill to teach you`, '#6ff2e0');
+            toast(this.dojo ? 'The dojo has a new skill to teach you' : `The dojo in ${this.dojoTown} has a new skill to teach you`, '#6ff2e0');
           }
         } else if (e.amount >= 10) toast(`+${e.amount} XP · ${e.reason}`, '#bfe9ff');
         break;
@@ -413,12 +413,14 @@ export class SettlementView {
     return 'Your pouch is empty.';
   }
 
+  /** Somebody outside the town (the Mountain Dojo's school) has the shared board open. */
+  boardHeld = false;
   /** The counters' prompt pass (Inn, Forge, Market), set by the gear host: after the forge desk, before Talk. */
   counters: (() => void) | null = null;
   /** `T` at the forge: the gear host opens the smith's book (Commission, Reforge, Shelf). */
   forgeBook: (() => void) | null = null;
 
-  /** Dojo Master and forge prompts, when the job layer has nothing nearer. */
+  /** The dojo's senior disciple and the forge, when the job layer has nothing nearer. */
   private mentors(): void {
     const { hud, ctx, dojo } = this;
     if (hud.board.open || hud.prompt || ctx.player.state.flying) return;
@@ -452,7 +454,7 @@ export class SettlementView {
   interact(dt: number): void {
     if (!this.active || !this.ready) return;
     const shud = this.society.hud;
-    this.jobs.external = !!this.dojo?.panelOpen || shud.mouse;
+    this.jobs.external = !!this.dojo?.panelOpen || shud.mouse || this.boardHeld;
     this.jobs.update(dt, this.avatars);
     this.mentors();
     this.society.interact(dt);

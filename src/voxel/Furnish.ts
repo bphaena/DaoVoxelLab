@@ -348,7 +348,7 @@ function reservedCells(world: VoxelWorld, m: FurnishInput): Set<number> {
   add(m.landmarks.orbSpot);
   add(m.landmarks.fireMasterSpot);
   add(m.landmarks.skyMasterSpot);
-  // Master Shen waits 8 west of the dojo's centre.
+  // The school's senior disciple waits 8 west of the dojo's centre.
   add({ x: m.landmarks.dojoCenter.x - 8, y: m.landmarks.dojoCenter.y, z: m.landmarks.dojoCenter.z });
   if (m.cave) {
     for (const c of m.cave.chambers) c.spawns.forEach(add);

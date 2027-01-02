@@ -129,7 +129,13 @@ describe('schoolDojoPack: the null fallback', () => {
     const importers: string[] = [];
     for (const [file, text] of Object.entries(SOURCES)) {
       if (file.includes('/src/voxel/dojo/')) continue;
-      if (/from\s+['"][^'"]*\/dojo(\/[a-z]+)?['"]/.test(text)) importers.push(file.replace('../src/', ''));
+      // (The pack is `src/voxel/dojo`; `src/npc/dojo` is the school's people and is nobody's business here.)
+      const lands = (spec: string): boolean => {
+        const at = file.split('/').slice(0, -1);
+        for (const part of spec.split('/')) part === '..' ? at.pop() : part !== '.' && at.push(part);
+        return at.join('/').includes('/src/voxel/dojo');
+      };
+      if ([...text.matchAll(/from\s+['"]([^'"]*\/dojo(?:\/[A-Za-z]+)?)['"]/g)].some((m) => lands(m[1]))) importers.push(file.replace('../src/', ''));
     }
     expect(importers.sort()).toEqual(['packs/schoolDojoPack.ts', 'voxel/props/catalog/index.ts']);
     const catalog = SOURCES['../src/voxel/props/catalog/index.ts'];

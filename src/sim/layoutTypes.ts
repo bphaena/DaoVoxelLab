@@ -111,6 +111,11 @@ export interface VillageLayout {
   patrol: { name: string; x: number; z: number }[];
   /** Everything that belongs to the settlement: hydration range, `G` reset, jurisdiction. */
   bounds: RectXZ;
+  /**
+   * Outlying land under this settlement's law that is not the town itself (a school on the ridge).
+   * Jurisdiction only: it is not hydration range and `G` does not restore it.
+   */
+  grounds?: RectXZ[];
   /** Where the settlement's road leaves it (the Trade Road is paved to exactly this point). */
   gateRoad: { x: number; z: number };
   /** Where a raid pack leaves the cliff. Only settlements with a monster cave have one. */
