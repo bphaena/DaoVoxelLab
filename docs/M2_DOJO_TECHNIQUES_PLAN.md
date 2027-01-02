@@ -1,8 +1,14 @@
 # Milestone M2 — Mountain Forest Dojo, Schools, Technique Workbench, Combat Polish, Block Textures & M1 QA Fixes: plan
 
-Status: **proposed; awaiting owner review. No `src/` file has been touched.** This document and
-`docs/BACKLOG.md` are the only changes on `plan/m2-dojo-techniques`. Section 1 ends with the
-decisions that need an answer before implementation starts.
+Status: **revision 2 (2027-01-02): the owner's decisions are locked in (§1). Implementation has
+not started; no `src/`, `tests/` or `scripts/` file has been touched.** This document and
+`docs/BACKLOG.md` are the only changes on `plan/m2-dojo-techniques`.
+
+What changed in revision 2: all twelve decisions are recorded as decided; §§6–7 follow the real
+`origin/school-dojo-pack` compound; `wall-trim-pack` and Gate B4 leave M2 (§8.6); the
+block-texture shader and packing are corrected (§8.2–§8.4); the held-weapon seam gains the left
+hand and the `offhand` socket (§5.4); `CombatTarget` gains the Counter Clash contract (§7.6);
+the golden re-records are stated per commit (§9.3, §6.1); Step 0 gains four hygiene items (§11).
 
 Surveyed before writing: `origin/main` a083a6c; `CLAUDE.md` and `src/voxel/CLAUDE.md`;
 `docs/ROADMAP.md`; `docs/M1_COMBAT_CORE_PLAN.md` (including its "As built" section);
@@ -16,13 +22,15 @@ builders' repair path); `src/voxel/ChunkMaterial.ts`, `ChunkMesher.ts`, `ChunkRe
 `src/sim/player.ts`, `planner.ts`, `world/road.ts`, `world/threats.ts`; `src/packs/weaponDoorPack.ts`;
 `src/ui/controls.ts`; the test and script lists.
 
-**The two art packs named in the brief are not on the remote.** `git ls-remote --heads origin`
-at the time of writing lists `boss-pack`, `entity-pack`, `mahjong-inn`, `mega-structures`,
-`micro-props`, `prefab-pack*`, `social-engine`, `spacious-town-pack`, `tower-modules`,
-`tree-dungeon`, `weapon-door-pack`, `wilderness-setpieces` and the plan branches, but neither
-`school-dojo-pack` nor `wall-trim-pack`. Sections 6.2 and 8.6 are therefore written as seams with a
-complete fallback, against the shape the `weapon-door-pack` seam already has
-(`src/packs/weaponDoorPack.ts`), not against real ids. Decision 1 covers what happens when they land.
+**Art packs, as fetched on 2027-01-02.** Each is one commit on top of `main` a083a6c that only
+adds files. The test, build and visual-QA results are the owner's; the file lists and the
+`src/voxel/dojo/` contents quoted in §§6–7 were read from the branches for this revision.
+
+| Branch | Adds | Owner's check | M2 |
+|---|---|---|---|
+| `origin/school-dojo-pack` (cbce179) | `src/voxel/dojo/` (`schema`, `compound`, `kit`, `place`, `props`, `index`), `scripts/dojo-gallery.mjs`, `tests/dojo.test.ts` | 54/54, build, visual QA | **merged at Step 0**, behind `src/packs/schoolDojoPack.ts` |
+| `origin/wall-trim-pack` (1e7dbca) | `src/voxel/trim/` (1/16 `BoneDef` sculpts on `TrimRig` / `WallMount`), `scripts/trim-gallery.mjs`, `tests/trim.test.ts` | 244/244, build, visual QA | **deferred to M4**: no instancing yet, and not `PropField` props (§8.6) |
+| `origin/fast-boss-pack` (44912be) | `src/voxel/moreBosses/`, `tests/moreBosses.test.ts` | 157/157, build, visual QA | parked for M3 / M4 |
 
 Baseline on a083a6c, measured in the planning container: `npx vitest run` passes **2,835 tests in
 64 files in 74 s**; `tsc --noEmit` is clean. (The Vite bundle step and the Playwright scripts were
@@ -50,7 +58,7 @@ Contents
 | Animation data | Pure pose tracks in `src/combat/anim/` (three.js-free, tested in Node): one track per move, sampled by normalised swing time. `PlayerAvatar` applies a `BodyPose`; it does not know what a jian is. |
 | Slash ribbons | A tip trail sampled from the held model's own `base` / `tip` sockets while the move's strike window is open, so the ribbon is exactly as long and as wide as the weapon's real sweep. The pooled crescent (`ArcFx`) stays for fists, kicks and techniques and learns a per-spawn arc angle. |
 | Heavy and Dash-Art payoff | Data on `ArtStats` (`fx`: vault, rings, dust, pop, launch, quake), read by one routine in `Melee.landArt`. No per-class branch. |
-| The dojo's site | A two-terrace compound on the east slope of Emerald Hollow's ridge, centre about **(268, 168)**: outside Emerald's golden core (x ≤ 236, z ≤ 240), 85 voxels up a trail that leaves the Trade Road between Ridge Foot Bend and the Border Stone. A named pine wood surrounds the trail. |
+| The dojo's site | The pack's one 45 × 39 × 32 compound, gate to the south, seated into the east slope of Emerald Hollow's ridge with its centre about **(270, 168)**: outside Emerald's golden core (x ≤ 236, z ≤ 240), about 70 voxels up a trail that leaves the Trade Road between Ridge Foot Bend and the Border Stone. A named pine wood surrounds the trail. |
 | Beasts on the approach | Three **trail packs** (wolves, the spirit boar's kin) that live on the trail. They reuse the road-foe bodies and brains, never touch a caravan, drop no coin and no goods, and respawn after three days. |
 | Schools | Pure state in `src/sim/world/schools.ts`: membership, rank (Outer, Inner, Core Disciple), school standing, manuals read. One school in M2, *Cloud-Crane Martial School*; the table is keyed by school id. |
 | Technique data | Pure and in `src/sim/techniques/`: 20 runes in four families, a grammar, a left-fold `compile(recipe) → TechniqueSpec`, a cost formula, and named **forms** (a recipe with a name, taught by a manual). |
@@ -61,55 +69,52 @@ Contents
 | Lock-on | The camera follows a damped **anchor**, not the raw target position, and the 100 % feed-forward is applied to the anchor's bearing only. Free-look leash ±75°, a 0.45 s hold, then a critically damped recentre. |
 | "Where is X?" | `voiceWhere` gets a knowledge ladder: here; saw them leave (with the destination they announced); expected here but absent; routine. It never sends the player to the place the conversation is in. Departures are recorded by the bridge with witnesses. |
 | Kickable props | `tea_table_set` and `bonsai_stand` become movable; a new loose `wine_jar`; more stools and crates placed at wine racks and notice boards. |
+| Wall trims | Not in M2. `wall-trim-pack` is verified but needs its own instanced field and renderer; that is M4 work (§8.6). |
 | Custodians | A prop knocked about but whole is **untidy**, not damaged: the venue's own keeper puts it back on their shift, with a headless resolution and a deadline after which it falls back to today's builder job. |
 | Saves | M2 changes world generation, so the generator fingerprint changes and every M1 save file is refused, as the M1 format already specifies. No migration code. |
 
-### Decisions for the owner
+### The owner's decisions (locked 2027-01-02)
 
-1. **Merge `school-dojo-pack` and `wall-trim-pack` at Step 0?** Neither branch exists on the
-   remote today. Recommended rule, the one M1 used for `weapon-door-pack`: merge a pack at Step 0
-   only if, on that day, it (a) is on the remote, (b) only **adds** files on top of `main` (its
-   own directory, a gallery script, its tests), and (c) its tests pass here. A pack that is late
-   is merged at the start of whichever later gate it is ready for, through its seam file alone.
-   M2 does not wait for either: the dojo stamps from the existing sect catalog (§6.2) and the
-   walls ship without trims (§8.6). **Recommend: yes, under that rule.**
-2. **Where Master Shen stands.** The school's seat is the new mountain dojo. Recommended: Shen
-   moves up the mountain; Emerald Hollow's dojo stays as the school's **town branch** with its
-   lesson board, its Siege Yard and a senior disciple who gives the first lesson, teaches the
-   three existing skills at the same martial levels as today, and tells the player where the
-   mountain dojo is. Alternative: Shen stays in town and the mountain dojo gets a new master
-   (more dialogue to write, and "Master Shen's school" would have its master away from its seat).
-3. **The elbow.** Two-handed weapons (staff, greatsword, spear) only look gripped if the off hand
-   reaches the shaft, which needs a forearm. Recommended: split each arm into upper arm and
-   forearm (+2 meshes on the avatar, 0 draw calls if merged into the existing arm material
-   batch). Worn looks keep hanging from `hinges.armL / armR`; sleeves stay on the upper arm.
-4. **Air juggle is a new, documented mechanic.** "Rising Cleave launches enemies into air-juggle
-   combos" needs a rule for hitting something that is already airborne (§5.5). Recommended: a
-   small re-lift that decays per hit, four hits at most, named "Air juggle" in the README.
-5. **Order sensitivity of a recipe.** The compile is a left fold, so order is part of a recipe,
-   but in v1 only a short tested list of rune pairs actually gives a different result when
-   swapped (§7.3). Recommended: ship that; do not add link / adjacency rules in M2.
-6. **Joining costs no coin.** A school purse would be a new account in the closed coin loop.
-   Recommended: joining is an entry bout (land one touch on a senior disciple); tuition is left
-   out of M2.
-7. **Who reads patterns.** Recommended: Master Shen and the two senior disciples feint and
-   counter-counter in M2. The Stone Guardian's arts get intent tags (so they can be countered)
-   but it does not read the player; the pattern memory is the hook M3's bosses use.
-8. **The word "standing".** Towns already show a `Standing` number. Recommended label for the new
-   one: "Cloud-Crane standing" in every string, `schoolStanding` in code.
-9. **`crate_and_barrel_stack`.** The brief lists "notice_crates". The catalog's stack is one fixed
-   solid prop; the crate and the barrel beside it are already loose. Recommended: keep the stack
-   fixed and place two more loose `wooden_crate`s at each notice board.
-10. **Push cadence.** Three gates (§11). Recommended: push to `main` and stop for a playtest
-    after **each** gate, since Gate A alone answers the "melee feels weak" report. Each push that
-    changes generation (A3, C5) invalidates existing save files.
-11. **`docs/ROADMAP.md`.** The brief asks that `BACKLOG.md` be referenced from the roadmap only,
-    and also that this branch carry two files only. The one-line roadmap reference and the M2
-    roadmap entry are therefore **not** on this branch; they are the first edit of Step 0.
-12. **A true plaster wainscot costs triangles.** §8.3: a dado band on only the foot row of a
-    wall splits that row from the wall above in the greedy mesher. Recommended: ship the
-    zero-triangle course-line tile; B2 reports what the foot-row split would cost, and the
-    owner can take it then (a real dado rail is also a natural `wall-trim-pack` piece).
+All twelve are decided. Decisions 2–12 were approved as recommended; decision 1 was decided pack
+by pack.
+
+1. **Art packs.**
+   - `school-dojo-pack` (cbce179): **merge at Step 0**, used through `src/packs/schoolDojoPack.ts`
+     (§6.2).
+   - `wall-trim-pack` (1e7dbca): **deferred to M4.** Its pieces are 1/16 `BoneDef` entity sculpts
+     (`TrimRig`, `WallMount`) with no instancing, not 0.25-cell `PropField` props. In M4 it gets
+     an instanced `TrimField` / `TrimRenderer`, as doors have `DoorField` / `DoorRenderer`. Gate
+     B4 is removed from M2, so no `mount: 'wall'`, no `furnishTrim()` and no
+     `src/packs/wallTrimPack.ts` are built (§8.6).
+   - `fast-boss-pack` (44912be): stays parked for M3 / M4. M2 does not merge or import it.
+2. **Master Shen** moves to the mountain dojo. Emerald Hollow's dojo stays as the school's
+   **town branch** with its lesson board, its Siege Yard and a senior disciple who gives the
+   first lesson, teaches the three existing skills at today's martial levels and tells the
+   player where the mountain dojo is.
+3. **Elbows.** Each arm is split into upper arm and forearm (+2 meshes on the avatar, 0 draw
+   calls if merged into the existing arm material batch). Worn looks keep hanging from
+   `hinges.armL / armR`; sleeves stay on the upper arm.
+4. **Air juggle** is a documented mechanic (§5.5): a re-lift that decays per hit, **four hits at
+   most** per airtime, **bosses and masters immune**, and every launch and re-lift **clamped
+   under the ceiling** so an indoor juggle never wedges a target into a roof. Named "Air juggle"
+   in the README.
+5. **Recipe order** is a left fold. Only the short tested list of rune pairs in §7.3 gives a
+   different result when swapped; no link or adjacency rules in M2.
+6. **Joining costs no coin.** It is an entry bout (land one touch on a senior disciple). No
+   tuition and no school purse in M2.
+7. **Who reads patterns.** Master Shen and the two senior disciples feint and counter-counter.
+   The Stone Guardian's arts get intent tags (so they can be countered) but it does not read
+   the player; the pattern memory is the hook M3's bosses use.
+8. **The word "standing".** "Cloud-Crane standing" in every string, `schoolStanding` in code.
+9. **`crate_and_barrel_stack`** stays fixed; two more loose `wooden_crate`s are placed at each
+   notice board.
+10. **Gates.** Work stops for the owner's review and playtest after **each** of Gates A, B and C
+    (§11). A gate is pushed to `main` only when the owner says so. Each push that changes
+    generation (A3, C5) invalidates existing save files.
+11. **`docs/ROADMAP.md`** is updated in Step 0 (the M2 entry, the milestone numbering and the
+    one-line reference to `docs/BACKLOG.md`), not on this plan branch.
+12. **Plaster.** The zero-triangle course-line tile is the default (§8.3). B2 still reports what
+    a foot-row dado would cost in triangles; a real dado rail is M4 trim work.
 
 ---
 
@@ -127,21 +132,24 @@ Every invariant in `CLAUDE.md` holds. Where M2 touches one:
   the keeper shift minutes and no coin. The Ledger is not touched.
 - **Nothing halts the economy.** The dojo's disciples and the trail packs are outside both town
   sims. Tidying has a headless resolution and a deadline (§9.3).
-- **Destructible and repairable.** Every dojo building registers a uniquely named prefab; the
-  workbench, steles, dummy and (if merged) wall trims are `PropField` props.
+- **Destructible and repairable.** The compound registers as one prefab, `Cloud-Crane Mountain
+  Dojo`; its workbench, stele, dummies and furniture are `PropField` props and its four doors go
+  through `DoorField`, like every town doorway.
 - **Destruction is power against hardness.** Techniques add two `BLOCK_POWER` entries and no new
   kind: `techniqueForce` (`melee`, power 14, radius 2: today's `slam`) and `techniqueQi`
   (`NO_BLOCK_POWER`). Amplifier runes never scale block power. Heavy payoff effects (dust,
   rings, scuffs) are power 0.
-- **Scale.** Avatar bones keep the 1.8 cultivator; the workbench and steles are 0.25-cell props;
+- **Scale.** Avatar bones keep the 1.8 cultivator; the workbench and the stele are 0.25-cell props;
   texture tiles are 16 px per voxel, matching the crack overlay.
-- **Glow budget.** The dojo's lanterns count toward the worldgen test's bounds; the texture pass
-  adds no emission (it only modulates what `PaperScreen` already emits).
+- **Glow budget.** The compound holds at most `DOJO_GLOW_BUDGET = 48` halo voxels (the pack's
+  own test counts them). Step 0 splits the worldgen test's single non-town cap into per-landmark
+  budgets, so the dojo is checked against its own 48 and the road keeps its own bound (§11). The
+  texture pass adds no emission (it only modulates what `PaperScreen` already emits).
 - **No undocumented mechanics.** README gains: Technique Workbench, runes and forms, technique
   capacity, Counter Clash and counter chain, feints, Air juggle, school ranks and Cloud-Crane
   standing, trail packs, keepers tidying. Boss runes are reserved in data but named nowhere in
   UI or README until M3.
-- **Venue-aware prose.** New lines are tagged by venue (`dojo_court`, `dojo_hall`, `trail`, and
+- **Venue-aware prose.** New lines are tagged by venue (`dojo_gate`, `dojo_court`, `dojo_hall`, `dojo_terrace`, `trail`, and
   the existing town venues for the new "Where is X?" lines); a test rejects an untagged line.
 
 Wording that changes in `src/voxel/CLAUDE.md` at implementation: "Away counts as damage to its
@@ -162,7 +170,7 @@ table in step):
 | Key | Today | M2 |
 |---|---|---|
 | `C` / `V` / `Q` | Qi Shockwave Slam / Crescent Sword Wave / Thunder Palm | Technique slot 1 / 2 / 3; the hint shows the name of whatever is slotted (the three forms above until the player changes them) |
-| `E` | Talk, work, trade, grapple | also: the Technique Workbench, a Stone Stele (read a manual), the sparring dummy's plate (choose what it telegraphs) |
+| `E` | Talk, work, trade, grapple | also: the Technique Rune Workbench, the Technique Stele (read a manual), the centre dummy's plate (choose what it telegraphs) |
 | Mouse while locked on | glance ±25°, decays at once | free look ±75°, holds 0.45 s, then recentres |
 
 Free keys stay free: `H`, `J`, `M`, `U`, `6`–`0`, mouse 4.
@@ -233,9 +241,9 @@ src/player/
   cameraMath.ts     EDIT  pure  dampTo(), springAngle() (the generic followers LockOn uses)
 
 src/npc/
-  DojoMaster.ts     EDIT        stands at the mountain dojo; manuals board; PatternMemory
+  DojoMaster.ts     EDIT        stands at anchors.masterSpot; manuals board; PatternMemory
   dojo/Disciples.ts NEW  three  six disciples (GuardBrain + Stance, like Shen and the duelists)
-  dojo/SparDummy.ts NEW  three  CombatTarget that never dies; readout plate; telegraph loop
+  dojo/SparDummy.ts NEW  three  three CombatTargets that never die (one per dojo_dummy_<i>); plate and telegraph loop on dojo_dummy_1
   dojo/lines.ts     NEW  pure   venue-tagged lines
   realm/TrailPacks.ts NEW three hydrates packs near the player through RoadFoes' bodies
   realm/RoadFoes.ts EDIT        a party may have no ambush behind it
@@ -248,17 +256,16 @@ src/voxel/
     atlas.ts          packs tiles into layers (GPU) and into a contact sheet (gallery, tests)
   ChunkMesher.ts    EDIT  pure  aData.y = tile code + 0.25 + variance
   ChunkMaterial.ts  EDIT  three one sampler2DArray, ~25 fragment lines, cache key bump
-  MountainDojo.ts   NEW  pure   terraces, stairs, compound, trail, landmarks
+  dojo/             MERGED (Step 0, from school-dojo-pack; pure; not edited by M2)
+  MountainDojo.ts   NEW  pure   the graded seat, the stamp through the seam, trail, landmarks
   SiteTools.ts      EDIT  pure  cutTrail moves here from WildSites (shared)
   Wilds.ts          EDIT        one more named wood (data)
-  prefabs/palette.ts EDIT       PALETTE_THEMES.cloud_crane
-  props/catalog/    EDIT        movable on two props; wine_jar; technique_workbench, stone_stele (fallback art)
-  props/schema.ts   EDIT        mount: 'wall' (for the trim seam)
-  Furnish.ts        EDIT        new loose placements; furnishTrim() pass (no-op without the pack)
+  props/catalog/    EDIT        movable on two props; wine_jar; `...DOJO_PROPS` spread into PROPS (index.ts)
+  Furnish.ts        EDIT        new loose placements
 
 src/packs/
-  schoolDojoPack.ts NEW         the only importer of the dojo pack; every method may answer null
-  wallTrimPack.ts   NEW         the only importer of the trim pack; every method may answer null
+  schoolDojoPack.ts NEW         the only importer of src/voxel/dojo's compound and placement; answers the pack or null
+  weaponDoorPack.ts EDIT        HeldModel gains the left-hand item, its tip / base, and the `offhand` socket (§5.4)
 
 src/ui/
   Workbench.ts      NEW         the rune rail panel (a mouse panel, like Inventory)
@@ -269,7 +276,10 @@ src/tuning.ts       EDIT        lock-on and texture sliders
 
 Import rules that tests enforce: `src/sim/techniques` imports nothing outside `src/sim`;
 `src/combat/techniques/*` imports rune **types** only, never `RUNES` or `FORMS` values (the
-executor sees a compiled spec); `src/combat/anim` imports nothing outside itself.
+executor sees a compiled spec); `src/combat/anim` imports nothing outside itself;
+`src/voxel/dojo/` is imported by `src/packs/schoolDojoPack.ts` and, for `DOJO_PROPS` alone (the
+one line the pack's header prescribes), by `props/catalog/index.ts`. Nothing else imports it.
+`src/combat/` and `src/player/` reach gear rigs only through `src/packs/weaponDoorPack.ts`.
 
 ---
 
@@ -352,13 +362,45 @@ it as an angle in turns and the continuity test compares it modulo 2π.
   `anticipate` to `recover`, eased in and out over 60 ms. Locomotion keeps the legs unless the
   move sets `stride`. The contract "`root.rotation.y` is body yaw only" is unchanged.
 - `reach.ts` solves the off arm when `offHand === 'grip'`: shoulder and elbow angles that put
-  `handL` on a point a fixed distance down the held model's shaft. Out of reach, it points the
-  arm at the shaft and stops; it never stretches a bone.
+  `handL` on the held model's own **`offhand` socket** (below). The pure solver takes the
+  target point in the shoulder's space and is tested without three.js. Out of reach, it points
+  the arm at the socket and stops; it never stretches a bone. A weapon that authors no `offhand`
+  socket is never given `offHand: 'grip'` (a test walks every class's held model).
 
-`HeldItems` (edit): the held group is parented to `handR.grip` (twin daggers: the pack's second
-blade to `handL.grip`). `swing()` becomes `play(moveId, duration)` and forwards to the avatar;
+**The held-weapon seam** (`src/packs/weaponDoorPack.ts`, edit). Today `held(key)` wraps a
+`GearRig` in `heldGroup(rig)`, which puts the left item of a pair a fixed `handSpan` beside the
+right one inside **one** group, and returns only the right item's `tip` / `base`. The rig
+already carries everything the animation needs (`rig.left`; sockets `L:tip`, `L:base`,
+`offhand`), so the seam exposes it:
+
+```ts
+export interface HeldModel {
+  /** Right-hand item (`rig.right`): mounts to handR.grip. Points along -Z, pitched by `rotation.x` alone. */
+  group: THREE.Group;
+  /** Left-hand item of a pair (`rig.left`), or null: mounts to handL.grip. */
+  leftGroup: THREE.Group | null;
+  muzzle: THREE.Object3D | null;
+  /** The ends of the right blade, for trails. */
+  tip: THREE.Object3D | null;
+  base: THREE.Object3D | null;
+  /** The ends of the left blade (`L:tip`, `L:base`), or null. */
+  leftTip: THREE.Object3D | null;
+  leftBase: THREE.Object3D | null;
+  /** Where the off hand holds a two-handed weapon (the authored `offhand` socket), or null. */
+  offhand: THREE.Object3D | null;
+  update(time: number): void;
+}
+```
+
+For a single item nothing changes: `group` is what it is today. For a pair the seam stops
+using the combined `heldGroup` and hands back the two items separately, each aimed as today.
+`combat/` still never imports `src/voxel/gear`; the seam stays the only importer.
+
+`HeldItems` (edit): `group` is parented to `handR.grip`; a pair's `leftGroup` to `handL.grip`,
+so twin daggers follow both wrists and draw **two** tip trails (`tip` / `base` and `leftTip` /
+`leftBase`). `swing()` becomes `play(moveId, duration)` and forwards to the avatar;
 the item keeps only the pack's secondary motion (`HeldModel.update`). `HeldModel`'s contract
-("points along −Z, pitched up by `rotation.x` alone") still holds inside the socket. `tip()`
+("points along −Z, pitched up by `rotation.x` alone") still holds inside each socket. `tip()`
 and `muzzle()` keep returning world positions, now of the animated weapon. The near-camera fade
 (`kids[i] !== lift`) is replaced by an explicit list of materials that includes held items, since
 they now live under `lift`.
@@ -372,7 +414,8 @@ the crosshair says.
 **Tip trail** (`TipTrail.ts`): while a move's strike window is open, each frame samples the held
 model's `base` and `tip` socket world positions into a 16-sample ring and draws the strip
 between successive pairs, additive, brightest at the newest edge, fading over 0.14 s. Two
-pooled strips (one per hand) = at most 2 draw calls, 0 when nothing swings. Because the samples
+pooled strips, one per hand (the left one reads `leftBase` / `leftTip`) = at most 2 draw calls,
+0 when nothing swings. Because the samples
 are the sockets, a dagger's ribbon is a hand's width and a zhanmadao's is the length of the
 blade, and it bends exactly where the wrist turned. Fists and kicks have no sockets and keep
 the crescent.
@@ -412,8 +455,19 @@ Adding an art is adding a row of data.
 with `relift 3.2`, `decay 0.7`, at most `maxHits 4` per airtime. A target reports `airborne`
 (an optional field on `CombatTarget`); when `Melee.strike` hits an airborne target it replaces
 the hit's own `lift` with `juggleLift`. A launched target's `hang` is a short gravity pause at
-the top. The Stone Guardian and the masters never report `airborne` and ignore `launch`; how
-much of a hit's `lift` each enemy takes stays that enemy's own rule, as today.
+the top. The rules, all in the README under "Air juggle":
+
+- **Four hits at most** per airtime; the fifth hit lands as an ordinary blow and the target
+  falls.
+- **Boss and master immunity.** The Stone Guardian, Master Shen and the senior disciples never
+  report `airborne` and ignore `launch`. How much of an ordinary hit's `lift` each enemy takes
+  stays that enemy's own rule, as today.
+- **Ceiling-safe.** `impact.ts` gains the pure `clampLift(lift, headroom)`: the upward speed is
+  capped so the rise ends at least 0.25 voxel below the first solid voxel above the target's
+  head (`headroom` is measured by the caller from the target's column, up to 8 voxels; open sky
+  means no cap). Every `launch`, `pop` and re-lift goes through it, and `hang` is skipped when
+  the cap bit. A juggle indoors (an inn, the Technique Hall) is lower, never wedged into a roof.
+  Test: for every headroom from 0 to 8 the peak of the arc stays under the ceiling.
 
 ---
 
@@ -421,74 +475,147 @@ much of a hit's `lift` each enemy takes stays that enemy's own rule, as today.
 
 ### 6.1 The site
 
-Sampled from `realmTerrain(768, 384)`: Emerald Hollow's ridge stands 30–40 voxels high at
-x 230–240 for z 100–215 and falls to the valley floor (y 7–10) by x 270. The Trade Road passes
-south of it from Ridge Foot Bend (232, 262) to the Border Stone (300, 250).
+The compound is **one blueprint**, the pack's `cloud_crane_mountain_dojo` (§6.2): 45 × 39 in plan
+and 32 high, drawn facing south, and it carries its own hillside. In its local space (+X east,
++Z south, y 0 the gate plaza's floor layer):
 
 ```
-MOUNTAIN_DOJO = { name: 'Cloud-Crane Mountain Dojo', x: 268, z: 168 }
+       x 0          19 20                 40 41 44
+  z 0  +--------------+---------------------+----+
+       | Technique    |    training yard    |    |     feet: hall 9, yard 7
+       | Hall 17 x 23 |   Yin-Yang ring     |pav.|
+       | (east front) |      21 x 19        |    |
+ z 22  |  south door  +---- balustrade -----+----+
+       +----- || -----+   |  broad steps |  beds      feet 7 down to 1
+       | Meditation   |pool|   11 wide   |
+       | Terrace      |    |             |            feet 9
+ z 38  +--------------+----+--- gate ----+-------+    feet 1, socket S30
 ```
 
-| Piece | Where | Ground | Notes |
-|---|---|---|---|
-| Upper terrace (Great Hall, Manual Pavilion, Master's court) | x 248–266, z 150–186 | cut into the slope at y ≈ 18 | the ridge is its back wall; retaining wall on the east side |
-| Grand stair | x 266–272 | 18 → 10 | three flights, 5 wide, landings with stone lanterns |
-| Lower terrace (gate, sparring court, disciples' quarters, workbench pavilion, dummy) | x 272–296, z 146–190 | levelled at y ≈ 10 | the gate faces south-east, toward the trail |
-| Trail | gate → the road near (270, 255) | follows the slope's foot | `cutTrail`, 85 voxels, two switchbacks |
-| Crane-Pine Wood | centre (272, 214), radius 44 | | a named wood in `plantWilds`' `woods` option; the trail runs through it |
+Feet heights: **gate 1 → yard 7 → hall and terrace 9**; the crown roof's peak is layer **31**.
+Everything under a floor is solid in the blueprint and everything above one is carved to the
+sky, so the plot is cut into a slope rather than perched on it: the land to its north and west
+may rise, the south looks out. M2 therefore builds **no terraces and no grand stair of its
+own**. `MountainDojo.ts` grades one 45 × 39 seat, stamps the compound and runs the trail to its
+gate.
+
+Sampled from `realmTerrain(768, 384)` in the planning container: Emerald Hollow's ridge stands
+30–40 voxels high at x 230–240 for z 100–215 and falls eastward to the valley floor (y 8–9) by
+x 272; south of z 190 the ground between the seat and the Trade Road is flat (y 7–9). The road
+passes from Ridge Foot Bend (232, 262) to the Border Stone (300, 250).
+
+```
+MOUNTAIN_DOJO = { name: 'Cloud-Crane Mountain Dojo', origin: { x: 248, z: 149 }, rotation: 0 }   // origin.y is read from the terrain
+```
+
+| Piece | Where (planned; the test reads the real numbers) | Notes |
+|---|---|---|
+| Footprint | x 248–292, z 149–187, centre about (270, 168), rotation 0 (gate south, toward the road) | every voxel at x ≥ 240: clear of Emerald's core |
+| `origin.y` | the terrain height under the gate socket (S30, world (278, 187)): **8** in the sample | gate feet 9, yard feet 15, hall and terrace feet 17 |
+| Roof peak | `origin.y + 31` = **39** | `sizeY − 4` is 60: 21 voxels to spare |
+| Uphill cut (west and north edges) | the hill stands up to 13 above the hall floor at the west edge | a stepped rock batter, 2 up per 1 out, inside a collar at most 8 wide (never west of x 240) |
+| Downhill face (east edge) | the yard's own solid ground stands about 6 above the valley floor | a rubble apron 4 wide against it, so the podium does not read as a box |
+| Under the plot | any column lower than `origin.y` is filled with stone up to it | none in the sample (the lowest ground under the footprint is 8) |
+| Trail | Trade Road near (270, 255) → the cell south of `anchors.gateEntry` (world (278, 188)) | `cutTrail`, about 70 voxels over level ground, two easy bends through the wood; the climb itself is the compound's own steps |
+| Crane-Pine Wood | centre (274, 222), radius 40 | a named wood in `plantWilds`' `woods` option; the trail runs through it; it stops short of the gate plaza |
+
+Sampled cost of that seat: about 2,900 voxels cut. Sliding the plot 8 east halves the cut but
+lifts the whole yard clear of the hill; 4 west doubles it. The origin is data; the tests below
+hold wherever it sits.
 
 Constraints, each a test in `tests/mountainDojo.test.ts`:
 
-- Nothing is written at x ≤ 236 with z ≤ 240 (Emerald's golden core stays byte-identical;
-  `tests/worldGolden.test.ts` proves it). The realm golden is re-recorded once, in C5.
-- The pad, the wood and the trail keep clear of the road footprint, the river, the Hollow Moon
+- **Nothing is written at x ≤ 236 with z ≤ 240.** C5 leaves `GOLDEN_EMERALD_CORE` and
+  `GOLDEN_EMERALD_CORE_PRE_NODES` as they stand after Gate A (§9.3 re-records the first of the
+  two in A3 for a different reason, and says so); C5 re-records `GOLDEN_WORLD` only, and only
+  for voxels inside the seat's collar, the trail and the wood. `tests/worldGolden.test.ts`
+  proves the core is byte-identical across C5.
+- The seat, the wood and the trail keep clear of the road footprint, the river, the Hollow Moon
   Shrine (330, 110), the Wolf Den (300, 320) and both towns' rectangles; they are added to the
   `avoid` list the wild sites already take.
-- Site numbers come from `world.sizeX / Y / Z` and the `WorldSpec`; the terrace heights are
-  read from the terrain, not typed. The tallest roof stays under `world.sizeY − 4`.
-- Spacious interior standard: doorways ≥ 3 × 4, ceilings ≥ 5 (6 in the Great Hall); a
-  pathfinder test walks gate → court → stair → hall → workbench.
-- Generation stays deterministic and ends in `world.seal()`; every building registers a prefab
-  named `Cloud-Crane <piece>`.
-- Glow: the dojo's lanterns are inside the worldgen test's bounds (the test's bound is raised
-  only if the count requires it, and the new number is stated in the commit).
+- `origin.y` and the collar's heights are read from the terrain, not typed; the roof peak
+  (`origin.y + 31`) stays well under `world.sizeY − 4` (asserted with at least 8 to spare).
+- No terrain overhangs the plot: after grading, the collar's batter never leans inward over
+  the footprint, and no collar voxel floats.
+- A pathfinder test walks trail head → `gateEntry` → the steps → `sparringCenter` → each
+  `dummySpots[i]` → the hall's centre door → `workbenchSpot` → `masterSpot` → each
+  `discipleSpots[i]` → the hall's terrace door → `steleSpot` → `meditationSpot`. (The pack's own
+  suite checks the anchors in the blueprint; this one proves the walk in the world, after
+  grading.)
+- The spacious standard holds as built: the pack's doorways are 3 × 4 and 4 × 5, its four
+  areas are at least six high and the nave nine (its own suite asserts both); the world test
+  re-measures the doorways and the nave after the stamp.
+- Generation stays deterministic and ends in `world.seal()`; the compound registers one prefab,
+  `Cloud-Crane Mountain Dojo`.
+- Glow: the stamped compound holds at most `DOJO_GLOW_BUDGET` (48) halo voxels, counted in the
+  world inside the footprint, under its own line of the split budget (Step 0, §11).
 
-`src/types.ts` landmarks gain `mountainDojo: { gate, court, courtHalf, hall, workbench, dummy,
-steles[], masterSpot }`.
+`src/types.ts` landmarks gain `mountainDojo: { origin, rotation, anchors, ring }`: `anchors` are
+the pack's eight, in world space, exactly as `placeDojo` returns them (`gateEntry`,
+`masterSpot`, `discipleSpots[4]`, `dummySpots[3]`, `workbenchSpot`, `steleSpot`,
+`meditationSpot`, `sparringCenter`); `ring` is the world box of the `courtyard` area (the
+21 × 19 Yin-Yang ring, level and open to the sky). The shape is declared in `types.ts` structurally, so that file
+imports nothing from the pack.
 
 ### 6.2 The compound and the `school-dojo-pack` seam
 
+What the pack exports (`src/voxel/dojo/index.ts` at cbce179; pure, three.js-free, and it
+registers nothing by itself):
+
+| Export | What it is |
+|---|---|
+| `getDojo(): DojoBlueprint` | the compound, built once. A `PrefabBlueprint` (`id: 'cloud_crane_mountain_dojo'`, footprint `XL_45x39`, dims 45 × 39 × 32, `placement: 'surface'`, `category: 'sect'`, one socket `S30`) plus `anchors`, `areas` (`gate`, `courtyard`, `hall`, `terrace`), `doorPlacements` and `propPlacements` |
+| `stampDojo(world, origin, rotation, palette?)` | writes it through `stampBlueprint` and returns `{ stamp, anchors, doors, props }` in world space. Registering the stamp is the caller's. Throws a `RangeError` if it does not fit |
+| `placeDojo(dojo, origin, rotation)` | the same world-space anchors, doors and props without writing a voxel |
+| `DOJO_PROPS` | two micro-props: `technique_workbench` (Technique Rune Workbench, 15 × 13 × 9 cells) and `technique_stele` (Technique Stele, 14 × 16 × 7 cells), both emissive |
+| `RUNE_SLOTS` | the centres of the workbench's five rune slots on its top, in prop cells: the far one first, then clockwise |
+| `DOJO_GLOW_BUDGET` | 48 |
+| `doorPlacements` | four `lacquer_pavilion_door`s: `hall_front_centre` (3 × 4), `hall_front_north` and `hall_front_south` (4 × 5) on the hall's east front, `hall_terrace` (3 × 4) in its south wall |
+| `propPlacements` | tagged furniture: `technique_workbench`; five `scroll_bookshelf` (`scroll_wall`); four `meditation_mat` (`disciple_mat`); two `bonsai_stand` (`dais`); a `tea_table_set`; three `training_dummy` (`dojo_dummy_0/1/2`); three `weapon_rack`; two `stone_garden_lantern`; `technique_stele`; a terrace `meditation_mat` |
+
 ```ts
-// src/packs/schoolDojoPack.ts — the ONLY importer of the pack
+// src/packs/schoolDojoPack.ts — the ONLY importer of the pack's compound and placement
 export interface SchoolDojoPack {
-  /** Blueprints for the compound, by role. Null = stamp the fallback. */
-  compound(): { gate: Blueprint; hall: Blueprint; pavilion: Blueprint; quarters: Blueprint; court: Blueprint } | null;
-  /** Micro-prop defs to register in the catalog. Null = the built-in fallback props. */
-  props(): { workbench: MicroPropDef; stele: MicroPropDef; dummy?: MicroPropDef } | null;
-  /** Optional three.js figure for the workbench's rune rail (sockets the panel lights up). Null = none. */
-  workbenchFigure(): WorkbenchFigure | null;
+  blueprint(): DojoBlueprint;                                  // getDojo()
+  stamp(world: VoxelWorld, origin: Vec3i, rotation: Rotation, palette?: PaletteSource): PlacedDojo & { stamp: PrefabStamp };   // stampDojo()
+  place(origin: Vec3i, rotation: Rotation): PlacedDojo;        // placeDojo(getDojo(), …)
+  readonly props: readonly MicroPropDef[];                     // DOJO_PROPS
+  readonly runeSlots: readonly (readonly [number, number])[];  // RUNE_SLOTS
+  readonly glowBudget: number;                                 // DOJO_GLOW_BUDGET
 }
+/** The pack, or null: the game then stamps the catalog fallback. */
+export function schoolDojoPack(): SchoolDojoPack | null;
 ```
 
-`MountainDojo.ts` asks the seam for each role and stamps what it gets with
-`stampBlueprint(..., { remap: PALETTE_THEMES.cloud_crane })`. Where the seam answers null:
+`MountainDojo.ts` with the pack:
 
-| Role | Fallback from the existing catalog |
-|---|---|
-| Gate | `sect_mountain_gate` |
-| Sparring court | `sword_testing_arena` |
-| Manual Pavilion (steles, workbench) | `sutra_library_tower` |
-| Great Hall | `noble_banquet_hall` |
-| Quarters | `woodland_cabin` × 2 |
-| Bell | `bell_drum_tower` |
-| Workbench | a new `technique_workbench` prop (4 × 3 × 2 voxels; a stone slab with five inlaid sockets and a rune shelf), built with `MicroGrid` |
-| Stele | a new `stone_stele` prop (1 × 3 × 1 voxels) |
-| Dummy | the existing `training_dummy` |
+1. grades the seat (§6.1) and calls `pack.stamp(world, origin, 0)`. No palette: the compound
+   stands as drawn, which is the school's look. (The `cloud_crane` palette theme of revision 1
+   is dropped.)
+2. `registerStamp(registry, world, stamp, 'Cloud-Crane Mountain Dojo')`;
+3. hands `doors` to `DoorField` and `props` to `PropField`, keeping each prop's `tag` (the
+   runtime finds the workbench, the stele and each dummy by tag, never by position);
+4. publishes `landmarks.mountainDojo` from `anchors` and the `courtyard` area.
 
-A pack blueprint is accepted only if it passes the checks every catalog prefab passes
-(`tests/prefabs*.test.ts`: sockets, doorway and ceiling minimums, palette ids, glow count); a
-failing piece falls back by role, with a console line naming it, so a partial pack still ships.
-Merging the pack later is a change to `schoolDojoPack.ts` and a re-record of the realm golden.
+The two prop definitions reach the prop catalog the way the pack's header prescribes: one line
+in `props/catalog/index.ts` spreads `DOJO_PROPS` into `PROPS`. `src/voxel/dojo/props.ts` imports
+nothing from the catalog, so there is no cycle, and the gallery script's own catalog patch then
+stands down by itself (it skips a catalog that already names `DOJO_PROPS`).
+
+**Fallback, only when the seam answers null** (the pack removed or failing its own suite; a
+stub exercises it in `tests/packs.test.ts`): `MountainDojo.ts` stamps `sect_mountain_gate`,
+`sword_testing_arena` and `noble_banquet_hall` from the existing catalog on the same seat, sets
+the workbench in the hall, three `training_dummy`s along the arena's north side and the stele
+outside the hall's south wall, and fills the **same** `landmarks.mountainDojo` shape from fixed
+offsets. Everything downstream reads anchors only, so nothing else knows which compound stands.
+The fallback is not tuned for looks; it exists so that no later step depends on the pack's
+internals.
+
+Step 0 carries one fix to the pack's gallery script if it is touched:
+`scripts/dojo-gallery.mjs` line 299 at cbce179 (the brief cites 298) compares
+`path.normalize(id.split('?')[0]) !== CATALOG` case-sensitively, which never matches on a
+Windows drive whose letter case differs. The one-line fix is
+`path.normalize(id.split('?')[0]).toLowerCase() !== CATALOG.toLowerCase()`.
 
 ### 6.3 Trail packs
 
@@ -497,17 +624,19 @@ three packs on the trail and, per pack, `clearedDay`.
 
 | Pack | Where on the trail | Who |
 |---|---|---|
-| Lower wood | one third up | 3 wolves |
-| The ford of the stream bed | half way | 1 spirit boar |
-| Under the gate | the last switchback | 2 wolves and 1 boar |
+| Lower wood | one third of the way | 3 wolves |
+| The middle bend | half way | 1 spirit boar |
+| Below the gate | the last bend, 20 voxels short of the gate plaza | 2 wolves and 1 boar |
 
 `TrailPacks.ts` puts a pack on the ground when the player is within 60 voxels and the pack is
 due (`day − clearedDay ≥ 3`), through `RoadFoes`' existing bodies, stats (`FOES.wolf`,
 `FOES.boar`) and `FoeBrain` (`melee`, `charger`), with `errand: 'fight'` and no cart or ambush
 behind it. It draws from the same live-foe budget as ambushes, and an ambush has priority.
 Killing the last member reports `packCleared(i, day)`. A kill pays whatever a road foe's kill
-pays today (M2 adds no XP source); a first clear in each respawn cycle is worth a little
-Cloud-Crane standing. Nothing is dropped. Nobody
+pays today (M2 adds no XP source). **A clear is worth Cloud-Crane standing only to a member of
+the school**: `packCleared` awards +2 when `player.schools.cloud_crane` exists, once per pack
+per respawn cycle; for anyone else it records the clear and awards nothing, and nothing is
+banked for a later joining. Nothing is dropped. Nobody
 embodies a pack when the player is away, and nothing waits on one, so there is no headless case.
 
 ### 6.4 Schools
@@ -529,14 +658,18 @@ export const SCHOOLS = {
 interface Membership { joinedDay: number; standing: number; rank: 0 | 1 | 2; sparDay: Record<string, number>; manuals: string[]; }
 ```
 
-- **Joining.** Talk to a senior disciple at the gate: an entry bout, first to one touch
-  (decision 6). Membership starts at Outer Disciple.
+- **Joining.** Talk to the senior disciple at `anchors.gateEntry`: an entry bout, first to one
+  touch, fought in the Yin-Yang ring (decision 6). Membership starts at Outer Disciple.
 - **Standing** is earned, each once per sim day per source, following `sparWinDay`'s precedent:
   a spar won against a disciple (+3 outer, +6 senior), against Master Shen (+12), a Counter
-  Clash landed during a spar (+1, at most 3 a bout), a trail pack cleared (+2). It is never
-  spent and never falls in M2.
-- **Manuals** are read at the Stone Steles in the Manual Pavilion, one per rank. Reading one
-  calls `learnRune` for each rune it holds:
+  Clash landed during a spar (+1, at most 3 a bout), a trail pack cleared (+2). **Every source
+  requires membership**: `addStanding` is a no-op for a non-member, so nothing earned before
+  joining counts (§6.3). It is never spent and never falls in M2.
+- **Manuals** are read at the **one Technique Stele**, which stands on the Waterfall Meditation
+  Terrace outside the hall's south door (`anchors.steleSpot`; the prop tagged
+  `technique_stele`). `E` there lists every manual the player's rank has unlocked: the ones
+  already read are marked, and choosing an unread one calls `learnRune` for each rune it holds.
+  A non-member is told to see the disciple at the gate.
 
   | Manual | Rank | Runes |
   |---|---|---|
@@ -556,20 +689,28 @@ an `ActionResult` with a reason string, like the forge and the market.
 
 ### 6.5 The people
 
-- **Master Shen** (`DojoMaster.ts`, edit): stands at `landmarks.mountainDojo.masterSpot`. His
-  bout is today's (four touches, `GuardBrain(99)`, `Stance`), plus intent glyphs and the
-  pattern memory of §7.7. His board lists the spar, the skills by martial level and, for
-  members, "Read the steles" with the next rank's requirement.
+Everyone stands on the pack's anchors (`landmarks.mountainDojo.anchors`):
+
+- **Master Shen** (`DojoMaster.ts`, edit): on the dais of the Technique Hall at `masterSpot`,
+  facing the hall's front doors. His bout is today's (four touches, `GuardBrain(99)`,
+  `Stance`), plus intent glyphs and the pattern memory of §7.7; it is fought in the Yin-Yang
+  ring (both walk to `sparringCenter`; the ring's box is `landmarks.mountainDojo.ring`). His
+  board lists the spar, the skills by martial level and, for members, "Read the stele" with the
+  next rank's requirement.
 - **Disciples** (`dojo/Disciples.ts`): four outer and two senior, each with one weapon class so
-  the court teaches the player to read classes (staff, jian, spear, twin daggers; seniors: dao,
-  greatsword). They share `GuardBrain` and `Stance` with Shen and the duelists, spar to three
-  touches, and drill at the posts when idle. They exist while the player is within the dojo's
-  hydration radius, as wild-site garrisons do.
+  the yard teaches the player to read classes (staff, jian, spear, twin daggers; seniors: dao,
+  greatsword). They share `GuardBrain` and `Stance` with Shen and the duelists and spar to
+  three touches in the ring. Idle, the four outer disciples sit the alcove mats at
+  `discipleSpots[0..3]` or drill at the outer dummies (`dummySpots[0]` and `dummySpots[2]`; the
+  centre dummy is left to the player, §7.8). One senior keeps the gate at `gateEntry` (the
+  entry bout); the other stands at the ring's edge. They exist while the player is within the
+  dojo's hydration radius, as wild-site garrisons do.
 - **The town branch**: one senior disciple at Emerald Hollow's `dojoCenter` takes Shen's old
   spot, board and first lesson (decision 2).
 - None of them is a town villager or a social-engine person in M2. Their lines come from
-  `dojo/lines.ts`, each tagged with a venue; a test rejects a dojo line that names a town-only
-  place or an untagged line.
+  `dojo/lines.ts`, each tagged with a venue (`dojo_gate`, `dojo_court`, `dojo_hall`,
+  `dojo_terrace`, and the town branch's existing venue); a test rejects a dojo line that names
+  a town-only place, a hall line that speaks of the open sky, or an untagged line.
 
 ---
 
@@ -755,12 +896,38 @@ rune's):
 | Force / Lightning / Wind / Ward | + Rushing Lunge / + Heavy Smash / + Sweeping Flurry / + Qi Projectile | |
 
 **Counter Clash.** An enemy art is *open* from the start of its telegraph until
-`COUNTER.grace` (0.15 s) after it releases, and only for the target it is aimed at. If a
-technique whose `answers` includes the art's intent connects with that enemy while the art is
-open (for Shield and Step: is active when the art would land), then:
+`COUNTER.grace` (0.15 s) after it releases, and only for the target it is aimed at. The
+executor learns that through two optional members of `CombatTarget` (`src/types.ts`), so it
+never asks what kind of enemy it hit:
 
-- the art is cancelled (no damage, no Strain);
-- the enemy takes `IMPACT.parryStagger`;
+```ts
+export interface CombatTarget {
+  // … existing members …
+  /** The art this target has open right now, or null. `aimAtPlayer` is false when it is thrown at somebody else. */
+  openArt?: () => { intent: MartialIntent; aimAtPlayer: boolean } | null;
+  /** Cancel the open art (it deals no damage and no Strain) and stagger for `staggerSec`. */
+  cancelArt?: (staggerSec: number) => void;
+}
+```
+
+Every fighter that telegraphs implements both from the state it already keeps (the guards'
+`GuardIntent`, a road foe's `FoeIntent`, the Guardian's phase, a duelist's and a disciple's
+brain): `openArt` is a read of that state and `cancelArt` is the fighter's existing parry
+stagger with the pending strike dropped. A target without them (a villager, a cart, a dummy
+that is not telegraphing) simply cannot be Counter-Clashed. `TechniqueExecutor` resolves an
+offensive clash in one place, with no per-enemy branch:
+
+```ts
+const open = target.openArt?.();
+if (open?.aimAtPlayer && spec.answers.includes(open.intent) && target.cancelArt) { /* clash */ }
+```
+
+`MartialIntent` is a type in `src/sim/techniques/intents.ts`; `src/types.ts` imports it as a
+type only, as it already does `Weight` from `combat/impact`. If a technique whose `answers` includes the art's intent connects with that enemy
+while the art is open (for Shield and Step: is active when the art would land), then:
+
+- the art is cancelled through `target.cancelArt(IMPACT.parryStagger)` (no damage, no Strain);
+- the enemy is staggered for that long;
 - the technique's damage is multiplied by the **counter chain**: ×1.5, +0.25 for each further
   Counter Clash within 6 s, capped at ×2.5; the chain resets on timeout or when the player is hit;
 - `IMPACT.counter` gives the hit-stop (0.14 s) and shake; a jade-white ring flash and a
@@ -794,25 +961,41 @@ fighter and is cleared when the bout ends.
 
 ### 7.8 The workbench
 
-`E` at the Technique Workbench opens `src/ui/Workbench.ts`, a mouse panel like the Inventory:
+The **Technique Rune Workbench** (the prop tagged `technique_workbench`) stands **inside the
+Technique Hall**, in its north wing on a stone hearth before the scroll wall. The player stands
+at `anchors.workbenchSpot`, facing north. `E` there opens `src/ui/Workbench.ts`, a mouse panel
+like the Inventory:
 
 - left: the rune shelf, four columns by family, each family one colour; unknown runes are
   absent (not greyed: no undocumented mechanics);
-- centre: the **rail**, five sockets left to right. Socket 1 takes only a Shape. Drag, or
-  double-click to append. An invalid drop is refused with the grammar's reason;
+- centre: the **rail**, five sockets, one per slot of the prop's Rune Array (`RUNE_SLOTS`: the
+  far slot first, then clockwise, which is the order the rail reads left to right). Socket 1
+  takes only a Shape. Drag, or double-click to append. An invalid drop is refused with the
+  grammar's reason;
 - right: the live readout: name, delivery in words, Qi, Strain, cooldown, weight / capacity,
   "Is: Rushing Lunge", "Answers: Heavy Smash"; a named form shows its name and its school;
 - top: three tabs, `C` `V` `Q`; "Set" writes the recipe to the slot through
   `WorldBridge.setTechniqueSlot` (sim state, saved).
 
-The **sparring dummy** stands five voxels from the bench, in view through the pavilion's open
-side: a `CombatTarget` that cannot die, shows damage numbers and a plate with the last
-technique's total damage and Strain. `E` on its plate cycles what it telegraphs on a 3 s loop
-(nothing, or each of the four intents; its "art" deals no damage), which is how the player
-learns the counter table. Closing the panel leaves the player facing it.
+While the panel is open, the prop's five slots light in the socketed runes' family colours:
+small additive markers placed at `pack.runeSlots` (prop cells turned into world space by the
+prop's own placement), one pooled instanced mesh, 1 draw call while the panel is open and 0
+otherwise. Under the fallback compound the prop is the same catalog prop, so nothing differs.
 
-If the pack supplies `workbenchFigure()`, the prop's five sockets light with the slotted
-runes' family colours; otherwise the fallback prop shows five inlaid sockets without lights.
+**The dummies.** The compound's three wooden dummies (`training_dummy` props tagged
+`dojo_dummy_0`, `dojo_dummy_1`, `dojo_dummy_2`) stand along the **north wall of the outdoor
+Yin-Yang courtyard**; the player faces each from `anchors.dummySpots[i]`. They are not beside
+the workbench: from `workbenchSpot` it is about 21 voxels to the centre dummy, out through the
+hall's centre door (`hall_front_centre`) and down the broad step into the yard. A slotted
+technique stays slotted, so the loop is: set it at the bench, walk out, try it.
+
+`SparDummy.ts` wraps each of the three as a `CombatTarget` that cannot die and shows damage
+numbers. **The centre one, `dojo_dummy_1`, is the interactive one**: it carries the readout
+plate (the last technique's total damage and Strain) and the telegraph loop. `E` on its plate
+cycles what it telegraphs on a 3 s loop (nothing, or each of the four intents; its "art" deals
+no damage, and it implements `openArt` / `cancelArt`, so a correct answer shows a real Counter
+Clash). That is how the player learns the counter table. `dojo_dummy_0` and `dojo_dummy_2` are
+plain practice targets, and are where the outer disciples drill (§6.5).
 
 ---
 
@@ -832,18 +1015,31 @@ whether the face is a top. It writes `aData = (emissive, variance, ao)`; `varian
 M2 writes
 
 ```
-aData.y = tileCode + 0.25 + variance          tileCode = tile (0–63) | variantMode << 6   (an integer ≤ 255)
+aData.y = tileCode + 0.25 + variance          tileCode = tile (0–127) | variantMode << 7   (an integer ≤ 511)
 ```
 
-and the fragment shader reads `tileCode = floor(vVoxData.y)`, `variance = fract(vVoxData.y) − 0.25`.
+and the fragment shader reads `code = floor(vVoxData.y)`, `variance = fract(vVoxData.y) − 0.25`,
+`tile = mod(code, 128.0)`, `mode = floor(code / 128.0)`.
 The quarter offset keeps `floor` exact under interpolation; all four vertices of a quad carry
-the same value because the mesher only merges equal ids. **No new attribute, no larger vertex,
-no change to the merge key**, so `quadCount` and the index count of every chunk are identical
-to today's (asserted in `tests/voxel.test.ts` against counts recorded before the change).
+the same value because the mesher only merges equal ids. **No new attribute, no larger vertex
+(0 extra vertex bytes), no change to the merge key**, so `quadCount` and the index count of
+every chunk are identical to today's (asserted in `tests/voxel.test.ts` against counts recorded
+before the change).
 
-`variantMode`: 0 one tile; 1 one of four by the per-cell hash the shader already computes;
-2 alternate by row (running bond for brick and masonry, offset planks); 3 hash and mirror
-(grass, sand, foliage, so no tile repeats visibly).
+Seven bits of tile give **128 layers**, twice revision 1's 64, at no cost per vertex: the tile
+table below already uses about 70 once variants are counted, and a cap of 64 would have forced
+blocks to share. The packed value stays well inside a float32's exact range (511.75 needs 11
+bits), and the varying is read at `highp`, which WebGL2 guarantees in fragment shaders.
+
+`variantMode`: 0 one tile; 1 one of four **consecutive layers** by the per-cell hash the shader
+already computes; 2 alternate by row (running bond for brick and masonry, offset planks);
+3 hash and mirror (grass, sand, foliage, so no tile repeats visibly).
+
+Two bounds are asserted for every block and face in `tests/blockTextures.test.ts`:
+
+- `tile + (mode === 1 ? 3 : 0) < 128`, so a four-variant block never indexes past the last layer;
+- `b.variance <= 0.5`, so `0.25 + variance` never reaches the next integer and `fract` returns
+  it intact (today's largest is 0.2).
 
 ### 8.3 The tiles
 
@@ -888,37 +1084,83 @@ cost on the default realm before anyone chooses it.
 
 ### 8.4 On the GPU
 
-`atlas.ts` packs the tiles as **layers of one `DataArrayTexture`** (16 × 16 × 64, RGBA8, 65 KB),
-`RepeatWrapping`, `NearestFilter` magnification, `NearestMipmapLinearFilter` minification,
-`generateMipmaps`. An array texture, rather than one flat atlas image, because each layer
-mipmaps on its own: no bleeding between tiles, correct derivatives across cell edges, and at
-distance every layer averages to its mean, which is ×1.0. The same file also packs a flat
-128×128 contact sheet for the gallery script and the tests.
+`atlas.ts` packs the tiles as **layers of one `DataArrayTexture`** (16 × 16 × 128, RGBA8:
+128 KB, about 171 KB with its mip chain), `RepeatWrapping`, `NearestFilter` magnification,
+`NearestMipmapLinearFilter` minification, `generateMipmaps`. An array texture, rather than one
+flat atlas image, because each layer mipmaps on its own: no bleeding between tiles, and at
+distance every layer averages to its mean, which is ×1.0. Unused layers are flat 128. The same
+file also packs a flat 256 × 128 contact sheet (16 × 8 tiles) for the gallery script and the
+tests.
 
-`ChunkMaterial.ts`, inside `VOXEL_COLOR_FRAGMENT` (about 25 lines):
+`ChunkMaterial.ts`. One line goes **before** `VOXEL_COLOR_FRAGMENT`'s `{ … }` block, at
+`main()` scope, so the emissive chunk further down can read it; the rest goes inside the block:
 
 ```glsl
+// in the fragment prelude, beside uNightTint:
 uniform mediump sampler2DArray uTiles;  uniform float uTexel;          // 0..1, Tuner "Block texture"
-float code = floor(vVoxData.y);  float vary = fract(vVoxData.y) - 0.25;
-float tile = mod(code, 64.0);    float mode = floor(code / 64.0);
-vec2 tuv = faceUv(vVoxPos, vVoxNormal);                 // continuous, not fract(): the sampler repeats
-// mode 1: tile += floor(cellHash * 4.0); mode 2: tuv.x += 0.5 * mod(cell.y, 2.0); mode 3: mirror by cellHash bits
-vec4 t = texture(uTiles, vec3(tuv, tile));
-float detail = mix(1.0, t.r * 2.0, uTexel);
-diffuseColor.rgb *= detail;   diffuseColor.rgb += (t.g - 0.5) * WARM_COOL * uTexel;
-voxLine *= 1.0 - t.a * uTexel;                           // the tile's own seams replace the generic one
+
+// VOXEL_COLOR_FRAGMENT (spliced into main() after <color_fragment>):
+float voxTileEmis = 1.0;                // HOISTED: declared outside the { } below, so it outlives the block
+{
+  vec3 voxCell = floor(vVoxPos - vVoxNormal * 0.5);   // existing
+  float voxN = voxHash(voxCell);                       // existing
+  float voxCode = floor(vVoxData.y);
+  float variance = fract(vVoxData.y) - 0.25;           // was: vVoxData.y
+  float voxTile = mod(voxCode, 128.0);
+  float voxMode = floor(voxCode / 128.0);
+
+  // Continuous face UV (not fract(): the sampler repeats) and ITS derivatives, taken before any
+  // per-cell change below. Modes 2 and 3 make the UV jump at cell edges; implicit derivatives
+  // would see that jump, pick the smallest mip for one pixel and draw a flat seam along every row.
+  vec3 voxAbsN = abs(vVoxNormal);
+  vec2 baseUv = voxAbsN.x > 0.5 ? vVoxPos.zy : (voxAbsN.y > 0.5 ? vVoxPos.xz : vVoxPos.xy);
+  vec2 dux = dFdx(baseUv);
+  vec2 duy = dFdy(baseUv);
+  vec2 tuv = baseUv;
+  if (voxMode == 1.0) voxTile += floor(voxN * 4.0);                           // one of four layers per cell
+  else if (voxMode == 2.0) tuv.x += 0.5 * mod(floor(baseUv.y), 2.0);          // running bond: every other row shifts half a tile
+  else if (voxMode == 3.0) tuv = mix(tuv, -tuv, step(0.5, vec2(voxN, voxN2))); // mirror per cell (repeat wrap makes -uv a mirror)
+  vec4 voxT = textureGrad(uTiles, vec3(tuv, voxTile), dux, duy);              // WebGL2: explicit gradients
+
+  diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.86));                       // existing lift of the dark albedos
+  // NEW, exactly here: AFTER the pow, BEFORE the night tint.
+  diffuseColor.rgb *= mix(1.0, voxT.r * 2.0, uTexel);
+  diffuseColor.rgb += (voxT.g - 0.5) * WARM_COOL * uTexel;
+  float voxLum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));                  // existing: feeds uNightTint
+  // … night tint, weathering, patches: unchanged …
+  voxLine *= 1.0 - voxT.a * uTexel;     // the tile's own seams replace the generic one (before voxLine is applied)
+  // … seam and AO: unchanged …
+  voxTileEmis = mix(1.0, voxT.b * 2.0, uTexel);
+}
 ```
 
-and in `VOXEL_EMISSIVE_FRAGMENT` the paper-screen emission is multiplied by `mix(1.0, t.b * 2.0, uTexel)`.
+and `VOXEL_EMISSIVE_FRAGMENT` multiplies its paper term by `voxTileEmis`:
+`totalEmissiveRadiance += voxEmis * max(vVoxData.x, 0.0) * uEmissive * (…) * mix(1.0, voxTileEmis, voxPaper);`
+**`uTiles` is sampled once per fragment**; the emissive chunk reuses the value.
 
-- `vVoxData.y`'s existing readers use `vary`; everything else in the shader is untouched, and
-  the texture multiplies in **before** the night tint and AO, so those still see a plausible
-  colour.
+Why each of the three corrections:
+
+- **`textureGrad` with pre-offset derivatives.** The derivative of a UV that jumps is a spike.
+  Taking `dFdx` / `dFdy` of `baseUv`, which is continuous across a whole merged quad, gives
+  every pixel the mip its screen footprint deserves whichever mode moved the lookup. Mode 1
+  changes the layer, not the UV, and needs nothing more.
+- **The hoist.** Both shader chunks are spliced into the same `main()`, the colour one first;
+  a variable declared inside the colour chunk's braces would be out of scope in the emissive
+  one, and sampling twice would double the only new cost.
+- **The multiply order.** After the `pow(0.86)`: the tiles are mean-1.0 multipliers, and a
+  mean-1.0 multiply only preserves the far-field colour if it is applied to the colour the eye
+  gets, not to its input (the mean of a power is not the power of the mean). Before
+  `uNightTint`: the tint is driven by `voxLum`, so the dark bars of a lattice and the mortar of
+  a wall are no longer cooled as if they were bright plaster.
+
+Other notes:
+
+- `vVoxData.y`'s existing readers use `variance`; everything else in the shader is untouched.
 - `customProgramCacheKey` becomes `'dao-voxel-opaque-2'`. The water material is not touched.
-- `uTexel = 0` reproduces today's colour exactly (the multiply is by 1.0); that is the A/B
-  switch for the perf check and a Tuner slider for the owner.
-- Cost: one array-texture sample and a dozen ALU per opaque fragment; one more texture bound;
-  no new program, geometry, draw call or triangle.
+- `uTexel = 0` reproduces today's colour exactly (every new term multiplies by 1.0 or adds
+  0.0); that is the A/B switch for the perf check and a Tuner slider for the owner.
+- Cost: one array-texture sample with explicit gradients and about fifteen ALU per opaque
+  fragment; one more texture bound; no new program, geometry, draw call or triangle.
 - Debris, ghost voxels, props, doors and cracks have their own materials and are unchanged.
 
 ### 8.5 Zero-regression checks
@@ -934,24 +1176,26 @@ and in `VOXEL_EMISSIVE_FRAGMENT` the paper-screen emission is multiplied by `mix
    renders in software, which overstates fragment cost; the owner's GPU number is the one
    recorded at the playtest.
 5. `scripts/stream-check.cjs` passes unchanged (no budget breach, no leak).
+6. **Seams:** a brick wall (mode 2) and a meadow (mode 3) are rendered at 8, 24 and 60 voxels;
+   along cell boundaries no row or column of pixels differs from its neighbours by more than
+   the tile's own contrast (the flat-mip line that implicit derivatives would draw fails this).
+7. **Packing bounds:** the two assertions of §8.2, for every block id and face.
 
-### 8.6 The `wall-trim-pack` hook
+### 8.6 No wall trims in M2
 
-The pack (lattice windows, signboards, eave brackets, festival banners at 1/16) is not on the
-remote. The hook, so that merging it is a two-file change:
+`origin/wall-trim-pack` (1e7dbca) is on the remote and passed the owner's checks (244/244,
+build, visual QA). It is **not** merged in M2 (decision 1). Its pieces (carved windows, shop
+signs, eave brackets, festival decor) are 1/16 `BoneDef` entity sculpts assembled by a
+`TrimRig` and hung by a `WallMount`; nothing instances them yet, and they are not 0.25-cell
+`PropField` props. Revision 1's hook would have pushed them through `PropField`
+(`mount: 'wall'` in `props/schema.ts`, a `furnishTrim()` pass, `src/packs/wallTrimPack.ts`);
+that plumbing would be thrown away the day the pack gets its real home.
 
-- `src/packs/wallTrimPack.ts`: `trims(): TrimDef[] | null` and
-  `rulesFor(blueprintId): TrimRule[]` (which trim, which wall of which prefab, at what height).
-- `props/schema.ts`: `mount` gains `'wall'` (a prop anchored to a wall face, occupying no floor
-  cell); `placement.ts` gets the anchor maths (pure, tested now with a stub trim).
-- `Furnish.ts`: one `furnishTrim(manifest, PACK)` pass after the fixed furniture and before the
-  loose props, which returns at once when the pack is absent. Trims are `trim`-tagged
-  `PropField` props, so they shatter, count as their building's damage and are hammered back
-  like any other prop.
-- Budget for the day it lands: at most 4 extra draw calls (instanced per material), no glow
-  voxels, banners sway in the vertex shader only.
-
-M2 without the pack ships no trims; nothing else depends on them.
+So **Gate B4 is removed**. M2 adds no `mount: 'wall'`, no `furnishTrim()`, no
+`src/packs/wallTrimPack.ts`, and does not touch `props/schema.ts`. In M4 the pack gets an
+instanced `TrimField` / `TrimRenderer` of its own, modelled on `DoorField` / `DoorRenderer`
+(`docs/BACKLOG.md`, M4). Nothing in M2 depends on trims: the block-texture pass stands alone,
+and it stays at zero extra triangles.
 
 ---
 
@@ -1047,6 +1291,30 @@ The rack, the notice board and `crate_and_barrel_stack` stay fixed. New placemen
 after the existing loose props in `Furnish.ts`, so fixed furniture keeps its ids. `LOOSE.maxAwake`
 (48) is unchanged.
 
+**What A3 does to the world goldens** (`tests/worldGolden.test.ts`), stated here so that it is
+not mistaken for the dojo's doing in C5:
+
+- An intact **solid** prop keeps a `BlockId.Barrier` voxel in each of its cells
+  (`PropField`); that is how M1's loose table, barrels and crates each laid one voxel and
+  re-recorded two goldens. A3's new `wooden_crate`s and `wine_jar`s are solid and stand
+  **inside Emerald Hollow** (at its notice boards and wine racks), so each lays Barrier in
+  air that is empty today. The extra `wooden_stool`s lay none, as M1's stools lay none.
+  `tea_table_set` and `bonsai_stand` only gain `movable`: at home they keep exactly the cells
+  they have as fixed furniture, so they change no voxel.
+- Therefore **A3 re-records `GOLDEN_WORLD` and `GOLDEN_EMERALD_CORE`**, and
+  **`GOLDEN_EMERALD_CORE_PRE_NODES` stays untouched** (furniture is written after that stage).
+  Redstone Gorge's new props change `GOLDEN_WORLD` only.
+- The commit records it the way M1 did: the test file's header gains a paragraph that lists
+  **every added Barrier voxel by coordinate** (`y`, then each `x,z`), gives the two hashes from
+  before, and states that with exactly those voxels cleared the old hashes return. A3's own
+  test asserts that last sentence, so the re-record cannot hide any other change. The
+  coordinates are not in this plan because they follow from where A3 puts each prop; the
+  count is two per notice board and three per wine rack inside the core.
+- **C5 (the dojo) writes nothing inside x ≤ 236, z ≤ 240.** It re-records `GOLDEN_WORLD` once
+  more and leaves both core hashes exactly as A3 left them (§6.1). So across M2:
+  `GOLDEN_WORLD` changes twice (A3, C5), `GOLDEN_EMERALD_CORE` once (A3), and
+  `GOLDEN_EMERALD_CORE_PRE_NODES` never.
+
 **Custodians.** Today a prop that is `away` counts as `PROP_COST` voxels of damage to its
 prefab, so it becomes a build job that builders (or a wrecked workplace's own craftsman) work
 off. M2 separates *untidy* from *broken*:
@@ -1079,49 +1347,102 @@ deadline plus one build job.
 
 | File | Change |
 |---|---|
-| `src/types.ts` | `CombatTarget.airborne?: boolean`; `StrikeOptions.intent?: MartialIntent`; landmarks `mountainDojo`; `GameState.skills` gains `names: string[]` (what is slotted) ; `ICombat.castSkill` unchanged, `ICombat.setTechniques(specs)` added |
+| `src/types.ts` | `CombatTarget.airborne?: boolean`; `CombatTarget.openArt?: () => { intent: MartialIntent; aimAtPlayer: boolean } \| null` and `CombatTarget.cancelArt?: (staggerSec: number) => void` (§7.6); `StrikeOptions.intent?: MartialIntent`; landmarks `mountainDojo: { origin, rotation, anchors, ring }` (§6.1); `GameState.skills` gains `names: string[]` (what is slotted); `ICombat.castSkill` unchanged, `ICombat.setTechniques(specs)` added |
+| `src/packs/weaponDoorPack.ts` | `HeldModel` gains `leftGroup`, `leftTip`, `leftBase`, `offhand` (§5.4); a pair is returned as two items instead of one combined `heldGroup`. No change to the door half of the seam |
 | `src/voxel/blocks.ts` | none (no new block) |
+| `src/voxel/dojo/*` | none: merged as it is at cbce179 and not edited by M2 |
+| `src/voxel/props/catalog/index.ts` | `...DOJO_PROPS` spread into `PROPS` (§6.2) |
+| `src/voxel/props/schema.ts` | none (revision 1's `mount: 'wall'` is withdrawn with Gate B4) |
 | `src/sim/world/types.ts` | `player.techniques`, `player.schools`, `wilds.packs` |
 | `src/social/types.ts` | `Place.open`; `SocialState.sightings`; `'moved'` event fields |
-| `src/voxel/props/schema.ts` | `mount: 'wall'` |
 | `src/combat/combatMath.ts` | two `BLOCK_POWER` entries |
-| `CLAUDE.md`, `src/voxel/CLAUDE.md` | the wording in §2; a pointer to this plan in place of the Phase 2 Step 1 plan |
+| `src/save/SaveGame.ts`, `src/voxel/VoxelSave.ts`, `src/npc/society/Desk.ts` | the Step 0 hygiene fixes (§11, 0.5–0.7) |
+| `tests/worldgen.test.ts` | the split glow budget (§11, 0.4) |
+| `CLAUDE.md`, `src/voxel/CLAUDE.md` | Step 0: the stale plan pointer (§11, 0.1). C11: the wording in §2 |
 | `README.md` | the mechanics listed in §2; the controls table |
-| `docs/ROADMAP.md` | the M2 entry and one line referencing `docs/BACKLOG.md` (Step 0; decision 11) |
+| `docs/ROADMAP.md` | Step 0: milestone numbering, the M2 entry and one line referencing `docs/BACKLOG.md` (decision 11) |
 
 ---
 
 ## 11. Commit sequence
 
 Each commit leaves `npx vitest run` green and `npm run build` clean. Work happens on
-`m2-dojo-techniques` (or the branch the owner names); nothing is pushed to `main` before a gate
-is accepted.
+`m2-dojo-techniques` (or the branch the owner names). After each gate's audit the work **stops
+for the owner's review and playtest** (decision 10); nothing is pushed to `main` until the
+owner says so.
 
-**Step 0 — ground**
-- 0.1 `docs/ROADMAP.md`: M2 entry, backlog reference. `CLAUDE.md`: current plan pointer.
-- 0.2 (decision 1) merge `school-dojo-pack` and / or `wall-trim-pack` if they qualify that day.
-- 0.3 Seam stubs `src/packs/schoolDojoPack.ts`, `wallTrimPack.ts` (all methods null), with tests.
-- 0.4 `scripts/m2-perf.cjs`, `scripts/m2-shots.cjs`; record the baseline numbers and the
+**Step 0 — ground** (no gameplay change; no world-generation change)
+- 0.1 **Docs reconciled.** `CLAUDE.md` still names `docs/PHASE2_STEP1_PLAN.md` as the current
+  step plan; it is pointed at this plan. `docs/ROADMAP.md`: Phase 2's milestones are numbered
+  M1–M4 consistently (M1 is there today as an unnumbered insert between Step 1 and Step 2; M2
+  is this plan, M3 the two dungeons, M4 founding, growth and housing, which absorbs the old
+  "Step 2 — Founding & Growth"), and it gains the single line that references
+  `docs/BACKLOG.md`. `CLAUDE.md` does not mention the backlog.
+- 0.2 **Merge `origin/school-dojo-pack` (cbce179)** (decision 1): a merge commit that only adds
+  `src/voxel/dojo/`, `scripts/dojo-gallery.mjs` and `tests/dojo.test.ts`. Its 54 tests join the
+  suite. If the gallery script is touched, the one-line Windows path fix of §6.2 goes in here.
+  `wall-trim-pack` and `fast-boss-pack` are not merged.
+- 0.3 **Seams.** `src/packs/schoolDojoPack.ts` (wraps the pack; `tests/packs.test.ts` drives it
+  and a null stub). `DOJO_PROPS` spread into the prop catalog. `HeldModel`'s four new members
+  in `src/packs/weaponDoorPack.ts`, unused until A4 (a pair still renders as today through a
+  small adapter, so this commit changes no picture).
+- 0.4 **Glow budget split** (`tests/worldgen.test.ts`). The test has one cap for every halo
+  voxel outside a town, `ROAD = 64`. A 48-voxel compound cannot share it with the road's lamps.
+  The cap becomes a budget per landmark: each town as today; the **road** (mileposts, lamps,
+  bridge posts, waypoints) under its own cap; the **wilds** (camps, shrine, den) under theirs;
+  the **mountain dojo ≤ 48** (`DOJO_GLOW_BUDGET`), counted inside its footprint; and zero halo
+  voxels anywhere else. In Step 0 the dojo's count is 0 and the road and wilds caps are set
+  from today's measured counts with the same headroom `ROAD = 64` gives now; the sum of the
+  caps is stated in the commit.
+- 0.5 **`src/save/SaveGame.ts`: validate the player on import.** `checkPlayer` today only
+  asks that the numbers are finite. It will also refuse a file whose position lies outside the
+  world (`0 ≤ x < sizeX`, `0 ≤ y < sizeY`, `0 ≤ z < sizeZ`), whose HP, Qi or Strain is negative
+  or above its maximum, or whose `activeSlot` is not an integer slot of the hotbar, each with
+  its own reason string, before anything is applied ("Nothing was changed" stays true).
+- 0.6 **`src/voxel/VoxelSave.ts`: one full-world restore per load.** `loadVoxels` calls a
+  full-world `world.restoreBox` twice: once before it re-stamps the commissions and again
+  before `importEdits`, so that the saved chunks go back over the sealed world and not over
+  the fresh stamps. The second full pass is the redundant one: only the chunks the stamps just
+  wrote can differ from the sealed world at that point. It is narrowed to the stamps' own
+  boxes (no pass at all for a save without commissions). `tests/saveGame.test.ts` gains a
+  load-twice equality check and a count of full-world restores.
+- 0.7 **`src/npc/society/Desk.ts` / `StampRecord`: keep the regional palette** (the brief
+  writes `src/npc/Desk.ts`; the file is under `society/`). Redstone Gorge's generated
+  buildings are repainted through `stampSite(…, 'redstone_slate')`, but `Desk.commission`
+  calls `stampBlueprint` with no `remap`, and `StampRecord` (`blueprint`, `origin`, `rot`,
+  `name`) has nowhere to keep one, so `loadVoxels` could not restore it either. The fix: the
+  desk stamps a commission in its town's palette theme; `StampRecord` gains an optional
+  `remap` (a palette theme id); `loadVoxels` passes it back to `stampBlueprint`; a record
+  without one loads as today, so the save format does not break. Test: commission in Redstone
+  Gorge, save, load, and the hash over the building's box is unchanged and differs from the
+  same blueprint stamped as drawn.
+- 0.8 `scripts/m2-perf.cjs`, `scripts/m2-shots.cjs`; record the baseline numbers and the
   per-chunk quad counts before anything changes.
 
 **Gate A — feel and fixes** (no world change until A3)
 - A1 Lock-on: `dampTo`, `springAngle`, `stepAnchor`, leash, hold, recentre, Tuner.
 - A2 "Where is X?": `whereabouts.ts`, bridge departures, lines, golden re-record.
 - A3 Kickable props, `wine_jar`, placements; `tidy.ts`, planner rule 7b, the `tidy` action.
-  *(changes the generator fingerprint)*
+  *(changes the generator fingerprint; re-records `GOLDEN_WORLD` and `GOLDEN_EMERALD_CORE`
+  with every added Barrier voxel listed, §9.3)*
 - A4 `src/combat/anim/` pure layer with the fist and jian move sets; avatar waist and forearms;
-  grip sockets; `HeldItems` plays moves.
-- A5 The other five classes' move sets; two-hand reach.
-- A6 `TipTrail`; `ArcFx` arc and band.
-- A7 `ArtStats.fx`, the payoff block in `landArt`, Air juggle, README.
-- **Gate A audit**, then stop (decision 10).
+  grip sockets on both hands; `HeldItems` plays moves and mounts `group` / `leftGroup`.
+- A5 The other five classes' move sets; two-hand reach to the `offhand` socket; twin daggers
+  on both wrists.
+- A6 `TipTrail` (both hands); `ArcFx` arc and band.
+- A7 `ArtStats.fx`, the payoff block in `landArt`, Air juggle with its cap, immunity and
+  ceiling clamp, README.
+- **Gate A audit, then stop for review and playtest.**
 
 **Gate B — textures**
-- B1 `src/voxel/textures/` (tiles, block table, atlas) and its tests; gallery contact sheet.
-- B2 Mesher packing; shader; Tuner slider; quad-count equality test.
-- B3 Far-field and perf check; tune tile contrast per block against screenshots.
-- B4 Trim hook: `mount: 'wall'`, anchor maths, `furnishTrim` no-op (and the pack, if ready).
-- **Gate B audit**, then stop.
+- B1 `src/voxel/textures/` (tiles, block table, 128-layer atlas) and its tests; gallery
+  contact sheet.
+- B2 Mesher packing (`tile | mode << 7`); the shader of §8.4 (`textureGrad`, the hoisted
+  `voxTileEmis`, the multiply after the `pow`); Tuner slider; quad-count equality test; the
+  foot-row dado's triangle cost, reported and not shipped (decision 12).
+- B3 Far-field, seam and perf checks; tune tile contrast per block against screenshots.
+- **Gate B audit, then stop for review and playtest.** *(Revision 1's B4, the wall-trim hook,
+  is removed: §8.6.)*
 
 **Gate C — dojo, schools, techniques**
 - C1 `src/sim/techniques/`: runes, grammar, compile, cost, forms, intents; parity constants.
@@ -1129,16 +1450,19 @@ is accepted.
   parity comparison against the live skills.
 - C3 `Skills.ts` becomes the shell; the bespoke slam / wave / palm are deleted.
 - C4 Sim state: `player.techniques`, `player.schools`; serialize; bridge actions.
-- C5 Worldgen: `MountainDojo.ts`, the wood, the trail, the fallback compound, landmarks, the
-  `cloud_crane` theme; goldens re-recorded. *(changes the generator fingerprint)*
-- C6 Trail packs.
-- C7 Master Shen at the mountain dojo; disciples; the town branch; spars, standing, manuals.
-- C8 The Workbench panel; the sparring dummy.
-- C9 Intents on every enemy art; telegraph glyphs; Counter Clash and the chain.
-- C10 `PatternMemory`, feints, chained counters (Shen and the seniors).
+- C5 Worldgen: `MountainDojo.ts` (the seat, `pack.stamp`, doors and props into their fields,
+  landmarks), the wood, the trail; `GOLDEN_WORLD` re-recorded, both core hashes unchanged.
+  *(changes the generator fingerprint)*
+- C6 Trail packs (standing for members only).
+- C7 Master Shen at `masterSpot`; disciples on their anchors; the town branch; spars,
+  standing, manuals at the Technique Stele.
+- C8 The Workbench panel and its slot markers; the three dummies, the plate on `dojo_dummy_1`.
+- C9 Intents on every enemy art; `openArt` / `cancelArt` on every telegraphing fighter;
+  telegraph glyphs; Counter Clash and the chain.
+- C10 `PatternMemory`, feints, chained counters (Shen and the two seniors).
 - C11 README, controls, `CLAUDE.md` wording; "As built" section appended to this plan.
-- **Gate C audit**: suites, build, Playwright shots audited by a sub-agent, push when the owner
-  says so, stop for the playtest (standing rule 5).
+- **Gate C audit**: suites, build, Playwright shots audited by a sub-agent; **then stop for
+  review and playtest** (standing rule 5).
 
 ---
 
@@ -1150,31 +1474,33 @@ Soaks and whole-world tests carry an explicit `20_000` ms timeout, as the M1 sui
 
 | Suite | Covers | Timeout |
 |---|---|---|
-| `martialAnim.test.ts` | every class × (each combo step, heavy, dash art) has a move; channel limits; continuity inside moves and across chains; each strike window contains the driver's hit frame; reach solver never stretches a bone; purity scan of `src/combat/anim` | default |
+| `martialAnim.test.ts` | every class × (each combo step, heavy, dash art) has a move; channel limits; continuity inside moves and across chains; each strike window contains the driver's hit frame; reach solver never stretches a bone and is only asked for weapons with an `offhand` socket; twin-dagger moves drive both wrists; purity scan of `src/combat/anim` | default |
 | `techniques.test.ts` | grammar accepts / rejects with reasons; compile is deterministic; the order fixture of §7.3; cost ranges; the **parity block** for the three legacy forms; the sustained-damage bound; **every valid recipe compiles to a spec inside its ranges** (exhaustive) | `20_000` |
 | `techniqueExecutor.test.ts` | `planCast` for every valid recipe ends, in bounded time, with one release; the source scan (no rune or form id, no value import) | `20_000` |
-| `counterMath.test.ts` | the answer table; clash window edges; chain growth, cap and reset; `PatternMemory.reads`; the feint choice never picks an art the habitual technique answers; determinism; purity scan | default |
-| `schools.test.ts` | join; standing once per day per source; rank thresholds; manuals grant exactly their runes; serialize round trip; a second school added in the test needs no code change | default |
-| `mountainDojo.test.ts` | the constraints of §6.1 (core untouched, clearances, prefabs registered and named, doorways and ceilings, pathfinder walk, glow count, determinism); the seam's fallback by role with a stub pack that fails one piece | `20_000` |
-| `trailPacks.test.ts` | due / cleared / respawn; a pack never targets a cart; live budget shared with ambushes | default |
-| `blockTextures.test.ts` | every block id has tiles; tile means; determinism of the generator (same bytes twice); packing of `aData.y` round-trips tile, mode and variance; purity scan | default |
+| `counterMath.test.ts` | the answer table; clash window edges; chain growth, cap and reset; `PatternMemory.reads`; the feint choice never picks an art the habitual technique answers; a clash resolves against a stub target through `openArt` / `cancelArt` alone, and a target without them is never clashed; determinism; purity scan | default |
+| `schools.test.ts` | join; standing once per day per source, and none at all for a non-member; rank thresholds; the stele offers exactly the manuals the rank has unlocked and a manual grants exactly its runes; serialize round trip; a second school added in the test needs no code change | default |
+| `mountainDojo.test.ts` | the constraints of §6.1 (core untouched, clearances, one registered prefab, roof peak, no overhang, doorways and nave, the pathfinder walk over every anchor, glow ≤ 48, determinism); doors in `DoorField` and tagged props in `PropField`; the same landmarks shape from the fallback when the seam is stubbed to null | `20_000` |
+| `trailPacks.test.ts` | due / cleared / respawn; a pack never targets a cart; live budget shared with ambushes; a clear gives standing to a member and none to a non-member, and nothing is banked | default |
+| `blockTextures.test.ts` | every block id has tiles; tile means; determinism of the generator (same bytes twice); packing of `aData.y` round-trips tile (0–127), mode and variance; `tile + (mode === 1 ? 3 : 0) < 128` and `b.variance <= 0.5` for every block and face; the atlas has 128 layers; purity scan | default |
 | `whereIs.test.ts` | §9.2 | `20_000` (soak) |
 | `custodian.test.ts` | §9.3 | `20_000` (soak) |
-| `packs.test.ts` | both seam stubs answer null and the game falls back | default |
+| `packs.test.ts` | `schoolDojoPack()` answers the pack's blueprint, props, rune slots and glow budget, and a null stub makes `MountainDojo` fall back; `HeldModel` exposes `leftGroup`, `leftTip`, `leftBase` for every paired weapon and `offhand` for every weapon that authors the socket | default |
+| `dojo.test.ts` (merged with the pack, 54 tests) | the compound as a blueprint: determinism, purity, no floating voxels, glow inside the budget, areas, ring, doors, anchors, furniture, the two props, palettes, placing and hammering back | as shipped |
 
 ### Existing suites that change
 
 | Suite | Why |
 |---|---|
 | `voxel.test.ts` | `aData.y` now packed; per-chunk quad and index counts pinned to the pre-change recording (`20_000`) |
-| `worldGolden.test.ts`, `worldgen.test.ts`, `realm.test.ts` | the realm golden is re-recorded once (C5); Emerald's core hash must **not** change; glow bound |
+| `worldGolden.test.ts`, `realm.test.ts` | A3 re-records `GOLDEN_WORLD` and `GOLDEN_EMERALD_CORE` with the added Barrier voxels listed and a clear-them-and-compare check; C5 re-records `GOLDEN_WORLD` only; `GOLDEN_EMERALD_CORE_PRE_NODES` never changes (§9.3) |
+| `worldgen.test.ts` | Step 0: the single `ROAD = 64` cap becomes per-landmark budgets (road, wilds, mountain dojo ≤ 48, nothing elsewhere) |
 | `socialGolden.test.ts`, `social.test.ts` | "where" answers |
 | `lockOn.test.ts`, `camera.test.ts` | anchor, leash, hold, recentre |
-| `looseProps.test.ts`, `props.test.ts`, `propsField.test.ts` | new movables and counts; `mount: 'wall'` |
+| `looseProps.test.ts`, `props.test.ts`, `propsField.test.ts` | new movables and counts; the catalog now holds `technique_workbench` and `technique_stele` |
 | `villageRuntime.test.ts`, `villageSim.test.ts` | the tidy rule; away props and `missingOf()` |
-| `combat.test.ts`, `impact.test.ts`, `weapons.test.ts` | `ArtStats.fx`, juggle, `IMPACT.counter`, `BLOCK_POWER` entries, the skills shell |
-| `enemies.test.ts`, `roadFoes.test.ts` | intent on every art; parties without an ambush |
-| `saveGame.test.ts`, `worldSim.test.ts` | the three new state fields round-trip; an M1 file is refused for its fingerprint |
+| `combat.test.ts`, `impact.test.ts`, `weapons.test.ts` | `ArtStats.fx`, juggle (cap of four, immunity, `clampLift` under every headroom 0–8), `IMPACT.counter`, `BLOCK_POWER` entries, the skills shell |
+| `enemies.test.ts`, `roadFoes.test.ts` | intent on every art; `openArt` / `cancelArt` on every telegraphing fighter; parties without an ambush |
+| `saveGame.test.ts`, `worldSim.test.ts` | Step 0: out-of-range player position, vitals and slot are refused with a reason; one full-world restore per load; a Redstone commission keeps its palette across save and load. Gate C: the three new state fields round-trip; an M1 file is refused for its fingerprint |
 | `controls.test.ts`, `simPurity.test.ts` | the changed entries; the new sim directory |
 
 ---
@@ -1194,30 +1520,44 @@ Animation (one strip of six frames per move, side and three-quarter view, slow m
       target pops up.
 - [ ] Dao Rising Cleave into two juggle hits on a bandit.
 - [ ] Zhanmadao Overhead Cleave: blade behind the head, the slam, dust fan, recoil.
-- [ ] Spear and greatsword: the off hand is on the shaft through the whole move.
+- [ ] Spear, staff and greatsword: the off hand is on the weapon's `offhand` socket through the
+      whole move.
+- [ ] Twin daggers: a blade in each hand, each following its own wrist, two ribbons.
+- [ ] Rising Cleave under a 5-high ceiling (the inn): the target rises, stops short of the
+      boards and falls; nothing is left stuck in the roof.
 - [ ] Launcher aim unchanged; worn looks (two outfits) unbroken at the elbow.
 
 Dojo and schools:
 - [ ] The trail from the road, the wood, a trail pack engaging; the gate from below.
-- [ ] Both terraces from the air; the stair; the Great Hall interior (ceiling ≥ 6).
-- [ ] The Manual Pavilion: steles, workbench, the dummy through the open side.
-- [ ] Day and night; lantern halos within the cap.
-- [ ] A spar with a disciple; a spar with Master Shen; the town branch's senior disciple.
-- [ ] Fallback compound and (if merged) pack compound, same camera.
+- [ ] The whole compound from the air: the seat's cut into the hill on the west and north, the
+      apron on the east, no terrain overhanging the plot.
+- [ ] The broad steps from the gate to the yard; the Yin-Yang ring; the three dummies on the
+      north wall with the plate on the centre one.
+- [ ] The Technique Hall interior: Master Shen on the dais, the four mats, the workbench in
+      the north wing on its hearth.
+- [ ] Through the hall's south door: the Technique Stele on the Waterfall Meditation Terrace,
+      the crystal and the fall.
+- [ ] Day and night; lantern halos within the compound's 48.
+- [ ] A spar with a disciple; a spar with Master Shen in the ring; the town branch's senior
+      disciple.
+- [ ] The fallback compound once, same camera, for the record (seam stubbed to null).
 
 Workbench and counters:
 - [ ] The panel: an empty rail, a valid five-rune recipe, a refused drop with its reason, a
-      named form.
-- [ ] Six techniques cast at the dummy, one per Shape, and the three legacy forms beside
+      named form; the prop's five slots lit in the runes' family colours.
+- [ ] Six techniques cast at the centre dummy, one per Shape, and the three legacy forms beside
       screenshots of the same skills from `main`.
 - [ ] Telegraph glyphs for the four intents; a Counter Clash frame; the chain readout at ×2.5.
 - [ ] A feint: the blink, the glyph change, the chained counter.
 
 Textures (each at 3, 12 and 60 voxels, noon and midnight, `uTexel` 0 and 1 side by side):
-- [ ] Plank floor and dark timber; plaster wall with wainscot; brick oven; cobble street;
+- [ ] Plank floor and dark timber; plaster wall with its course line; brick oven; cobble street;
       fortress wall; slate roof; paper screens lit at night; grass, sand, red rock; pine and
       bamboo foliage.
 - [ ] No shimmer on a slow camera pan at 60 voxels (a 2 s clip, frame-differenced).
+- [ ] No flat seam lines along brick courses (mode 2) or between grass cells (mode 3) at 8, 24
+      and 60 voxels, at grazing angles as well as face on.
+- [ ] Paper screens at night: the lattice bars stay dark against lit panes.
 - [ ] Emerald Hollow and Redstone Gorge themes both read correctly.
 
 QA fixes:
@@ -1234,6 +1574,8 @@ plus the dojo court and the trail. 20 s each, fixed path, 1920×1080, device sca
 | Measure | Budget |
 |---|---|
 | Draw calls, triangles, programs at the four M1 stations | identical with `uTexel` 0 and 1; vs `main`: ≤ +2 draw calls while swinging (tip trails), 0 at rest |
+| Texture memory | +1 array texture, 16 × 16 × 128 RGBA8 with mips (about 171 KB) |
+| Workbench panel open | +1 draw call (slot markers); 0 when closed |
 | Frame time p50 / p95, `uTexel` 0 → 1 | within +6 % in the planning container (software GL); within +0.3 ms / +0.5 ms on the owner's GPU |
 | Frame time p50 / p95 vs `main`, textures off | within +3 % at the four M1 stations |
 | Dojo court, six disciples drilling, one spar | p95 no worse than Emerald plaza's |
@@ -1249,12 +1591,15 @@ plus the dojo court and the trail. 20 s each, fixed path, 1920×1080, device sca
 
 | Risk | Fallback |
 |---|---|
-| The packs never arrive | M2 is complete without them: catalog compound, built-in workbench and stele, no trims. |
-| A pack arrives half-finished | The seam falls back per role; a failing blueprint names itself in the console. |
+| The dojo pack has to be backed out | The seam answers null and `MountainDojo` stamps the catalog fallback with the same landmarks shape; nothing downstream reads the pack directly. |
+| The 45 × 39 compound does not sit well on the chosen slope | The origin is data and is read against the terrain; the seat's tests (no overhang, roof peak, walkable anchors) hold wherever it goes. Rotation is data too. |
+| The packed `aData.y` loses bits | 511.75 needs 11 bits; the attribute is a float32 and the varying is read at `highp`, which WebGL2 guarantees in fragment shaders. The packing round-trip is a unit test. |
 | Forearms break worn looks | Keep the forearm as a child of the existing arm with the sleeve on the upper arm; if a look still breaks, that look pins the elbow straight (a per-look flag) rather than the feature being cut. |
 | Weapon in the hand breaks launcher aim | Launchers keep a camera-aimed grip (§5.4); melee only uses the animated socket. |
 | Tip trails look noisy at low frame rates | Sub-sample the move's pure tip path between frames (the pose is a function of time), so the ribbon is smooth at 30 fps. |
-| Juggle trivialises fights | `maxHits 4` and the decay are data; bosses ignore launch; the numbers go on the Tuner for the playtest. |
+| Juggle trivialises fights | `maxHits 4` and the decay are data; bosses and masters ignore launch; the numbers go on the Tuner for the playtest. |
+| A launched target ends up inside a roof | `clampLift` caps every launch, pop and re-lift under the ceiling above the target (§5.5). |
+| A weapon has no `offhand` socket | The move table only asks for a two-hand grip where the held model authors one; a test walks every class. Without it the off arm keeps its free pose. |
 | Rune tables cannot reproduce a legacy skill exactly | The form's `trim` holds the residue, in data; the parity test still gates the deletion. |
 | A degenerate recipe (damage or uptime) | The exhaustive compile test enforces ranges and the sustained-damage bound before any UI exists. |
 | Counters are unreadable in a crowd | Only the locked or soft-aimed target's glyph is drawn at full size; others at half. Clash needs the art to be aimed at the player. |
@@ -1262,7 +1607,7 @@ plus the dojo court and the trail. 20 s each, fixed path, 1920×1080, device sca
 | Textures shimmer or darken the world | Real mips per layer and mean-1.0 tiles by construction; `uTexel` scales contrast and is a live slider; at 0 the shader is today's. |
 | Array textures unsupported somewhere | The game already requires WebGL2, where they are core. If a driver misbehaves, `uTexel` is forced to 0 at startup and a line is logged. |
 | The dojo site collides with something unseen | The site is data; the clearance test names the offender; moving it is two numbers and a golden re-record. |
-| The realm golden churns twice (A3, C5) | Accepted and stated; or, if the owner prefers one save break, A3's placements move to C5. |
+| The world goldens churn twice (A3, C5) | Accepted and stated per commit (§9.3): A3 lists every added Barrier voxel; C5 leaves both core hashes alone. If the owner prefers one save break, A3's placements move to C5. |
 | A keeper tidies forever instead of working | `tidyMinPerProp` caps the time; the soak asserts production with random kicks stays within a stated share of the no-kick run. |
 | "Where is X?" goldens hide a regression | The re-record is its own commit with the before / after lines in the message. |
 | M2 is too large for one pass | The gates are independent: A ships alone, B ships alone, C needs neither. |
@@ -1272,8 +1617,10 @@ plus the dojo court and the trail. 20 s each, fixed path, 1920×1080, device sca
 ## 15. Out of scope
 
 Recorded in `docs/BACKLOG.md` under the milestone that owns them: the two flagship dungeons,
-boss fights and boss-learned scrolls (M3; M2 only reserves the ids and `learnRune` sources);
-merging `mahjong-inn`, `wilderness-setpieces`, `spacious-town-pack`, `mega-structures` (M4);
+boss fights and boss-learned scrolls, and the `sizeY` 64 → 128 upgrade they need (M3; M2 only
+reserves the ids and `learnRune` sources); `fast-boss-pack` (parked, M3 / M4);
+merging `mahjong-inn`, `wilderness-setpieces`, `spacious-town-pack`, `mega-structures` and
+`wall-trim-pack` with its instanced `TrimField` / `TrimRenderer` (M4);
 founding, housing, the prop shop, venue custodians beyond tidying (serving, room assignment,
 the 2 AM audit) (M4); seasons, factions, technique schisms, portraits (Phase 2.3+).
 

@@ -23,6 +23,11 @@ Recorded 2027-01-01 from the owner's M2 planning brief, on top of `main` a083a6c
 are the parked art and feature branches on the remote on that date; each was only glanced at
 (what directories it adds), none was merged or tested for this file.
 
+Revised 2027-01-02 with the owner's decisions on the M2 plan: the `sizeY` upgrade is recorded
+as an M3 prerequisite, `wall-trim-pack` and `fast-boss-pack` are recorded with their verified
+commits, and the custodian list no longer repeats what M2 ships. The test counts quoted for
+those branches are the owner's.
+
 Contents: [M3](#m3--two-flagship-dungeons) · [M4](#m4--founding-growth-housing--living-economy) ·
 [Phase 2.3+](#phase-23--world-seasons-factions--scale) · [Hooks M2 leaves](#hooks-m2-leaves-for-these) ·
 [Unsorted](#unsorted)
@@ -30,6 +35,28 @@ Contents: [M3](#m3--two-flagship-dungeons) · [M4](#m4--founding-growth-housing-
 ---
 
 ## M3 — Two Flagship Dungeons
+
+### Prerequisite: a taller world (`sizeY` 64 → 128)
+
+Both dungeons need more sky than the world has. The world is `768 × 64 × 384` today
+(`WORLD_SIZE` in `src/sim/world/spec.ts`); an 82-voxel climb and an aerial boss fight above a
+five-floor tower do not fit under a 64-voxel ceiling. **Raising `sizeY` from 64 to 128 comes
+first in M3**, before either dungeon is placed. Known places that assume the present height
+and have to move with it:
+
+- `src/voxel/Environment.ts`: the **shadow frustum** (it must cover the taller volume without
+  losing resolution at street level) and the **cloud altitude** (clouds must clear the new
+  peaks and sit above an aerial fight, not in it).
+- `src/voxel/FogCurtain.ts`: the fog distance must be measured **horizontally, in XZ**, so
+  that a player 80 voxels up a tree does not have the curtain close in or fall away.
+- `src/voxel/LanternLightField.ts`: the **vertical height of the light window**
+  (`LIGHT_WINDOW` is `[320, 64, 320]`), so lanterns high in a tower or a canopy still light
+  their surroundings.
+- Also to re-check when it is planned: the world goldens and the generator fingerprint (every
+  save is invalidated), chunk streaming budgets, per-frame costs that scale with column
+  height, and anything that reads `world.sizeY − n` as a roof limit.
+  - Strains: scale and perf (twice the column height); the glow budget is counted per
+    landmark from M2 on, which a tall lit tower will need.
 
 ### The Dragon Spire
 
@@ -83,10 +110,25 @@ Merge, each behind its own adapter seam in `src/packs/` as `weapon-door-pack` wa
 - `wilderness-setpieces` (`src/voxel/wilderness/`)
 - `spacious-town-pack` (`src/voxel/spacious/`)
 - `mega-structures` (`src/voxel/megastructures/`)
-- `wall-trim-pack` (1/16 wall-mounted lattice windows, signboards, eave brackets, festival
-  banners). Not on the remote at the time of writing. M2 builds its hook (`mount: 'wall'`,
-  `Furnish`'s trim pass, `src/packs/wallTrimPack.ts`) and will merge it early if it is ready;
-  otherwise it lands here.
+- `wall-trim-pack` — **verified on `origin` at 1e7dbca** (owner's check: 244/244 tests, build,
+  visual QA). Adds `src/voxel/trim/` (carved windows, shop signs, eave brackets, festival
+  decor), `scripts/trim-gallery.mjs` and `tests/trim.test.ts`. Its pieces are 1/16 `BoneDef`
+  entity sculpts assembled by a `TrimRig` and hung by a `WallMount`, with **no instancing
+  yet**. They are **not** 0.25-cell `PropField` props and must not be pushed through
+  `PropField`. What it needs here: its own instanced **`TrimField` / `TrimRenderer`**,
+  modelled on `DoorField` / `DoorRenderer` (placement rules per prefab wall, shatter and
+  hammer-back through `PrefabRegistry`, a draw-call budget, no glow voxels). M2 deliberately
+  builds no hook for it (the M2 plan's §8.6 says why).
+
+Parked, not scheduled for a merge yet:
+
+- `fast-boss-pack` — **verified on `origin` at 44912be** (owner's check: 157/157 tests, build,
+  visual QA). Adds `src/voxel/moreBosses/` and `tests/moreBosses.test.ts`: three fast boss
+  rigs, the **Mountain White Ape**, the **Crimson Eclipse High Priest** (named
+  `Crimson Eclipse Priest` in the pack's catalog) and the **Jade-Armoured Warlord**. Parked
+  for M3 or M4, whichever finds them a home (a dungeon mid-boss, a wilderness lair, a
+  tournament). M2 gives each a head start: a boss art is a row with a `MartialIntent`, and
+  the pattern memory is fighter-agnostic (see the hooks table).
 
 ### Founding and growth
 
@@ -116,14 +158,14 @@ Merge, each behind its own adapter seam in `src/packs/` as `weapon-door-pack` wa
 
 ### Venue custodians
 
-M2 ships the first piece only (a venue's keeper rights loose props in their own building).
-Deferred:
+**Tidying is M2's, not M4's.** M2 (§9.3 of its plan) ships shift-based righting of loose props
+by each venue's keeper, the Innkeeper included, with a headless resolution and a deadline. It
+is not repeated here. What M4 adds on top of that role:
 
-- The Innkeeper **tidies and rights** the Inn's props as a standing duty of the role.
 - The Innkeeper **serves tea and food**.
 - The Innkeeper **assigns rooms**.
-- **Physical 2 AM heist / audit checks**: the custodian walks the building at 2 AM and sees for
-  themselves what is missing.
+- **Physical 2 AM audits**: the custodian walks the building at 2 AM and sees for themselves
+  what is missing (the heist check), instead of the sim simply knowing.
 
 ### Caravans and inns
 
@@ -200,9 +242,10 @@ So that later milestones attach without rework (`docs/M2_DOJO_TECHNIQUES_PLAN.md
 | Bosses that read the player (M3) | `PatternMemory` and the feint choice in `src/combat/counterMath.ts` are fighter-agnostic; M2 gives them to Master Shen and the senior disciples only. |
 | Boss arts (M3) | Every enemy art carries a `MartialIntent`; a new boss art is a row with an intent and is counterable from day one. |
 | More schools and sects; Technique Schisms | `SCHOOLS` is a table keyed by school id; a form is a named recipe owned by a school. |
-| `wall-trim-pack` (M4, or M2 if ready) | `mount: 'wall'`, `furnishTrim()`, `src/packs/wallTrimPack.ts`. |
-| `school-dojo-pack` | `src/packs/schoolDojoPack.ts`, with a per-role fallback to the existing sect catalog. |
-| Venue custodians (M4) | `src/sim/tidy.ts`: the keeper of a place, a tidy task with a headless resolution and a deadline. |
+| `wall-trim-pack` (M4) | None, on purpose: M2 builds no `PropField` plumbing for it. The model to copy is `DoorField` / `DoorRenderer`. |
+| `school-dojo-pack` | Merged in M2 Step 0 behind `src/packs/schoolDojoPack.ts`; a second school's compound is another blueprint behind the same seam shape (anchors, doors, tagged props). |
+| A taller world (M3) | M2's dojo reads its roof limit from `world.sizeY` and its seat from the terrain; the glow budget is per landmark. |
+| Venue custodians (M4) | `src/sim/tidy.ts`: the keeper of a place, a tidy task with a headless resolution and a deadline. Serving, rooms and the 2 AM audit hang further duties on the same keeper. |
 | NPCs lying about whereabouts | `Sighting.said`, the destination a person **announced** on leaving, is stored apart from where they went; speakers repeat only `said`. |
 | A dado rail, lattice windows | The block-texture pass keeps zero extra triangles; real relief on walls is trim-pack work. |
 
