@@ -96,7 +96,7 @@ Requires Node 20+.
 | `W A S D` | Run |
 | `Space` | Jump · double jump · **wall-run** (near a wall while moving) · wall-kick · jump-cancel a grapple |
 | `Shift` | Directional **dash** (costs 1 stamina pip) — jump right after for a **dash-jump** · Qi-boost while flying |
-| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the **Dojo Master**, wheat, tree, ore, Harvest Barn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse); **Trade** on the doorstep of a town's Inn, Forge or Market stalls, which opens that counter's panel (see [Inventory, Market and Forge](#inventory-market-and-forge)) — otherwise **Qi grappling hook** (quick-cast) |
+| `E` | **Talk / work** when a prompt shows (any villager of the town you are in, a caravan's driver, the town's notice board, the town dojo's **senior disciple**, **Master Shen** and the disciples at the Mountain Dojo, its **Technique Stele**, **Technique Rune Workbench** and centre sparring dummy, wheat, tree, ore, Harvest Barn, the Chief's Desk once the seat is yours; anyone may read the desk's realm papers at the bench; beside a caravan you have just struck, a lot off its bed or coin from its purse); **Trade** on the doorstep of a town's Inn, Forge or Market stalls, which opens that counter's panel (see [Inventory, Market and Forge](#inventory-market-and-forge)) — otherwise **Qi grappling hook** (quick-cast) |
 | `←` `→` · `↑` `↓` · `Enter` · `X` | At a town's notice board (the Needs Board in Emerald Hollow, the Gorge Notice Board in Redstone Gorge): `←` / `→` turn the page (**Needs**, **Contracts**, and **Sell** while your pack holds goods that belong to no delivery), `↑` / `↓` or a number key choose a row, `Enter` accepts a contract, hands a delivery over or sells, `X` twice abandons a contract (the first press says what it costs) |
 | `1` `2` · `↑` `↓` · `←` `→` · `Enter` | At the Chief's Desk: `1` / `2` switch between **The Town** and **The Realm**; on The Realm `↑` / `↓` choose a row, `←` / `→` step the tariff or the gift, `Enter` confirms (the buttons do the same with the mouse) |
 | `1`–`4` / mouse | While talking: the four **quick replies**; everything else in the panel is clicked (verb tabs, chips, follow-ups, **Pull aside**, business buttons). `Esc` or `E` ends the talk |
@@ -107,9 +107,9 @@ Requires Node 20+.
 | `MMB` / `` ` `` | **Lock-on**: holds the camera on the target nearest the crosshair (a foe before a bystander; failing that the nearest within 12). The camera follows a smoothed aim point on the target, so a foe that bobs, hops or flinches does not shake the view. The mouse can still look up to 75° to either side (30° up or down): the view stays there for 0.45 s after the mouse stops and then swings back, and while the target is off screen its ring waits at the screen's edge on its side. `A` / `D` circle it, and the **wheel** moves the lock to the next target left or right. Press again to let go; it also lets go when the target falls, gets more than 40 away, stays out of sight for 1.5 s, or you mount the flying sword or open a panel |
 | `X` | **Kick**, with any slot out: short and heavy, it goes straight through a block stance and loads the guard with Strain (1 stamina pip). It also bursts a shut door open from the front, sends a loose prop flying and chips Light blocks |
 | `RMB` | **Qi Shield** — tap it right as a blow or projectile lands for a gold **Perfect Parry**: no damage, a Qi shot flies back at whoever fired it and a melee attacker is staggered. Held, it **absorbs** normal hits as **Strain**; a full Strain bar (or running out of Qi) is a **Guard Break**. A heavy attack (crimson wind-up) goes straight through it: dash out instead. Mashing does not work: after you lower the shield the gold window needs **0.45 s** to re-arm (raise it sooner and you still get a normal absorb) |
-| `C` | **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught by the Dojo Master) |
-| `V` | **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) |
-| `Q` | **Thunder Palm** — point-blank burst with a big launch; its bolt jumps from each foe it strikes to the two nearest others within 5 voxels for half damage (Combat Level 3) |
+| `C` | Technique slot C: **Qi Shockwave Slam** — leap and slam: radial shock, knockback, and a plank or tile floor cracks under you (taught at a dojo) — or the technique you set in the slot at the Rune Workbench |
+| `V` | Technique slot V: **Crescent Sword Wave** — a piercing blade of Qi down the crosshair (Combat Level 2) — or the technique you set there |
+| `Q` | **Thunder Palm** — point-blank burst with a big launch; its bolt jumps from each foe it strikes to the two nearest others within 5 voxels for half damage (Combat Level 3) — or the technique you set there |
 | `I` | **Inventory** — a mouse panel: your six equipment slots (Primary, Secondary, Qi Launcher, Hat, Back, Robe), the 24-slot weapon bag, and what else you carry (Spoils, Pack, Job satchel, coin). **Drag** a weapon onto a slot or **double-click** it to equip it or put it away; click an item to read its numbers. The world keeps running while it is open, and a blow closes it. `I` or `Esc` closes |
 | `T` / `Y` | At a town's forge: open the smith's book to **commission** a weapon, **reforge** one or trade at the **shelf** / while the smith is working, **donate** ore and shards |
 | `R` | Quick-swing the repair hammer |
@@ -129,8 +129,10 @@ Requires Node 20+.
 5. **Repair Hammer** — while it is selected, damaged buildings show translucent **ghost voxels**; swing to snap them back in chunks
 
 The three technique slots beside it (`C`, `V`, `Q`) each show the name of the technique set there; a slot
-stays locked until Master Shen has taught its skill. Only one technique is cast at a time: a slot
-does not answer while another cast is still going.
+stays locked until its skill has been taught at a dojo. Only one technique is cast at a time: a slot
+does not answer while another cast is still going. A disciple of the Cloud-Crane Martial School can
+write a technique of their own into a slot at the school's workbench (see
+[The Cloud-Crane Martial School](#the-cloud-crane-martial-school)).
 
 ### Weapons
 
@@ -382,7 +384,8 @@ The Inventory (`I`) has two buttons in its footer.
 - A file is checked whole before anything is touched. One saved in a **differently generated world**, a damaged
   one or one from a newer build is refused with the reason, and the running session is left exactly as it was.
   A file from before the Mountain Dojo was built is such a file: the world it was saved in had no dojo.
-- The techniques in your three slots and the day each trail pack was last cleared are in the file.
+- The techniques in your three slots, the runes you know, your school rank, standing and the manuals you have
+  read, and the day each trail pack was last cleared are in the file.
 - Neither button works in the middle of a spar, a duel, an arrest or a raid; the refusal says which.
 - Crops, trees and ore veins are redrawn from the town's books on a load, so a half-cut row may look whole or
   bare again; what the farmers have actually harvested is what was saved.
@@ -390,7 +393,7 @@ The Inventory (`I`) has two buttons in its footer.
 ### Training masters (in the Dojo courtyard)
 
 They are sparring partners, not sentries: **they never attack first**, so you can walk into the Dojo and talk to
-Master Shen in peace. Strike one and the bout is on with that master for as long as you stay in the dojo ring (the
+Senior Disciple Mei in peace. Strike one and the bout is on with that master for as long as you stay in the dojo ring (the
 courtyard, its walls and the air above it); hit one from outside and it answers back for a few seconds.
 
 - **Orb Target** — passive, bobs and orbits; shows floating damage numbers.
@@ -413,7 +416,107 @@ destructible and hammer-repairable.
 the pines of Crane-Pine Wood. A trail leaves the Trade Road east of the town and climbs north to its
 gate. The compound (the gate, the courtyard with the Yin-Yang sparring ring, the Technique Hall and
 the meditation terrace, furnished down to a stele and a rune workbench) is one registered building:
-destructible and hammer-repairable like the rest. It stands empty for now.
+destructible and hammer-repairable like the rest. Standing in its grounds, the plate in the corner
+reads **Cloud-Crane Mountain Dojo**; the law and the books there are still Emerald Hollow's.
+
+### The Cloud-Crane Martial School
+
+**Who is there.** **Master Shen** stands on the dais of the Technique Hall. Four outer disciples
+(Lin, Bao, Yue and Tan) keep the hall's mats and take turns drilling at the two outer dummies in the
+court; **Senior Disciple Ru** keeps the gate and **Senior Disciple Kang** the Yin-Yang ring. Down in
+Emerald Hollow, **Senior Disciple Mei** keeps the town branch in the Dojo courtyard: she spars,
+teaches the three Qi skills as your Combat Level rises, and tells you the way up the mountain. `E`
+talks to any of them. Nobody at the school attacks first, and a bout costs nothing: the health it
+took is given back when it ends.
+
+**Joining.** Ask Senior Disciple Ru at the gate for **the entry bout**: first to one touch, fought in
+the Yin-Yang ring. Land one clean blow before you are touched and you are an Outer Disciple. It
+costs nothing and may be asked for again.
+
+**Standing and rank.** Only disciples earn standing; it is never spent and never falls.
+
+| Rank | Standing | Rune capacity | Manual it opens | Runes the manual teaches |
+| --- | --- | --- | --- | --- |
+| Outer Disciple | 0 | 6 | Crane Opens Its Wings | Slash, Thrust, Forward, Force, Scale |
+| Inner Disciple | 40 | 8 | Cloud Hands | Bolt, Wave, Pierce, Split, Wind, Speed |
+| Core Disciple | 120 | 10 | Nine Heavens Feather | Shield, Step, Orbit, Charge, Lightning, Flame, Ward, Linger, Overcharge |
+
+A bout won pays +3 against an outer disciple, +6 against a senior (Mei in town counts) and +12
+against Master Shen, once a day for each opponent. Every Counter Clash landed during a bout pays +1,
+three at most in a bout, also once a day for each opponent, whoever wins. A bout is won by filling
+the opponent's **Strain**, and lost after three clean touches (four against Master Shen) or by
+leaving the ring.
+
+**The Technique Stele** stands on the waterfall terrace, out of the hall's south door. `E` lists the
+manuals your rank opens; reading one teaches its runes.
+
+**The Technique Rune Workbench** is in the Technique Hall. `E` opens a mouse panel with a tab for each
+slot (`C`, `V`, `Q`), five rune sockets and a shelf of the runes you know; the five rune slots on the
+bench itself light while the panel is open. Drag a rune to a socket, or double-click it to add it; drag a socket to reorder, double-click it to take
+the rune out. A technique is two to
+five runes and starts with a **Shape** (Slash, Thrust, Bolt, Wave, Shield, Step); **Motion** runes
+(Forward, Pierce, Split, Orbit, Charge), **Intent** runes (Force, Lightning, Wind, Flame, Ward) and
+**Amplifiers** (Scale, Speed, Linger, Overcharge) change what it does. Every rune has a weight, and the
+whole recipe must fit your rank's rune capacity. A pair that means nothing is refused with the reason
+(a Shield cannot travel Forward). The readout names the technique and gives its Qi cost, damage, what
+it **is** and what it **answers** (below). **Set** writes it into the slot, in place of what was there.
+
+**The sparring dummies.** Three stand in the court. They take any blow and
+never fall to one; the centre dummy's plate reads the last technique thrown at it (damage, Strain,
+hits). `E` at the centre dummy changes what it **shows**: nothing, Heavy Smash, Rushing Lunge, Qi
+Projectile or Sweeping Flurry. Every three seconds it shows that art for 1.2 s, with its flare and
+glyph. Its art never hurts, but it is a real art: the right technique Counter-Clashes it.
+
+### Readable counters
+
+Every attack that shows a wind-up is one of four **martial intents**, and the wind-up draws the
+intent's glyph beside the flare: a fist (Heavy Smash), an arrow (Rushing Lunge), an orb (Qi
+Projectile) or a crescent (Sweeping Flurry). A fighter's glyph stays up for as long as the art can be
+answered. The glyph of the foe you are locked on to (or, with no lock, the one you are facing) is
+drawn at full size, everyone else's at half.
+
+| Intent | Whose art |
+| --- | --- |
+| Heavy Smash | the crimson overhead of a guard, a duelist, a bandit, Master Shen or a disciple; a cultist's Ground Rune; the Stone Guardian's slam, leap, boulder and stomp |
+| Rushing Lunge | the thrust of a guard, Master Shen or a disciple; a duelist's strike; a wolf's bite; a boar's charge; a goblin's cleaver; the Stone Guardian's charge |
+| Qi Projectile | the Qi bolt of a guard, Master Shen or a disciple; a cultist's orb volley; a slinger's stone; the Stone Guardian's orbs |
+| Sweeping Flurry | a bandit's strike chain; the Stone Guardian's arm sweep |
+
+A technique **answers** the intents its Shape answers, plus its Intent rune's:
+
+| Rune | Answers |
+| --- | --- |
+| Thrust | Heavy Smash |
+| Step | Heavy Smash, Rushing Lunge |
+| Wave | Rushing Lunge |
+| Slash | Qi Projectile |
+| Shield | Qi Projectile, Sweeping Flurry |
+| Bolt | Sweeping Flurry |
+| Force (Intent) | Rushing Lunge |
+| Lightning (Intent) | Heavy Smash |
+| Wind (Intent) | Sweeping Flurry |
+| Ward (Intent) | Qi Projectile |
+
+**Counter Clash.** Land a technique on a foe while an art it answers is open (from the first frame of
+the wind-up until 0.15 s after it is thrown) and aimed at you, and the art is cancelled: nothing of
+it lands, the foe staggers for 1.6 s as from a Perfect Parry, and the blow lands for the **counter
+chain**: ×1.5, and +0.25 for each further clash within 6 s of the last, up to ×2.5. There is a jade-white
+flash, a beat of hit-stop, and `COUNTER ×1.75` under the crosshair. Taking a hit ends the chain.
+A shot already in the air, a stomp ring already running and a Ground Rune already burning are not
+recalled. A clash on the Stone Guardian leaves it reeling as a parried sweep does.
+
+The two standing answers work without striking. While a **Shield** technique's ward is up, a blow or
+a shot it answers is met and cancelled the same way. A **Step** technique meets every art it answers
+that is open within 7 voxels of where it began, and any blow it answers that lands in the next 0.4 s.
+
+**Feints.** Master Shen and the school's two senior disciples remember, for the length of a bout,
+which technique met which of their arts. When the same technique has met the same art in two of its
+last three showings (three of four for the seniors), that art becomes a bait: at 60 % of the wind-up
+the flare blinks twice, the glyph changes, and 0.25 s later a short wind-up begins for an art that
+technique does not answer. Throw the habitual technique into the bait or the art behind it and it is
+you who is clashed: the technique does nothing, you take 25 Strain and a short stagger, the chain is
+lost and the crosshair reads `READ`. Answer the second art instead and it is a **chained counter**:
+two steps on the chain at once. Vary your answers and he stops reading them. No dice are involved.
 
 Both towns are lived in. Each has its own people, jobs, stock, coin, law, Chief and Chronicle, and
 both keep their hours whether you are there or not; a town's people have bodies while you are
@@ -627,9 +730,10 @@ Scenes and the perf probe are regenerated by `scripts/society-shots.cjs` (`docs/
   a raid starts (three strikes, louder the nearer you are to the target, twice more while the raid lasts), the
   **compass strip** at the top of the screen marks the target in red beside the town's own marker, and an arrow at the
   screen edge points to it with the distance in voxels until it is in view.
-- **Master Shen, the Dojo Master,** stands in the Dojo courtyard. `E` to talk: he will **spar** (fill his **Strain** to break
-  his guard before he lands four touches; it costs you nothing but pride) and he teaches the three Qi skills as your **Combat Level**
-  rises — the Slam at once, the Crescent Wave at level 2, the Thunder Palm at level 3. XP comes from sparring, cave
+- **Senior Disciple Mei** keeps the town branch of the Cloud-Crane Martial School in the Dojo courtyard, and
+  **Master Shen** teaches at the Mountain Dojo. `E` to talk to either: they will **spar** (fill their **Strain** to break
+  the guard before they land three touches, four for Master Shen; it costs you nothing but pride) and teach the three Qi
+  skills as your **Combat Level** rises — the Slam at once, the Crescent Wave at level 2, the Thunder Palm at level 3. XP comes from sparring, cave
   kills and raid defence. The Feel Tuner's **Unlock All Skills** switch skips the grind for sandbox testing.
 - **Drops and the forge.** Monsters drop voxel pickups — iron ore, spirit shards, the Guardian's Core. Take them to
   the Iron Crane Forge while Tie Dachui is at work: `T` opens the smith's book, where your shards, your cores and
@@ -733,7 +837,8 @@ src/
                      wallets; world events in, effects out; closed-loop coin)
   npc/               embodiment: 3D pathfinder, walking bodies, hinged voxel villager avatars,
                      VillageRuntime (sim <-> world), player step-in jobs, guards (GuardBrain),
-                     the Dojo Master, loot pickups, monsters/ (pure brains, views, Monsters), and
+                     the Dojo Master and dojo/ (the school: disciples, the town branch, the stele,
+                     the workbench, the sparring dummies), loot pickups, monsters/ (pure brains, views, Monsters), and
                      society/ (witnesses, conversations, speech bubbles, duels, the law, the Chief's
                      Desk, meadow plots for commissions)
   voxel/             VoxelWorld data store, greedy mesher with ambient occlusion, region generator

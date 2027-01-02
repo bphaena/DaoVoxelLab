@@ -24,7 +24,7 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['W A S D'], label: 'WASD', action: 'Move', group: 'move', hint: 'WASD move' },
   { keys: ['Space'], action: 'Jump · double jump · wall-run & wall-kick', group: 'move', hint: 'Space jump/double/wall-run' },
   { keys: ['Shift'], action: 'Dash <em>(1 pip · jump out to dash-jump)</em>', group: 'move', hint: 'Shift dash' },
-  { keys: ['E'], action: 'Talk to anyone / work / trade at a counter when prompted · else Qi grapple <em>(Space to cancel-leap)</em>', group: 'move', hint: 'E grapple / talk' },
+  { keys: ['E'], action: 'Talk to anyone / work / trade at a counter / read the Technique Stele / use the Rune Workbench when prompted · else Qi grapple <em>(Space to cancel-leap)</em>', group: 'move', hint: 'E grapple / talk' },
   { keys: ['F'], action: 'Flying sword <em>(Shift to Qi-boost)</em>', group: 'move', hint: 'F flying sword (Space up, Z down)' },
   // ---- fighting
   { keys: ['LMB'], action: 'Strike with the weapon in hand <em>(hold and release for its Heavy · click in a dash for its Dash art)</em>', group: 'fight', hint: 'LMB strike (hold: Heavy)' },
@@ -32,9 +32,9 @@ export const CONTROLS: readonly Control[] = [
   { keys: ['X'], action: 'Kick <em>(1 pip · goes through a block, bursts doors)</em>', group: 'fight', hint: 'X kick' },
   { keys: ['MMB', '`'], label: 'MMB / `', action: 'Lock on to the target nearest the crosshair <em>(again to let go · wheel: next target)</em>', group: 'fight', hint: 'MMB lock-on' },
   { keys: ['`1`–`5` / scroll'], label: '1 again', action: 'Change weapon: Primary, Secondary, Fists', group: 'fight', hint: '1 again: change weapon' },
-  { keys: ['C'], action: 'Qi Shockwave Slam', group: 'fight', hint: 'C Shockwave Slam' },
-  { keys: ['V'], action: 'Crescent Sword Wave', group: 'fight', hint: 'V Crescent Wave' },
-  { keys: ['Q'], action: 'Thunder Palm', group: 'fight', hint: 'Q Thunder Palm' },
+  { keys: ['C'], action: 'Technique slot C <em>(Qi Shockwave Slam, or the one you set at the Rune Workbench)</em>', group: 'fight', hint: 'C Shockwave Slam' },
+  { keys: ['V'], action: 'Technique slot V <em>(Crescent Sword Wave, or the one you set)</em>', group: 'fight', hint: 'V Crescent Wave' },
+  { keys: ['Q'], action: 'Technique slot Q <em>(Thunder Palm, or the one you set)</em>', group: 'fight', hint: 'Q Thunder Palm' },
   // ---- tools and the world
   { keys: ['R'], action: 'Quick hammer repair', group: 'system' },
   { keys: ['Tab'], action: 'Live Feel Tuner', group: 'system', strip: 'Tuner' },

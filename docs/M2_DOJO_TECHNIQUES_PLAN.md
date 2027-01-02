@@ -1644,3 +1644,65 @@ Also not in M2: tuition or any school purse; disciples as social-engine people w
 and gossip; a second school; element interactions with blocks (flame never burns a wall);
 techniques for NPCs other than the arts they have; rebinding technique keys; a texture pack
 loader or any external image file.
+
+---
+
+## 16. As built: Gate C part two (C7 – C11)
+
+What shipped, and where it differs from the sections above.
+
+**C7. Master Shen, the disciples, the town branch, the stele.** Shen stands at `masterSpot`; four
+outer disciples and two seniors (`src/npc/dojo/roster.ts`) hold the mats, the gate and the ring;
+Senior Disciple Mei keeps the town branch in Emerald Hollow's dojo courtyard with the same lessons.
+The entry bout, standing, ranks and manuals are `src/sim/world/schools.ts`, unchanged. The corner
+plate reads **Cloud-Crane Mountain Dojo** inside the compound: `VillageLayout.grounds` names the
+places a town's jurisdiction holds, and `VillageHudState.place?` carries the one the player is in
+(the law and the books stay Emerald Hollow's).
+
+**C8. The workbench panel and the dummies.** `WorkbenchHost` + `workbenchModel.ts` (pure) +
+`ui/Workbench.ts`; `checkPrefix` in the grammar lets the panel refuse a rune as it is placed; the
+five rune slots on the bench are one pooled instanced mesh (one draw call open, none closed).
+`SparDummy` + `dummyModel.ts` (pure): three immortal targets, the centre one with a plate and a
+show loop (every 3 s for 1.2 s).
+
+**C9. Readable counters.** As §7.6, with these choices:
+
+- The clash is asked in one place, `Counters` (`src/combat/Counters.ts`), over the pure
+  `counterMath.ts`. Offensive: `Riders.strike` and a technique's travelling bodies
+  (`ProjectileRider.shape` now returns the multiplier; 0 unmakes the blow). Defensive: the guard
+  delivery calls `counters.braced`, the dash delivery `counters.stepped`; `strikePlayer` with an
+  `intent` and an enemy shot on the shield or the body ask `counters.defend` / `defendShot`.
+- A Step clashes every answered art open within 7 voxels of where it began, then stands for 0.4 s.
+- Intents the table in §7.6 did not list: a duelist's strike and a goblin's cleaver are Rushing
+  Lunges, a slinger's stone a Qi Projectile; a bandit's and a duelist's crimson overhead, and the
+  Stone Guardian's boulder, stomp and crater-leap, are Heavy Smashes; its charge is a Rushing Lunge.
+- `cancelArt` on the Stone Guardian is `GuardianBrain.interrupt`: the `selfStun` a parried sweep
+  gives, so a clash opens its hide for the stagger. Shots already loosed, a stomp ring already
+  running and a Ground Rune already burning are not recalled.
+- A glyph is held on screen for as long as its fighter's art is open (`IntentGlyphs`), whatever
+  the flare's own duration.
+- A bout's counter standing is the fighter's own count of clashes (`DojoFighter.clashes`).
+- The sparring dummies' hit sphere reaches past the Barrier cells the post stands in (a C8 defect:
+  a shot stopped on the cells before it reached the dummy).
+
+**C10. Counter-counters.** As §7.7, with these choices:
+
+- The bait reads the habitual technique from its first frame (`OpenArt.reads`), not only after the
+  swap: the habitual technique thrown into the bait or into the art behind it is the one that is
+  clashed. A different technique that answers the bait still clashes it.
+- A read Step is punished the same way; a read brace simply meets nothing.
+- Only a clash that was not itself read is remembered. `planFeint` / `feintChoice` are pure;
+  `GuardBrain.feintTo` draws nothing. The second art's window is 0.25 s + 0.4 s (0.7 s for the
+  overhead).
+- The town branch's senior and the outer disciples never feint (`READS` in the roster).
+
+**Additions to shared types beyond §10**, all optional or additive: `VillageHudState.place?`,
+`IVillageSystem.workbench?`, `VillageLayout.grounds`, `CombatTarget.openArt? / cancelArt?`,
+`StrikeOptions.intent?`, `OpenArt.chained? / reads?`, the `counterClash` event,
+`ProjectileSystem.bodyHandler`, `CombatKit.counters`, `TelegraphOptions.intent / by / feint /
+glyphAt`, a generic `SlotPointer` in the inventory panel, `GuardBrain.feintTo`,
+`GuardianBrain.interrupt`, `Guards.duelist()` returning the target.
+
+**Not done in M2 part two:** nothing in `src/voxel/dojo/*` was edited; no tuition, no second
+school, no NPC techniques beyond the arts they had.
+
