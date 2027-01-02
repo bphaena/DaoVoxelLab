@@ -51,6 +51,8 @@ describe('src/sim purity', () => {
     expect(files.every((f) => f.startsWith(SIM_PREFIX))).toBe(true);
     expect(names).toContain('index.ts');
     expect(names).toContain('layout.ts');
+    // The technique grammar (M2) is sim code like the rest.
+    for (const f of ['runes', 'grammar', 'compile', 'cost', 'forms', 'intents', 'index']) expect(names).toContain(`techniques/${f}.ts`);
     expect(names.length).toBeGreaterThanOrEqual(10);
   });
 
