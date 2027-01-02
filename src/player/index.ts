@@ -365,6 +365,8 @@ export function createPlayer(ctx: GameContext): IPlayer {
 
     damage(amount: number, from?: Vector3): void {
       if (!(amount > 0) || state.hurtTimer > 0 || state.hp <= 0) return;
+      if (state.wardTime > 0) amount *= 1 - Math.min(1, Math.max(0, state.ward));
+      if (!(amount > 0)) return;
       state.hp = Math.max(0, state.hp - amount);
       state.hurtTimer = HURT_INVULNERABILITY;
       ctx.audio.play('hurt');

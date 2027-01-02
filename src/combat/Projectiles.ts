@@ -12,7 +12,7 @@
  *    barrage orbs.
  */
 import * as THREE from 'three';
-import type { GameContext, BurstOptions, CombatTarget, ProjectileSpec } from '../types';
+import type { GameContext, BurstOptions, CombatTarget, DamageInfo, ProjectileSpec } from '../types';
 import { PLAYER_HEIGHT } from '../player/PlayerState';
 import {
   blastFalloff,
@@ -36,7 +36,21 @@ export type ProjectileTeam = ProjectileSpec['team'];
  * target); `gravity` bends it into a ballistic arc; `craterRadius` 0 = no crater (rockets read
  * tuning live instead); `target` / `airburst` / `flightTime` drive barrage orbs.
  */
-export type ProjectileSpawn = ProjectileSpec;
+export interface ProjectileSpawn extends ProjectileSpec {
+  /**
+   * A technique's riders (see `techniques/riders.ts`): `shape` may rewrite a blow before it lands
+   * on a target, `after` runs once it has. Shots without one strike as they always did.
+   */
+  rider?: ProjectileRider | null;
+}
+
+export interface ProjectileRider {
+  shape(target: CombatTarget, info: DamageInfo): void;
+  after(target: CombatTarget, damage: number): void;
+}
+
+/** The projectile a technique's travelling body flies as (a crescent is drawn by its own mesh). */
+export const BODY_KIND = { crescent: 'wave', lance: 'orb', orb: 'orb' } as const satisfies Record<string, ProjectileKind>;
 
 export class Projectile {
   active = false;
@@ -45,6 +59,7 @@ export class Projectile {
   kind: ProjectileKind = 'rocket';
   team: ProjectileTeam = 'player';
   source: CombatTarget | null = null;
+  rider: ProjectileRider | null = null;
   readonly position = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   gravity = 0;
@@ -244,6 +259,7 @@ export class ProjectileSystem {
     p.reflectDamage = o.reflectDamage ?? REFLECT_DAMAGE;
     p.pierce = !!o.pierce;
     p.onReflect = o.onReflect ?? null;
+    p.rider = o.rider ?? null;
     p.pierced.length = 0;
     p.explodeOnExpire = !!o.explodeOnExpire;
     p.homing = null;
@@ -517,7 +533,10 @@ export class ProjectileSystem {
             this.detonate(p, p.position, false);
           } else {
             const by = p.team === 'ally' ? 'guard' : p.team === 'enemy' ? 'monster' : 'player';
-            master.takeDamage(p.damage, { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: by });
+            const info: DamageInfo = { crit: p.reflected, from: p.position, impulse: this.knockOf(p), source: by };
+            if (!p.reflected) p.rider?.shape(master, info);
+            master.takeDamage(p.damage, info);
+            if (!p.reflected) p.rider?.after(master, p.damage);
             if (p.pierce) {
               // A piercing crescent cuts through and keeps flying.
               p.pierced.push(master);
@@ -657,6 +676,7 @@ export class ProjectileSystem {
     const reflected = p.reflected;
     const splash = p.splashRadius;
     const size = p.radius;
+    const rider = reflected ? null : p.rider;
     const blockPower = p.blockPower;
     const back = this.burstBack.copy(p.velocity);
     if (back.lengthSq() > 1e-8) back.normalize().negate();
@@ -705,7 +725,11 @@ export class ProjectileSystem {
         const pl = push.length();
         if (pl > 1e-3) push.multiplyScalar(((isRocket ? 11 : 5) * f) / pl);
         push.y = (isRocket ? 6 : 3) * f;
-        m.takeDamage(Math.max(1, Math.round(damage * (0.3 + 0.7 * f))), { crit: reflected || f > 0.85, from: pt, impulse: push, source: team === 'ally' ? 'guard' : 'player' });
+        const dealt = Math.max(1, Math.round(damage * (0.3 + 0.7 * f)));
+        const info: DamageInfo = { crit: reflected || f > 0.85, from: pt, impulse: push, source: team === 'ally' ? 'guard' : 'player' };
+        rider?.shape(m, info);
+        m.takeDamage(dealt, info);
+        rider?.after(m, dealt);
         if (team === 'player') ctx.game.crosshair.hitMarker = 0.15;
       }
       if (isRocket && state.hp > 0) {

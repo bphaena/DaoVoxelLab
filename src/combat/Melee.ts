@@ -23,6 +23,7 @@ import type { CombatKit } from './kit';
 import { aimQuaternion, coneArc, makeArcMaterial } from './ArcFx';
 import type { Projectile } from './Projectiles';
 import { CRATER, inCone } from './combatMath';
+import { coneHit, cosHalf, ringHit } from './hitVolume';
 import { QI_CYAN, WHITE_HOT } from './gfx';
 import { IMPACT, airBlow, headroomOver, type Weight } from './impact';
 import { Scuffs } from './Scuff';
@@ -42,7 +43,6 @@ const FIST_COLOR = 0xf2ead8;
 const ARC_BAND: Record<Weight, readonly [number, number]> = { light: [0.7, 1], medium: [0.54, 1], heavy: [0.42, 1], finisher: [0.34, 1] };
 /** A blade draws its own ribbon (`TipTrail`): its crescent is the quieter of the two. */
 const BLADE_ARC_OPACITY = 0.55;
-const cosHalf = (degrees: number): number => Math.cos((Math.min(360, degrees) / 2) * (Math.PI / 180));
 
 /** What one strike does, whatever threw it. */
 interface Strike {
@@ -374,12 +374,8 @@ export class Melee {
     for (let i = targets.length - 1; i >= 0; i--) {
       const m = targets[i];
       if (!m || !m.alive) continue;
+      if (o.ring ? !ringHit(this.chest, m.position, m.hitRadius, o.reach) : !coneHit(this.chest, this.dir, m.position, m.hitRadius, o.reach, cos, m.hitRadius + 1.2)) continue;
       const to = this.v.subVectors(m.position, this.chest);
-      const dist = to.length();
-      if (dist - m.hitRadius > o.reach) continue;
-      if (o.ring) {
-        if (Math.abs(to.y) > 3) continue;
-      } else if (!inCone(this.dir, to, cos, m.hitRadius + 1.2)) continue;
       if (this.screen?.(this.chest, m.position)) continue;
       // Knock: along the stroke for a cut, outward for a ring.
       if (o.ring) this.fwd.set(to.x, 0, to.z);

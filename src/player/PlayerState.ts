@@ -78,6 +78,9 @@ export class PlayerState {
 
   // --- shield (owned by combat, lives here so HUD/player visuals can read it)
   shieldActive = false;
+  /** A ward on the cultivator: this share of every blow is turned aside while `wardTime` runs (a technique's Ward rider). */
+  ward = 0;
+  wardTime = 0;
   /** Seconds since the shield was raised (parry window check). */
   shieldTime = 0;
   /** > 0 for a short moment after a successful GOLD parry (visual flash). */

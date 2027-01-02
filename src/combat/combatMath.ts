@@ -260,6 +260,14 @@ export const BLOCK_POWER = {
   swordWave: NO_BLOCK_POWER,
   crescentWave: NO_BLOCK_POWER,
   thunderPalm: NO_BLOCK_POWER,
+  /**
+   * Every technique strikes blocks as one of these two, whatever runes it is written with
+   * (an amplifier rune never scales block power). A technique with Force in it strikes the
+   * ground as the slam does: a ring of radius 2 under a ring or a dash.
+   */
+  techniqueForce: { kind: 'melee', power: 14, radius: 2 },
+  /** Every other technique: Qi alone marks no block. */
+  techniqueQi: NO_BLOCK_POWER,
   guardBolt: NO_BLOCK_POWER,
   masterFireball: NO_BLOCK_POWER,
   masterSkyOrb: NO_BLOCK_POWER,
